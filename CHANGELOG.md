@@ -2,6 +2,55 @@
 
 One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries the same text. Releases before v0.4.0 have no entry: see `git log --first-parent --decorate`.
 
+## 0.11.0 - 2026-11-11
+
+*View protocol 8 -> 10: a 0.10.0 host does not start with this build (the app names which side to rebuild); the hosts in the release match. Session store format unchanged (journal 4); a session saved by 0.10.0 loses its pins once, and its camera and Collapse Groups toggle reset once.*
+
+### Changed
+
+- **Breaking:** View protocol 8 -> 10: `StateSnapshot` carries nothing and `TabState` is gone (9), and wheel input is a `ScrollDelta` in notches or touchpad pixels instead of the app's pre-scaled lines (10) ([3d9dbe46](https://github.com/winstonyli/manifold/commit/3d9dbe46), [f32ba0bb](https://github.com/winstonyli/manifold/commit/f32ba0bb)).
+- Update the Servo host from Servo 0.5 to 0.8 ([52c899fc](https://github.com/winstonyli/manifold/commit/52c899fc)).
+- Send a typed url, Back or Forward on Servo to the view already shown unless a load may still be pending there, and otherwise to a new hidden view that replaces it once it commits, so a dropped load no longer leaves the tab on the old page ([b3c25eca](https://github.com/winstonyli/manifold/commit/b3c25eca), [69bdd82b](https://github.com/winstonyli/manifold/commit/69bdd82b), [c7f4e4b1](https://github.com/winstonyli/manifold/commit/c7f4e4b1), [879f6fdc](https://github.com/winstonyli/manifold/commit/879f6fdc)).
+- Scroll 100 CSS px for one wheel notch on WebView2, CEF and Servo, as in Edge (it was 16-20 px), and scroll WebView2 sideways in the right direction ([f32ba0bb](https://github.com/winstonyli/manifold/commit/f32ba0bb), [147dc51e](https://github.com/winstonyli/manifold/commit/147dc51e)).
+- Wake the WebView2, CEF and Servo hosts when there is work instead of polling on a timer, so an idle host stops polling and a message is answered at once (WebKitGTK still polls) ([c9e49982](https://github.com/winstonyli/manifold/commit/c9e49982), [b8bc160f](https://github.com/winstonyli/manifold/commit/b8bc160f), [560b4c47](https://github.com/winstonyli/manifold/commit/560b4c47), [d0e1ce9b](https://github.com/winstonyli/manifold/commit/d0e1ce9b)).
+- Stop rendering a hidden WebView2 tab and send no frames from any hidden host ([2afa4402](https://github.com/winstonyli/manifold/commit/2afa4402), [3584b6e2](https://github.com/winstonyli/manifold/commit/3584b6e2)).
+- Hold a card where you drop or pin it: a stored anchor replaces the pinned flag, so the card stays put when the graph re-settles; moving a card to another group releases its drop, and undo restores anchors ([a524e109](https://github.com/winstonyli/manifold/commit/a524e109), [5a1f4e21](https://github.com/winstonyli/manifold/commit/5a1f4e21), [c67c9b4f](https://github.com/winstonyli/manifold/commit/c67c9b4f), [25dfe1ff](https://github.com/winstonyli/manifold/commit/25dfe1ff)).
+- Keep a camera and a Collapse Groups toggle for each group, and return to them when you switch levels ([6c0706ac](https://github.com/winstonyli/manifold/commit/6c0706ac), [3b8d03ea](https://github.com/winstonyli/manifold/commit/3b8d03ea), [c3061a64](https://github.com/winstonyli/manifold/commit/c3061a64)).
+- Run each WebView2 manifold in its own user-data folder under the profile, so two instances no longer clash and the data stays in the profile ([c20fa7af](https://github.com/winstonyli/manifold/commit/c20fa7af)).
+
+### Added
+
+- Add Tidy (toolbar and omnibar): it lets dropped cards move again, and pins stay (one undo step) ([189abdbd](https://github.com/winstonyli/manifold/commit/189abdbd), [b0bee97a](https://github.com/winstonyli/manifold/commit/b0bee97a)).
+- Pull the camera to a new card, tab or imported group, and place a card with no position at the centre of the view ([f51e5a2e](https://github.com/winstonyli/manifold/commit/f51e5a2e), [cd0c1d6c](https://github.com/winstonyli/manifold/commit/cd0c1d6c), [b82fb44c](https://github.com/winstonyli/manifold/commit/b82fb44c)).
+- Cancel a download that receives no byte for 60 s and show it as failed, on WebView2, CEF and WebKit ([b80a815b](https://github.com/winstonyli/manifold/commit/b80a815b)).
+
+### Removed
+
+- Remove Arrange by topic (toolbar button and omnibar command); Suggest groups stays ([b0bee97a](https://github.com/winstonyli/manifold/commit/b0bee97a)).
+
+### Fixed
+
+- Keep the trail and history right when a page redirects, a download or 204 answers a move, a page navigates itself or an engine is replaced: no row for a page a tab never reached, a row for a typed first page, and no fork on a slow first report ([86d94894](https://github.com/winstonyli/manifold/commit/86d94894), [c365415c](https://github.com/winstonyli/manifold/commit/c365415c), [4bba1765](https://github.com/winstonyli/manifold/commit/4bba1765), [fcde1f23](https://github.com/winstonyli/manifold/commit/fcde1f23), [cb8663b0](https://github.com/winstonyli/manifold/commit/cb8663b0)).
+- Show and share the page a tab is still on when a move gets no report (a download or a 204), and treat a typed url as a pending move like Back and Forward, so a page still loading is no longer rewritten into the typed one ([58517304](https://github.com/winstonyli/manifold/commit/58517304), [77898981](https://github.com/winstonyli/manifold/commit/77898981)).
+- Keep a late report of an old page from moving the trail after a Back, Forward or typed url, including on Servo ([2b8525f4](https://github.com/winstonyli/manifold/commit/2b8525f4), [d3a13531](https://github.com/winstonyli/manifold/commit/d3a13531), [0dd8f6c6](https://github.com/winstonyli/manifold/commit/0dd8f6c6), [e029e441](https://github.com/winstonyli/manifold/commit/e029e441)).
+- Read a new browser's first report as loading, so a redirected page restarted by a swap rewrites its entry instead of forking ([ed765fb7](https://github.com/winstonyli/manifold/commit/ed765fb7)).
+- Restart an engine swap at the page the tab is on, and send a pending navigation report before the state the swap restarts from, so a swap no longer restarts a tab one page behind or ahead ([1080e55d](https://github.com/winstonyli/manifold/commit/1080e55d), [3f0ee0ca](https://github.com/winstonyli/manifold/commit/3f0ee0ca)).
+- Fix WebView2 navigation: report a url when a document commits, reload the first url, stop before Back only while a navigation is loading, and drop a cancelled first load's `about:blank` ([3b2932f6](https://github.com/winstonyli/manifold/commit/3b2932f6), [c22043b3](https://github.com/winstonyli/manifold/commit/c22043b3), [65293d3c](https://github.com/winstonyli/manifold/commit/65293d3c)).
+- Wait up to 60 s for a WebView2 profile that is still closing, instead of failing to start the host ([4a2dd392](https://github.com/winstonyli/manifold/commit/4a2dd392)).
+- Keep Ctrl+L or the address-bar action from being lost during the open-card transition ([5e8792c3](https://github.com/winstonyli/manifold/commit/5e8792c3)).
+- Open a new note that lands out of view, with the keyboard and the camera on it, instead of losing it; end the edit of a drawn note box that has no keyboard ([c9caa40e](https://github.com/winstonyli/manifold/commit/c9caa40e), [9f8515b0](https://github.com/winstonyli/manifold/commit/9f8515b0)).
+- Let Tab leave the cards for the toolbar even when a card is raised ([8e2e762d](https://github.com/winstonyli/manifold/commit/8e2e762d)).
+- Land Ctrl+T's tab in the level being viewed, and a duplicated tab beside its original ([9c75c957](https://github.com/winstonyli/manifold/commit/9c75c957), [f811c23a](https://github.com/winstonyli/manifold/commit/f811c23a)).
+
+### Internal
+
+- Add `loads` (18 cases of typed, Back and Forward loads), `hostrate` (frame rate, polls and CPU per phase), `key` order and Servo key checks, and a stale-host stop to the gate; run gate and shot instances offline, each with its own proxy; and make shots wait on what they show ([33421690](https://github.com/winstonyli/manifold/commit/33421690), [cd968660](https://github.com/winstonyli/manifold/commit/cd968660), [bbf5be39](https://github.com/winstonyli/manifold/commit/bbf5be39), [384b2b7f](https://github.com/winstonyli/manifold/commit/384b2b7f), [eac3d9a5](https://github.com/winstonyli/manifold/commit/eac3d9a5), [eb90e522](https://github.com/winstonyli/manifold/commit/eb90e522), [d21922bd](https://github.com/winstonyli/manifold/commit/d21922bd), [3f4876e7](https://github.com/winstonyli/manifold/commit/3f4876e7)).
+- Add layout limits that fail on an oversized file, test block or `App` field count, and on a host loop that sleeps, with allowlists that only shrink ([d4c0950b](https://github.com/winstonyli/manifold/commit/d4c0950b), [a0c03601](https://github.com/winstonyli/manifold/commit/a0c03601), [2f5f9181](https://github.com/winstonyli/manifold/commit/2f5f9181)).
+- Restructure the app into modules by responsibility (trail, debug, json, view install, settings, sleep, graph UI, links), split the large test blocks into `tests.rs` files, and check per-node `App` state at compile time ([042c3ff2](https://github.com/winstonyli/manifold/commit/042c3ff2), [9c7e80d6](https://github.com/winstonyli/manifold/commit/9c7e80d6), [5946efe0](https://github.com/winstonyli/manifold/commit/5946efe0), [3fa1e301](https://github.com/winstonyli/manifold/commit/3fa1e301)).
+- Run the favicon, redirect, PDF and image workers on one self-draining `worker::Pool` with one cancel per node, and keep CEF's pins and tables in `manifold-hosts` ([b52deef0](https://github.com/winstonyli/manifold/commit/b52deef0), [fdd5c8c8](https://github.com/winstonyli/manifold/commit/fdd5c8c8), [ddfd302b](https://github.com/winstonyli/manifold/commit/ddfd302b), [d9486e44](https://github.com/winstonyli/manifold/commit/d9486e44)).
+- Name every host environment variable once for the app and its host, and move the view delegate of the Servo host to `views.rs` ([848daa66](https://github.com/winstonyli/manifold/commit/848daa66), [04981745](https://github.com/winstonyli/manifold/commit/04981745)).
+- Install Servo's logger, so its errors reach the tab log, and keep a host's exit code (a panic's 101) when its process ends ([a24d0136](https://github.com/winstonyli/manifold/commit/a24d0136), [628f9664](https://github.com/winstonyli/manifold/commit/628f9664)).
+
 ## 0.10.0 - 2026-10-31
 
 *View protocol 6 -> 8: a 0.9.0 host does not start with this build (the app names which side to rebuild); the hosts in the release match. Session store format unchanged (journal 4).*
