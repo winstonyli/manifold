@@ -316,7 +316,7 @@ impl GpuState {
         // `backends` is `PRIMARY` (Vulkan/Metal/DX12), not `Backends::all()`: the default also loads `GL` (ANGLE on
         // Windows), and `Instance::new()` then took ~640 ms, over 40% of time-to-first-frame.
         // On Windows DX12 is the default: frames were 15-30% shorter than on Vulkan in every repeat at 400 cards
-        // (`PARKED.md`, "Default backend", runs `2026-10-22-ab3-*`). Elsewhere `PRIMARY` is the platform's own (Metal,
+        // (runs `2026-10-22-ab3-*` in `docs/runs.md`). Elsewhere `PRIMARY` is the platform's own (Metal,
         // Vulkan). `WGPU_BACKEND` (`vulkan`, `dx12`) overrides it.
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::from_env().unwrap_or(DEFAULT_BACKENDS),
