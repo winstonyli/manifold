@@ -233,6 +233,7 @@ fn main() {
     }
 
     let webview = WebView::new();
+    input::install_drag_guard(&webview);
     webview.set_size_request(DEFAULT_WIDTH, DEFAULT_HEIGHT);
     webview.load_uri(&initial_url);
 

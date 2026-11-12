@@ -35,6 +35,16 @@ fn a_url_too_long_for_a_command_line_is_refused_by_name() {
     assert_eq!(build(20_000).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
 }
 
+/// WSLg leaves `WAYLAND_DISPLAY` set beside xvfb's `DISPLAY`, and GDK on Wayland with an offscreen window kills the
+/// host on the first page drag (spike v1, runs `2026-11-12-v1-*`): the host's GDK must use the display xvfb gives it.
+#[test]
+fn the_wsl_webkit_host_draws_on_the_xvfb_display() {
+    let shell =
+        webkit_shell_command("https://a", 4000, &[7u8; transport::TOKEN_LEN], "/x", &HostSettings::default()).unwrap();
+    let (before, _) = shell.split_once("xvfb-run").unwrap();
+    assert!(before.contains("GDK_BACKEND=x11 "), "{shell}");
+}
+
 /// The host reads the same variables whichever runtime starts it; only the address it dials back differs.
 #[test]
 fn the_webkit_host_environment_is_the_same_under_every_runtime() {

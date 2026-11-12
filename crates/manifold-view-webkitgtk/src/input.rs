@@ -4,8 +4,10 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::*;
 use javascriptcore::ValueExt;
-use manifold_view_protocol::{modifiers, InputEvent, KeyCode, MouseButton, ScrollDelta};
-use webkit2gtk::{WebView, WebViewExt};
+use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton, ScrollDelta};
+use webkit2gtk::{
+    UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
+};
 
 /// `(x, y, href)` for a right-click that landed on a link — see
 /// `manifold_view_protocol::ViewToHost::ContextMenuLink`'s doc comment.
@@ -65,9 +67,9 @@ pub fn send_input(
     }
 
     match event {
-        // `buttons` is not sent on as a `BUTTONn_MASK` yet: a held left over a link or image starts a GTK drag that
-        // kills the host under WSLg (PARKED "Moves carry no mouse button (WebKitGTK)").
-        InputEvent::MouseMove { x, y, modifiers, .. } => {
+        // The held buttons ride as `BUTTONn_MASK`s, without which WebKit sees no drag (a selection drag selects
+        // nothing). The drags they let WebKit start are kept from starting by `install_drag_guard`.
+        InputEvent::MouseMove { x, y, buttons, modifiers } => {
             send_button_or_motion_event(
                 &window,
                 pointer_device,
@@ -75,7 +77,7 @@ pub fn send_input(
                 x,
                 y,
                 0,
-                modifiers_to_gdk(modifiers),
+                modifiers_to_gdk(modifiers) | buttons_to_gdk(buttons),
             );
         }
         InputEvent::MouseDown { x, y, button, modifiers, click_count } => {
@@ -143,6 +145,35 @@ fn modifiers_to_gdk(bits: u8) -> gdk::ModifierType {
         state |= gdk::ModifierType::MOD1_MASK;
     }
     state
+}
+
+/// Cancels every drag a page would start (links, images, selected text, `draggable`), in every frame, before the
+/// page's own script runs. A drag can't finish in this host: GTK follows it through a pointer that synthetic input
+/// never moves, so it ends cancelled and swallows the release, leaving the page's pointer held (no `pointerup`, no
+/// `pointerdown` on later presses); on Wayland it kills the host (spike v1, runs `2026-11-12-v1-*`). Pages see
+/// `dragstart` with `defaultPrevented` and keep their pointer and mouse events.
+pub fn install_drag_guard(webview: &WebView) {
+    if let Some(manager) = webview.user_content_manager() {
+        manager.add_script(&UserScript::new(
+            "addEventListener('dragstart', e => e.preventDefault(), true);",
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
+}
+
+/// A held `buttons` set as GDK's `BUTTON1_MASK` (left) / `BUTTON2_MASK` (middle) / `BUTTON3_MASK` (right).
+fn buttons_to_gdk(bits: u8) -> gdk::ModifierType {
+    [
+        (buttons::LEFT, gdk::ModifierType::BUTTON1_MASK),
+        (buttons::MIDDLE, gdk::ModifierType::BUTTON2_MASK),
+        (buttons::RIGHT, gdk::ModifierType::BUTTON3_MASK),
+    ]
+    .into_iter()
+    .filter(|&(bit, _)| bits & bit != 0)
+    .fold(gdk::ModifierType::empty(), |state, (_, mask)| state | mask)
 }
 
 /// Letters/digits/space (`KeyCode::produces_text`) deliberately do *not*
@@ -345,5 +376,22 @@ fn send_char_event(window: &gdk::Window, device: Option<&gdk::Device>, codepoint
         }
         ev.set_device(device);
         ev.put();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_buttons_become_gdk_button_masks() {
+        assert_eq!(buttons_to_gdk(buttons::LEFT), gdk::ModifierType::BUTTON1_MASK);
+        assert_eq!(buttons_to_gdk(buttons::MIDDLE), gdk::ModifierType::BUTTON2_MASK);
+        assert_eq!(buttons_to_gdk(buttons::RIGHT), gdk::ModifierType::BUTTON3_MASK);
+        assert_eq!(
+            buttons_to_gdk(buttons::LEFT | buttons::RIGHT),
+            gdk::ModifierType::BUTTON1_MASK | gdk::ModifierType::BUTTON3_MASK
+        );
+        assert_eq!(buttons_to_gdk(0), gdk::ModifierType::empty());
     }
 }

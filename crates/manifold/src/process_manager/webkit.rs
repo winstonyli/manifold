@@ -72,8 +72,10 @@ pub(super) fn webkit_shell_command(
         .iter()
         .map(|(name, value)| format!("{name}={value} "))
         .collect();
+    // `GDK_BACKEND=x11`: WSLg leaves `WAYLAND_DISPLAY` set beside xvfb's `DISPLAY`, so GDK would pick Wayland, and a
+    // page drag on Wayland with the host's offscreen window kills the host (spike v1, runs `2026-11-12-v1-*`).
     Ok(format!(
-        "{assignments}{}=$(ip route | awk '/^default/ {{print $3}}') xvfb-run -a {}",
+        "{assignments}GDK_BACKEND=x11 {}=$(ip route | awk '/^default/ {{print $3}}') xvfb-run -a {}",
         host_env::ENV_WEBKIT_HOST_IP,
         shell_quote(binary_path),
     ))
