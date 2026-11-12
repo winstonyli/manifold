@@ -1,0 +1,458 @@
+use super::*;
+
+#[cfg(test)]
+mod mouse_button_tests {
+    use super::*;
+
+    #[test]
+    fn each_button_has_its_dom_buttons_bit() {
+        assert_eq!(MouseButton::Left.bit(), buttons::LEFT);
+        assert_eq!(MouseButton::Right.bit(), buttons::RIGHT);
+        assert_eq!(MouseButton::Middle.bit(), buttons::MIDDLE);
+        assert_eq!((buttons::LEFT, buttons::RIGHT, buttons::MIDDLE), (1, 2, 4), "MouseEvent.buttons order");
+    }
+}
+
+#[cfg(test)]
+mod key_code_tests {
+    use super::*;
+
+    #[test]
+    fn text_keys_are_letters_digits_and_space() {
+        let text: Vec<KeyCode> = KeyCode::ALL.iter().copied().filter(|k| k.produces_text()).collect();
+        assert_eq!(text.len(), 26 + 10 + 1, "{text:?}");
+        assert!(KeyCode::KeyQ.produces_text() && KeyCode::Digit7.produces_text() && KeyCode::Space.produces_text());
+        assert!(
+            !KeyCode::Enter.produces_text() && !KeyCode::ShiftLeft.produces_text() && !KeyCode::Tab.produces_text()
+        );
+    }
+
+    #[test]
+    fn dom_code_is_the_variant_name_and_vk_codes_are_distinct_per_key() {
+        for &key in KeyCode::ALL {
+            assert_eq!(key.dom_code(), format!("{key:?}"));
+        }
+        let mut vks: Vec<u32> = KeyCode::ALL.iter().map(|k| k.windows_vk()).collect();
+        vks.sort();
+        vks.dedup();
+        assert_eq!(vks.len(), KeyCode::ALL.len());
+    }
+
+    #[test]
+    fn spot_checks_against_the_old_per_view_tables() {
+        assert_eq!(KeyCode::KeyA.windows_vk(), 0x41);
+        assert_eq!(KeyCode::Digit9.windows_vk(), 0x39);
+        assert_eq!(KeyCode::PageUp.windows_vk(), 0x21);
+        assert_eq!(KeyCode::AltRight.windows_vk(), 0xA5);
+        assert_eq!(KeyCode::AltRight.windows_vk_generic(), 0x12);
+        assert_eq!(KeyCode::ShiftLeft.dom_key(), "Shift");
+        assert_eq!(KeyCode::Space.dom_key(), " ");
+        assert_eq!(KeyCode::KeyQ.dom_key(), "q");
+    }
+
+    #[allow(
+        dead_code,
+        reason = "the macro also emits `ALL`, `dom_code` and `windows_vk`, which this one-key table never calls"
+    )]
+    mod attrs_pass_through {
+        // A doc comment on a variant must compile: `key_codes!` forwards attributes.
+        use serde::{Deserialize, Serialize};
+        key_codes! {
+            /// A documented key.
+            KeyA 0x41 "a";
+        }
+
+        #[test]
+        fn a_documented_variant_compiles() {
+            assert_eq!(KeyCode::KeyA.dom_key(), "a");
+        }
+    }
+}
+
+#[cfg(test)]
+mod cookie_message_tests {
+    use super::*;
+    use crate::channel::MessageChannel;
+    use std::io::Cursor;
+
+    /// Sends `msg` through the real postcard framing and reads it back.
+    fn round_trip<T: Serialize + serde::de::DeserializeOwned>(msg: &T) -> T {
+        let mut out = MessageChannel::new(Cursor::new(Vec::new()));
+        out.send(msg).unwrap();
+        MessageChannel::new(Cursor::new(out.into_inner().into_inner())).recv().unwrap()
+    }
+
+    #[test]
+    fn the_cookie_messages_round_trip() {
+        assert!(matches!(round_trip(&HostToView::GetCookies), HostToView::GetCookies));
+        assert!(matches!(round_trip(&HostToView::SetCookies("[]".into())), HostToView::SetCookies(s) if s == "[]"));
+        assert!(matches!(round_trip(&ViewToHost::Cookies("[]".into())), ViewToHost::Cookies(s) if s == "[]"));
+    }
+}
+
+#[cfg(test)]
+mod page_kind_tests {
+    use super::*;
+
+    #[test]
+    fn page_kind_reply_splits_on_the_scripts_prefixes() {
+        assert_eq!(PageKindReply::parse("json\n{\"a\":1}"), Some(PageKindReply::Json("{\"a\":1}".into())));
+        assert_eq!(PageKindReply::parse("type\nimage/png"), Some(PageKindReply::Other("image/png".into())));
+        assert_eq!(PageKindReply::parse("text/html"), None);
+        assert_eq!(PageKindReply::parse(""), None);
+    }
+}
+
+#[cfg(test)]
+mod page_state_tests {
+    use super::*;
+
+    #[test]
+    fn page_state_parses_the_scripts_three_numbers() {
+        assert_eq!(
+            PageState::parse("12.5 340 1"),
+            Some(PageState { scroll_x: 12.5, scroll_y: 340.0, dirty_form: true })
+        );
+        assert_eq!(PageState::parse("0 0 0"), Some(PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false }));
+    }
+
+    #[test]
+    fn page_state_rejects_anything_else() {
+        for bad in ["", "1 2", "a b c", "1 2 3 4", "1 2 2", "NaN 0 0", "inf 0 0"] {
+            assert_eq!(PageState::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn restore_scroll_script_embeds_only_finite_numbers() {
+        let s = restore_scroll_script(1.5, 2400.0);
+        assert!(s.contains("1.5") && s.contains("2400"), "{s}");
+        // A non-finite value must not reach the page as JS source.
+        assert_eq!(restore_scroll_script(f64::NAN, 5.0), restore_scroll_script(0.0, 5.0));
+        assert_eq!(restore_scroll_script(1.0, f64::INFINITY), restore_scroll_script(1.0, 0.0));
+    }
+}
+
+/// Fails when the wire shape of `HostToView` or `ViewToHost` changes without `PROTOCOL_VERSION` changing.
+/// The fingerprint is FNV-1a over the frames `MessageChannel::send` writes for one representative value per variant,
+/// including every `InputEvent`, `MouseButton`, `KeyCode` and `FailureKind`.
+#[cfg(test)]
+mod wire_shape_tests {
+    use super::*;
+    use crate::channel::MessageChannel;
+    use crate::PROTOCOL_VERSION;
+    use std::io::Cursor;
+
+    /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
+    const RECORDED_FOR_VERSION: u32 = 11;
+    /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
+    const RECORDED_FINGERPRINT: u64 = 0xc779_5785_e2c6_400f;
+    const HOST_TO_VIEW_VARIANTS: usize = 22;
+    const VIEW_TO_HOST_VARIANTS: usize = 17;
+    const INPUT_EVENT_VARIANTS: usize = 7;
+    const MOUSE_BUTTON_VARIANTS: usize = 3;
+    const FAILURE_KIND_VARIANTS: usize = 7;
+
+    /// The index of each variant's representative in `host_samples`. Exhaustive on purpose: a new variant does not
+    /// compile until it has an index here, and then `host_samples` needs a value at that index.
+    fn host_slot(m: &HostToView) -> usize {
+        match m {
+            HostToView::Navigate { .. } => 0,
+            HostToView::GoBack => 1,
+            HostToView::GoForward => 2,
+            HostToView::Reload => 3,
+            HostToView::Resize { .. } => 4,
+            HostToView::Input(_) => 5,
+            HostToView::SetZoom { .. } => 6,
+            HostToView::SetVisible(_) => 7,
+            HostToView::GetState => 8,
+            HostToView::QueryPageState => 9,
+            HostToView::SetCookies(_) => 10,
+            HostToView::GetCookies => 11,
+            HostToView::RestoreScroll { .. } => 12,
+            HostToView::FindStart { .. } => 13,
+            HostToView::FindNext => 14,
+            HostToView::FindPrevious => 15,
+            HostToView::FindStop => 16,
+            HostToView::OpenDevTools => 17,
+            HostToView::SetMuted { .. } => 18,
+            HostToView::Shutdown => 19,
+            HostToView::SetSettings(_) => 20,
+            HostToView::QueryPageText => 21,
+        }
+    }
+
+    /// As `host_slot`, for `ViewToHost`.
+    fn view_slot(m: &ViewToHost) -> usize {
+        match m {
+            ViewToHost::FrameReady { .. } => 0,
+            ViewToHost::NavigationStateChanged { .. } => 1,
+            ViewToHost::StateSnapshot => 2,
+            ViewToHost::PageState(_) => 3,
+            ViewToHost::Cookies(_) => 4,
+            ViewToHost::Crashed { .. } => 5,
+            ViewToHost::OpenTabRequested { .. } => 6,
+            ViewToHost::FindResult { .. } => 7,
+            ViewToHost::AudioPlayingChanged { .. } => 8,
+            ViewToHost::ContextMenuLink { .. } => 9,
+            ViewToHost::DownloadStarted { .. } => 10,
+            ViewToHost::DownloadProgress { .. } => 11,
+            ViewToHost::DownloadCompleted { .. } => 12,
+            ViewToHost::DownloadFailed { .. } => 13,
+            ViewToHost::JsonBody { .. } => 14,
+            ViewToHost::RedirectableContent { .. } => 15,
+            ViewToHost::PageText { .. } => 16,
+        }
+    }
+
+    /// As `host_slot`, for `InputEvent`, which `HostToView::Input` carries.
+    fn input_slot(e: &InputEvent) -> usize {
+        match e {
+            InputEvent::MouseMove { .. } => 0,
+            InputEvent::MouseDown { .. } => 1,
+            InputEvent::MouseUp { .. } => 2,
+            InputEvent::Scroll { .. } => 3,
+            InputEvent::KeyDown { .. } => 4,
+            InputEvent::KeyUp { .. } => 5,
+            InputEvent::Char { .. } => 6,
+        }
+    }
+
+    /// As `host_slot`, for `MouseButton`.
+    fn button_slot(b: &MouseButton) -> usize {
+        match b {
+            MouseButton::Left => 0,
+            MouseButton::Right => 1,
+            MouseButton::Middle => 2,
+        }
+    }
+
+    /// As `host_slot`, for `FailureKind`, which `ViewToHost::DownloadFailed` carries.
+    fn failure_kind_slot(k: &FailureKind) -> usize {
+        match k {
+            FailureKind::FolderUnreachable => 0,
+            FailureKind::FolderUnusable => 1,
+            FailureKind::DiskFull => 2,
+            FailureKind::Blocked => 3,
+            FailureKind::Network => 4,
+            FailureKind::Server => 5,
+            FailureKind::Other => 6,
+        }
+    }
+
+    fn input_samples() -> Vec<InputEvent> {
+        let key = KeyCode::KeyA;
+        vec![
+            InputEvent::MouseMove { x: 1.0, y: 2.0, buttons: crate::buttons::RIGHT, modifiers: modifiers::ALT },
+            InputEvent::MouseDown {
+                x: 1.0,
+                y: 2.0,
+                button: MouseButton::Left,
+                modifiers: modifiers::SHIFT,
+                click_count: 2,
+            },
+            InputEvent::MouseUp {
+                x: 1.0,
+                y: 2.0,
+                button: MouseButton::Right,
+                modifiers: modifiers::CONTROL,
+                click_count: 3,
+            },
+            InputEvent::Scroll {
+                x: 1.0,
+                y: 2.0,
+                delta: ScrollDelta::Lines { x: 3.0, y: 4.0 },
+                modifiers: modifiers::SUPER,
+            },
+            InputEvent::KeyDown { key, modifiers: modifiers::SHIFT },
+            InputEvent::KeyUp { key, modifiers: modifiers::CONTROL },
+            InputEvent::Char { codepoint: 0x1F600 },
+        ]
+    }
+
+    fn host_samples() -> Vec<HostToView> {
+        vec![
+            HostToView::Navigate { url: "https://example.com".into(), referrer: Some("https://a.test".into()) },
+            HostToView::GoBack,
+            HostToView::GoForward,
+            HostToView::Reload,
+            HostToView::Resize { width: 800, height: 600, dpi_scale: 1.25 },
+            HostToView::Input(input_samples().remove(1)),
+            HostToView::SetZoom { factor: 1.5 },
+            HostToView::SetVisible(true),
+            HostToView::GetState,
+            HostToView::QueryPageState,
+            HostToView::SetCookies("[]".into()),
+            HostToView::GetCookies,
+            HostToView::RestoreScroll { x: 3.0, y: 4.0 },
+            HostToView::FindStart { text: "needle".into(), match_case: true },
+            HostToView::FindNext,
+            HostToView::FindPrevious,
+            HostToView::FindStop,
+            HostToView::OpenDevTools,
+            HostToView::SetMuted { muted: true },
+            HostToView::Shutdown,
+            HostToView::SetSettings(HostSettings {
+                dark: true,
+                download_dir: Some("C:\\Users\\Zoë Q\\Downloads".into()),
+            }),
+            HostToView::QueryPageText,
+        ]
+    }
+
+    fn view_samples() -> Vec<ViewToHost> {
+        vec![
+            ViewToHost::FrameReady {
+                generation: 7,
+                width: 800,
+                height: 600,
+                damage: Some((0, 0, 10, 10)),
+                pixels: None,
+            },
+            ViewToHost::NavigationStateChanged {
+                url: "https://example.com".into(),
+                title: "Example".into(),
+                can_go_back: true,
+                can_go_forward: false,
+                loading: true,
+                user_started: Some(true),
+            },
+            ViewToHost::StateSnapshot,
+            ViewToHost::PageState(PageState { scroll_x: 1.0, scroll_y: 2.0, dirty_form: true }),
+            ViewToHost::Cookies("[]".into()),
+            ViewToHost::Crashed { reason: "gone".into() },
+            ViewToHost::OpenTabRequested { url: "https://example.com".into(), user_gesture: true },
+            ViewToHost::FindResult { count: 3, active_index: 1 },
+            ViewToHost::AudioPlayingChanged { playing: true },
+            ViewToHost::ContextMenuLink { x: 5.0, y: 6.0, href: "https://example.com".into() },
+            ViewToHost::DownloadStarted {
+                path: "a.bin".into(),
+                total_bytes: Some(1 << 40),
+                url: Some("https://example.com/a.bin".into()),
+            },
+            ViewToHost::DownloadProgress { path: "a.bin".into(), bytes_received: 1 << 40 },
+            ViewToHost::DownloadCompleted { path: "a.bin".into() },
+            ViewToHost::DownloadFailed {
+                path: "a.bin".into(),
+                failure: DownloadFailure::new(FailureKind::Network, "connection reset"),
+            },
+            ViewToHost::JsonBody { body: "{}".into() },
+            ViewToHost::RedirectableContent { content_type: "image/png".into() },
+            ViewToHost::PageText { text: "hello".into() },
+        ]
+    }
+
+    /// The frames `MessageChannel::send` writes for `samples`, one after another.
+    fn frames<T: Serialize>(samples: &[T]) -> Vec<u8> {
+        let mut ch = MessageChannel::new(Cursor::new(Vec::new()));
+        for s in samples {
+            ch.send(s).unwrap();
+        }
+        ch.into_inner().into_inner()
+    }
+
+    /// FNV-1a, 64-bit.
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    #[test]
+    fn wire_shape_matches_the_recorded_fingerprint() {
+        let host = host_samples();
+        let view_kind = view_samples();
+        assert_eq!(host.len(), HOST_TO_VIEW_VARIANTS, "HostToView has a new variant: add its sample and index");
+        assert_eq!(view_kind.len(), VIEW_TO_HOST_VARIANTS, "ViewToHost has a new variant: add its sample and index");
+        for (i, m) in host.iter().enumerate() {
+            assert_eq!(host_slot(m), i, "host_samples is out of step with host_slot");
+        }
+        for (i, m) in view_kind.iter().enumerate() {
+            assert_eq!(view_slot(m), i, "view_samples is out of step with view_slot");
+        }
+
+        let inputs = input_samples();
+        assert_eq!(inputs.len(), INPUT_EVENT_VARIANTS, "InputEvent has a new variant: add its sample and index");
+        for (i, e) in inputs.iter().enumerate() {
+            assert_eq!(input_slot(e), i, "input_samples is out of step with input_slot");
+        }
+        let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+        assert_eq!(buttons.len(), MOUSE_BUTTON_VARIANTS, "MouseButton has a new variant: add it and its index");
+        for (i, b) in buttons.iter().enumerate() {
+            assert_eq!(button_slot(b), i, "buttons is out of step with button_slot");
+        }
+        assert_eq!(
+            FailureKind::ALL.len(),
+            FAILURE_KIND_VARIANTS,
+            "FailureKind has a new variant: add it to ALL and its index"
+        );
+        for (i, k) in FailureKind::ALL.iter().enumerate() {
+            assert_eq!(failure_kind_slot(k), i, "FailureKind::ALL is out of step with failure_kind_slot");
+        }
+        // Every `MouseButton`, and every `KeyCode` (its wire form is its position in the table).
+        let press = |button| InputEvent::MouseDown { x: 0.0, y: 0.0, button, modifiers: 0, click_count: 1 };
+        let mut bytes = frames(&inputs);
+        bytes.extend(frames(&buttons.map(press)));
+        // The `ScrollDelta` variant `input_samples` doesn't carry (exhaustive: a new one doesn't compile until listed).
+        let pixels = ScrollDelta::Pixels { x: 5.0, y: 6.0 };
+        match pixels {
+            ScrollDelta::Lines { .. } | ScrollDelta::Pixels { .. } => {}
+        }
+        bytes.extend(frames(&[InputEvent::Scroll { x: 0.0, y: 0.0, delta: pixels, modifiers: 0 }]));
+        bytes.extend(frames(
+            &KeyCode::ALL.iter().map(|&key| InputEvent::KeyDown { key, modifiers: 0 }).collect::<Vec<_>>(),
+        ));
+        // Every `FailureKind`, as `DownloadFailed` carries it.
+        let failed = |kind| ViewToHost::DownloadFailed { path: String::new(), failure: DownloadFailure::new(kind, "") };
+        bytes.extend(frames(&FailureKind::ALL.map(failed)));
+        bytes.extend(frames(&host));
+        bytes.extend(frames(&view_kind));
+        let actual = fnv1a(&bytes);
+        assert!(
+            actual == RECORDED_FINGERPRINT,
+            "the HostToView/ViewToHost wire shape changed (fingerprint {actual:#018x}, recorded \
+             {RECORDED_FINGERPRINT:#018x}). Bump PROTOCOL_VERSION in manifold-view-protocol/src/lib.rs, then in this test set \
+             RECORDED_FOR_VERSION to the new PROTOCOL_VERSION and RECORDED_FINGERPRINT to {actual:#018x}."
+        );
+        assert_eq!(
+            PROTOCOL_VERSION, RECORDED_FOR_VERSION,
+            "PROTOCOL_VERSION is {PROTOCOL_VERSION} but this test records version {RECORDED_FOR_VERSION}. If the bump \
+             was deliberate and the wire shape is unchanged, set RECORDED_FOR_VERSION to {PROTOCOL_VERSION}."
+        );
+    }
+}
+
+#[cfg(test)]
+mod page_text_tests {
+    use super::*;
+
+    #[test]
+    fn page_text_script_is_one_expression_returning_a_string_or_null() {
+        assert!(PAGE_TEXT_SCRIPT.starts_with("(function(){"));
+        assert!(PAGE_TEXT_SCRIPT.contains("text/html") && PAGE_TEXT_SCRIPT.contains("text/plain"));
+        assert!(PAGE_TEXT_SCRIPT.contains(&TEXT_CAP_UNITS.to_string()));
+        // The cut must not leave half a surrogate pair: serde_json rejects the reply and the page's text is lost.
+        assert!(PAGE_TEXT_SCRIPT.contains("[\\uD800-\\uDBFF]$"));
+    }
+
+    #[test]
+    fn clean_page_text_collapses_whitespace_and_caps() {
+        assert_eq!(clean_page_text("a \n\t b  c"), "a b c");
+        let long = "x".repeat(TEXT_CAP_UNITS * 2);
+        assert_eq!(clean_page_text(&long).chars().count(), TEXT_CAP_UNITS);
+        assert_eq!(
+            clean_page_text("\u{FFFD}ok"),
+            "ok",
+            "a replacement char from a cut surrogate is dropped at the edges"
+        );
+    }
+
+    #[test]
+    fn a_null_or_blank_reply_sends_nothing() {
+        assert_eq!(page_text_reply(None), None);
+        assert_eq!(page_text_reply(Some("  \n ")), None);
+    }
+
+    #[test]
+    fn a_reply_is_cleaned() {
+        assert_eq!(page_text_reply(Some(" a  b ")).as_deref(), Some("a b"));
+    }
+}

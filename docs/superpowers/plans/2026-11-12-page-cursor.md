@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Page cursor Implementation Plan
