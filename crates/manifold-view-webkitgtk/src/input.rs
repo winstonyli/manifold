@@ -4,7 +4,9 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::*;
 use javascriptcore::ValueExt;
-use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton, ScrollDelta, DRAG_GUARD_SCRIPT};
+use manifold_view_protocol::{
+    buttons, modifiers, InputEvent, KeyCode, MouseButton, PageCursor, ScrollDelta, DRAG_GUARD_SCRIPT,
+};
 use webkit2gtk::{
     UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
 };
@@ -109,6 +111,21 @@ pub fn send_input(
                 modifiers_to_gdk(modifiers),
             );
         }
+        // A release of button 8, which WebKit maps to no button, ends the held press without a click (the stray
+        // button-0 `auxclick` it fires is swallowed by `DRAG_GUARD_SCRIPT`).
+        InputEvent::PointerCancel { buttons } => {
+            if let Some((button, x, y)) = cancel_release(buttons) {
+                send_button_or_motion_event(
+                    &window,
+                    pointer_device,
+                    gdk::EventType::ButtonRelease,
+                    x,
+                    y,
+                    button,
+                    gdk::ModifierType::empty(),
+                );
+            }
+        }
         InputEvent::Scroll { x, y, delta, .. } => {
             let (delta_x, delta_y) = gdk_smooth_delta(delta);
             send_scroll_event(&window, pointer_device, x, y, delta_x, delta_y);
@@ -122,6 +139,23 @@ pub fn send_input(
         InputEvent::Char { codepoint } => {
             send_char_event(&window, keyboard_device, codepoint);
         }
+    }
+}
+
+/// The `(button, x, y)` of the release that cancels a gesture with `buttons` held: button 8 at the corner, or none
+/// when nothing is held.
+pub(crate) fn cancel_release(buttons: u8) -> Option<(u32, f64, f64)> {
+    (buttons != 0).then_some((8, 0.0, 0.0))
+}
+
+/// The cursor kind for a hit test: WebKitGTK's `mouse-target-changed` gives no CSS cursor, only these.
+pub(crate) fn page_cursor(is_link: bool, is_editable: bool) -> PageCursor {
+    if is_link {
+        PageCursor::Pointer
+    } else if is_editable {
+        PageCursor::Text
+    } else {
+        PageCursor::Default
     }
 }
 
@@ -391,5 +425,19 @@ mod tests {
             gdk::ModifierType::BUTTON1_MASK | gdk::ModifierType::BUTTON3_MASK
         );
         assert_eq!(buttons_to_gdk(0), gdk::ModifierType::empty());
+    }
+
+    #[test]
+    fn a_cancel_with_buttons_held_is_one_button_8_release_at_the_corner() {
+        assert_eq!(cancel_release(buttons::RIGHT), Some((8, 0.0, 0.0)));
+        assert_eq!(cancel_release(buttons::LEFT | buttons::RIGHT), Some((8, 0.0, 0.0)));
+        assert_eq!(cancel_release(0), None);
+    }
+
+    #[test]
+    fn the_hit_test_maps_links_and_editables() {
+        assert_eq!(page_cursor(true, false), PageCursor::Pointer);
+        assert_eq!(page_cursor(false, true), PageCursor::Text);
+        assert_eq!(page_cursor(false, false), PageCursor::Default);
     }
 }

@@ -9,8 +9,8 @@ use gtk::prelude::*;
 use javascriptcore::ValueExt;
 use manifold_view_protocol::{transport, DownloadFailure, FailureKind, HostToView, MessageChannel, ViewToHost};
 use webkit2gtk::{
-    BackForwardListExt, BackForwardListItemExt, DownloadExt, FindControllerExt, FindOptions, URIRequestExt,
-    URIResponseExt, WebContextExt, WebView, WebViewExt,
+    BackForwardListExt, BackForwardListItemExt, DownloadExt, FindControllerExt, FindOptions, HitTestResultExt,
+    URIRequestExt, URIResponseExt, WebContextExt, WebView, WebViewExt,
 };
 
 const DEFAULT_WIDTH: i32 = 1024;
@@ -285,6 +285,15 @@ fn main() {
         let pending_audio_playing = pending_audio_playing.clone();
         webview.connect_is_playing_audio_notify(move |webview| {
             *pending_audio_playing.borrow_mut() = Some(webview.is_playing_audio());
+        });
+    }
+
+    // The page cursor from the hit test under the pointer (a link, an editable, or neither); drained and sent each tick.
+    let pending_cursor: Rc<RefCell<Option<manifold_view_protocol::PageCursor>>> = Rc::new(RefCell::new(None));
+    {
+        let pending_cursor = pending_cursor.clone();
+        webview.connect_mouse_target_changed(move |_, hit, _| {
+            *pending_cursor.borrow_mut() = Some(input::page_cursor(hit.context_is_link(), hit.context_is_editable()));
         });
     }
 
@@ -594,6 +603,10 @@ fn main() {
 
         if let Some(playing) = pending_audio_playing.borrow_mut().take() {
             let _ = to_host.send(&ViewToHost::AudioPlayingChanged { playing });
+        }
+
+        if let Some(cursor) = pending_cursor.borrow_mut().take() {
+            let _ = to_host.send(&ViewToHost::Cursor { cursor });
         }
 
         if let Some((x, y, href)) = pending_context_menu.borrow_mut().take() {
