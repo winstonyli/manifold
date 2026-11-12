@@ -132,6 +132,24 @@ fn a_full_queue_refuses_new_messages_but_still_merges_into_its_last() {
 }
 
 #[test]
+fn button_events_are_queued_past_the_cap() {
+    let mut queue = SendQueue::default();
+    for n in 0..SEND_QUEUE_CAP {
+        assert!(queue.push(url(n)));
+    }
+    let up = HostToView::Input(InputEvent::MouseUp {
+        x: 0.0,
+        y: 0.0,
+        button: manifold_view_protocol::MouseButton::Left,
+        modifiers: 0,
+        click_count: 1,
+    });
+    assert!(queue.push(up), "a release must not be dropped: the page would keep the button down");
+    assert!(queue.push(HostToView::Input(InputEvent::PointerCancel { buttons: 0 })));
+    assert!(!queue.push(url(SEND_QUEUE_CAP)), "other messages still obey the cap");
+}
+
+#[test]
 fn shutdown_goes_last_even_when_full() {
     let mut queue = SendQueue { items: VecDeque::new(), cap: 1 };
     assert!(queue.push(resize(1)));

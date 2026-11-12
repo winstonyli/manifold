@@ -132,7 +132,8 @@ impl Default for SendQueue {
 
 impl SendQueue {
     /// Queues `msg`, or merges it into the newest queued message (`coalesce`, allowed even when full). False when
-    /// the queue is full and `msg` was dropped.
+    /// the queue is full and `msg` was dropped. Button events (`MouseDown`, `MouseUp`, `PointerCancel`) are queued
+    /// past the cap.
     pub(crate) fn push(&mut self, msg: HostToView) -> bool {
         if let Some(last) = self.items.back_mut() {
             if let Some(merged) = coalesce(last, &msg) {
@@ -140,7 +141,14 @@ impl SendQueue {
                 return true;
             }
         }
-        if self.items.len() >= self.cap {
+        // A dropped button event leaves the page with a button stuck down or a drag never ended.
+        let button = matches!(
+            msg,
+            HostToView::Input(
+                InputEvent::MouseDown { .. } | InputEvent::MouseUp { .. } | InputEvent::PointerCancel { .. }
+            )
+        );
+        if self.items.len() >= self.cap && !button {
             return false;
         }
         self.items.push_back(msg);
