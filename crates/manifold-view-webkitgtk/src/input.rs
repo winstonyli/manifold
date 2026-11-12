@@ -65,7 +65,9 @@ pub fn send_input(
     }
 
     match event {
-        InputEvent::MouseMove { x, y, modifiers } => {
+        // `buttons` is not sent on as a `BUTTONn_MASK` yet: a held left over a link or image starts a GTK drag that
+        // kills the host under WSLg (PARKED "Moves carry no mouse button (WebKitGTK)").
+        InputEvent::MouseMove { x, y, modifiers, .. } => {
             send_button_or_motion_event(
                 &window,
                 pointer_device,

@@ -35,7 +35,7 @@ fn urls(msgs: &[HostToView]) -> Vec<usize> {
 }
 
 fn mouse(x: f64, modifiers: u8) -> HostToView {
-    HostToView::Input(InputEvent::MouseMove { x, y: 0.0, modifiers })
+    HostToView::Input(InputEvent::MouseMove { x, y: 0.0, buttons: 0, modifiers })
 }
 
 fn scroll(delta: ScrollDelta) -> HostToView {
@@ -106,6 +106,18 @@ fn nothing_merges_across_another_message_or_a_modifier_change() {
     }
     // Only the two resizes at the end merge.
     assert_eq!(drain(&mut queue).len(), 6);
+}
+
+#[test]
+fn a_change_of_held_buttons_ends_a_run_of_moves() {
+    let mut queue = SendQueue::default();
+    let held = |x, buttons| HostToView::Input(InputEvent::MouseMove { x, y: 0.0, buttons, modifiers: 0 });
+    for msg in [held(1.0, 0), held(2.0, 1), held(3.0, 1)] {
+        queue.push(msg);
+    }
+    let out = drain(&mut queue);
+    assert_eq!(out.len(), 2, "the page sees the move with no button before the drag");
+    assert!(matches!(out[0], HostToView::Input(InputEvent::MouseMove { x, buttons: 0, .. }) if x == 1.0));
 }
 
 #[test]

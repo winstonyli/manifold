@@ -262,6 +262,7 @@ fn main() {
 
 fn translate_input_event(event: HostInputEvent) -> Option<ServoInputEvent> {
     match event {
+        // Servo keeps its own held buttons from the down and up events, so a move's `buttons` is not needed.
         HostInputEvent::MouseMove { x, y, .. } => {
             Some(ServoInputEvent::MouseMove(MouseMoveEvent::new(webview_point(x, y))))
         }

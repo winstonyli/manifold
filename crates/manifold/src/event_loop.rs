@@ -10,6 +10,7 @@ use winit::window::Icon;
 mod fetchers;
 mod frame;
 mod pacing;
+mod pointer;
 mod view_ipc;
 mod view_message;
 
@@ -21,22 +22,8 @@ pub(crate) use pacing::*;
 pub(crate) struct PageInput {
     /// The last real `CursorMoved` position, in physical pixels.
     pub(crate) cursor_pos: (f64, f64),
-    /// The tab a left `InputEvent::MouseDown` was actually forwarded to and
-    /// which hasn't been sent the matching `MouseUp` yet — i.e. "a native
-    /// drag is in progress on this tab".
-    ///
-    /// `MouseDown` forwarding is gated on the cursor being below chrome and
-    /// in the primary pane; applying that same gate to `MouseUp` means a
-    /// press inside the page followed by a release over the app's own
-    /// toolbar never delivers a button-up to the page at all. That was
-    /// harmless while input was JS-driven, but mouse input is real native
-    /// injection now (`SendMouseInput` on WebView2, `SendMouseClickEvent`
-    /// on CEF), so Chromium itself never learns the button came up and
-    /// keeps extending a text selection under every later hover. Tracking
-    /// the in-progress drag here lets the release be forwarded to the same
-    /// tab unconditionally, wherever it lands — the `manifold`-side mirror
-    /// of the engine-side `DragState` each native-input view-host keeps.
-    pub(crate) native_drag_tab: Option<NodeId>,
+    /// The page's press: the tab its buttons went down on and which are still down (`pointer`).
+    pub(crate) press: Option<pointer::Press>,
     /// Bitflags (see `manifold_view_protocol::modifiers`), tracked from winit's
     /// `WindowEvent::ModifiersChanged` so every forwarded `KeyDown`/`KeyUp`
     /// carries the modifier state at the time of that key, not just the
@@ -301,10 +288,12 @@ impl ApplicationHandler<UserEvent> for App {
                 if in_tab_view && !consumed_by_egui && self.pointer_in_content(position.x, position.y) {
                     let chrome_height = self.chrome_height_px() as f64;
                     let modifiers = self.page_input.key_modifiers;
+                    let buttons = self.focused.map_or(0, |id| pointer::held_on(self.page_input.press, id));
                     if let Some(node) = self.focused_tab_mut() {
                         node.tab.send(&HostToView::Input(InputEvent::MouseMove {
                             x: position.x,
                             y: position.y - chrome_height,
+                            buttons,
                             modifiers,
                         }));
                     }
@@ -485,16 +474,11 @@ impl App {
             self.side_button_nav(button);
         }
         let Some(button) = translate_mouse_button(button) else { return };
-        // A release always goes to whichever tab is mid-drag,
-        // even when it lands outside the content area -- see
-        // `native_drag_tab`'s doc comment for the stuck-button
-        // bug that gating it the same way as a press caused.
+        // A release of a held button goes to its press's tab wherever it lands (`pointer`).
         let target = match state {
             ElementState::Pressed if in_content => self.focused,
-            ElementState::Released => {
-                if matches!(button, MouseButton::Left) { self.page_input.native_drag_tab.take() } else { None }
-                    .or_else(|| in_content.then_some(self.focused).flatten())
-            }
+            ElementState::Released => pointer::released(&mut self.page_input.press, button.bit())
+                .or_else(|| in_content.then_some(self.focused).flatten()),
             ElementState::Pressed => None,
         };
         if state == ElementState::Pressed && target.is_none() {
@@ -519,8 +503,8 @@ impl App {
                 },
             };
             node.tab.send(&HostToView::Input(event));
-            if state == ElementState::Pressed && matches!(button, MouseButton::Left) {
-                self.page_input.native_drag_tab = Some(id);
+            if state == ElementState::Pressed {
+                self.page_input.press = Some(pointer::pressed(self.page_input.press, id, button.bit()));
             }
         }
     }

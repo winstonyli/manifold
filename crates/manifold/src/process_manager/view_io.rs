@@ -99,13 +99,17 @@ const WRITER_STACK: usize = 256 * 1024;
 
 /// `next` folded into `prev` when the engine needs only the result: the latest pointer position or size, or the sum of
 /// a run of wheel steps in one unit (`ScrollDelta::plus`). `None` keeps both. Only the queue's newest unwritten message
-/// is ever `prev`, so a merge never moves a message past another one. A modifier change ends a run (the page may react
-/// to it).
+/// is ever `prev`, so a merge never moves a message past another one. A modifier or held-button change ends a run (the
+/// page may react to it).
 pub(crate) fn coalesce(prev: &HostToView, next: &HostToView) -> Option<HostToView> {
     use HostToView::{Input, Resize};
     use InputEvent::{MouseMove, Scroll};
     match (prev, next) {
-        (Input(MouseMove { modifiers: a, .. }), Input(MouseMove { modifiers: b, .. })) if a == b => Some(next.clone()),
+        (Input(MouseMove { buttons: c, modifiers: a, .. }), Input(MouseMove { buttons: d, modifiers: b, .. }))
+            if (c, a) == (d, b) =>
+        {
+            Some(next.clone())
+        }
         (Resize { .. }, Resize { .. }) => Some(next.clone()),
         (Input(Scroll { delta: before, modifiers: a, .. }), Input(Scroll { x, y, delta, modifiers: b })) if a == b => {
             Some(Input(Scroll { x: *x, y: *y, delta: before.plus(*delta)?, modifiers: *b }))

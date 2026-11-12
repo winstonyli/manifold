@@ -1,6 +1,6 @@
 use cef::*;
 use manifold_view_protocol::wheel::WheelUnits;
-use manifold_view_protocol::{modifiers, InputEvent, KeyCode, MouseButton};
+use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton};
 
 /// CEF's `EventFlags`/`modifiers` fields are plain `u32`s combining
 /// `EVENTFLAG_SHIFT_DOWN` (2) / `EVENTFLAG_CONTROL_DOWN` (4) /
@@ -22,6 +22,15 @@ fn modifiers_to_event_flags(bits: u8) -> u32 {
         flags |= 128;
     }
     flags
+}
+
+/// A held `buttons` set as CEF's `EVENTFLAG_LEFT_MOUSE_BUTTON` (16) / `EVENTFLAG_MIDDLE_MOUSE_BUTTON` (32) /
+/// `EVENTFLAG_RIGHT_MOUSE_BUTTON` (64), which a move needs for Chromium to see a drag.
+fn buttons_to_event_flags(bits: u8) -> u32 {
+    [(buttons::LEFT, 16), (buttons::MIDDLE, 32), (buttons::RIGHT, 64)]
+        .into_iter()
+        .filter(|&(bit, _)| bits & bit != 0)
+        .fold(0, |flags, (_, flag)| flags | flag)
 }
 
 fn mouse_button_to_cef(button: MouseButton) -> MouseButtonType {
@@ -63,8 +72,9 @@ pub fn send_input(browser: &Browser, event: InputEvent, wheel: &mut WheelUnits) 
         return;
     };
     match event {
-        InputEvent::MouseMove { x, y, modifiers } => {
-            let mouse_event = MouseEvent { x: x as i32, y: y as i32, modifiers: modifiers_to_event_flags(modifiers) };
+        InputEvent::MouseMove { x, y, buttons, modifiers } => {
+            let flags = modifiers_to_event_flags(modifiers) | buttons_to_event_flags(buttons);
+            let mouse_event = MouseEvent { x: x as i32, y: y as i32, modifiers: flags };
             host.send_mouse_move_event(Some(&mouse_event), 0);
         }
         InputEvent::MouseDown { x, y, button, modifiers, click_count } => {
@@ -130,5 +140,14 @@ mod tests {
         assert_eq!(utf16_units(0x1F600), vec![0xD83D, 0xDE00]);
         assert_eq!(utf16_units('a' as u32), vec![0x61]);
         assert!(utf16_units(0xD800).is_empty(), "a lone surrogate isn't a character");
+    }
+
+    #[test]
+    fn held_buttons_become_cef_mouse_button_flags() {
+        assert_eq!(buttons_to_event_flags(buttons::LEFT), 16);
+        assert_eq!(buttons_to_event_flags(buttons::MIDDLE), 32);
+        assert_eq!(buttons_to_event_flags(buttons::RIGHT), 64);
+        assert_eq!(buttons_to_event_flags(buttons::LEFT | buttons::RIGHT), 16 | 64);
+        assert_eq!(buttons_to_event_flags(0), 0);
     }
 }

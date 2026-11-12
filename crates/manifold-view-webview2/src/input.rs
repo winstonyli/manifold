@@ -17,7 +17,6 @@
 //! runs in the top document only) and shares the key events' channel, so a character and a following Backspace
 //! arrive in order.
 
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -39,7 +38,7 @@ use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::POINT;
 
 use manifold_view_protocol::wheel::WheelUnits;
-use manifold_view_protocol::{modifiers, InputEvent, KeyCode, MouseButton};
+use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton};
 
 /// `(x, y, href)` for a right-click that landed on a link — see
 /// `manifold_view_protocol::ViewToHost::ContextMenuLink`'s doc comment.
@@ -48,13 +47,6 @@ pub type PendingContextMenu = Rc<RefCell<Option<(f64, f64, String)>>>;
 /// What the mouse path remembers between events.
 #[derive(Default)]
 pub struct Pointer {
-    /// Is the left button currently down? Tracked across `MouseDown`/
-    /// `MouseMove`/`MouseUp` because `manifold_view_protocol::InputEvent::MouseMove`
-    /// carries no button state of its own (only the held modifier keys), so
-    /// this project's own view-host has to remember it, to know whether to
-    /// include the left-button virtual key on a `SendMouseInput` move (so
-    /// Chromium's own drag/selection handling sees the button as held).
-    left_held: Cell<bool>,
     /// The fraction of a wheel unit each scroll left over.
     wheel: RefCell<WheelUnits>,
 }
@@ -67,8 +59,8 @@ fn call_cdp(webview: &ICoreWebView2, method: &str, params: serde_json::Value) {
     }
 }
 
-/// The VIRTUAL_KEYS for a mouse event: the held modifiers, plus `held`'s button flag.
-fn mouse_keys(held: Option<MouseButton>, mods: u8) -> COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS {
+/// The VIRTUAL_KEYS for a mouse event: the held modifiers, plus a flag per button in `held` (a `buttons` set).
+fn mouse_keys(held: u8, mods: u8) -> COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS {
     let mut bits = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE.0;
     if mods & modifiers::CONTROL != 0 {
         bits |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL.0;
@@ -76,12 +68,15 @@ fn mouse_keys(held: Option<MouseButton>, mods: u8) -> COREWEBVIEW2_MOUSE_EVENT_V
     if mods & modifiers::SHIFT != 0 {
         bits |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT.0;
     }
-    bits |= match held {
-        Some(MouseButton::Left) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON.0,
-        Some(MouseButton::Right) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON.0,
-        Some(MouseButton::Middle) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON.0,
-        None => 0,
-    };
+    for (bit, key) in [
+        (buttons::LEFT, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON),
+        (buttons::RIGHT, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON),
+        (buttons::MIDDLE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON),
+    ] {
+        if held & bit != 0 {
+            bits |= key.0;
+        }
+    }
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(bits)
 }
 
@@ -124,21 +119,16 @@ pub fn send_input(
     pointer: &Pointer,
 ) {
     match event {
-        InputEvent::MouseDown { x, y, button, modifiers: mods, click_count } => {
-            if button == MouseButton::Left {
-                pointer.left_held.set(true);
-            }
-            unsafe {
-                let _ = comp_controller.SendMouseInput(
-                    down_kind(button, click_count),
-                    mouse_keys(Some(button), mods),
-                    0,
-                    POINT { x: x as i32, y: y as i32 },
-                );
-            }
-        }
-        InputEvent::MouseMove { x, y, modifiers: mods } => {
-            let keys = mouse_keys(pointer.left_held.get().then_some(MouseButton::Left), mods);
+        InputEvent::MouseDown { x, y, button, modifiers: mods, click_count } => unsafe {
+            let _ = comp_controller.SendMouseInput(
+                down_kind(button, click_count),
+                mouse_keys(button.bit(), mods),
+                0,
+                POINT { x: x as i32, y: y as i32 },
+            );
+        },
+        InputEvent::MouseMove { x, y, buttons, modifiers: mods } => {
+            let keys = mouse_keys(buttons, mods);
             unsafe {
                 let _ = comp_controller.SendMouseInput(
                     COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
@@ -151,11 +141,10 @@ pub fn send_input(
         // Right-click's href-detection JS is kept (it doesn't depend on how
         // the click was delivered) but a real button-up is sent first.
         InputEvent::MouseUp { x, y, button: MouseButton::Right, modifiers: mods, .. } => {
-            pointer.left_held.set(false);
             unsafe {
                 let _ = comp_controller.SendMouseInput(
                     COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP,
-                    mouse_keys(None, mods),
+                    mouse_keys(0, mods),
                     0,
                     POINT { x: x as i32, y: y as i32 },
                 );
@@ -183,7 +172,6 @@ pub fn send_input(
             }
         }
         InputEvent::MouseUp { x, y, button, modifiers: mods, .. } => {
-            pointer.left_held.set(false);
             let kind = match button {
                 MouseButton::Left => COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
                 MouseButton::Middle => COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP,
@@ -191,7 +179,7 @@ pub fn send_input(
             };
             unsafe {
                 let _ =
-                    comp_controller.SendMouseInput(kind, mouse_keys(None, mods), 0, POINT { x: x as i32, y: y as i32 });
+                    comp_controller.SendMouseInput(kind, mouse_keys(0, mods), 0, POINT { x: x as i32, y: y as i32 });
             }
         }
         // One wheel event per axis (the composition API takes a single delta), in wheel units (`WheelUnits`):
@@ -214,7 +202,7 @@ pub fn send_input(
                 (COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, -units_x),
             ] {
                 if units != 0 {
-                    let _ = comp_controller.SendMouseInput(kind, mouse_keys(None, mods), units as u32, at);
+                    let _ = comp_controller.SendMouseInput(kind, mouse_keys(0, mods), units as u32, at);
                 }
             }
         },
@@ -275,12 +263,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mouse_keys_carry_modifiers_and_the_held_button() {
-        let keys = mouse_keys(Some(MouseButton::Left), modifiers::CONTROL | modifiers::SHIFT);
+    fn mouse_keys_carry_modifiers_and_every_held_button() {
+        let keys = mouse_keys(buttons::LEFT | buttons::MIDDLE, modifiers::CONTROL | modifiers::SHIFT);
         assert!(keys.contains(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL));
         assert!(keys.contains(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT));
         assert!(keys.contains(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON));
-        assert_eq!(mouse_keys(None, 0), COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE);
+        assert!(keys.contains(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON));
+        assert!(!keys.contains(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON));
+        assert!(mouse_keys(buttons::RIGHT, 0).contains(COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON));
+        assert_eq!(mouse_keys(0, 0), COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE);
     }
 
     #[test]

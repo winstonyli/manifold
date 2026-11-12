@@ -7,6 +7,25 @@ pub enum MouseButton {
     Middle,
 }
 
+impl MouseButton {
+    /// This button's bit in a `buttons` set.
+    pub const fn bit(self) -> u8 {
+        match self {
+            MouseButton::Left => buttons::LEFT,
+            MouseButton::Right => buttons::RIGHT,
+            MouseButton::Middle => buttons::MIDDLE,
+        }
+    }
+}
+
+/// Bits of a set of held mouse buttons, in the DOM's `MouseEvent.buttons` order (`InputEvent::MouseMove`'s
+/// `buttons`). `manifold` is the only producer: the buttons of the page's press still down.
+pub mod buttons {
+    pub const LEFT: u8 = 1 << 0;
+    pub const RIGHT: u8 = 1 << 1;
+    pub const MIDDLE: u8 = 1 << 2;
+}
+
 // One row per key: the variant (which is also its DOM `KeyboardEvent.code`), its Windows virtual-key
 // code, and its DOM `KeyboardEvent.key`. Generates the enum, `KeyCode::ALL` and the accessors, so the
 // table exists once. A doc comment on a row lands on its variant.
@@ -207,7 +226,10 @@ pub enum InputEvent {
     /// `modifiers` (see the `modifiers` module) are the modifier keys held
     /// at the time of this mouse event; every engine forwards them, so
     /// Ctrl+click/Shift+click reach the page instead of a bare click.
-    MouseMove { x: f64, y: f64, modifiers: u8 },
+    ///
+    /// `buttons` (see the `buttons` module) are the page's buttons still down, which an engine needs on a move to
+    /// extend a selection or start a drag.
+    MouseMove { x: f64, y: f64, buttons: u8, modifiers: u8 },
     /// `click_count` is 1 for a single press, 2 for the second of a double
     /// click, and so on (`manifold`'s `ClickCounter`); `MouseUp` repeats
     /// its press's count.
@@ -666,6 +688,19 @@ impl DownloadFailure {
 }
 
 #[cfg(test)]
+mod mouse_button_tests {
+    use super::*;
+
+    #[test]
+    fn each_button_has_its_dom_buttons_bit() {
+        assert_eq!(MouseButton::Left.bit(), buttons::LEFT);
+        assert_eq!(MouseButton::Right.bit(), buttons::RIGHT);
+        assert_eq!(MouseButton::Middle.bit(), buttons::MIDDLE);
+        assert_eq!((buttons::LEFT, buttons::RIGHT, buttons::MIDDLE), (1, 2, 4), "MouseEvent.buttons order");
+    }
+}
+
+#[cfg(test)]
 mod key_code_tests {
     use super::*;
 
@@ -796,9 +831,9 @@ mod wire_shape_tests {
     use std::io::Cursor;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 10;
+    const RECORDED_FOR_VERSION: u32 = 11;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x54fd_cff8_ed82_c27e;
+    const RECORDED_FINGERPRINT: u64 = 0xc779_5785_e2c6_400f;
     const HOST_TO_VIEW_VARIANTS: usize = 22;
     const VIEW_TO_HOST_VARIANTS: usize = 17;
     const INPUT_EVENT_VARIANTS: usize = 7;
@@ -895,7 +930,7 @@ mod wire_shape_tests {
     fn input_samples() -> Vec<InputEvent> {
         let key = KeyCode::KeyA;
         vec![
-            InputEvent::MouseMove { x: 1.0, y: 2.0, modifiers: modifiers::ALT },
+            InputEvent::MouseMove { x: 1.0, y: 2.0, buttons: crate::buttons::RIGHT, modifiers: modifiers::ALT },
             InputEvent::MouseDown {
                 x: 1.0,
                 y: 2.0,
