@@ -1,3 +1,4 @@
+use crate::page_cursor::PageCursor;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +246,11 @@ pub enum InputEvent {
     /// always correspond 1:1 (e.g. Shift+A produces one `KeyDown{KeyA}`
     /// plus one `Char{'A'}`, not two key events).
     Char { codepoint: u32 },
+    /// The page's press is cancelled (the app took the pointer, e.g. for a window-edge resize): it ends with no click
+    /// and no context menu. `buttons` is the held set of the press it ends. The page may see no closing event at all
+    /// (none on CEF and WebView2), so its own drag state stays open until its next press; on Servo and WebKitGTK it
+    /// gets `pointerup` and `mouseup` on the element at the view's corner.
+    PointerCancel { buttons: u8 },
 }
 
 /// The app's settings a host acts on, given at spawn (`host_env::ENV_SETTINGS`) and sent again on every change
@@ -391,8 +397,9 @@ pub const PAGE_STATE_SCRIPT: &str = "(function(){var d=false;var els=document.qu
 /// WebKitGTK it ends cancelled and swallows the release (or kills the host on Wayland; spike v1), and on WebView2 a
 /// real OS drag starts an OLE `DoDragDrop` loop that never sees the release, because manifold's window holds the
 /// capture, so the tab takes no input until it ends (spike s2). Pages see `dragstart` with `defaultPrevented` and
-/// keep their pointer and mouse events. CEF needs none: it cancels the drag itself (s2).
-pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preventDefault(), true);";
+/// keep their pointer and mouse events. CEF needs none: it cancels the drag itself (s2). The `auxclick` listener swallows
+/// the button-0 `auxclick` a WebKitGTK cancel (`PointerCancel`) would otherwise deliver to the page (spec "Cancel", g1).
+pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preventDefault(), true);addEventListener('auxclick', e => { if (e.button === 0) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);";
 
 /// A tab's page state at the moment of `HostToView::QueryPageState`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -643,6 +650,8 @@ pub enum ViewToHost {
     RedirectableContent { content_type: String },
     /// The answer to `HostToView::QueryPageText`: the page's visible text, already through `clean_page_text`.
     PageText { text: String },
+    /// The cursor the page's element under the pointer resolved to. A host sends it whenever its engine reports one.
+    Cursor { cursor: PageCursor },
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

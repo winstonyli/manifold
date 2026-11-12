@@ -19,7 +19,7 @@ use crate::view_install::{downloads, has_runtime, host_components, plan_for, Pla
 use manifold_hosts::{Host, Os, CEF};
 use manifold_view_protocol::host_env;
 use manifold_view_protocol::transport::{self, LocalTransport};
-use manifold_view_protocol::{HostSettings, HostToView, ViewToHost};
+use manifold_view_protocol::{HostSettings, HostToView, PageCursor, ViewToHost};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ViewKind {
@@ -246,6 +246,8 @@ pub struct ViewTab {
     pub(crate) first_frame: FirstFrame,
     /// The settings this host was last given (at spawn, then `set_settings`).
     settings: HostSettings,
+    /// The cursor the page last reported (`ViewToHost::Cursor`); `Default` until it does.
+    pub(crate) cursor: PageCursor,
 }
 
 /// No new frame for this long after the loaded page's last one: the page has settled. Hosts send only changed frames,
@@ -380,6 +382,7 @@ impl ViewTab {
             shown: true,
             first_frame: FirstFrame::Waiting,
             settings: HostSettings::default(),
+            cursor: PageCursor::default(),
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -1115,6 +1118,7 @@ pub fn spawn_tab(
         shown: true,
         first_frame: FirstFrame::Waiting,
         settings: settings.clone(),
+        cursor: PageCursor::default(),
     })
 }
 

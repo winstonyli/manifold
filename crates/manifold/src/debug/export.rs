@@ -54,14 +54,22 @@ impl App {
         Value::Object(state)
     }
 
-    /// `export_state`'s `tab_view`, `transition` and `focused_url`.
+    /// `export_state`'s `tab_view`, `transition`, `focused_url` and `page_cursor` (the CSS keyword of the focused live
+    /// tab's last reported cursor, else null).
     fn focus_state(&self) -> Value {
         let focused_url =
             self.focused.as_ref().and_then(|id| self.nodes.get(id)).and_then(|n| n.as_tab()).map(|t| t.url.clone());
+        let page_cursor = self
+            .focused
+            .as_ref()
+            .and_then(|id| self.nodes.get(id))
+            .and_then(|n| n.as_tab())
+            .map(|t| t.tab.cursor.css_name());
         json!({
             "tab_view": self.showing_tab_view(),
             "transition": self.transition.is_some(),
             "focused_url": focused_url,
+            "page_cursor": page_cursor,
         })
     }
 

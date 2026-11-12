@@ -65,6 +65,33 @@ fn export_state_gives_each_trail() {
 }
 
 #[test]
+fn export_state_names_the_focused_tabs_cursor_or_null() {
+    use crate::node::TabPayload;
+    use crate::process_manager::{ViewKind, ViewTab};
+    use crate::store::model::Kind;
+    use manifold_view_protocol::PageCursor;
+    let mut app = App::default();
+    let (mut tab, _peer) = ViewTab::fake(ViewKind::Servo);
+    tab.cursor = PageCursor::Pointer;
+    let live = Runtime::Tab(Box::new(TabPayload {
+        tab,
+        url: "https://a/".into(),
+        title: String::new(),
+        can_go_back: false,
+        can_go_forward: false,
+        loading: false,
+        audio_playing: false,
+        muted: false,
+        zoom_factor: 1.0,
+        swap_target: None,
+    }));
+    app.test_node(node(1), Kind::Tab, live);
+    assert!(app.export_state()["page_cursor"].is_null(), "no focused tab");
+    app.focused = Some(node(1));
+    assert_eq!(app.export_state()["page_cursor"], "pointer");
+}
+
+#[test]
 fn export_state_names_cards_by_type_loaded_and_json_card() {
     use crate::node::{NotePayload, TabPayload, UnloadedState, UnloadedTabPayload};
     use crate::process_manager::{ViewKind, ViewTab};

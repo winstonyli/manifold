@@ -158,6 +158,11 @@ impl App {
                     self.find.result = Some((count, active_index));
                 }
             }
+            ViewToHost::Cursor { cursor } => {
+                if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
+                    tab.tab.cursor = cursor;
+                }
+            }
             ViewToHost::AudioPlayingChanged { playing } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
                     tab.audio_playing = playing;
@@ -258,6 +263,37 @@ mod tests {
     use manifold_view_protocol::{DownloadFailure, FailureKind};
 
     const N: NodeId = NodeId { actor: ActorId(1), counter: 1 };
+
+    #[test]
+    fn a_cursor_report_is_stored_on_the_tab_and_dropped_without_one() {
+        use crate::node::TabPayload;
+        use crate::process_manager::{ViewKind, ViewTab};
+        use manifold_view_protocol::PageCursor;
+        let mut app = App::default();
+        let (tab, _peer, feed) = ViewTab::fake_fed(ViewKind::Servo);
+        let payload = TabPayload {
+            tab,
+            url: "https://a/".into(),
+            title: String::new(),
+            can_go_back: false,
+            can_go_forward: false,
+            loading: false,
+            audio_playing: false,
+            muted: false,
+            zoom_factor: 1.0,
+            swap_target: None,
+        };
+        app.test_node(N, crate::store::model::Kind::Tab, crate::node::Runtime::Tab(Box::new(payload)));
+        let cursor_of = |app: &App| app.nodes.get(&N).and_then(|n| n.as_tab()).map(|t| t.tab.cursor);
+        assert_eq!(cursor_of(&app), Some(PageCursor::Default));
+        feed.send(ViewToHost::Cursor { cursor: PageCursor::Pointer }).unwrap();
+        app.drain_view_ipc();
+        assert_eq!(cursor_of(&app), Some(PageCursor::Pointer));
+        // A report for a node with no live tab changes nothing.
+        app.handle_view_message(A, ViewToHost::Cursor { cursor: PageCursor::Text });
+        assert_eq!(cursor_of(&app), Some(PageCursor::Pointer));
+        assert!(!app.nodes.contains_key(&A));
+    }
     const A: NodeId = NodeId { actor: ActorId(1), counter: 2 };
     const B: NodeId = NodeId { actor: ActorId(1), counter: 3 };
 

@@ -189,5 +189,6 @@ pub(super) fn spawn_webkit_tab(
         shown: true,
         first_frame: FirstFrame::Waiting,
         settings: settings.clone(),
+        cursor: manifold_view_protocol::PageCursor::default(),
     })
 }

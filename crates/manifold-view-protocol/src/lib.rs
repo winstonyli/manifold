@@ -8,6 +8,7 @@ pub mod job;
 pub mod messages;
 pub mod nav_label;
 pub mod nav_state;
+pub mod page_cursor;
 pub mod render;
 mod stamp;
 pub mod transport;
@@ -23,6 +24,7 @@ pub use messages::{
     HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, ScrollDelta, ViewToHost,
     DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_STATE_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_CAP_UNITS,
 };
+pub use page_cursor::PageCursor;
 pub use stamp::host_protocol;
 pub use transport::{LocalTransport, RemoteTransport};
 
@@ -41,7 +43,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 9: `ViewToHost::StateSnapshot` carries nothing (`TabState` is gone: the swap restarts at the tab's url).
 /// 10: `InputEvent::Scroll` carries a `ScrollDelta` (notches or pixels) instead of `delta_x`/`delta_y`.
 /// 11: `InputEvent::MouseMove` carries `buttons`, the held set of the page's press, so hosts keep no button state.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// 12: `ViewToHost::Cursor` and `InputEvent::PointerCancel` (page cursor).
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

@@ -88,6 +88,15 @@ mod cookie_message_tests {
         assert!(matches!(round_trip(&HostToView::SetCookies("[]".into())), HostToView::SetCookies(s) if s == "[]"));
         assert!(matches!(round_trip(&ViewToHost::Cookies("[]".into())), ViewToHost::Cookies(s) if s == "[]"));
     }
+
+    #[test]
+    fn every_cursor_round_trips() {
+        for cursor in PageCursor::ALL {
+            assert!(
+                matches!(round_trip(&ViewToHost::Cursor { cursor }), ViewToHost::Cursor { cursor: c } if c == cursor)
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -144,12 +153,12 @@ mod wire_shape_tests {
     use std::io::Cursor;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 11;
+    const RECORDED_FOR_VERSION: u32 = 12;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xc779_5785_e2c6_400f;
+    const RECORDED_FINGERPRINT: u64 = 0xc08c_712a_8090_8a92;
     const HOST_TO_VIEW_VARIANTS: usize = 22;
-    const VIEW_TO_HOST_VARIANTS: usize = 17;
-    const INPUT_EVENT_VARIANTS: usize = 7;
+    const VIEW_TO_HOST_VARIANTS: usize = 18;
+    const INPUT_EVENT_VARIANTS: usize = 8;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
 
@@ -202,6 +211,7 @@ mod wire_shape_tests {
             ViewToHost::JsonBody { .. } => 14,
             ViewToHost::RedirectableContent { .. } => 15,
             ViewToHost::PageText { .. } => 16,
+            ViewToHost::Cursor { .. } => 17,
         }
     }
 
@@ -215,6 +225,7 @@ mod wire_shape_tests {
             InputEvent::KeyDown { .. } => 4,
             InputEvent::KeyUp { .. } => 5,
             InputEvent::Char { .. } => 6,
+            InputEvent::PointerCancel { .. } => 7,
         }
     }
 
@@ -267,6 +278,7 @@ mod wire_shape_tests {
             InputEvent::KeyDown { key, modifiers: modifiers::SHIFT },
             InputEvent::KeyUp { key, modifiers: modifiers::CONTROL },
             InputEvent::Char { codepoint: 0x1F600 },
+            InputEvent::PointerCancel { buttons: crate::buttons::LEFT },
         ]
     }
 
@@ -339,6 +351,7 @@ mod wire_shape_tests {
             ViewToHost::JsonBody { body: "{}".into() },
             ViewToHost::RedirectableContent { content_type: "image/png".into() },
             ViewToHost::PageText { text: "hello".into() },
+            ViewToHost::Cursor { cursor: PageCursor::Pointer },
         ]
     }
 
@@ -403,6 +416,8 @@ mod wire_shape_tests {
         // Every `FailureKind`, as `DownloadFailed` carries it.
         let failed = |kind| ViewToHost::DownloadFailed { path: String::new(), failure: DownloadFailure::new(kind, "") };
         bytes.extend(frames(&FailureKind::ALL.map(failed)));
+        // Every `PageCursor`, as `Cursor` carries it.
+        bytes.extend(frames(&PageCursor::ALL.map(|cursor| ViewToHost::Cursor { cursor })));
         bytes.extend(frames(&host));
         bytes.extend(frames(&view_kind));
         let actual = fnv1a(&bytes);
@@ -454,5 +469,18 @@ mod page_text_tests {
     #[test]
     fn a_reply_is_cleaned() {
         assert_eq!(page_text_reply(Some(" a  b ")).as_deref(), Some("a b"));
+    }
+}
+
+#[cfg(test)]
+mod drag_guard_tests {
+    use super::*;
+
+    #[test]
+    fn drag_guard_cancels_drags_and_swallows_button_zero_auxclick() {
+        assert!(DRAG_GUARD_SCRIPT.contains("'dragstart'"));
+        assert!(DRAG_GUARD_SCRIPT.contains("'auxclick'"));
+        assert!(DRAG_GUARD_SCRIPT.contains("e.button === 0"));
+        assert!(DRAG_GUARD_SCRIPT.contains("stopImmediatePropagation"));
     }
 }
