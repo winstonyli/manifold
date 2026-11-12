@@ -4,6 +4,7 @@ mod context_menu_handler;
 mod download_handler;
 mod find_handler;
 mod input;
+mod input_gate;
 mod jar_cookies;
 mod life_span_handler;
 mod nav_handler;
@@ -27,8 +28,9 @@ use client::{new_shared_audio_playing, new_shared_page_state, new_shared_page_te
 use context_menu_handler::new_shared_context_menu_link;
 use download_handler::new_shared_download_path;
 use find_handler::new_shared_find_result;
+use input_gate::InputGate;
 use life_span_handler::{new_shared_closed, new_shared_pending_open_tab};
-use nav_handler::new_shared_muted;
+use nav_handler::{new_shared_cursor, new_shared_muted};
 use render_handler::ViewRenderHandler;
 use render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT};
 
@@ -169,10 +171,12 @@ fn main() {
 
     let sink: render_handler::SharedFrameSink =
         std::rc::Rc::new(std::cell::RefCell::new(manifold_view_protocol::FrameSink::shared(&socket_id)));
-    let (render_handler, size) = ViewRenderHandler::new(DEFAULT_WIDTH, DEFAULT_HEIGHT, sink.clone());
+    let (render_handler, size, painted) = ViewRenderHandler::new(DEFAULT_WIDTH, DEFAULT_HEIGHT, sink.clone());
     // Dirty: the browser is created at `initial_url`, and that state is sent on the first tick.
     let nav_state = new_shared_nav_state(initial_url.clone(), true);
     let muted_state = new_shared_muted();
+    let cursor = new_shared_cursor();
+    let mut gate = InputGate::new(DEFAULT_WIDTH, DEFAULT_HEIGHT);
     let pending_open_tab = new_shared_pending_open_tab();
     let find_result = new_shared_find_result();
     let download_path = new_shared_download_path();
@@ -211,6 +215,7 @@ fn main() {
             render_handler,
             nav_state.clone(),
             muted_state.clone(),
+            cursor.clone(),
             pending_open_tab.clone(),
             find_result.clone(),
             download_path.clone(),
@@ -238,6 +243,11 @@ fn main() {
     // The first drain runs after a pump, as it always has: a `Navigate` needs the browser's main frame.
     do_message_loop_work();
     loop {
+        // A paint arrives inside the pump, so it is counted before this turn's `Resize`s, which a paint of the old size
+        // must not open.
+        if let Some(size) = painted.take() {
+            gate.painted(size);
+        }
         while let Some(msg) = first_message.take().or_else(|| rx.try_recv().ok()) {
             match msg {
                 HostToView::Navigate { url, .. } => {
@@ -263,18 +273,14 @@ fn main() {
                 }
                 HostToView::Resize { width: w, height: h, .. } => {
                     *size.borrow_mut() = (w as f32, h as f32);
+                    gate.resized(w, h);
                     if let Some(host) = browser.host() {
                         host.was_resized();
                     }
                     // The sink resizes its store from the next painted frame's own dimensions: CEF may still
                     // deliver one more frame at the old size after `was_resized()`.
                 }
-                HostToView::Input(event) => {
-                    if matches!(event, InputEvent::MouseDown { .. } | InputEvent::KeyDown { .. }) {
-                        nav_state.borrow_mut().label.last_input = Some(std::time::Instant::now());
-                    }
-                    input::send_input(&browser, event, &mut wheel);
-                }
+                HostToView::Input(event) => gate.push(event),
                 HostToView::SetZoom { factor } => {
                     // CEF's own `zoom_level` is log-scale (Chromium's
                     // internal representation, each whole step ~20%
@@ -402,6 +408,14 @@ fn main() {
             }
         }
 
+        // The one send site for input: held until the browser has painted at the current size (`InputGate`).
+        for event in gate.drain() {
+            if matches!(event, InputEvent::MouseDown { .. } | InputEvent::KeyDown { .. }) {
+                nav_state.borrow_mut().label.last_input = Some(std::time::Instant::now());
+            }
+            input::send_input(&browser, event, &mut wheel);
+        }
+
         match pull.as_ref().map(|p| p.poll(may_hold_cookies)) {
             Some(jar_cookies::PullState::Answer(json)) => {
                 let n = serde_json::from_str::<Vec<serde_json::Value>>(&json).map_or(0, |v| v.len());
@@ -419,6 +433,10 @@ fn main() {
 
         if let Some(m) = nav_state.borrow_mut().take_message() {
             let _ = control.send(&m);
+        }
+
+        if let Some(cursor) = cursor.take() {
+            let _ = control.send(&ViewToHost::Cursor { cursor });
         }
 
         for (url, user_gesture) in pending_open_tab.borrow_mut().drain(..) {

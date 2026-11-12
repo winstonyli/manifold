@@ -1,7 +1,9 @@
 use std::time::Instant;
 
+use cef::sys::cef_cursor_type_t::{self, *};
 use cef::{rc::Rc, *};
 use manifold_view_protocol::nav_state::SharedNavState;
+use manifold_view_protocol::PageCursor;
 
 /// The last `HostToView::SetMuted` value requested for this tab -- CEF's
 /// own mute (`main.rs`'s `SetMuted` handler) is a one-shot JS write against
@@ -16,14 +18,84 @@ pub fn new_shared_muted() -> SharedMuted {
     std::rc::Rc::new(std::cell::Cell::new(false))
 }
 
+/// The page's latest cursor, written by `on_cursor_change` and taken by the main loop, which sends
+/// `ViewToHost::Cursor`. CEF reports a change only, so a value taken is a change.
+pub type SharedCursor = std::rc::Rc<std::cell::Cell<Option<PageCursor>>>;
+
+pub fn new_shared_cursor() -> SharedCursor {
+    std::rc::Rc::new(std::cell::Cell::new(None))
+}
+
+/// Every `cef_cursor_type_t` value and its kind (spec 2026-11-11-page-cursor-design, "CEF"). `CT_CUSTOM` is `Default`:
+/// CEF passes the image, not the fallback keyword.
+#[rustfmt::skip]
+pub(crate) const CURSOR_TABLE: &[(cef_cursor_type_t, PageCursor)] = &[
+    (CT_POINTER, PageCursor::Default),
+    (CT_CROSS, PageCursor::Crosshair),
+    (CT_HAND, PageCursor::Pointer),
+    (CT_IBEAM, PageCursor::Text),
+    (CT_WAIT, PageCursor::Wait),
+    (CT_HELP, PageCursor::Help),
+    (CT_EASTRESIZE, PageCursor::EResize),
+    (CT_NORTHRESIZE, PageCursor::NResize),
+    (CT_NORTHEASTRESIZE, PageCursor::NeResize),
+    (CT_NORTHWESTRESIZE, PageCursor::NwResize),
+    (CT_SOUTHRESIZE, PageCursor::SResize),
+    (CT_SOUTHEASTRESIZE, PageCursor::SeResize),
+    (CT_SOUTHWESTRESIZE, PageCursor::SwResize),
+    (CT_WESTRESIZE, PageCursor::WResize),
+    (CT_NORTHSOUTHRESIZE, PageCursor::NsResize),
+    (CT_EASTWESTRESIZE, PageCursor::EwResize),
+    (CT_NORTHEASTSOUTHWESTRESIZE, PageCursor::NeswResize),
+    (CT_NORTHWESTSOUTHEASTRESIZE, PageCursor::NwseResize),
+    (CT_COLUMNRESIZE, PageCursor::ColResize),
+    (CT_ROWRESIZE, PageCursor::RowResize),
+    (CT_MIDDLEPANNING, PageCursor::AllScroll),
+    (CT_EASTPANNING, PageCursor::AllScroll),
+    (CT_NORTHPANNING, PageCursor::AllScroll),
+    (CT_NORTHEASTPANNING, PageCursor::AllScroll),
+    (CT_NORTHWESTPANNING, PageCursor::AllScroll),
+    (CT_SOUTHPANNING, PageCursor::AllScroll),
+    (CT_SOUTHEASTPANNING, PageCursor::AllScroll),
+    (CT_SOUTHWESTPANNING, PageCursor::AllScroll),
+    (CT_WESTPANNING, PageCursor::AllScroll),
+    (CT_MOVE, PageCursor::Move),
+    (CT_VERTICALTEXT, PageCursor::VerticalText),
+    (CT_CELL, PageCursor::Cell),
+    (CT_CONTEXTMENU, PageCursor::ContextMenu),
+    (CT_ALIAS, PageCursor::Alias),
+    (CT_PROGRESS, PageCursor::Progress),
+    (CT_NODROP, PageCursor::NoDrop),
+    (CT_COPY, PageCursor::Copy),
+    (CT_NONE, PageCursor::None),
+    (CT_NOTALLOWED, PageCursor::NotAllowed),
+    (CT_ZOOMIN, PageCursor::ZoomIn),
+    (CT_ZOOMOUT, PageCursor::ZoomOut),
+    (CT_GRAB, PageCursor::Grab),
+    (CT_GRABBING, PageCursor::Grabbing),
+    (CT_MIDDLE_PANNING_VERTICAL, PageCursor::AllScroll),
+    (CT_MIDDLE_PANNING_HORIZONTAL, PageCursor::AllScroll),
+    (CT_CUSTOM, PageCursor::Default),
+    (CT_DND_NONE, PageCursor::NoDrop),
+    (CT_DND_MOVE, PageCursor::Move),
+    (CT_DND_COPY, PageCursor::Copy),
+    (CT_DND_LINK, PageCursor::Alias),
+];
+
+/// The kind for a CEF cursor type, `Default` for a value the table lacks (the enum is `#[non_exhaustive]`).
+pub(crate) fn page_cursor(t: cef_cursor_type_t) -> PageCursor {
+    CURSOR_TABLE.iter().find(|(c, _)| *c == t).map_or(PageCursor::Default, |(_, k)| *k)
+}
+
 #[derive(Clone)]
 pub struct ViewDisplayHandler {
     state: SharedNavState,
+    cursor: SharedCursor,
 }
 
 impl ViewDisplayHandler {
-    pub fn new(state: SharedNavState) -> Self {
-        Self { state }
+    pub fn new(state: SharedNavState, cursor: SharedCursor) -> Self {
+        Self { state, cursor }
     }
 }
 
@@ -62,6 +134,17 @@ wrap_display_handler! {
             let mut state = self.handler.state.borrow_mut();
             state.title = title.map(|t| t.to_string()).unwrap_or_default();
             state.dirty = true;
+        }
+
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: cef::CursorHandle,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> ::std::os::raw::c_int {
+            self.handler.cursor.set(Some(page_cursor(type_.into())));
+            1
         }
 
         // There is no `on_favicon_urlchange` handler: CEF's own favicon
@@ -200,5 +283,22 @@ wrap_request_handler! {
 impl RequestHandlerBuilder {
     pub fn build(handler: ViewRequestHandler) -> RequestHandler {
         Self::new(handler)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_table_covers_every_cef_value_once() {
+        assert_eq!(CURSOR_TABLE.len(), CT_NUM_VALUES as usize);
+        for (i, (c, _)) in CURSOR_TABLE.iter().enumerate() {
+            assert!(CURSOR_TABLE[..i].iter().all(|(d, _)| d != c), "{c:?} listed twice");
+        }
+        assert_eq!(page_cursor(CT_HAND), PageCursor::Pointer);
+        assert_eq!(page_cursor(CT_CUSTOM), PageCursor::Default);
+        assert_eq!(page_cursor(CT_MIDDLE_PANNING_VERTICAL), PageCursor::AllScroll);
+        assert_eq!(page_cursor(CT_DND_LINK), PageCursor::Alias);
     }
 }

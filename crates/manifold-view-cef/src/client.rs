@@ -19,8 +19,8 @@ use crate::download_handler::{DownloadHandlerBuilder, SharedDownloadPath, ViewDo
 use crate::find_handler::{FindHandlerBuilder, SharedFindResult, ViewFindHandler};
 use crate::life_span_handler::{LifeSpanHandlerBuilder, SharedClosed, SharedPendingOpenTab, ViewLifeSpanHandler};
 use crate::nav_handler::{
-    DisplayHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedMuted, ViewDisplayHandler, ViewLoadHandler,
-    ViewRequestHandler,
+    DisplayHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedCursor, SharedMuted, ViewDisplayHandler,
+    ViewLoadHandler, ViewRequestHandler,
 };
 use crate::render_handler::{RenderHandlerBuilder, ViewRenderHandler};
 use crate::render_process_handler::{
@@ -154,6 +154,7 @@ impl ClientBuilder {
         render_handler: ViewRenderHandler,
         nav_state: SharedNavState,
         muted: SharedMuted,
+        cursor: SharedCursor,
         pending_open_tab: SharedPendingOpenTab,
         find_result: SharedFindResult,
         download_path: SharedDownloadPath,
@@ -167,7 +168,7 @@ impl ClientBuilder {
     ) -> Client {
         Self::new(
             RenderHandlerBuilder::build(render_handler),
-            DisplayHandlerBuilder::build(ViewDisplayHandler::new(nav_state.clone())),
+            DisplayHandlerBuilder::build(ViewDisplayHandler::new(nav_state.clone(), cursor)),
             LoadHandlerBuilder::build(ViewLoadHandler::new(nav_state.clone(), muted)),
             RequestHandlerBuilder::build(ViewRequestHandler::new(nav_state)),
             LifeSpanHandlerBuilder::build(ViewLifeSpanHandler::new(pending_open_tab, closed)),

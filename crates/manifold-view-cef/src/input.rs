@@ -94,6 +94,9 @@ pub fn send_input(browser: &Browser, event: InputEvent, wheel: &mut WheelUnits) 
                 host.send_mouse_wheel_event(Some(&mouse_event), units_x, units_y);
             }
         }
+        // The page's press ends with no click: CEF drops its mouse capture. It sends the page no closing event
+        // (`InputEvent::PointerCancel`'s doc).
+        InputEvent::PointerCancel { .. } => host.send_capture_lost_event(),
         InputEvent::KeyDown { key, modifiers } => {
             // CEF distinguishes RAWKEYDOWN (what the OS message loop would
             // deliver first) from KEYDOWN; KEYDOWN is what actually drives

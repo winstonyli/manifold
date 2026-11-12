@@ -4,6 +4,8 @@ use std::cell::RefCell;
 
 /// The view size in pixels, shared between the handler and the main loop.
 pub type SharedSize = std::rc::Rc<RefCell<(f32, f32)>>;
+/// The size of the latest paint `on_paint` delivered, taken by the main loop for `InputGate::painted`.
+pub type SharedPainted = std::rc::Rc<std::cell::Cell<Option<(u32, u32)>>>;
 /// The frame store `on_paint` offers into and the main loop takes from. Both run on the main thread (`on_paint` fires
 /// inside the CEF pump), so the loop must not hold a borrow across that pump.
 pub type SharedFrameSink = std::rc::Rc<RefCell<FrameSink>>;
@@ -28,12 +30,14 @@ fn dirty_rows(dirty_rects: Option<&[Rect]>, height: i32) -> Option<std::ops::Ran
 pub struct ViewRenderHandler {
     size: SharedSize,
     sink: SharedFrameSink,
+    painted: SharedPainted,
 }
 
 impl ViewRenderHandler {
-    pub fn new(initial_width: u32, initial_height: u32, sink: SharedFrameSink) -> (Self, SharedSize) {
+    pub fn new(initial_width: u32, initial_height: u32, sink: SharedFrameSink) -> (Self, SharedSize, SharedPainted) {
         let size = std::rc::Rc::new(RefCell::new((initial_width as f32, initial_height as f32)));
-        (Self { size: size.clone(), sink }, size)
+        let painted = SharedPainted::default();
+        (Self { size: size.clone(), sink, painted: painted.clone() }, size, painted)
     }
 }
 
@@ -78,6 +82,7 @@ wrap_render_handler! {
             {
                 return;
             }
+            self.handler.painted.set(Some((width as u32, height as u32)));
             let len = (width as usize) * (height as usize) * 4;
             // SAFETY: CEF hands `on_paint` a `width * height * 4` byte BGRA buffer, valid for the call.
             let bgra = unsafe { std::slice::from_raw_parts(buffer, len) };
