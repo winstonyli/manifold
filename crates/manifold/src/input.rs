@@ -98,3 +98,9 @@ pub(crate) fn translate_key_code(key: PhysicalKey) -> Option<KeyCode> {
         _ => return None,
     })
 }
+
+/// Whether an egui layer above the background (a popup, menu or other Area) is at `p`, so a pointer there belongs to
+/// it and not to what is drawn beneath (`Context::layer_id_at`, the layer test egui's own hit-test uses).
+pub(crate) fn covered(ctx: &egui::Context, p: egui::Pos2) -> bool {
+    ctx.layer_id_at(p).is_some_and(|layer| layer.order != egui::Order::Background)
+}

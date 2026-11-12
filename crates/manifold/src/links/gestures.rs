@@ -474,10 +474,9 @@ impl App {
         transform: egui::emath::TSTransform,
     ) -> DragEnd {
         let Some(source) = self.link.connect_drag.as_ref() else { return DragEnd::Abandoned };
-        let covered = |p: egui::Pos2| ctx.layer_id_at(p).is_some_and(|layer| layer.order != egui::Order::Background);
-        let Some(pointer) = pointer
-            .filter(|p| scene_outer_rect.contains(*p) && !minimap.is_some_and(|m| m.contains(*p)) && !covered(*p))
-        else {
+        let Some(pointer) = pointer.filter(|p| {
+            scene_outer_rect.contains(*p) && !minimap.is_some_and(|m| m.contains(*p)) && !crate::input::covered(ctx, *p)
+        }) else {
             return DragEnd::Abandoned;
         };
         let at = transform.inverse() * pointer;

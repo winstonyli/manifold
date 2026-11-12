@@ -384,13 +384,6 @@ impl App {
         self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut())
     }
 
-    /// Whether the pointer at `(x, y)` (physical window pixels) is over the primary pane's content: below the
-    /// chrome and, while a split is open, left of its divider.
-    fn pointer_in_content(&self, x: f64, y: f64) -> bool {
-        let in_primary_pane = self.split_divider_x_px().is_none_or(|divider| x < divider);
-        y >= self.chrome_height_px() as f64 && in_primary_pane
-    }
-
     fn resize_panes(&mut self) {
         if let Some(id) = self.focused {
             self.send_resize_to(id);

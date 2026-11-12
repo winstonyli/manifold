@@ -4,6 +4,7 @@
 //! `InputEvent::MouseMove::buttons`, so hosts keep no button state of their own.
 
 use crate::store::model::NodeId;
+use crate::App;
 
 /// A press forwarded to a page whose buttons are not all released yet (`PageInput::press`). `held` is a
 /// `manifold_view_protocol::buttons` set and never empty.
@@ -41,51 +42,16 @@ pub(crate) fn held_on(press: Option<Press>, page: NodeId) -> u8 {
     press.filter(|p| p.page == page).map_or(0, |p| p.held)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::model::ActorId;
-    use manifold_view_protocol::buttons::{LEFT, MIDDLE, RIGHT};
-
-    fn page(n: u64) -> NodeId {
-        NodeId { actor: ActorId(1), counter: n }
-    }
-
-    #[test]
-    fn a_second_button_on_the_same_page_joins_the_press() {
-        let p = pressed(None, page(1), LEFT);
-        assert_eq!(p, Press { page: page(1), held: LEFT });
-        assert_eq!(pressed(Some(p), page(1), RIGHT), Press { page: page(1), held: LEFT | RIGHT });
-    }
-
-    #[test]
-    fn a_press_on_another_page_leaves_the_first_page_holding_its_buttons() {
-        let p = Press { page: page(1), held: LEFT | MIDDLE };
-        assert_eq!(pressed(Some(p), page(2), RIGHT), p, "page 1 still gets its releases");
-    }
-
-    #[test]
-    fn a_held_release_goes_to_the_press_page_and_the_last_ends_the_press() {
-        let mut p = Some(Press { page: page(3), held: LEFT | RIGHT });
-        assert_eq!(released(&mut p, LEFT), Some(page(3)));
-        assert_eq!(p, Some(Press { page: page(3), held: RIGHT }));
-        assert_eq!(released(&mut p, RIGHT), Some(page(3)));
-        assert_eq!(p, None);
-    }
-
-    #[test]
-    fn a_release_of_a_button_not_held_has_no_page() {
-        let mut p = Some(Press { page: page(3), held: LEFT });
-        assert_eq!(released(&mut p, MIDDLE), None);
-        assert_eq!(p, Some(Press { page: page(3), held: LEFT }));
-        assert_eq!(released(&mut None, LEFT), None);
-    }
-
-    #[test]
-    fn moves_carry_the_held_set_only_to_the_press_page() {
-        let p = Some(Press { page: page(1), held: LEFT | MIDDLE });
-        assert_eq!(held_on(p, page(1)), LEFT | MIDDLE);
-        assert_eq!(held_on(p, page(2)), 0);
-        assert_eq!(held_on(None, page(1)), 0);
+impl App {
+    /// Whether the pointer at `(x, y)` (physical window pixels) is over the primary pane's content: inside the window
+    /// (the size `viewport.rs` reads), below the chrome and, while a split is open, left of its divider.
+    pub(super) fn pointer_in_content(&self, x: f64, y: f64) -> bool {
+        let size = self.window.as_ref().map_or(winit::dpi::PhysicalSize::new(1024, 768), |w| w.inner_size());
+        let in_primary_pane = self.split_divider_x_px().is_none_or(|divider| x < divider);
+        let in_window = x >= 0.0 && x < size.width as f64 && y < size.height as f64;
+        in_window && y >= self.chrome_height_px() as f64 && in_primary_pane
     }
 }
+
+#[cfg(test)]
+mod tests;
