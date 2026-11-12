@@ -37,8 +37,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
 use webview2_com::{
-    CallDevToolsProtocolMethodCompletedHandler, CreateCoreWebView2CompositionControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
+    CreateCoreWebView2CompositionControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    ExecuteScriptCompletedHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING};
 use windows::Win32::Foundation::RECT;
@@ -199,6 +200,15 @@ fn main() {
             .Settings()
             .and_then(|settings| settings.SetAreDefaultContextMenusEnabled(false))
             .expect("disable WebView2's own native context menu");
+    }
+
+    // Keeps pages from starting a drag, in every frame and before `initial_url` is navigated to below: see
+    // `DRAG_GUARD_SCRIPT`. Hard-failed like the context-menu call above.
+    unsafe {
+        let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+        webview
+            .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(manifold_view_protocol::DRAG_GUARD_SCRIPT), &added)
+            .expect("install the drag guard script");
     }
 
     // Gives the webview logical focus programmatically -- no real OS window

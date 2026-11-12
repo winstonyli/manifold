@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::*;
 use javascriptcore::ValueExt;
-use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton, ScrollDelta};
+use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton, ScrollDelta, DRAG_GUARD_SCRIPT};
 use webkit2gtk::{
     UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
 };
@@ -147,15 +147,13 @@ fn modifiers_to_gdk(bits: u8) -> gdk::ModifierType {
     state
 }
 
-/// Cancels every drag a page would start (links, images, selected text, `draggable`), in every frame, before the
-/// page's own script runs. A drag can't finish in this host: GTK follows it through a pointer that synthetic input
-/// never moves, so it ends cancelled and swallows the release, leaving the page's pointer held (no `pointerup`, no
-/// `pointerdown` on later presses); on Wayland it kills the host (spike v1, runs `2026-11-12-v1-*`). Pages see
-/// `dragstart` with `defaultPrevented` and keep their pointer and mouse events.
+/// Installs `DRAG_GUARD_SCRIPT` in every frame, before the page's own script runs. Here GTK follows a drag through
+/// a pointer that synthetic input never moves, so it ends cancelled and swallows the release, leaving the page's
+/// pointer held (no `pointerup`, no `pointerdown` on later presses) (spike v1, runs `2026-11-12-v1-*`).
 pub fn install_drag_guard(webview: &WebView) {
     if let Some(manager) = webview.user_content_manager() {
         manager.add_script(&UserScript::new(
-            "addEventListener('dragstart', e => e.preventDefault(), true);",
+            DRAG_GUARD_SCRIPT,
             UserContentInjectedFrames::AllFrames,
             UserScriptInjectionTime::Start,
             &[],

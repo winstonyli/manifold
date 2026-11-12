@@ -21,7 +21,7 @@ pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
     buttons, clean_page_text, modifiers, page_text_reply, restore_scroll_script, DownloadFailure, FailureKind,
     HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, ScrollDelta, ViewToHost,
-    PAGE_KIND_SCRIPT, PAGE_STATE_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_CAP_UNITS,
+    DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_STATE_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_CAP_UNITS,
 };
 pub use stamp::host_protocol;
 pub use transport::{LocalTransport, RemoteTransport};

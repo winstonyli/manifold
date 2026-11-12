@@ -386,6 +386,14 @@ impl PageKindReply {
 /// ignored. Pages that keep state outside form elements are not detected.
 pub const PAGE_STATE_SCRIPT: &str = "(function(){var d=false;var els=document.querySelectorAll('input,textarea,select,[contenteditable]');for(var i=0;i<els.length&&!d;i++){var e=els[i];var t=(e.type||'').toLowerCase();if(e.tagName==='INPUT'){if(t==='button'||t==='submit'||t==='reset'||t==='image'||t==='hidden'||t==='file'){continue;}if(t==='checkbox'||t==='radio'){d=e.checked!==e.defaultChecked;}else{d=e.value!==e.defaultValue;}}else if(e.tagName==='TEXTAREA'){d=e.value!==e.defaultValue;}else if(e.tagName==='SELECT'){for(var j=0;j<e.options.length;j++){if(e.options[j].selected!==e.options[j].defaultSelected){d=true;break;}}}else if(e.isContentEditable){d=(e.textContent||'')!=='';}}return (window.scrollX||0)+' '+(window.scrollY||0)+' '+(d?1:0);})();";
 
+/// Cancels every drag a page would start (links, images, selected text, `draggable`). Hosts that need it install it
+/// in every frame before the page's own script runs. An engine drag can't finish under manifold's input: on
+/// WebKitGTK it ends cancelled and swallows the release (or kills the host on Wayland; spike v1), and on WebView2 a
+/// real OS drag starts an OLE `DoDragDrop` loop that never sees the release, because manifold's window holds the
+/// capture, so the tab takes no input until it ends (spike s2). Pages see `dragstart` with `defaultPrevented` and
+/// keep their pointer and mouse events. CEF needs none: it cancels the drag itself (s2).
+pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preventDefault(), true);";
+
 /// A tab's page state at the moment of `HostToView::QueryPageState`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageState {
