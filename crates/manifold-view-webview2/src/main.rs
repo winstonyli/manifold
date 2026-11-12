@@ -13,6 +13,7 @@
 mod audio;
 mod capture;
 mod composition;
+mod cursor;
 mod download;
 mod find;
 mod input;
@@ -243,6 +244,7 @@ fn main() {
     // WebView2 Runtime just means this tab's find bar never reports results.
     let find_state = find::register(&environment, &webview).ok();
     let pending_audio_playing = audio::register(&webview).ok();
+    let pending_cursor = cursor::register(&comp_controller).ok();
     let pending_context_menu: input::PendingContextMenu = Default::default();
     let pointer = input::Pointer::default();
     let (pending_download, stall_check) = match download::register(&webview) {
@@ -500,6 +502,12 @@ fn main() {
         if let Some(pending) = &pending_audio_playing {
             if let Some(playing) = pending.borrow_mut().take() {
                 let _ = control.send(&ViewToHost::AudioPlayingChanged { playing });
+            }
+        }
+
+        if let Some(pending) = &pending_cursor {
+            if let Some(cursor) = pending.borrow_mut().take() {
+                let _ = control.send(&ViewToHost::Cursor { cursor });
             }
         }
 
