@@ -13,11 +13,15 @@ pub(crate) struct Press {
     pub(crate) held: u8,
 }
 
-/// `bit` went down on `page`: added to the press on the same page, or a new press replacing one on another page.
+/// `bit` went down on `page`: added to the press on the same page, or the start of a press when none is held. A
+/// press on another page while one is held leaves it alone: the first page still holds its buttons and must get their
+/// releases (the page cursor spec's focus-change cancel ends that case); the new page's release then goes by the
+/// content rule, as before.
 pub(crate) fn pressed(press: Option<Press>, page: NodeId, bit: u8) -> Press {
     match press {
         Some(p) if p.page == page => Press { page, held: p.held | bit },
-        _ => Press { page, held: bit },
+        Some(p) => p,
+        None => Press { page, held: bit },
     }
 }
 
@@ -55,9 +59,9 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_another_page_replaces_the_press() {
+    fn a_press_on_another_page_leaves_the_first_page_holding_its_buttons() {
         let p = Press { page: page(1), held: LEFT | MIDDLE };
-        assert_eq!(pressed(Some(p), page(2), RIGHT), Press { page: page(2), held: RIGHT });
+        assert_eq!(pressed(Some(p), page(2), RIGHT), p, "page 1 still gets its releases");
     }
 
     #[test]

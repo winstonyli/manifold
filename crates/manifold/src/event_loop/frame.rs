@@ -217,7 +217,8 @@ impl App {
     /// egui keeps it down: a connect-drag (and a line press) ends here, or the next ordinary click would link. A card
     /// drag ends as a release where the card is (`release_drag` saves its pos), never as a drop onto what is under it,
     /// and egui's own drag stops too: with the button still down it would carry on, the card following the pointer
-    /// again (or a pan going on) until the next real release, which would then drop it.
+    /// again (or a pan going on) until the next real release, which would then drop it. The page's press is forgotten
+    /// likewise; its engine gets no release (one outside the view clicks, page cursor spec "Cancel").
     pub(crate) fn on_window_focus(&mut self, focused: bool) {
         if !focused {
             self.page_input.swallowed_keys.clear();
@@ -229,6 +230,8 @@ impl App {
             }
             // Clears a press that is not a drag yet too, so the stale button can't start one.
             self.egui_ctx.stop_dragging();
+            // The page's press too, or every later move would carry its lost button (`pointer`).
+            self.page_input.press = None;
         }
     }
 
@@ -442,5 +445,15 @@ mod tests {
         app.page_input.swallowed_keys.insert(winit::keyboard::KeyCode::ArrowLeft);
         app.on_window_focus(false);
         assert!(app.page_input.swallowed_keys.is_empty());
+    }
+
+    #[test]
+    fn losing_focus_forgets_the_page_press() {
+        use crate::store::model::{ActorId, NodeId};
+        let mut app = App::default();
+        let page = NodeId { actor: ActorId(1), counter: 7 };
+        app.page_input.press = Some(super::super::pointer::Press { page, held: manifold_view_protocol::buttons::LEFT });
+        app.on_window_focus(false);
+        assert_eq!(app.page_input.press, None, "a lost release must not leave later moves carrying the button");
     }
 }
