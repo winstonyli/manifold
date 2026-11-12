@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use manifold_view_protocol::wake::WakeEvent;
 use manifold_view_protocol::{
-    modifiers as host_modifiers, HostToView, InputEvent as HostInputEvent, KeyCode as HostKeyCode, ScrollDelta,
-    ViewToHost,
+    buttons as host_buttons, modifiers as host_modifiers, HostToView, InputEvent as HostInputEvent,
+    KeyCode as HostKeyCode, PageCursor, ScrollDelta, ViewToHost,
 };
 use servo::{
     Code, EventLoopWaker, InputEvent as ServoInputEvent, JSValue, Key, KeyState, KeyboardEvent, Location, Modifiers,
@@ -102,6 +102,8 @@ fn main() {
     let mut sink = manifold_view_protocol::FrameSink::shared(&socket_id);
     let mut width = DEFAULT_WIDTH;
     let mut height = DEFAULT_HEIGHT;
+    // The last cursor sent; the page starts on the default arrow.
+    let mut last_cursor = PageCursor::default();
 
     loop {
         servo.spin_event_loop();
@@ -139,7 +141,7 @@ fn main() {
                     *delegate.frame_ready.borrow_mut() = true;
                 }
                 HostToView::Input(event) => {
-                    if let Some(servo_event) = translate_input_event(event) {
+                    for servo_event in translate_input_event(event, (width as f32, height as f32)) {
                         webview.notify_input_event(servo_event);
                     }
                 }
@@ -227,6 +229,11 @@ fn main() {
             let _ = control.send(&ViewToHost::JsonBody { body });
         }
 
+        // Polled each tick for the shown view: a switch of the shown view, or a load, changes it without a callback here.
+        if let Some(m) = cursor_report(&mut last_cursor, page_cursor(webview.cursor())) {
+            let _ = control.send(&m);
+        }
+
         if let Some(state) = pending_page_state.borrow_mut().take() {
             let _ = control.send(&ViewToHost::PageState(state));
         }
@@ -260,22 +267,51 @@ fn main() {
     }
 }
 
-fn translate_input_event(event: HostInputEvent) -> Option<ServoInputEvent> {
+/// The Servo events for one host input event. Every point is clamped to the viewport's edge pixels: Servo treats a
+/// point outside the view as leaving it (`MouseLeftViewport`), which leaves held buttons held, so a drag that goes
+/// past the edge is sent as a drag to the edge. `PointerCancel` is a move to the corner and a release of each held
+/// button there (the spike's candidate for Servo, `docs/superpowers/specs/2026-11-11-page-cursor-design.md`).
+fn translate_input_event(event: HostInputEvent, viewport: (f32, f32)) -> Vec<ServoInputEvent> {
+    let point = |x: f64, y: f64| {
+        let clamp = |v: f64, size: f32| f64::from((v as f32).clamp(0.0, (size - 1.0).max(0.0)));
+        webview_point(clamp(x, viewport.0), clamp(y, viewport.1))
+    };
     match event {
         // Servo keeps its own held buttons from the down and up events, so a move's `buttons` is not needed.
         HostInputEvent::MouseMove { x, y, .. } => {
-            Some(ServoInputEvent::MouseMove(MouseMoveEvent::new(webview_point(x, y))))
+            vec![ServoInputEvent::MouseMove(MouseMoveEvent::new(point(x, y)))]
         }
-        HostInputEvent::MouseDown { x, y, button, .. } => Some(ServoInputEvent::MouseButton(MouseButtonEvent::new(
+        HostInputEvent::MouseDown { x, y, button, .. } => vec![ServoInputEvent::MouseButton(MouseButtonEvent::new(
             MouseButtonAction::Down,
             translate_mouse_button(button),
-            webview_point(x, y),
-        ))),
-        HostInputEvent::MouseUp { x, y, button, .. } => Some(ServoInputEvent::MouseButton(MouseButtonEvent::new(
+            point(x, y),
+        ))],
+        HostInputEvent::MouseUp { x, y, button, .. } => vec![ServoInputEvent::MouseButton(MouseButtonEvent::new(
             MouseButtonAction::Up,
             translate_mouse_button(button),
-            webview_point(x, y),
-        ))),
+            point(x, y),
+        ))],
+        HostInputEvent::PointerCancel { buttons } => {
+            if buttons == 0 {
+                return Vec::new();
+            }
+            let corner = point(0.0, 0.0);
+            let mut out = vec![ServoInputEvent::MouseMove(MouseMoveEvent::new(corner))];
+            for (bit, button) in [
+                (host_buttons::LEFT, manifold_view_protocol::MouseButton::Left),
+                (host_buttons::RIGHT, manifold_view_protocol::MouseButton::Right),
+                (host_buttons::MIDDLE, manifold_view_protocol::MouseButton::Middle),
+            ] {
+                if buttons & bit != 0 {
+                    out.push(ServoInputEvent::MouseButton(MouseButtonEvent::new(
+                        MouseButtonAction::Up,
+                        translate_mouse_button(button),
+                        corner,
+                    )));
+                }
+            }
+            out
+        }
         HostInputEvent::Scroll { x, y, delta, .. } => {
             // Servo scrolls by the pixels it is given whatever the mode (the mode is what the page's `wheel` event
             // reports), and leaves a notch's distance to the embedder: servoshell uses 76 px, this host Edge's 100
@@ -285,13 +321,13 @@ fn translate_input_event(event: HostInputEvent) -> Option<ServoInputEvent> {
                 ScrollDelta::Lines { x, y } => (x * NOTCH_PX, y * NOTCH_PX),
                 ScrollDelta::Pixels { x, y } => (x, y),
             };
-            Some(ServoInputEvent::Wheel(WheelEvent::new(
+            vec![ServoInputEvent::Wheel(WheelEvent::new(
                 WheelDelta { x: x_px, y: y_px, z: 0.0, mode: WheelMode::DeltaPixel },
-                webview_point(x, y),
-            )))
+                point(x, y),
+            ))]
         }
         HostInputEvent::KeyDown { key, modifiers } => {
-            Some(ServoInputEvent::Keyboard(KeyboardEvent::new_without_event(
+            vec![ServoInputEvent::Keyboard(KeyboardEvent::new_without_event(
                 KeyState::Down,
                 key_to_servo_key(key),
                 key_to_servo_code(key),
@@ -299,9 +335,9 @@ fn translate_input_event(event: HostInputEvent) -> Option<ServoInputEvent> {
                 translate_modifiers(modifiers),
                 false,
                 false,
-            )))
+            ))]
         }
-        HostInputEvent::KeyUp { key, modifiers } => Some(ServoInputEvent::Keyboard(KeyboardEvent::new_without_event(
+        HostInputEvent::KeyUp { key, modifiers } => vec![ServoInputEvent::Keyboard(KeyboardEvent::new_without_event(
             KeyState::Up,
             key_to_servo_key(key),
             key_to_servo_code(key),
@@ -309,18 +345,20 @@ fn translate_input_event(event: HostInputEvent) -> Option<ServoInputEvent> {
             translate_modifiers(modifiers),
             false,
             false,
-        ))),
+        ))],
         // Text insertion drives off `Key::Character`, which is what a page's
         // `<input>`/`<textarea>` actually reads — not `KeyDown`'s `code`
         // (see `key_to_servo_key`'s doc comment on why that's a best-effort
         // guess and not the real produced text for most keys).
-        HostInputEvent::Char { codepoint } => {
-            let ch = char::from_u32(codepoint)?;
-            Some(ServoInputEvent::Keyboard(KeyboardEvent::from_state_and_key(
-                KeyState::Down,
-                Key::Character(ch.to_string()),
-            )))
-        }
+        HostInputEvent::Char { codepoint } => char::from_u32(codepoint)
+            .map(|ch| {
+                ServoInputEvent::Keyboard(KeyboardEvent::from_state_and_key(
+                    KeyState::Down,
+                    Key::Character(ch.to_string()),
+                ))
+            })
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -386,6 +424,56 @@ fn translate_modifiers(bits: u8) -> Modifiers {
     modifiers
 }
 
+/// The protocol's cursor kind for Servo's: the same 35 names.
+fn page_cursor(c: servo::Cursor) -> PageCursor {
+    use servo::Cursor as C;
+    match c {
+        C::None => PageCursor::None,
+        C::Default => PageCursor::Default,
+        C::Pointer => PageCursor::Pointer,
+        C::ContextMenu => PageCursor::ContextMenu,
+        C::Help => PageCursor::Help,
+        C::Progress => PageCursor::Progress,
+        C::Wait => PageCursor::Wait,
+        C::Cell => PageCursor::Cell,
+        C::Crosshair => PageCursor::Crosshair,
+        C::Text => PageCursor::Text,
+        C::VerticalText => PageCursor::VerticalText,
+        C::Alias => PageCursor::Alias,
+        C::Copy => PageCursor::Copy,
+        C::Move => PageCursor::Move,
+        C::NoDrop => PageCursor::NoDrop,
+        C::NotAllowed => PageCursor::NotAllowed,
+        C::Grab => PageCursor::Grab,
+        C::Grabbing => PageCursor::Grabbing,
+        C::EResize => PageCursor::EResize,
+        C::NResize => PageCursor::NResize,
+        C::NeResize => PageCursor::NeResize,
+        C::NwResize => PageCursor::NwResize,
+        C::SResize => PageCursor::SResize,
+        C::SeResize => PageCursor::SeResize,
+        C::SwResize => PageCursor::SwResize,
+        C::WResize => PageCursor::WResize,
+        C::EwResize => PageCursor::EwResize,
+        C::NsResize => PageCursor::NsResize,
+        C::NeswResize => PageCursor::NeswResize,
+        C::NwseResize => PageCursor::NwseResize,
+        C::ColResize => PageCursor::ColResize,
+        C::RowResize => PageCursor::RowResize,
+        C::AllScroll => PageCursor::AllScroll,
+        C::ZoomIn => PageCursor::ZoomIn,
+        C::ZoomOut => PageCursor::ZoomOut,
+    }
+}
+
+/// The message for a polled cursor, only when it differs from the last one sent.
+fn cursor_report(last: &mut PageCursor, now: PageCursor) -> Option<ViewToHost> {
+    (*last != now).then(|| {
+        *last = now;
+        ViewToHost::Cursor { cursor: now }
+    })
+}
+
 fn webview_point(x: f64, y: f64) -> WebViewPoint {
     WebViewPoint::Device(DevicePoint::new(x as f32, y as f32))
 }
@@ -401,6 +489,62 @@ fn translate_mouse_button(button: manifold_view_protocol::MouseButton) -> ServoM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Servo mouse event as (kind, device x, device y): kinds are "move", "up", "down".
+    fn shape(event: &ServoInputEvent) -> (String, f32, f32, Option<ServoMouseButton>) {
+        let device = |p: &WebViewPoint| match p {
+            WebViewPoint::Device(d) => (d.x, d.y),
+            WebViewPoint::Page(_) => panic!("the host sends device points"),
+        };
+        match event {
+            ServoInputEvent::MouseMove(e) => {
+                let (x, y) = device(&e.point);
+                ("move".into(), x, y, None)
+            }
+            ServoInputEvent::MouseButton(e) => {
+                let (x, y) = device(&e.point);
+                let kind = if e.action == MouseButtonAction::Up { "up" } else { "down" };
+                (kind.into(), x, y, Some(e.button))
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_point_outside_the_viewport_is_clamped_to_its_edge_pixel() {
+        let event = HostInputEvent::MouseMove { x: -5.0, y: 900.0, buttons: 0, modifiers: 0 };
+        let out = translate_input_event(event, (800.0, 600.0));
+        assert_eq!(out.iter().map(shape).collect::<Vec<_>>(), vec![("move".to_string(), 0.0, 599.0, None)]);
+    }
+
+    #[test]
+    fn a_cancel_releases_each_held_button_at_the_corner() {
+        let cancel = |buttons| translate_input_event(HostInputEvent::PointerCancel { buttons }, (800.0, 600.0));
+        let out: Vec<_> = cancel(manifold_view_protocol::buttons::RIGHT).iter().map(shape).collect();
+        assert_eq!(
+            out,
+            vec![("move".to_string(), 0.0, 0.0, None), ("up".to_string(), 0.0, 0.0, Some(ServoMouseButton::Secondary)),]
+        );
+        assert!(cancel(0).is_empty());
+    }
+
+    #[test]
+    fn two_equal_polled_kinds_send_one_report() {
+        let mut last = PageCursor::default();
+        assert!(matches!(
+            cursor_report(&mut last, PageCursor::Pointer),
+            Some(ViewToHost::Cursor { cursor: PageCursor::Pointer })
+        ));
+        assert!(cursor_report(&mut last, PageCursor::Pointer).is_none());
+    }
+
+    #[test]
+    fn every_servo_cursor_maps_to_the_page_cursor_of_its_name() {
+        // Both enums list the same names in the same order; the mapping is by name.
+        for (servo, page) in [(servo::Cursor::None, PageCursor::None), (servo::Cursor::ZoomOut, PageCursor::ZoomOut)] {
+            assert_eq!(page_cursor(servo), page);
+        }
+    }
 
     #[test]
     fn every_host_key_has_a_servo_code() {
