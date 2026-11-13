@@ -105,11 +105,9 @@ fn show(message: &HostToView) -> String {
     }
 }
 
-/// Everything the tab was sent, a run of equal moves as one (the send queue merges them when the writer lags).
+/// Everything the tab was sent.
 fn raw(peer: &mut FakePeer) -> Vec<String> {
-    let mut all: Vec<String> = peer.sent().iter().map(show).collect();
-    all.dedup_by(|a, b| a.starts_with("mv") && a == b);
-    all
+    peer.sent().iter().map(show).collect()
 }
 
 /// The input the tab was sent (not its visibility, size or shutdown).
@@ -193,6 +191,7 @@ fn the_rule_fails_on_a_json_view_where_a_press_starts_an_app_gesture() {
     down(&mut app, Win::Left);
     assert_eq!(app.page_input.press, Some(Press { page: None, held: LEFT }));
     up(&mut app, Win::Left);
+    assert!(app.nodes.get(&note).is_some_and(|n| n.as_tab().is_none()), "the focused note has no view to send to");
     assert_eq!(got(&mut pa), Vec::<String>::new(), "tab {a:?} was not focused");
 }
 
@@ -214,14 +213,26 @@ fn the_rule_fails_after_a_press_on_padding_moved_onto_and_off_the_area() {
 
 #[test]
 fn a_page_drag_keeps_its_moves_over_a_popup_the_chrome_and_outside() {
-    let (mut app, _a, mut pa) = rig();
-    frames(&mut app, true);
-    down(&mut app, Win::Left);
-    for at in [POPUP, CHROME, OUTSIDE, (-5.0, 500.0)] {
-        app.on_cursor_moved(at.0, at.1);
+    for (button, bit) in [(Win::Left, LEFT), (Win::Right, RIGHT)] {
+        let (mut app, a, mut pa) = rig();
+        frames(&mut app, true);
+        down(&mut app, button);
+        let chrome = app.chrome_height_px() as f64;
+        let mut seen = Vec::new();
+        for at in [POPUP, CHROME, OUTSIDE, (-5.0, 500.0)] {
+            app.on_cursor_moved(at.0, at.1);
+            // Drained after each move, so the send queue cannot merge two of them.
+            for message in pa.sent() {
+                if let HostToView::Input(InputEvent::MouseMove { x, y, buttons, .. }) = message {
+                    seen.push((x, y, buttons));
+                }
+            }
+        }
+        let want: Vec<(f64, f64, u8)> =
+            [POPUP, CHROME, OUTSIDE, (-5.0, 500.0)].iter().map(|at| (at.0, at.1 - chrome, bit)).collect();
+        assert_eq!(seen, want, "{button:?}: every move reached the tab with the button held");
+        assert_eq!(app.page_input.press, Some(Press { page: Some(a), held: bit }));
     }
-    assert_eq!(got(&mut pa), s(&["down Left 1", "mv1"]));
-    assert_eq!(app.page_input.press, Some(Press { page: app.focused, held: LEFT }));
 }
 
 #[test]
@@ -277,6 +288,16 @@ fn a_move_or_press_before_that_frame_cancels_at_the_event() {
     up(&mut app, Win::Left);
     assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
     assert_eq!(got(&mut pb), Vec::<String>::new(), "B is hidden");
+    // The right press instead of the move: the cancel comes at the press, which reaches neither tab.
+    let (mut app, _a, mut pa, b, mut pb) = rig2();
+    down(&mut app, Win::Left);
+    app.focused = Some(b);
+    down(&mut app, Win::Right);
+    assert_eq!(app.page_input.press, Some(Press { page: None, held: RIGHT }), "an app gesture now");
+    up(&mut app, Win::Right);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+    assert_eq!(got(&mut pb), Vec::<String>::new());
 }
 
 #[test]
