@@ -405,7 +405,7 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
                 window == Some([W, H]),
             ) {
                 return Err(io::Error::other(
-                    "the window is not 816 x 639 points: a display scale factor other than 1 is the likely cause, and                      the cell points and the point outside the window would be wrong",
+                    "the window is not 816 x 639 points: a display scale factor other than 1 is the likely cause, and the cell points and the point outside the window would be wrong",
                 ));
             }
             let mut run = Run { inst: &mut *inst, site, view };
