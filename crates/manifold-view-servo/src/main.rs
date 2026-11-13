@@ -163,6 +163,7 @@ fn main() {
                         *delegate.frame_ready.borrow_mut() = true;
                     }
                     sink.set_visible(v);
+                    views.set_visible(v);
                 }
                 HostToView::GetState => {
                     for m in delegate.nav.borrow_mut().answer_get_state() {

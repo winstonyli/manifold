@@ -284,8 +284,9 @@ pub enum HostToView {
     /// each tab's value in one place (`App::tab_visible`: the tabs on screen, and any tab whose loaded page has not
     /// yet settled into the frame its card keeps). The host's loop keeps running (title and url keep updating). Where
     /// the engine has a hidden state the host also sets it, and the engine stops rendering and throttles the page:
-    /// CEF `was_hidden`, WebView2 `IsVisible`. Servo and WebKitGTK only stop sending frames, so their pages keep
-    /// running at full rate (PARKED.md "Servo's hidden pages stay visible").
+    /// CEF `was_hidden`, WebView2 `IsVisible`, Servo `hide()` (timers slowed to 1 s, no rAF, but no
+    /// `visibilitychange`: PARKED.md "Servo's hidden pages stay visible"). WebKitGTK only stops sending frames, so its
+    /// pages keep running at full rate.
     SetVisible(bool),
     /// An engine swap asks the old engine for `ViewToHost::StateSnapshot` before replacing it.
     GetState,

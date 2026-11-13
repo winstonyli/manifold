@@ -167,11 +167,14 @@ pub(crate) struct Views {
     shown: View,
     pending: Option<View>,
     size: PhysicalSize<u32>,
+    /// Whether the app shows this tab. A hidden tab's view is hidden in Servo too, which throttles its timers and
+    /// animation frames; a promoted view takes this state.
+    visible: bool,
 }
 
 impl Views {
     pub(crate) fn new(servo: &Servo, ctx: &Rc<SoftwareRenderingContext>, url: Url, size: PhysicalSize<u32>) -> Views {
-        Views { shown: View::build(servo, ctx, url, size, 1.0), pending: None, size }
+        Views { shown: View::build(servo, ctx, url, size, 1.0), pending: None, size, visible: true }
     }
 
     pub(crate) fn shown(&self) -> &View {
@@ -235,6 +238,18 @@ impl Views {
         }
     }
 
+    pub(crate) fn set_visible(&mut self, visible: bool) {
+        if visible == self.visible {
+            return;
+        }
+        self.visible = visible;
+        if visible {
+            self.shown.webview.show();
+        } else {
+            self.shown.webview.hide();
+        }
+    }
+
     /// Once the pending view has committed it replaces the shown one, which is dropped. Never marked loading
     /// before: Servo says nothing of a pending view whose load ends in a 204, so the tab would stay loading.
     pub(crate) fn promote(&mut self) {
@@ -243,7 +258,9 @@ impl Views {
         }
         let next = self.pending.take().expect("checked");
         eprintln!("[views] promoted");
-        next.webview.show();
+        if self.visible {
+            next.webview.show();
+        }
         self.shown.webview.hide();
         *next.delegate.frame_ready.borrow_mut() = true;
         next.delegate.nav.borrow_mut().dirty = true;
