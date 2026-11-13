@@ -28,7 +28,7 @@ Two engines then lose its effect:
     probably Microsoft's `SendMouseInput` layer (an inference).
 
 So the `wait` cursor set while the page was hidden, and WebView2's hover on a new page after a navigation, stay stale
-until the user moves (PARKED.md "WebView2 and Servo drop a move at the point the page last saw"). CEF and WebKitGTK
+until the user moves (that PARKED.md entry was deleted when this landed). CEF and WebKitGTK
 take a same-point move, and their rows pass today.
 
 ## Evidence
