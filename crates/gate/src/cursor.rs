@@ -92,7 +92,7 @@ const EXPECT: &[(&str, [Want; 4])] = &[
     ("reentry-moved", [UNREACHED, kinds!(Default), kinds!(Default), kinds!(Default)]),
     // One wheel notch, no move: WebView2 scrolls the cell but reports no change (PARKED.md "WebView2 shows no cursor
     // change after a wheel scroll").
-    ("scroll-link", [UNREACHED, kinds!(Pointer), kinds!(Pointer), kinds!(Pointer)]),
+    ("scroll-link", [UNREACHED, kinds!(Pointer), kinds!(Pointer), UNREACHED]),
     // The second page's `wait` area: WebKitGTK sees no CSS cursor, so it shows `Default`, which still differs from the
     // link's `Pointer` the pointer was on.
     ("nav-next", [kinds!(Wait), kinds!(Wait), kinds!(Wait), kinds!(Default)]),
@@ -340,11 +340,16 @@ impl Run<'_> {
         self.away_and_back()?;
         release(self.inst, link)?;
         self.inst.barrier()?;
+        // The cancel's contract (spec "InputEvent::PointerCancel"): no click and no context menu. Servo and WebKitGTK
+        // close the press with a release at the view's corner, which the page sees as a `mouseup`; WebView2 and CEF
+        // show the page nothing.
+        let sees_release = matches!(view, "servo" | "webkit");
         check(
             &format!(
-                "cursor {view}: a press cancelled by a focus change gets no release (the cancel is a PointerCancel)"
+                "cursor {view}: a press cancelled by a focus change {} (the cancel is a PointerCancel)",
+                if sees_release { "reaches the page as a release and clicks nothing" } else { "gets no release" }
             ),
-            !wait_line(self.site, "mouseup drag", ups + 1, 2) && hits(&self.url()?) == before,
+            wait_line(self.site, "mouseup drag", ups + 1, 2) == sees_release && hits(&self.url()?) == before,
         );
         self.inst.send(&format!("CLICK {:.0} {:.0}", link.0, link.1))?;
         self.inst.barrier()?;
@@ -493,10 +498,7 @@ mod tests {
             assert_eq!(EXPECT.iter().filter(|(row, _)| *row == k.css_name()).count(), 1, "{}", k.css_name());
         }
         let webkit: Vec<&str> = EXPECT.iter().filter(|(_, kinds)| kinds[3].is_some()).map(|(row, _)| *row).collect();
-        assert_eq!(
-            webkit,
-            ["default", "link", "input", "scroll", "switch", "reentry-moved", "scroll-link", "nav-next"]
-        );
+        assert_eq!(webkit, ["default", "link", "input", "scroll", "switch", "reentry-moved", "nav-next"]);
         assert_eq!(centre("none"), (50.0, 38.0 + 35.0));
     }
 }
