@@ -395,7 +395,8 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
             inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the /cursor page to load", || site.hits("/cursor") > 0)?;
             // Input sent before Tab view is drawn goes nowhere.
             inst.export_until(&format!("tabview-{view}"), State::tab_view)?;
-            // The cells' window points and the point outside the window assume this size and a scale of 1.
+            // The cells' window points and the point outside the window assume this size; the page's zoom makes a
+            // CSS pixel a window pixel (`probes::cursor_page`).
             inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
             // CEF drops input sent before the view's first frame at Tab view's size.
             inst.send("WAITIDLE")?;
@@ -405,7 +406,7 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
                 window == Some([W, H]),
             ) {
                 return Err(io::Error::other(
-                    "the window is not 816 x 639 points: a display scale factor other than 1 is the likely cause, and the cell points and the point outside the window would be wrong",
+                    "the window is not 816 x 639 after RESIZE, so the cell points and the point outside the window would be wrong",
                 ));
             }
             let mut run = Run { inst: &mut *inst, site, view };

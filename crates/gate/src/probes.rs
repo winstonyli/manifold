@@ -102,7 +102,9 @@ pub(crate) fn cursor_cells() -> Vec<&'static str> {
 /// (its href counts up, `#hit1`, `#hit2`, so each click is seen) beside text; `drag-grab` is `grab` and `grabbing`
 /// while `:active`; `switch` turns `wait` when the page is hidden; `nav` links to `/cursor-next`. Every move, press and
 /// release beacons `/m?c=<cell>&t=<type>` (`move`, `mousedown`, `mouseup`); a release counts for the cell its press
-/// began on, so a release outside the page still reads as one on that cell.
+/// began on, so a release outside the page still reads as one on that cell. The page zooms itself by
+/// `1 / devicePixelRatio`, so a CSS pixel is a window pixel on every engine: WebView2 alone keeps its own CSS scale
+/// (the host monitor's DPI, `InputEvent`'s doc), and the headless window may sit nearest a scaled monitor.
 pub(crate) fn cursor_page() -> String {
     const GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
     let cell = |id: &str, style: &str, inner: &str| format!("<div id=\"{id}\" class=c style=\"{style}\">{inner}</div>");
@@ -132,6 +134,7 @@ pub(crate) fn cursor_page() -> String {
          .c{{box-sizing:border-box;border:1px solid #888;overflow:hidden;font:11px monospace;user-select:none}}\
          .c a{{display:block;height:100%}}.c input{{box-sizing:border-box;width:100%;height:100%}}\
          #drag a{{display:inline-block}}#drag-grab:active{{cursor:grabbing}}</style>\
+         <script>document.documentElement.style.zoom = 1 / devicePixelRatio;</script>\
          <div id=g>{cells}</div><script>\
          let down = null, hit = 1;\
          const cellOf = e => {{ const c = e.target.closest ? e.target.closest('.c') : null; return c ? c.id : '-'; }};\
