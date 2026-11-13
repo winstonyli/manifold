@@ -5,7 +5,7 @@ fn the_target_is_where_an_ease_is_going() {
     let mut camera = GraphCamera::new();
     let to = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(50.0, 50.0));
     assert_eq!(camera.target(), camera.rect);
-    camera.ease_to(to);
+    camera.ease_to(to, 0.0);
     assert_eq!(camera.target(), to);
 }
 
@@ -15,7 +15,7 @@ fn the_target_is_where_an_ease_is_going() {
 fn a_card_with_no_position_lands_at_the_camera_target() {
     let mut app = App::default();
     let to = egui::Rect::from_center_size(egui::pos2(900.0, -400.0), egui::vec2(800.0, 600.0));
-    app.camera.ease_to(to);
+    app.camera.ease_to(to, 0.0);
     let id = app.alloc_node_id();
     assert_eq!(app.placement(id, None).pos, egui::vec2(900.0, -400.0));
 }
@@ -108,7 +108,7 @@ fn a_reveal_waits_for_a_card_with_no_rect_yet() {
 #[test]
 fn a_reveal_is_dropped_while_the_background_is_held() {
     let (mut app, far) = app_with_far_card();
-    app.camera.drag_history.push_back((std::time::Instant::now(), egui::pos2(0.0, 0.0)));
+    app.camera.drag_history.push_back((0.0, egui::pos2(0.0, 0.0)));
     app.camera.reveal = Some(far);
     app.apply_camera_requests(false);
     assert!(!app.camera.is_moving() && app.camera.reveal.is_none());
@@ -170,15 +170,15 @@ fn a_drag_stops_and_refuses_camera_eases() {
 #[test]
 fn easing_the_camera_stops_a_glide() {
     let mut camera = GraphCamera::new();
-    let start = std::time::Instant::now() - std::time::Duration::from_millis(50);
+    let start = -0.05;
     camera.momentum =
         Some(PanMomentum { initial_velocity: egui::vec2(2000.0, 0.0), start, start_center: camera.rect.center() });
     let to = egui::Rect::from_center_size(egui::pos2(5000.0, 5000.0), egui::vec2(400.0, 300.0));
-    camera.ease_to(to);
+    camera.ease_to(to, 0.0);
     // Once the ease ends, the glide it replaced must not take over again.
-    camera.tween.as_mut().unwrap().start -= TRANSITION_DURATION;
-    camera.advance();
-    camera.advance();
+    camera.tween.as_mut().unwrap().start -= TRANSITION_DURATION.as_secs_f64();
+    camera.advance(0.0);
+    camera.advance(0.0);
     assert_eq!(camera.rect, to);
     assert!(camera.tween.is_none() && camera.momentum.is_none());
 }
@@ -227,12 +227,12 @@ fn begin_frame_fills_the_rect_to_the_outer_shape_and_sets_the_readout() {
 fn the_camera_is_moving_while_an_ease_or_a_glide_runs() {
     let mut camera = GraphCamera::new();
     assert!(!camera.is_moving());
-    camera.ease_to(egui::Rect::from_center_size(egui::pos2(5000.0, 5000.0), egui::vec2(400.0, 300.0)));
+    camera.ease_to(egui::Rect::from_center_size(egui::pos2(5000.0, 5000.0), egui::vec2(400.0, 300.0)), 0.0);
     assert!(camera.is_moving());
-    camera.tween.as_mut().unwrap().start -= TRANSITION_DURATION;
-    camera.advance();
+    camera.tween.as_mut().unwrap().start -= TRANSITION_DURATION.as_secs_f64();
+    camera.advance(0.0);
     assert!(!camera.is_moving());
-    let start = std::time::Instant::now();
+    let start = 0.0;
     camera.momentum =
         Some(PanMomentum { initial_velocity: egui::vec2(2000.0, 0.0), start, start_center: camera.rect.center() });
     assert!(camera.is_moving());
@@ -244,10 +244,10 @@ fn pan_to_judges_the_view_the_camera_is_headed_for() {
     let mut camera = GraphCamera::new();
     camera.jump_to(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0)));
     let to = egui::Rect::from_min_size(egui::pos2(5000.0, 5000.0), egui::vec2(400.0, 300.0));
-    camera.ease_to(to);
-    camera.pan_to(egui::Rect::from_min_size(egui::pos2(5100.0, 5100.0), egui::vec2(50.0, 50.0)));
+    camera.ease_to(to, 0.0);
+    camera.pan_to(egui::Rect::from_min_size(egui::pos2(5100.0, 5100.0), egui::vec2(50.0, 50.0)), 0.0);
     assert_eq!(camera.target(), to);
-    camera.pan_to(egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(50.0, 50.0)));
+    camera.pan_to(egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(50.0, 50.0)), 0.0);
     assert_eq!(camera.target().size(), to.size(), "the view's size, not a frame of the ease");
     assert_eq!(camera.target().center(), egui::pos2(125.0, 125.0));
 }
@@ -256,10 +256,10 @@ fn pan_to_judges_the_view_the_camera_is_headed_for() {
 fn pan_to_eases_only_when_the_card_is_not_fully_in_view() {
     let mut camera = GraphCamera::new();
     camera.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    camera.pan_to(egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(20.0, 20.0)));
+    camera.pan_to(egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(20.0, 20.0)), 0.0);
     assert!(camera.tween.is_none(), "already visible");
     let far = egui::Rect::from_min_size(egui::pos2(500.0, 0.0), egui::vec2(20.0, 20.0));
-    camera.pan_to(far);
+    camera.pan_to(far, 0.0);
     let tween = camera.tween.expect("off screen: eases");
     assert_eq!(tween.to, egui::Rect::from_center_size(far.center(), camera.rect.size()));
 }
@@ -292,10 +292,10 @@ fn an_ease_running_through_a_width_change_keeps_its_scale() {
     let mut camera = GraphCamera::new();
     camera.jump_to(egui::Rect::from_min_size(egui::pos2(-500.0, -300.0), egui::vec2(1000.0, 600.0)));
     camera.fill(wide);
-    camera.ease_to(egui::Rect::from_min_size(egui::pos2(200.0, -300.0), egui::vec2(1000.0, 600.0)));
+    camera.ease_to(egui::Rect::from_min_size(egui::pos2(200.0, -300.0), egui::vec2(1000.0, 600.0)), 0.0);
     camera.fill(narrow);
-    for _ in 0..3 {
-        camera.advance();
+    for frame in 1..=3 {
+        camera.advance(f64::from(frame) * 0.01);
         camera.fill(narrow);
         assert!((camera.transform(narrow).scaling - 1.0).abs() < 1e-4, "scale {}", camera.transform(narrow).scaling);
     }

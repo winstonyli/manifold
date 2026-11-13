@@ -43,7 +43,7 @@ impl App {
         let tab_order = self.card_tab_order();
         self.graph.card_hint = None;
         if let Some(rect) = card_tab_step(ui, &tab_order, |id| self.level_card_rect(id)) {
-            self.camera.pan_to(rect);
+            self.camera.pan_to(rect, ui.ctx().time());
         }
         self.handle_card_digits(ui, &tab_order);
         self.handle_undo_keys(ui);
@@ -156,7 +156,7 @@ impl App {
             }
         }
         if let Some(rect) = pass.pan_target {
-            self.camera.pan_to(rect);
+            self.camera.pan_to(rect, ui.ctx().time());
         }
         self.graph.card_nav_active = pass.any_focused;
         self.draw_connect_rubber_band(ui, inv_zoom, connect_target);

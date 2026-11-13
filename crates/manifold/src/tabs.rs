@@ -620,7 +620,7 @@ impl App {
         match self.viewed_image.or(self.focused) {
             Some(id) => {
                 self.transition =
-                    Some(Transition { node_id: id, kind: TransitionKind::ToGraph, start: std::time::Instant::now() });
+                    Some(Transition { node_id: id, kind: TransitionKind::ToGraph, start: self.egui_ctx.time() });
             }
             // No focused tab and no viewed image (shouldn't normally
             // happen — Item view always has one — but nothing to animate

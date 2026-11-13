@@ -25,9 +25,9 @@ impl GraphCamera {
         self.reveal = None;
     }
 
-    /// Eases from the current rect to `to` over `TRANSITION_DURATION`.
-    pub(crate) fn ease_to(&mut self, to: egui::Rect) {
-        self.tween = Some(GraphCameraTween { from: self.rect, to, start: std::time::Instant::now() });
+    /// Eases from the current rect to `to` over `TRANSITION_DURATION`, from frame time `now`.
+    pub(crate) fn ease_to(&mut self, to: egui::Rect, now: f64) {
+        self.tween = Some(GraphCameraTween { from: self.rect, to, start: now });
         self.momentum = None;
     }
 
@@ -49,11 +49,10 @@ impl GraphCamera {
     /// `build_graph_ui`'s `Scene::show` may also nudge from user pan/zoom input this
     /// same frame) so an in-progress user pan can't throw off where the
     /// animation is actually headed.
-    pub(crate) fn advance(&mut self) {
+    pub(crate) fn advance(&mut self, now: f64) {
         if let Some(tween) = self.tween {
-            let elapsed = tween.start.elapsed();
-            let t = (elapsed.as_secs_f32() / TRANSITION_DURATION.as_secs_f32()).clamp(0.0, 1.0);
-            let eased = t * t * (3.0 - 2.0 * t);
+            let elapsed = crate::frame_time::since(tween.start, now);
+            let eased = crate::frame_time::smoothstep(tween.start, now, TRANSITION_DURATION);
             self.rect = egui::Rect::from_min_max(
                 tween.from.min + (tween.to.min - tween.from.min) * eased,
                 tween.from.max + (tween.to.max - tween.from.max) * eased,
@@ -65,7 +64,7 @@ impl GraphCamera {
             // Pan momentum -- see `PanMomentum`'s own doc comment.
             // Mutually exclusive with the tween above (both would
             // otherwise fight over `camera.rect` the same frame).
-            let elapsed = momentum.start.elapsed();
+            let elapsed = crate::frame_time::since(momentum.start, now);
             let t = elapsed.as_secs_f32();
             let decay = (-PAN_MOMENTUM_DECAY * t).exp();
             let displacement = momentum.initial_velocity * ((1.0 - decay) / PAN_MOMENTUM_DECAY);
@@ -138,7 +137,7 @@ impl GraphCamera {
     /// A frame's camera work before its `Scene`: advance any tween or glide, keep repainting while one runs, fill
     /// `rect` to `outer`'s shape (`fill`) and set the zoom readout. Returns `transform(outer)`.
     pub(crate) fn begin_frame(&mut self, ctx: &egui::Context, outer: egui::Rect) -> egui::emath::TSTransform {
-        self.advance();
+        self.advance(ctx.time());
         if self.tween.is_some() || self.momentum.is_some() {
             ctx.request_repaint();
         }
@@ -148,11 +147,12 @@ impl GraphCamera {
         transform
     }
 
-    /// Eases the camera so `card` is in view, centred on it when it won't be fully visible where the camera is headed.
-    pub(crate) fn pan_to(&mut self, card: egui::Rect) {
+    /// Eases the camera so `card` is in view, centred on it when it won't be fully visible where the camera is headed,
+    /// from frame time `now`.
+    pub(crate) fn pan_to(&mut self, card: egui::Rect, now: f64) {
         let view = self.target();
         if !view.contains_rect(card) {
-            self.ease_to(egui::Rect::from_center_size(card.center(), view.size()));
+            self.ease_to(egui::Rect::from_center_size(card.center(), view.size()), now);
         }
     }
 }
@@ -255,7 +255,7 @@ impl App {
         if let Some((id, rect)) = self.camera.reveal.and_then(|id| Some((id, self.card_rect(id)?))) {
             self.camera.reveal = None;
             if self.in_level(id) && self.camera.drag_history.is_empty() {
-                self.camera.pan_to(rect);
+                self.camera.pan_to(rect, self.egui_ctx.time());
             }
         }
         // An ease would move the world under a dragged card, so a drag ends any (a press-drag can follow
@@ -398,7 +398,7 @@ impl App {
             // A fresh grab of the background cancels any momentum still
             // gliding from an earlier release -- "grab it to stop it".
             self.camera.momentum = None;
-            self.camera.drag_history.push_back((std::time::Instant::now(), scene_rect.center()));
+            self.camera.drag_history.push_back((ui.ctx().time(), scene_rect.center()));
             while self.camera.drag_history.len() > PAN_HISTORY_LEN {
                 self.camera.drag_history.pop_front();
             }
@@ -407,13 +407,13 @@ impl App {
                 if let (Some(&(t0, p0)), Some(&(t1, p1))) =
                     (self.camera.drag_history.front(), self.camera.drag_history.back())
                 {
-                    let dt = (t1 - t0).as_secs_f32();
+                    let dt = (t1 - t0) as f32;
                     if dt > 0.01 {
                         let velocity = (p1 - p0) / dt;
                         if velocity.length() >= PAN_MOMENTUM_MIN_SPEED {
                             self.camera.momentum = Some(PanMomentum {
                                 initial_velocity: velocity,
-                                start: std::time::Instant::now(),
+                                start: ui.ctx().time(),
                                 start_center: scene_rect.center(),
                             });
                         }

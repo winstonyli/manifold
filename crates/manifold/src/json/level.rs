@@ -563,7 +563,7 @@ impl App {
         // the camera is headed, so clicking what's on screen never moves it.
         let view = self.camera.target();
         if let Some(target) = level.entry_rect(pointer).filter(|r| !view.contains_rect(*r)) {
-            self.camera.ease_to(egui::Rect::from_center_size(target.center(), view.size()));
+            self.camera.ease_to(egui::Rect::from_center_size(target.center(), view.size()), self.egui_ctx.time());
         }
         // The rows are rebuilt only if this opened something (spec: "rebuilt
         // only when its expansion or the search changes"); a search shows

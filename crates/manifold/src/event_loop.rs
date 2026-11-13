@@ -185,7 +185,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             event_loop.set_control_flow(ControlFlow::WaitUntil(self.pacing.next_idle_frame));
-        } else if !self.headless {
+        } else if self.draws_unasked() {
             let due = if self.present_blocks() { None } else { Some(self.pacing.last_present + self.frame_interval()) };
             match due.filter(|d| std::time::Instant::now() < *d) {
                 Some(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
@@ -325,12 +325,7 @@ impl ApplicationHandler<UserEvent> for App {
                     focused_tab
                 ));
                 self.drain_tab_events();
-                // Checked before building this frame's UI so that, the
-                // instant a `Transition` completes, this same frame already
-                // renders the real destination view instead of an extra
-                // stale transitioning frame.
-                self.finish_transition_if_done();
-
+                // Ends a finished `Transition` first, on this frame's time.
                 let egui_output = tracing::info_span!("egui").in_scope(|| self.run_egui_frame());
                 // egui asks for the next frame itself while something it
                 // draws is animating.
@@ -352,7 +347,7 @@ impl ApplicationHandler<UserEvent> for App {
 
                 tracing::info_span!("render").in_scope(|| self.render_frame(egui_output));
                 self.pacing.last_present = std::time::Instant::now();
-                if !self.is_idle() && self.present_blocks() {
+                if self.draws_unasked() && !self.is_idle() && self.present_blocks() {
                     if let Some(window) = &self.window {
                         window.request_redraw();
                     }

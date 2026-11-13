@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn a_stalled_graph_ease_does_not_hold_idle_outside_the_graph() {
         let mut app = App::default();
-        app.camera.ease_to(egui::Rect::from_min_size(egui::pos2(500.0, 500.0), egui::vec2(100.0, 100.0)));
+        app.camera.ease_to(egui::Rect::from_min_size(egui::pos2(500.0, 500.0), egui::vec2(100.0, 100.0)), 0.0);
         assert!(app.camera.is_moving());
         app.view_mode = ViewMode::Graph;
         assert!(!app.debug_idle(), "the Graph is drawing it");

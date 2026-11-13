@@ -131,8 +131,7 @@ mod tests {
         assert!(!app.tab_visible(id, false), "a framed background tab");
         app.focused = Some(id);
         assert!(!app.tab_visible(id, false), "focused, but the Graph shows");
-        app.transition =
-            Some(Transition { node_id: id, kind: TransitionKind::ToGraph, start: std::time::Instant::now() });
+        app.transition = Some(Transition { node_id: id, kind: TransitionKind::ToGraph, start: app.egui_ctx.time() });
         assert!(app.tab_visible(id, false), "animating to or from its card");
         app.transition = None;
         app.view_mode = ViewMode::Item;

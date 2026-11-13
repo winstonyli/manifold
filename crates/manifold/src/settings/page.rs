@@ -652,7 +652,7 @@ impl App {
         if req.export_requested {
             if let Some((path, toast)) = save_dialog_with_toast("session.json", "Session") {
                 if self.export_session_to(&path) {
-                    self.queue_toast(toast.0);
+                    self.queue_toast(toast);
                 }
             }
         }
@@ -670,7 +670,7 @@ impl App {
         if req.export_bookmarks_requested {
             if let Some((path, toast)) = save_dialog_with_toast("bookmarks.json", "Bookmarks") {
                 bookmarks::save_to(&self.bookmarks, &path);
-                self.queue_toast(toast.0);
+                self.queue_toast(toast);
             }
         }
         if req.import_bookmarks_requested {

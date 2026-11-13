@@ -23,6 +23,7 @@ mod export;
 mod failure_toasts;
 mod favicon_fetch;
 mod fetched;
+mod frame_time;
 mod gpu;
 mod graph_ui;
 mod groups;

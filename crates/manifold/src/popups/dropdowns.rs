@@ -794,7 +794,7 @@ impl App {
                     });
                     camera.rect = rect;
                     if let Some(target) = pass.pan_target {
-                        camera.pan_to(target);
+                        camera.pan_to(target, ui.ctx().time());
                     }
                     // The pages' labels and icon letters, at screen size over the scene, clipped to the popup.
                     let transform = camera.transform(outer);

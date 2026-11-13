@@ -40,7 +40,8 @@ pub(crate) enum TransitionKind {
 pub(crate) struct Transition {
     pub(crate) node_id: NodeId,
     pub(crate) kind: TransitionKind,
-    pub(crate) start: std::time::Instant,
+    /// Frame time (`frame_time`).
+    pub(crate) start: f64,
 }
 
 pub(crate) const TRANSITION_DURATION: std::time::Duration = std::time::Duration::from_millis(220);
@@ -50,6 +51,7 @@ pub(crate) const TRANSITION_DURATION: std::time::Duration = std::time::Duration:
 /// direction `transition.kind` runs.
 pub(crate) fn transition_eased_rect(
     transition: &Transition,
+    now: f64,
     item_rect: egui::Rect,
     graph_rect: egui::Rect,
 ) -> egui::Rect {
@@ -57,10 +59,7 @@ pub(crate) fn transition_eased_rect(
         TransitionKind::ToGraph => (item_rect, graph_rect),
         TransitionKind::ToItem => (graph_rect, item_rect),
     };
-    let t = (transition.start.elapsed().as_secs_f32() / TRANSITION_DURATION.as_secs_f32()).clamp(0.0, 1.0);
-    // Smoothstep: eases in and out, rather than the constant-velocity
-    // (and slightly mechanical-looking) feel of plain linear `lerp`.
-    let eased = t * t * (3.0 - 2.0 * t);
+    let eased = crate::frame_time::smoothstep(transition.start, now, TRANSITION_DURATION);
     egui::Rect::from_min_max(from.min + (to.min - from.min) * eased, from.max + (to.max - from.max) * eased)
 }
 
@@ -83,7 +82,8 @@ pub(crate) fn transition_eased_rect(
 pub(crate) struct GraphCameraTween {
     pub(crate) from: egui::Rect,
     pub(crate) to: egui::Rect,
-    pub(crate) start: std::time::Instant,
+    /// Frame time (`frame_time`).
+    pub(crate) start: f64,
 }
 
 /// A background pan drag released with enough speed keeps the camera
@@ -103,7 +103,8 @@ pub(crate) struct GraphCameraTween {
 #[derive(Clone, Copy)]
 pub(crate) struct PanMomentum {
     pub(crate) initial_velocity: egui::Vec2,
-    pub(crate) start: std::time::Instant,
+    /// Frame time (`frame_time`).
+    pub(crate) start: f64,
     pub(crate) start_center: egui::Pos2,
 }
 
@@ -157,8 +158,7 @@ impl App {
         // `Some` regardless of `view_mode` (see its own doc comment) —
         // `finish_transition_if_done` is what actually matters once the
         // animation completes.
-        self.transition =
-            Some(Transition { node_id: id, kind: TransitionKind::ToItem, start: std::time::Instant::now() });
+        self.transition = Some(Transition { node_id: id, kind: TransitionKind::ToItem, start: self.egui_ctx.time() });
     }
 
     /// Checked once per frame, before rendering: once a `Transition`'s
@@ -167,11 +167,11 @@ impl App {
     /// `ToGraph` specifically — the tab stops rendering on the next
     /// `sync_tab_visibility`, now that its last real frame has been
     /// captured into the thumbnail it just shrank into).
-    pub(crate) fn finish_transition_if_done(&mut self) {
+    pub(crate) fn finish_transition_if_done(&mut self, now: f64) {
         let Some(transition) = &self.transition else {
             return;
         };
-        if transition.start.elapsed() < TRANSITION_DURATION {
+        if crate::frame_time::since(transition.start, now) < TRANSITION_DURATION {
             return;
         }
         let kind = transition.kind;
@@ -194,13 +194,14 @@ impl App {
     /// `transition.kind`. At the card end the page is scaled to cover the thumbnail area
     /// (`cover_uv`, as `paint_tab_body` crops it), so the quad lands on what the card shows.
     pub(crate) fn transition_content_rects_points(&self, transition: &Transition) -> (egui::Rect, egui::Rect) {
+        let now = self.egui_ctx.time();
         let screen = self.screen_size_points();
         let full_content_rect = egui::Rect::from_min_size(
             egui::pos2(0.0, CHROME_HEIGHT_POINTS),
             egui::vec2(screen.x, (screen.y - CHROME_HEIGHT_POINTS).max(0.0)),
         );
         if !self.nodes.contains_key(&transition.node_id) {
-            let rect = transition_eased_rect(transition, full_content_rect, full_content_rect);
+            let rect = transition_eased_rect(transition, now, full_content_rect, full_content_rect);
             return (rect, rect);
         }
         // Same rect `paint_tab_body` blits the thumbnail at, so the transition starts and ends on it.
@@ -216,8 +217,8 @@ impl App {
             None => clip_end,
         };
         (
-            transition_eased_rect(transition, full_content_rect, viewport_end),
-            transition_eased_rect(transition, full_content_rect, clip_end),
+            transition_eased_rect(transition, now, full_content_rect, viewport_end),
+            transition_eased_rect(transition, now, full_content_rect, clip_end),
         )
     }
 
@@ -227,6 +228,7 @@ impl App {
     /// the user left on exit), so the aspect ratio is right throughout.
     /// `None` for a non-Image transition or a missing node/texture.
     pub(crate) fn image_transition_frame(&self, transition: &Transition) -> Option<(egui::TextureId, egui::Rect)> {
+        let now = self.egui_ctx.time();
         let node = self.nodes.get(&transition.node_id)?;
         let image = node.as_image()?;
         let tex_id = self.gpu.as_ref()?.image_id(transition.node_id)?;
@@ -238,7 +240,7 @@ impl App {
         let body = self.item_body_rect();
         let (scale, pan) = self.image_view.effective(size, body.size());
         let view = image_display_rect(body, size, scale, pan);
-        Some((tex_id, transition_eased_rect(transition, view, card)))
+        Some((tex_id, transition_eased_rect(transition, now, view, card)))
     }
 
     /// M2's swap sequence, now per-tab and driven by the engine-picker

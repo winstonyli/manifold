@@ -136,7 +136,7 @@ impl App {
         self.drain_tab_events();
         // A non-blocking present mode leaves the active loop waiting out its frame interval; a page's own frame
         // draws at once instead (the page's frame rate bounds how often).
-        if !self.present_blocks() {
+        if self.draws_unasked() && !self.present_blocks() {
             if let Some(window) = &self.window {
                 window.request_redraw();
             }
@@ -157,6 +157,13 @@ impl App {
         if self.pacing.frame_burst.1 >= BUSY_FRAMES {
             self.mark_active();
         }
+    }
+
+    /// Whether the loop draws frames nobody asked for (the display's rate, a page's new frame). A headless window
+    /// draws only the frames the debug commands draw or wait on: its clock steps once a frame (`frame_time`), so a
+    /// frame drawn between two commands would move everything timed by however many the machine had time for.
+    pub(super) fn draws_unasked(&self) -> bool {
+        !self.headless
     }
 
     /// Whether the loop can run at `IDLE_FRAME`: a real window, nothing
@@ -184,14 +191,14 @@ impl App {
         !self.headless && self.window.as_ref().is_some_and(|w| w.is_minimized() == Some(true))
     }
 
-    /// What a frame does before building its UI, minus the UI itself; and every tab stops capturing
+    /// What a frame does before building its UI, minus the UI itself (a view transition waits: it ends on frame time,
+    /// which stands still with no frames); and every tab stops capturing
     /// (`tab_visible`), since otherwise the engine and WebView2 keep using ~15% of a core behind a minimized window.
     pub(super) fn minimized_tick(&mut self) {
         self.poll_store();
         self.poll_trail_focus();
         self.poll_view_installs();
         self.drain_tab_events();
-        self.finish_transition_if_done();
         self.sync_tab_visibility(true, std::time::Instant::now());
     }
 }

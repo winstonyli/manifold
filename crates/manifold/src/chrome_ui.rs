@@ -43,13 +43,9 @@ impl App {
     /// context menu): it just times out, and clicks pass through it to the
     /// card or page underneath. Fades in over its first
     /// `TOAST_FADE_IN` and out over its last `TOAST_FADE_OUT` rather than
-    /// popping on and cutting off instantly -- driven directly off
-    /// `shown_at.elapsed()` (this app's winit loop runs `ControlFlow::Poll`,
-    /// so it's already redrawing every frame regardless; no extra
-    /// `request_repaint` needed for a time-based fade to animate smoothly),
-    /// not `ctx.animate_bool` -- unlike the toggle-bool dropdown popups,
-    /// this already has a real wall-clock lifetime to derive opacity from
-    /// directly. Despite the field's own name, the message is the caller's
+    /// popping on and cutting off instantly -- driven directly off the frame time
+    /// since it was first drawn (`frame_time`), not `ctx.animate_bool` -- unlike the toggle-bool dropdown popups,
+    /// this already has a lifetime to derive opacity from directly. Despite the field's own name, the message is the caller's
     /// full text, so it also carries unrelated short-lived messages
     /// (e.g. a crash/respawn notice, see `ViewToHost` handling below).
     fn build_save_toast(&mut self, ui: &mut egui::Ui) {
@@ -62,12 +58,11 @@ impl App {
             ui.ctx().request_repaint_after(failure_toasts::WINDOW);
         }
         if self.toasts.save_toast.is_none() {
-            self.toasts.save_toast =
-                self.toasts.save_toast_queue.pop_front().map(|message| (message, std::time::Instant::now()));
+            self.toasts.save_toast = self.toasts.save_toast_queue.pop_front().map(|message| (message, ui.ctx().time()));
         }
         let Some((message, shown_at)) = &self.toasts.save_toast else { return };
         let held = self.toasts.hold.as_ref().is_some_and(|text| message.contains(text.as_str()));
-        let elapsed = if held { TOAST_FADE_IN } else { shown_at.elapsed() };
+        let elapsed = if held { TOAST_FADE_IN } else { crate::frame_time::since(*shown_at, ui.ctx().time()) };
         if elapsed >= SAVE_TOAST_DURATION {
             if self.toasts.undo.as_ref().is_some_and(|(shown, _, _)| shown == message) {
                 self.toasts.undo = None;
@@ -281,7 +276,7 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.build_save_toast(ui));
             output.textures_delta.clear();
         };
-        let expired = std::time::Instant::now() - 2 * crate::SAVE_TOAST_DURATION;
+        let expired = ctx.time() - 2.0 * crate::SAVE_TOAST_DURATION.as_secs_f64();
         app.toasts.save_toast = Some(("Saved a.png".to_owned(), expired));
         app.toasts.hold = Some("a.png".to_owned());
         draw(&mut app);

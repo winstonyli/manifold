@@ -13,7 +13,7 @@ pub(crate) const WINDOW: Duration = Duration::from_millis(1500);
 pub(crate) struct Toasts {
     /// A brief toast message (full text, not just a path -- see `build_
     /// save_toast`'s own doc comment) for the most recent completed
-    /// download/save or crash/respawn notice, and when it was first drawn —
+    /// download/save or crash/respawn notice, and the frame time it was first drawn at (`frame_time`) —
     /// cleared once `SAVE_TOAST_DURATION` has passed, at which point the
     /// next queued message (`save_toast_queue`) takes over, if any. Was
     /// "latest wins" with no queue at all until this session, when a
@@ -22,7 +22,7 @@ pub(crate) struct Toasts {
     /// replace it, unlike `FindState::result`'s own "latest wins" (correct
     /// there -- a stale search count would be actively wrong, whereas a
     /// dropped one-time notification like "tab crashed" is just gone).
-    pub(crate) save_toast: Option<(String, std::time::Instant)>,
+    pub(crate) save_toast: Option<(String, f64)>,
     /// See `save_toast`'s own doc comment -- messages waiting to be shown,
     /// one at a time in order, each after the previous one's
     /// `SAVE_TOAST_DURATION` elapses. Pushed to by `queue_toast` (and
@@ -105,7 +105,7 @@ mod tests {
     fn clear_drops_the_shown_queued_held_and_undoable_toasts() {
         let t0 = Instant::now();
         let mut toasts = Toasts {
-            save_toast: Some(("Saved a".into(), t0)),
+            save_toast: Some(("Saved a".into(), 0.0)),
             save_toast_queue: ["Saved b".to_owned()].into(),
             undo: Some(("Saved a".into(), 1, false)),
             hold: Some("Saved".into()),

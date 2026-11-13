@@ -178,7 +178,7 @@ impl App {
         let strip = self.level_items().into_iter().filter(|e| e.origin == Origin::Virtual("trail"));
         let view = strip.fold(None, |acc: Option<egui::Rect>, e| Some(acc.map_or(e.rect, |r| r.union(e.rect))));
         if let Some(strip) = view {
-            self.camera.pan_to(card.union(strip));
+            self.camera.pan_to(card.union(strip), self.egui_ctx.time());
         }
     }
 }

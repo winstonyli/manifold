@@ -4,17 +4,17 @@
 /// Bookmarks, one Group) on success. Doesn't write anything itself, and
 /// deliberately isn't a method on `App` -- the caller still does its own
 /// serialization (`self.export_session_to(&path)`, etc.)
-/// and sets `self.toasts.save_toast`, which a `&mut self` helper here couldn't
+/// and queues the toast (`queue_toast`), which a `&mut self` helper here couldn't
 /// do without a borrow conflict against a closure also wanting to touch
 /// `self`. Previously this dialog-plus-toast tail was hand-copied three
 /// times, differing only in the default filename and the filter's label.
 pub(crate) fn save_dialog_with_toast(
     default_name: impl Into<String>,
     filter_label: &str,
-) -> Option<(std::path::PathBuf, (String, std::time::Instant))> {
+) -> Option<(std::path::PathBuf, String)> {
     let path =
         rfd::FileDialog::new().set_file_name(default_name.into()).add_filter(filter_label, &["json"]).save_file()?;
-    let toast = (format!("Saved {}", path.display()), std::time::Instant::now());
+    let toast = format!("Saved {}", path.display());
     Some((path, toast))
 }
 

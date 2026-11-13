@@ -811,26 +811,11 @@ pub(crate) fn paint_card_control(
                 // rects, not a speaker/equalizer glyph, same
                 // "this app's font can't be trusted with
                 // symbol glyphs" reasoning as everywhere else.
-                // Animated off the real OS clock (`SystemTime`)
-                // rather than `ui.input(|i| i.time)` — found
-                // live that the latter reads as frozen across
-                // separate headless `SCREENSHOT`-triggered
-                // redraws despite each one genuinely re-running
-                // this code (confirmed via the also-fresh
-                // `audio_playing` state each time), while
-                // `SystemTime::now()` reliably ticks between
-                // them. Three bars on staggered sine phases so
-                // they don't all move in lockstep. This app
-                // already requests a redraw unconditionally at
-                // the end of every frame (see `RedrawRequested`'s
-                // own handling), so nothing further is needed
-                // to keep it animating on its own.
+                // Three bars on staggered sine phases so they don't all move in lockstep, on frame time
+                // (`frame_time`), so a headless shot of them repeats.
                 // An idle window draws at a lower rate than the bars need.
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-                let t = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs_f64())
-                    .unwrap_or(0.0);
+                let t = ui.ctx().time();
                 let bar_w = 2.5 * inv_zoom;
                 let gap = 1.5 * inv_zoom;
                 let max_h = 10.0 * inv_zoom;

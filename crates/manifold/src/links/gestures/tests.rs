@@ -933,13 +933,13 @@ fn a_tap_during_a_glide_or_a_camera_tween_deletes_nothing() {
     let on = line_middle(&app, ab);
     app.camera.momentum = Some(crate::view_modes::PanMomentum {
         initial_velocity: egui::vec2(1.0, 0.0),
-        start: std::time::Instant::now(),
+        start: app.egui_ctx.time(),
         start_center: app.camera.rect.center(),
     });
     h.click(&mut app, on);
     assert!(app.camera.momentum.is_none(), "the tap stopped the glide");
     assert_eq!(app.links_naming(a), std::slice::from_ref(&ab), "and took no line");
-    app.camera.ease_to(app.camera.rect);
+    app.camera.ease_to(app.camera.rect, app.egui_ctx.time());
     h.click(&mut app, on);
     assert_eq!(app.links_naming(a), std::slice::from_ref(&ab), "a tap during a tween takes no line");
     app.camera.jump_to(app.camera.rect);
@@ -1384,7 +1384,7 @@ fn a_handle_press_stops_a_glide_and_the_drag_starts_none() {
     h.frame(&mut app, vec![egui::Event::PointerMoved(handle)]);
     app.camera.momentum = Some(crate::view_modes::PanMomentum {
         initial_velocity: egui::vec2(1.0, 0.0),
-        start: std::time::Instant::now(),
+        start: app.egui_ctx.time(),
         start_center: app.camera.rect.center(),
     });
     h.frame(&mut app, vec![press(handle, true)]);

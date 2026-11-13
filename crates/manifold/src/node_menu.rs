@@ -948,7 +948,7 @@ impl App {
                 if let Some(json) = self.export_inline_json(id) {
                     if let Some((path, toast)) = save_dialog_with_toast(name, "JSON") {
                         write_json_export(&json, &path, "json");
-                        self.queue_toast(toast.0);
+                        self.queue_toast(toast);
                     }
                 }
             }
@@ -998,7 +998,7 @@ impl App {
                 if let Some(json) = self.export_group_json(id) {
                     if let Some((path, toast)) = save_dialog_with_toast(name, "Group") {
                         write_json_export(&json, &path, "group");
-                        self.queue_toast(toast.0);
+                        self.queue_toast(toast);
                     }
                 }
             }

@@ -11,6 +11,12 @@ impl App {
         match (self.egui_state.take(), self.window.clone()) {
             (Some(mut state), Some(window)) => {
                 let mut raw_input = state.take_egui_input(window.as_ref());
+                if self.headless {
+                    crate::frame_time::step_headless(&mut raw_input);
+                }
+                // Before the UI is built and the wheel is mapped below, so a transition that has run its course
+                // already shows its destination this frame.
+                self.finish_transition_if_done(crate::frame_time::of_input(&self.egui_ctx, &raw_input));
                 // `egui::Scene` (the graph view's pan/zoom container)
                 // hardcodes ctrl+scroll as its zoom gesture and plain
                 // scroll as pan -- not configurable via its builder,

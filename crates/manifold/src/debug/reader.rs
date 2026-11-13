@@ -193,11 +193,9 @@ pub(crate) struct HeadlessDebug {
 }
 
 impl App {
-    /// Runs one parsed debug line (`DebugJob`), after letting a finished view transition end: a transition only ends
-    /// in a frame, and frames can stall for seconds on a busy GPU, so one that ran out long ago could still be `Some`
-    /// here and make the ENTER/ESCAPE/arrow guards drop their key.
+    /// Runs one parsed debug line (`DebugJob`). A view transition ends on frame time (`frame_time`), so the last frame
+    /// already ended any that had run out.
     pub(crate) fn run_debug_job(&mut self, event_loop: &ActiveEventLoop, job: DebugJob) {
-        self.finish_transition_if_done();
         (job.run)(self, event_loop);
     }
 }

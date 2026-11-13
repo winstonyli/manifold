@@ -139,7 +139,7 @@ fn the_rule_fails_over_a_foreground_area() {
 #[test]
 fn the_rule_fails_during_a_transition() {
     let (mut app, a, _pa) = rig();
-    app.transition = Some(Transition { node_id: a, kind: TransitionKind::ToGraph, start: Instant::now() });
+    app.transition = Some(Transition { node_id: a, kind: TransitionKind::ToGraph, start: app.egui_ctx.time() });
     assert_eq!(app.point_owner(), None);
 }
 

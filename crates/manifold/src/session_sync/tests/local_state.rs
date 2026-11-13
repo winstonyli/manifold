@@ -259,7 +259,7 @@ fn personal_state_applies_the_level_in_views_camera_and_keeps_the_others() {
     assert_eq!(app.scoped.level_views[&None], top, "kept for the switch back");
     assert_eq!(app.local_state().levels, levels, "written back as read");
     let ahead = world_rect(0.0, 0.0, 50.0, 50.0);
-    app.camera.ease_to(ahead);
+    app.camera.ease_to(ahead, 0.0);
     assert_eq!(app.local_state().levels[&Some(g)].camera_rect(), Some(ahead), "a running ease writes where it goes");
 }
 

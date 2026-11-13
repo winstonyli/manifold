@@ -209,7 +209,7 @@ pub(crate) struct GraphCamera {
     /// background pan for any reason, so a stale sample from an unrelated
     /// earlier gesture can never leak into a later release's velocity
     /// estimate.
-    pub(crate) drag_history: std::collections::VecDeque<(std::time::Instant, egui::Pos2)>,
+    pub(crate) drag_history: std::collections::VecDeque<(f64, egui::Pos2)>,
     /// Set by `restore_session` and `replace_running_session`, and
     /// cleared by `apply_local` when personal state brings back a camera
     /// for the level. Still set, there's no framing to keep (a first
