@@ -25,6 +25,9 @@ const BLIND: Want = None;
 /// host folds to the arrow, so the row would only check the fold the `cell` row already does.
 const UNNAMED: Want = None;
 
+/// Not asserted: the engine does not do what the cell drives, parked (see the rows that use it).
+const UNREACHED: Want = None;
+
 macro_rules! kinds {
     ($($kind:ident),+) => { Some(&[$(P::$kind),+]) };
 }
@@ -33,15 +36,15 @@ macro_rules! kinds {
 const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 
 /// The kinds each cell must show, per engine (`ENGINES`), from the spec's host sections. WebView2 reports 13 named
-/// kinds, folds `all-scroll`, `no-drop` and the eight edge resizes into them, shows its ten unnamed kinds as the arrow
-/// and `none` and `context-menu` as no pointer; CEF is 1:1 except `all-scroll` as `Move` and an image cursor as the
+/// kinds, folds `all-scroll`, `no-drop` and the eight edge resizes into them, shows its ten unnamed kinds and `context-menu`
+/// (the arrow, with a handle) as the arrow and `none` and a transparent `url()` image as no pointer; CEF is 1:1 except `all-scroll` as `Move` and an image cursor as the
 /// arrow; Servo is 1:1 (its rows are inferred until its first run); WebKitGTK asserts only what its hit test sees.
 /// The extra rows (`switch-hidden`, `nav-next`) are for the parts below.
 const EXPECT: &[(&str, [Want; 4])] = &[
     ("none", [kinds!(None), kinds!(None), kinds!(None), BLIND]),
     ("default", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
     ("pointer", [kinds!(Pointer), kinds!(Pointer), kinds!(Pointer), BLIND]),
-    ("context-menu", [kinds!(None), kinds!(ContextMenu), kinds!(ContextMenu), BLIND]),
+    ("context-menu", [kinds!(Default), kinds!(ContextMenu), kinds!(ContextMenu), BLIND]),
     ("help", [kinds!(Help), kinds!(Help), kinds!(Help), BLIND]),
     ("progress", [kinds!(Progress), kinds!(Progress), kinds!(Progress), BLIND]),
     ("wait", [kinds!(Wait), kinds!(Wait), kinds!(Wait), BLIND]),
@@ -73,14 +76,23 @@ const EXPECT: &[(&str, [Want; 4])] = &[
     ("all-scroll", [kinds!(Move), kinds!(Move), kinds!(AllScroll), BLIND]),
     ("zoom-in", [kinds!(Default), kinds!(ZoomIn), kinds!(ZoomIn), BLIND]),
     ("zoom-out", [kinds!(Default), kinds!(ZoomOut), kinds!(ZoomOut), BLIND]),
-    // WebView2 reported both inside one cell (the image at one point, its fallback at another); CEF gives the image,
-    // not the fallback; Servo and WebKitGTK give the fallback or nothing.
-    ("url-crosshair", [kinds!(Crosshair, Default), kinds!(Default), kinds!(Crosshair), BLIND]),
+    // The image is a transparent 1x1 gif: WebView2 reports it as a null handle, no pointer (run
+    // 2026-11-12-pc-cursor-webview2-8, the cell's centre); CEF gives the image, not the fallback; Servo and WebKitGTK
+    // give the fallback or nothing.
+    ("url-crosshair", [kinds!(None), kinds!(Default), kinds!(Crosshair), BLIND]),
     ("link", [kinds!(Pointer), kinds!(Pointer), kinds!(Pointer), kinds!(Pointer)]),
     ("input", [kinds!(Text), kinds!(Text), kinds!(Text), kinds!(Text)]),
     ("scroll", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
     ("switch", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
-    ("switch-hidden", [kinds!(Wait), kinds!(Wait), kinds!(Wait), BLIND]),
+    // After the focus returns or a navigation, the page gets a `move` line with no move sent from here; after the focus
+    // it also shows `wait`. WebView2 shows none of it: the re-entry move lands on the point the page last saw and the
+    // engine drops it (PARKED.md "WebView2 drops a move at the point the page last saw"), though the new page's own
+    // `wait` shows. `reentry-moved` has no kinds; only whether it is asserted matters.
+    ("switch-hidden", [UNREACHED, kinds!(Wait), kinds!(Wait), BLIND]),
+    ("reentry-moved", [UNREACHED, kinds!(Default), kinds!(Default), kinds!(Default)]),
+    // One wheel notch, no move: WebView2 scrolls the cell but reports no change (PARKED.md "WebView2 shows no cursor
+    // change after a wheel scroll").
+    ("scroll-link", [UNREACHED, kinds!(Pointer), kinds!(Pointer), kinds!(Pointer)]),
     // The second page's `wait` area: WebKitGTK sees no CSS cursor, so it shows `Default`, which still differs from the
     // link's `Pointer` the pointer was on.
     ("nav-next", [kinds!(Wait), kinds!(Wait), kinds!(Wait), kinds!(Default)]),
@@ -90,6 +102,10 @@ const EXPECT: &[(&str, [Want; 4])] = &[
 /// In the order the stage runs them: `switch` before `drag`, whose part 3 hides the page and so turns `switch` to `wait`;
 /// `nav` last, it leaves the page.
 const PARTS: [&str; 5] = ["scroll", "switch", "drag", "drag-grab", "nav"];
+
+/// How far a re-sent move alternates from the cell point: WebView2 floors a point to CSS px (a scale of 1.25 here), so one
+/// window px can be the same point to the engine and the move is dropped.
+const RETRY_STEP: f64 = 3.0;
 
 /// Longest a report is awaited: the host sends it asynchronously (and WebKitGTK from WSL).
 const REPORT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -140,11 +156,13 @@ struct Run<'a> {
     inst: &'a mut Instance,
     site: &'a Site,
     view: &'a str,
+    /// Whether the last cell visited showed `none`.
+    hidden: bool,
 }
 
 impl Run<'_> {
     /// Polls `page_cursor` until it is one of `want` or `REPORT_TIMEOUT` passes, re-sending a move at `again` each
-    /// time when given (a dropped move is retried; the point alternates by a pixel so it is always a move). Returns
+    /// time when given (a dropped move is retried; the point alternates by `RETRY_STEP` so it is always a move). Returns
     /// whether it matched and the last cursor seen.
     fn poll(&mut self, again: Option<(f64, f64)>, want: &[P]) -> io::Result<(bool, String)> {
         let deadline = Instant::now() + REPORT_TIMEOUT;
@@ -152,7 +170,7 @@ impl Run<'_> {
         loop {
             if let Some((x, y)) = again {
                 self.inst.send(&format!("MOUSEMOVE {:.0} {:.0}", x + flip, y))?;
-                flip = 1.0 - flip;
+                flip = RETRY_STEP - flip;
             }
             let state = self.inst.export_state("cursor")?;
             let got = state.page_cursor().unwrap_or("null").to_owned();
@@ -170,6 +188,7 @@ impl Run<'_> {
     fn visit(&mut self, at: (f64, f64), label: &str, want: &[P]) -> io::Result<bool> {
         self.inst.send(&format!("MOUSEMOVE {:.0} {:.0}", at.0, at.1))?;
         let (ok, got) = self.poll(Some(at), want)?;
+        self.hidden = got == P::None.css_name();
         Ok(check(&format!("cursor {}: {label} shows {} (got {got})", self.view, names(want)), ok))
     }
 
@@ -177,15 +196,34 @@ impl Run<'_> {
     /// input (`Text`) when the cell itself expects `Pointer`. Keyed on the table, not on CSS names, so it holds where
     /// an engine folds a keyword.
     fn separate(&mut self, next_is_pointer: bool) -> io::Result<bool> {
+        if self.hidden {
+            self.leave_hidden()?;
+        }
         let cell = if next_is_pointer { "input" } else { "link" };
         let kinds = want(cell, self.view).expect("the separators are asserted on every engine");
         self.visit(centre(cell), &format!("the separator {cell}"), kinds)
     }
 
+    /// WebView2 reports nothing for the first cell the pointer enters after one that hid it (run
+    /// 2026-11-12-pc-cursor-webview2-8: the link after `none`, the input after `url-crosshair`, with 26 moves in the
+    /// cell and no event; the next cell reports at once). So the pointer visits the `default` cell first, unchecked,
+    /// and the separator after it is the first change that counts. PARKED.md "WebView2 reports no cursor after a hidden one".
+    fn leave_hidden(&mut self) -> io::Result<()> {
+        let at = centre("default");
+        let moves = count(self.site, "move default");
+        self.inst.send(&format!("MOUSEMOVE {:.0} {:.0}", at.0, at.1))?;
+        wait_line(self.site, "move default", moves + 1, 10);
+        self.hidden = false;
+        Ok(())
+    }
+
     /// Opens a second tab, waits until it is focused (so a frame runs while it is), then cycles back to the page's.
     fn away_and_back(&mut self) -> io::Result<()> {
         let page = self.site.url("/cursor");
-        self.inst.send("NEWTAB")?;
+        // A new tab opens in the background; `NEXTTAB` focuses it (the first tab other than the page is next).
+        for line in ["NEWTAB", "WAITTABS", "NEXTTAB"] {
+            self.inst.send(line)?;
+        }
         let away = self.inst.export_until("away", |s| page_of(s.focused_url()) != page)?;
         let went = page_of(away.focused_url()) != page;
         check(&format!("cursor {}: a new tab takes the focus (at {})", self.view, away.focused_url()), went);
@@ -221,15 +259,21 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// With the pointer resting on the plain area one wheel notch brings the link under it, with no further move.
+    /// With the pointer resting on the plain area one wheel notch scrolls the cell and brings the link under it, with no
+    /// further move.
     fn scroll(&mut self) -> io::Result<()> {
-        let (at, plain, link) = (centre("scroll"), want("scroll", self.view), want("link", self.view));
-        let (Some(plain), Some(link)) = (plain, link) else { return Ok(()) };
+        let (at, plain, link) = (centre("scroll"), want("scroll", self.view), want("scroll-link", self.view));
+        let Some(plain) = plain else { return Ok(()) };
         self.separate(false)?;
         if self.visit(at, "scroll's plain area", plain)? {
+            let scrolls = count(self.site, "scroll scroll");
             self.inst.send(&format!("WHEEL {:.0} {:.0} 0 -1", at.0, at.1))?;
-            let (ok, got) = self.poll(None, link)?;
-            check(&format!("cursor {}: one wheel notch brings the link under the pointer (got {got})", self.view), ok);
+            let scrolled = wait_line(self.site, "scroll scroll", scrolls + 1, 10);
+            check(&format!("cursor {}: one wheel notch scrolls the cell", self.view), scrolled);
+            if let Some(link) = link {
+                let (ok, got) = self.poll(None, link)?;
+                check(&format!("cursor {}: and brings the link under the pointer (got {got})", self.view,), ok);
+            }
         }
         Ok(())
     }
@@ -316,6 +360,7 @@ impl Run<'_> {
     /// cursor changes and the page gets a move, with no move sent from here.
     fn switch(&mut self) -> io::Result<()> {
         let (at, rest, hidden) = (centre("switch"), want("switch", self.view), want("switch-hidden", self.view));
+        let moved = want("reentry-moved", self.view).is_some();
         let Some(rest) = rest else { return Ok(()) };
         self.separate(false)?;
         if !self.visit(at, "the switch cell", rest)? {
@@ -345,10 +390,12 @@ impl Run<'_> {
                 ok,
             );
         }
-        check(
-            &format!("cursor {}: the page gets a move after the focus returns", self.view),
-            wait_line(self.site, "move switch", moves + 1, 10),
-        );
+        if moved {
+            check(
+                &format!("cursor {}: the page gets a move after the focus returns", self.view),
+                wait_line(self.site, "move switch", moves + 1, 10),
+            );
+        }
         Ok(())
     }
 
@@ -365,10 +412,12 @@ impl Run<'_> {
                 &format!("cursor {}: after the navigation the new page shows {} (got {got})", self.view, names(next)),
                 ok,
             );
-            check(
-                &format!("cursor {}: and gets a move without one being sent", self.view),
-                wait_line(self.site, "move next", 1, 10),
-            );
+            if want("reentry-moved", self.view).is_some() {
+                check(
+                    &format!("cursor {}: and gets a move without one being sent", self.view),
+                    wait_line(self.site, "move next", 1, 10),
+                );
+            }
             let url = self.url()?;
             check(
                 &format!("cursor {}: the tab is on the second page (at {url})", self.view),
@@ -409,7 +458,7 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
                     "the window is not 816 x 639 after RESIZE, so the cell points and the point outside the window would be wrong",
                 ));
             }
-            let mut run = Run { inst: &mut *inst, site, view };
+            let mut run = Run { inst: &mut *inst, site, view, hidden: false };
             let done = (|| {
                 run.hovers()?;
                 run.scroll()?;
@@ -444,7 +493,10 @@ mod tests {
             assert_eq!(EXPECT.iter().filter(|(row, _)| *row == k.css_name()).count(), 1, "{}", k.css_name());
         }
         let webkit: Vec<&str> = EXPECT.iter().filter(|(_, kinds)| kinds[3].is_some()).map(|(row, _)| *row).collect();
-        assert_eq!(webkit, ["default", "link", "input", "scroll", "switch", "nav-next"]);
+        assert_eq!(
+            webkit,
+            ["default", "link", "input", "scroll", "switch", "reentry-moved", "scroll-link", "nav-next"]
+        );
         assert_eq!(centre("none"), (50.0, 38.0 + 35.0));
     }
 }

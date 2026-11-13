@@ -100,8 +100,10 @@ pub(crate) fn cursor_cells() -> Vec<&'static str> {
 /// drives. `url-crosshair` has an image cursor (a 1x1 gif) with a `crosshair` fallback; `scroll` is a scroller whose
 /// plain top is `Default` and whose link, under the pointer after one wheel notch, is `Pointer`; `drag` holds a link
 /// (its href counts up, `#hit1`, `#hit2`, so each click is seen) beside text; `drag-grab` is `grab` and `grabbing`
-/// while `:active`; `switch` turns `wait` when the page is hidden; `nav` links to `/cursor-next`. Every move, press and
-/// release beacons `/m?c=<cell>&t=<type>` (`move`, `mousedown`, `mouseup`); a release counts for the cell its press
+/// while `:active`; `switch` turns `wait` when the page is hidden after the pointer has been over it (a page loaded
+/// hidden would turn it before the cell is visited); `nav` links to `/cursor-next`. Every move, press and release
+/// beacons `/m?c=<cell>&t=<type>` (`move`, `mousedown`, `mouseup`), and the `scroll` cell's scrolling `scroll scroll`; a
+/// release counts for the cell its press
 /// began on, so a release outside the page still reads as one on that cell. The page zooms itself by
 /// `1 / devicePixelRatio`, so a CSS pixel is a window pixel on every engine: WebView2 alone keeps its own CSS scale
 /// (the host monitor's DPI, `InputEvent`'s doc), and the headless window may sit nearest a scaled monitor.
@@ -144,8 +146,11 @@ pub(crate) fn cursor_page() -> String {
          addEventListener('mouseup', e => {{ beacon('mouseup', down || cellOf(e)); down = null; }});\
          const a = document.querySelector('#drag a');\
          a.addEventListener('click', () => setTimeout(() => {{ a.href = '#hit' + (++hit); }}, 0));\
+         document.getElementById('scroll').addEventListener('scroll', () => beacon('scroll', 'scroll'));\
+         const sw = document.getElementById('switch'); let armed = false;\
+         sw.addEventListener('mousemove', () => {{ armed = true; }});\
          document.addEventListener('visibilitychange', () => {{\
-           if (document.visibilityState === 'hidden') document.getElementById('switch').style.cursor = 'wait';\
+           if (armed && document.visibilityState === 'hidden') sw.style.cursor = 'wait';\
          }});</script>"
     )
 }
