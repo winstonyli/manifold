@@ -37,8 +37,13 @@ impl App {
         self.view_mode == ViewMode::Item && self.viewed_image.is_some()
     }
 
+    /// The window's inner size in physical pixels, 1024x768 with no window (headless and tests).
+    pub(crate) fn window_size_px(&self) -> winit::dpi::PhysicalSize<u32> {
+        self.window.as_ref().map_or(winit::dpi::PhysicalSize::new(1024, 768), |w| w.inner_size())
+    }
+
     pub(crate) fn screen_size_points(&self) -> egui::Vec2 {
-        let screen = self.window.as_ref().map(|w| w.inner_size()).unwrap_or(winit::dpi::PhysicalSize::new(1024, 768));
+        let screen = self.window_size_px();
         let ppp = self.ppp() as f32;
         egui::vec2(screen.width as f32 / ppp, screen.height as f32 / ppp)
     }
@@ -112,7 +117,7 @@ impl App {
     /// value would change for either of them (window resize, or a split
     /// opening/closing) -- see those call sites.
     fn content_size_px(&self) -> (u32, u32) {
-        let full = self.window.as_ref().map(|w| w.inner_size()).unwrap_or(winit::dpi::PhysicalSize::new(1024, 768));
+        let full = self.window_size_px();
         let height = full.height.saturating_sub(self.chrome_height_px());
         let width = if self.split_tab.is_some() { full.width / 2 } else { full.width };
         (width, height)
@@ -128,7 +133,7 @@ impl App {
     /// on top of the existing below-chrome check.
     pub(crate) fn split_divider_x_px(&self) -> Option<f64> {
         self.split_tab.as_ref()?;
-        let width = self.window.as_ref().map_or(1024, |w| w.inner_size().width);
+        let width = self.window_size_px().width;
         Some(width as f64 / 2.0)
     }
 

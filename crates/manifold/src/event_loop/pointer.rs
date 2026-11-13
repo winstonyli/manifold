@@ -46,7 +46,7 @@ impl App {
     /// Whether the pointer at `(x, y)` (physical window pixels) is over the primary pane's content: inside the window
     /// (the size `viewport.rs` reads), below the chrome and, while a split is open, left of its divider.
     pub(super) fn pointer_in_content(&self, x: f64, y: f64) -> bool {
-        let size = self.window.as_ref().map_or(winit::dpi::PhysicalSize::new(1024, 768), |w| w.inner_size());
+        let size = self.window_size_px();
         let in_primary_pane = self.split_divider_x_px().is_none_or(|divider| x < divider);
         let in_window = x >= 0.0 && x < size.width as f64 && y < size.height as f64;
         in_window && y >= self.chrome_height_px() as f64 && in_primary_pane
