@@ -225,3 +225,13 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The no-window default size is read in one place (`App::window_size_px`).
+    #[test]
+    fn the_default_window_size_is_stated_once() {
+        let offenders = crate::src_scan::offenders(&["PhysicalSize::new(1024, 768)"], "viewport.rs");
+        assert_eq!(offenders, Vec::<String>::new(), "read the window size with App::window_size_px()");
+    }
+}

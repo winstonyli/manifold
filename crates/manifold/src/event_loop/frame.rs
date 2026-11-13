@@ -96,8 +96,7 @@ impl App {
                 vec![]
             }
         } else if self.showing_tab_view() {
-            let screen =
-                self.window.as_ref().map(|w| w.inner_size()).unwrap_or(winit::dpi::PhysicalSize::new(1024, 768));
+            let screen = self.window_size_px();
             let top = self.chrome_height_points();
             let full_rect = egui::Rect::from_min_size(
                 egui::pos2(0.0, top),
