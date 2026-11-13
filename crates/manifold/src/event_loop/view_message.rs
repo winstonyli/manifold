@@ -65,6 +65,13 @@ impl App {
                     self.list_popups.history_dirty = true;
                     self.list_popups.history_matches_cache = None;
                 }
+                // A new document lands under the pointer: clear the tab's hover so the next frame re-enters it.
+                let (old, new) =
+                    (crate::url_parts::UrlParts::parse(&node.url), crate::url_parts::UrlParts::parse(&url));
+                let moved = (old.address, old.query) != (new.address, new.query);
+                if !loading && (moved || node.loading) {
+                    node.tab.hover = None;
+                }
                 node.url = url.clone();
                 node.title = title;
                 node.can_go_back = can_go_back;

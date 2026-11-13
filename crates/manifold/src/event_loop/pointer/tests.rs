@@ -688,3 +688,5 @@ fn a_background_panel_inside_content_is_not_covered_but_a_foreground_area_is() {
     assert!(crate::input::covered(&ctx, area_at + egui::vec2(30.0, 30.0)), "the foreground area's centre");
     assert!(!crate::input::covered(&ctx, centre), "bare content under a background panel");
 }
+
+mod sync;

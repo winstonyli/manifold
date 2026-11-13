@@ -248,6 +248,9 @@ pub struct ViewTab {
     settings: HostSettings,
     /// The cursor the page last reported (`ViewToHost::Cursor`); `Default` until it does.
     pub(crate) cursor: PageCursor,
+    /// The window point the last move to this tab was sent at; `None` once something may have changed what lies
+    /// under the pointer (`App::sync_page_pointer`).
+    pub(crate) hover: Option<(f64, f64)>,
 }
 
 /// No new frame for this long after the loaded page's last one: the page has settled. Hosts send only changed frames,
@@ -318,6 +321,9 @@ impl ViewTab {
     pub fn set_visible(&mut self, visible: bool) {
         if self.shown != visible {
             self.shown = visible;
+            if !visible {
+                self.hover = None;
+            }
             self.send(&HostToView::SetVisible(visible));
         }
     }
@@ -389,6 +395,7 @@ impl ViewTab {
             first_frame: FirstFrame::Waiting,
             settings: HostSettings::default(),
             cursor: PageCursor::default(),
+            hover: None,
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -1125,6 +1132,7 @@ pub fn spawn_tab(
         first_frame: FirstFrame::Waiting,
         settings: settings.clone(),
         cursor: PageCursor::default(),
+        hover: None,
     })
 }
 

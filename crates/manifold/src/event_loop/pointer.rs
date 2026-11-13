@@ -7,6 +7,7 @@
 //! never keeps a button the app has let go.
 
 use super::*;
+use manifold_view_protocol::PageCursor;
 
 /// The buttons pressed since no button was down and still held (`PageInput::press`). `page` is the tab the gesture's
 /// presses went to, `None` for an app gesture; `held` is a `manifold_view_protocol::buttons` set, never empty, and each
@@ -69,6 +70,10 @@ impl App {
         let Some(Press { page, held }) = self.page_input.press.take() else { return };
         if let Some(id) = page {
             self.send_input(id, InputEvent::PointerCancel { buttons: held });
+            // A leave-based cancel clears the page's hover: the next frame the rule holds sends a re-entry move.
+            if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
+                node.tab.hover = None;
+            }
         }
     }
 
@@ -94,7 +99,32 @@ impl App {
             let modifiers = self.page_input.key_modifiers;
             let y = y - self.chrome_height_px() as f64;
             self.send_input(id, InputEvent::MouseMove { x, y, buttons, modifiers });
+            if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
+                node.tab.hover = Some(self.page_input.cursor_pos);
+            }
         }
+    }
+
+    /// Once per frame, after `sync_tab_visibility`: when the rule holds with no page gesture, sends the owner one
+    /// move at the pointer if its `hover` is not that point (a focus change, a popup closed, a navigation or a hide
+    /// since its last move left it stale), then writes the owner's cursor into `out`. Where the rule fails it writes
+    /// nothing, so over the chrome or a popup, even mid page drag, egui's cursor stays.
+    pub(crate) fn sync_page_pointer(&mut self, out: &mut egui::PlatformOutput) {
+        let Some(id) = self.point_owner() else { return };
+        let at = self.page_input.cursor_pos;
+        let event = InputEvent::MouseMove {
+            x: at.0,
+            y: at.1 - self.chrome_height_px() as f64,
+            buttons: 0,
+            modifiers: self.page_input.key_modifiers,
+        };
+        let idle = self.page_input.press.is_none();
+        let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
+        if idle && tab.tab.hover != Some(at) {
+            tab.tab.send(&HostToView::Input(event));
+            tab.tab.hover = Some(at);
+        }
+        out.cursor_icon = page_cursor_icon(tab.tab.cursor);
     }
 
     /// `consumed_by_egui` gates only the back and forward buttons, which are app navigation, not page input.
@@ -169,6 +199,48 @@ impl App {
         if let Some(node) = self.nodes.get(&id).and_then(|n| n.as_tab()) {
             node.tab.send(&HostToView::Input(event));
         }
+    }
+}
+
+/// The egui cursor that shows a page's CSS cursor keyword.
+fn page_cursor_icon(c: PageCursor) -> egui::CursorIcon {
+    use egui::CursorIcon as I;
+    match c {
+        PageCursor::None => I::None,
+        PageCursor::Default => I::Default,
+        PageCursor::Pointer => I::PointingHand,
+        PageCursor::ContextMenu => I::ContextMenu,
+        PageCursor::Help => I::Help,
+        PageCursor::Progress => I::Progress,
+        PageCursor::Wait => I::Wait,
+        PageCursor::Cell => I::Cell,
+        PageCursor::Crosshair => I::Crosshair,
+        PageCursor::Text => I::Text,
+        PageCursor::VerticalText => I::VerticalText,
+        PageCursor::Alias => I::Alias,
+        PageCursor::Copy => I::Copy,
+        PageCursor::Move => I::Move,
+        PageCursor::NoDrop => I::NoDrop,
+        PageCursor::NotAllowed => I::NotAllowed,
+        PageCursor::Grab => I::Grab,
+        PageCursor::Grabbing => I::Grabbing,
+        PageCursor::EResize => I::ResizeEast,
+        PageCursor::NResize => I::ResizeNorth,
+        PageCursor::NeResize => I::ResizeNorthEast,
+        PageCursor::NwResize => I::ResizeNorthWest,
+        PageCursor::SResize => I::ResizeSouth,
+        PageCursor::SeResize => I::ResizeSouthEast,
+        PageCursor::SwResize => I::ResizeSouthWest,
+        PageCursor::WResize => I::ResizeWest,
+        PageCursor::EwResize => I::ResizeHorizontal,
+        PageCursor::NsResize => I::ResizeVertical,
+        PageCursor::NeswResize => I::ResizeNeSw,
+        PageCursor::NwseResize => I::ResizeNwSe,
+        PageCursor::ColResize => I::ResizeColumn,
+        PageCursor::RowResize => I::ResizeRow,
+        PageCursor::AllScroll => I::AllScroll,
+        PageCursor::ZoomIn => I::ZoomIn,
+        PageCursor::ZoomOut => I::ZoomOut,
     }
 }
 
