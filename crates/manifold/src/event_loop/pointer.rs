@@ -100,7 +100,7 @@ impl App {
             let y = y - self.chrome_height_px() as f64;
             self.send_input(id, InputEvent::MouseMove { x, y, buttons, modifiers });
             if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-                node.tab.hover = Some(self.page_input.cursor_pos);
+                node.tab.moved_to(self.page_input.cursor_pos);
             }
         }
     }
@@ -122,10 +122,7 @@ impl App {
         let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if idle && tab.tab.hover != Some(at) {
             tab.tab.send(&HostToView::Input(event));
-            tab.tab.hover = Some(at);
-            if tab.tab.reenter == crate::process_manager::Reenter::Armed {
-                tab.tab.reenter = crate::process_manager::Reenter::AwaitFrame;
-            }
+            tab.tab.moved_to(at);
         }
         out.cursor_icon = page_cursor_icon(tab.tab.cursor);
     }

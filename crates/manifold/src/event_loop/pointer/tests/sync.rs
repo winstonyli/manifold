@@ -267,6 +267,17 @@ fn the_first_frame_after_a_load_end_sends_another_reentry_move_and_a_later_one_n
 }
 
 #[test]
+fn a_real_move_after_a_clearer_still_gets_the_second_reentry_move() {
+    let (mut app, a, mut pa) = settled();
+    tab_of(&mut app, a).tab.clear_hover();
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    assert_eq!(got(&mut pa), s(&["mv0"]), "the real move");
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["mv0"]), "the second re-entry move, after the new document's first frame");
+}
+
+#[test]
 fn a_fragment_change_waits_for_no_frame() {
     let (mut app, a, mut pa) = settled();
     report(&mut app, a, "https://t/#x", false);

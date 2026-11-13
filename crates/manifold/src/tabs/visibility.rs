@@ -39,10 +39,7 @@ impl App {
             if !tab.loading {
                 tab.tab.first_frame.note(now);
             }
-            if tab.tab.reenter == crate::process_manager::Reenter::AwaitFrame {
-                tab.tab.reenter = crate::process_manager::Reenter::Idle;
-                tab.tab.hover = None;
-            }
+            tab.tab.framed();
         }
     }
 }
