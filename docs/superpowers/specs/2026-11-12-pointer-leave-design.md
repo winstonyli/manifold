@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # A re-entry move that engines cannot drop
@@ -70,8 +70,10 @@ goes out as a distinct event.
   - With no button held and `reenter == Armed`, it sends `ReenterMove`. Otherwise it sends `MouseMove`.
   - If the send was accepted, it records `hover = Some(at)`, and for an idle move advances `Armed` to `AwaitFrame`.
     It takes over `moved_to`, whose only callers were the two move sites, and `moved_to` is deleted.
-  - A move during a gesture records `hover` but leaves `Armed`: a leave mid-press would end the press on WebView2, so
-    the first idle move after the gesture is the re-entry.
+  - A move during a gesture leaves `Armed`, because a leave mid-press would end the press on WebView2. While `Armed`,
+    it does not record `hover` either. The first idle sync after the release is then the re-entry, even when the
+    release lands where the last gesture move did. Decided by the user 2026-11-12 (q1). `hover`'s only reader is the
+    sync's `hover != Some(at)` guard (`pointer.rs:123`).
   - `Reenter`'s second pass (`AwaitFrame` -> `framed` -> `Idle`) is a plain `MouseMove`.
   - No field is added. `process_manager.rs` is at 1199 of its 1,200-line limit (`gate/src/limits.rs`), so the method
     and its doc live in `reenter.rs`.
@@ -156,8 +158,8 @@ goes out as a distinct event.
   second pass lands at the same point and may be dropped. The probe cannot tell, so implementation step 1 is the gate
   run that settles it (Tests).
   - If `nav-moved` fails, the fallback widens the condition to: no button held, and `reenter == Armed` or `hover` is
-    `None`. The second pass then qualifies too, because `framed` clears `hover`. `Armed` stays: it still starts the
-    second pass, and it keeps a clearer during a press, whose gesture moves set `hover`. No new state.
+    `None`. The second pass then qualifies too, because `framed` clears `hover`. `Armed` stays, because it still starts
+    the second pass. No new state.
   - With the fallback, the page sees a second pair a frame or more later, possibly mid-motion, and a fresh tab's first
     move qualifies too.
 
@@ -262,7 +264,8 @@ Servo's `switch-hidden` stays `UNREACHED`. Since `a9c6018d` its host calls `hide
   - After each clearer, the first idle move is `re`, whether it is a real move or the sync's.
   - `Reenter`'s second pass is `mv0`. Under the Hazards fallback it flips to `re`, and so does every first idle move of a new tab.
   - Two clearers before a move give one `re`.
-  - A move during a gesture is `mv<buttons>`, and the first idle move after it is `re`.
+  - A move during a gesture is `mv<buttons>`, and the first idle move after it is `re`. That holds even when the
+    release lands at the last gesture point; then the sync sends the `re`.
   - A tab with no clearer yet sends `mv0`.
   - After a clearer while the pointer is over a popup, the first move over the page is `re`.
   - A refused move leaves `hover` and `Armed` unchanged, so the next sync resends it.

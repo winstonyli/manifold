@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Pointer Re-entry Move Implementation Plan
@@ -18,7 +18,7 @@ a clearer as `InputEvent::ReenterMove`, and those two hosts send a leave before 
 
 **Tech Stack:** Rust workspace; WebView2 (`webview2-com`), Servo 0.8.0, CEF (`cef` 152), WebKitGTK (WSL).
 
-**Spec:** `docs/superpowers/specs/2026-11-12-pointer-leave-design.md` (decision o1, 2026-11-12).
+**Spec:** `docs/superpowers/specs/2026-11-12-pointer-leave-design.md` (decisions o1 and q1, 2026-11-12).
 
 ## Global Constraints
 
@@ -45,8 +45,9 @@ a clearer as `InputEvent::ReenterMove`, and those two hosts send a leave before 
 ## Review Focus
 
 1. **A clearer during a press**, for example a url change mid-drag. Moves during the drag stay `MouseMove` with
-   buttons, and the first idle move after the release is the `ReenterMove`. Pinned in Task 3
-   (`a_clearer_during_a_press_waits_for_the_first_idle_move`).
+   buttons, and the first idle move after the release is the `ReenterMove`, even when the release lands where the
+   drag stopped (spec decision q1). Pinned in Task 3 (`a_clearer_during_a_press_waits_for_the_first_idle_move`,
+   `a_release_where_the_drag_stopped_still_reenters`).
 2. **A refused re-entry**, with the queue full or the writer closed. `hover` stays `None` and `Armed` stays, so the
    next sync resends it. Pinned in Task 3 (`a_refused_reentry_stays_armed`) and Task 1.
 3. **A cancel on WebView2.** The page gets two leaves (the cancel's, then the re-entry's) and then the enter. The
@@ -249,10 +250,11 @@ fn a_reentry_move_merges_with_neither_neighbour_and_a_full_queue_drops_it() {
   - `at` is the pointer in the window (it becomes `hover`), `top` the chrome height, and the page point is
     `(at.0, at.1 - top)`.
   - With `buttons == 0 && self.reenter == Reenter::Armed` it sends `ReenterMove`; otherwise `MouseMove` with `buttons`.
-  - If `self.send(..)` returned true, it sets `hover = Some(at)`, and when `buttons == 0` advances `Armed` to
-    `AwaitFrame`.
-  - It replaces `moved_to`, and takes over its doc: "A move to `at`: … A move during a gesture leaves it armed: the
-    first idle move after the gesture is the re-entry."
+  - If `self.send(..)` returned true:
+    - when `buttons == 0`, it sets `hover = Some(at)` and advances `Armed` to `AwaitFrame`;
+    - when a button is held, it sets `hover = Some(at)` only if the tab is not `Armed` (spec decision q1).
+  - It replaces `moved_to`, and takes over its doc: "A move to `at`: … A move during a gesture leaves it armed and
+    `hover` unset, so the first idle sync after the release is the re-entry, even at the same point."
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -279,7 +281,7 @@ fn an_accepted_reentry_awaits_the_frame_and_a_held_move_does_not() {
     let (mut tab, _peer, _feed) = ViewTab::fake_fed(ViewKind::Servo);
     tab.clear_hover();
     tab.send_move((1.0, 52.0), 50.0, manifold_view_protocol::buttons::LEFT, 0);
-    assert_eq!((tab.hover, tab.reenter), (Some((1.0, 52.0)), Reenter::Armed), "a held move leaves it armed");
+    assert_eq!((tab.hover, tab.reenter), (None, Reenter::Armed), "a held move leaves it armed and unhovered");
     tab.send_move((1.0, 52.0), 50.0, 0, 0);
     assert_eq!(tab.reenter, Reenter::AwaitFrame);
 }
@@ -332,9 +334,18 @@ fn a_reentry_waits_while_the_pointer_is_over_a_popup() {
 }
 ```
 
-  If the release lands on the last gesture point, the `hover != Some(at)` guard sends nothing. `Armed` then waits for
-  the next move to a new point. The spec says only "the first idle move after the gesture". It does not decide this
-  case, which is open as a decision for the user. Build as written unless that decision changes it.
+```rust
+#[test]
+fn a_release_where_the_drag_stopped_still_reenters() {
+    let (mut app, a, mut pa) = settled();
+    down(&mut app, Win::Left);
+    report(&mut app, a, "https://t/next", false);
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    up(&mut app, Win::Left);
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "mv1", "up Left 1", "re"]), "the sync re-enters at the same point");
+}
+```
 
 - [ ] **Step 2: Run** `cargo test -p manifold --lib -- pointer reenter`. Expected: a compile failure (no
   `send_move`).
