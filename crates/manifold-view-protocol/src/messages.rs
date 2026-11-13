@@ -282,8 +282,10 @@ pub enum HostToView {
     SetZoom { factor: f64 },
     /// M5: tabs off screen stay alive but stop capturing and sending frames. A host starts `true`; manifold decides
     /// each tab's value in one place (`App::tab_visible`: the tabs on screen, and any tab whose loaded page has not
-    /// yet settled into the frame its card keeps). The engine's own event/message-loop pump keeps running regardless (the page keeps
-    /// executing, title/url keep updating), only the final capture-and-send step is gated on this.
+    /// yet settled into the frame its card keeps). The host's loop keeps running (title and url keep updating). Where
+    /// the engine has a hidden state the host also sets it, and the engine stops rendering and throttles the page:
+    /// CEF `was_hidden`, WebView2 `IsVisible`. Servo and WebKitGTK only stop sending frames, so their pages keep
+    /// running at full rate (PARKED.md "Servo's hidden pages stay visible").
     SetVisible(bool),
     /// An engine swap asks the old engine for `ViewToHost::StateSnapshot` before replacing it.
     GetState,
