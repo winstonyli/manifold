@@ -22,6 +22,8 @@ pub(crate) use pacing::*;
 pub(crate) struct PageInput {
     /// The last real `CursorMoved` position, in physical pixels.
     pub(crate) cursor_pos: (f64, f64),
+    /// Whether the pointer is in the window: no `CursorLeft` since the last move or enter (`pointer`).
+    pub(crate) pointer_inside: bool,
     /// The page's press: the tab its buttons went down on and which are still down (`pointer`).
     pub(crate) press: Option<pointer::Press>,
     /// Bitflags (see `manifold_view_protocol::modifiers`), tracked from winit's
@@ -283,22 +285,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.note_settings_changed();
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.page_input.cursor_pos = (position.x, position.y);
-                if in_tab_view && !consumed_by_egui && self.pointer_in_content(position.x, position.y) {
-                    let chrome_height = self.chrome_height_px() as f64;
-                    let modifiers = self.page_input.key_modifiers;
-                    let buttons = self.focused.map_or(0, |id| pointer::held_on(self.page_input.press, id));
-                    if let Some(node) = self.focused_tab_mut() {
-                        node.tab.send(&HostToView::Input(InputEvent::MouseMove {
-                            x: position.x,
-                            y: position.y - chrome_height,
-                            buttons,
-                            modifiers,
-                        }));
-                    }
-                }
-            }
+            WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position.x, position.y),
+            WindowEvent::CursorLeft { .. } => self.on_cursor_left(),
+            WindowEvent::CursorEntered { .. } => self.on_cursor_entered(),
             // The page never receives the drop (spec "Drag and drop").
             // winit 0.30 sends no `CursorMoved` during an OLE drag, so the
             // drop point is read from the OS (`cursor_point`), falling back
@@ -308,10 +297,8 @@ impl ApplicationHandler<UserEvent> for App {
                 let point = self.cursor_point().unwrap_or_else(|| self.last_pointer_point());
                 self.drop_file(path, point);
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                self.on_mouse_input(state, button, in_tab_view, consumed_by_egui)
-            }
-            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta, in_tab_view && !consumed_by_egui),
+            WindowEvent::MouseInput { state, button, .. } => self.on_mouse_input(state, button, consumed_by_egui),
+            WindowEvent::MouseWheel { delta, .. } => self.on_wheel(delta),
             WindowEvent::ModifiersChanged(new_modifiers) => {
                 self.page_input.key_modifiers = winit_modifiers_to_bits(new_modifiers.state());
             }
@@ -439,85 +426,6 @@ impl App {
             self.settings.value.window_width = Some((size.width as f64 / ppp).round() as u32);
             self.settings.value.window_height = Some((size.height as f64 / ppp).round() as u32);
             self.note_settings_changed();
-        }
-    }
-
-    fn on_mouse_input(
-        &mut self,
-        state: ElementState,
-        button: WinitMouseButton,
-        in_tab_view: bool,
-        consumed_by_egui: bool,
-    ) {
-        let chrome_height = self.chrome_height_px() as f64;
-        let (x, y) = self.page_input.cursor_pos;
-        // `egui_winit` reports the right button as "consumed"
-        // unconditionally (`consumed_by_egui=true` even over this project's own raw
-        // content quad, which isn't a real egui widget and has
-        // nothing there to legitimately claim it) — bypassed for
-        // right and middle specifically so a right/middle-click on
-        // tab content still reaches `InputEvent::MouseDown`/
-        // `MouseUp` the same way every left-click already does.
-        // Middle was missing this even though every view-host's
-        // own `translate_mouse_button`/native input path already
-        // fully implements `MouseButton::Middle`.
-        let egui_wants_it = consumed_by_egui && button != WinitMouseButton::Right && button != WinitMouseButton::Middle;
-        let in_content = in_tab_view && !egui_wants_it && self.pointer_in_content(x, y);
-        if state == ElementState::Pressed && in_tab_view && !consumed_by_egui {
-            self.side_button_nav(button);
-        }
-        let Some(button) = translate_mouse_button(button) else { return };
-        // A release of a held button goes to its press's tab wherever it lands (`pointer`).
-        let target = match state {
-            ElementState::Pressed if in_content => self.focused,
-            ElementState::Released => pointer::released(&mut self.page_input.press, button.bit())
-                .or_else(|| in_content.then_some(self.focused).flatten()),
-            ElementState::Pressed => None,
-        };
-        if state == ElementState::Pressed && target.is_none() {
-            self.page_input.click_counter.reset();
-        }
-        let Some(id) = target else { return };
-        let modifiers = self.page_input.key_modifiers;
-        if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-            let (x, y) = (x, y - chrome_height);
-            let event = match state {
-                ElementState::Pressed => {
-                    let click_count =
-                        self.page_input.click_counter.press(id, button, (x, y), std::time::Instant::now());
-                    InputEvent::MouseDown { x, y, button, modifiers, click_count }
-                }
-                ElementState::Released => InputEvent::MouseUp {
-                    x,
-                    y,
-                    button,
-                    modifiers,
-                    click_count: self.page_input.click_counter.current(),
-                },
-            };
-            node.tab.send(&HostToView::Input(event));
-            if state == ElementState::Pressed {
-                self.page_input.press = Some(pointer::pressed(self.page_input.press, id, button.bit()));
-            }
-        }
-    }
-
-    /// `to_page`: the tab view is showing and egui didn't take the event.
-    fn on_wheel(&mut self, delta: winit::event::MouseScrollDelta, to_page: bool) {
-        let (x, y) = self.page_input.cursor_pos;
-        if !(to_page && self.pointer_in_content(x, y)) {
-            return;
-        }
-        let chrome_height = self.chrome_height_px() as f64;
-        let modifiers = self.page_input.key_modifiers;
-        if let Some(node) = self.focused_tab_mut() {
-            // Passed on in the device's own unit: each view host turns notches or pixels into its engine's unit
-            // once (`ScrollDelta`).
-            let delta = match delta {
-                winit::event::MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines { x: x as f64, y: y as f64 },
-                winit::event::MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels { x: p.x, y: p.y },
-            };
-            node.tab.send(&HostToView::Input(InputEvent::Scroll { x, y: y - chrome_height, delta, modifiers }));
         }
     }
 

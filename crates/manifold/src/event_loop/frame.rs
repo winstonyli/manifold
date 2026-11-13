@@ -63,6 +63,8 @@ impl App {
                 let ctx = self.egui_ctx.clone();
                 let output = ctx.run_ui(raw_input, |ui| self.build_ui(ui));
                 crate::identity::finish_icon_frame(&ctx);
+                // Before the hide below, so a cancel reaches a tab this frame stopped showing while it is shown.
+                self.settle_press();
                 self.sync_tab_visibility(self.is_minimized(), std::time::Instant::now());
                 if let Some(update) = &output.platform_output.accesskit_update {
                     self.debug.controls = crate::identity::controls_in(&ctx, update);
@@ -229,8 +231,9 @@ impl App {
             }
             // Clears a press that is not a drag yet too, so the stale button can't start one.
             self.egui_ctx.stop_dragging();
-            // The page's press too, or every later move would carry its lost button (`pointer`).
-            self.page_input.press = None;
+            // The page's press too, at the event: a minimized window runs no frame to find it unqualified, and the
+            // engine must not keep the button (`pointer`).
+            self.cancel_press();
         }
     }
 
@@ -451,7 +454,8 @@ mod tests {
         use crate::store::model::{ActorId, NodeId};
         let mut app = App::default();
         let page = NodeId { actor: ActorId(1), counter: 7 };
-        app.page_input.press = Some(super::super::pointer::Press { page, held: manifold_view_protocol::buttons::LEFT });
+        app.page_input.press =
+            Some(super::super::pointer::Press { page: Some(page), held: manifold_view_protocol::buttons::LEFT });
         app.on_window_focus(false);
         assert_eq!(app.page_input.press, None, "a lost release must not leave later moves carrying the button");
     }

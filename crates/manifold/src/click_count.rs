@@ -42,9 +42,13 @@ impl ClickCounter {
         *self = Self::default();
     }
 
-    /// The count of the last press, for its release.
-    pub(crate) fn current(&self) -> u8 {
-        self.count.max(1)
+    /// The count a `MouseDown` or `MouseUp` of `button` carries when it did not start the gesture: the count of the
+    /// last press when `button` is the one it counted, else 1 (also after `reset`).
+    pub(crate) fn count_for(&self, button: MouseButton) -> u8 {
+        match self.last {
+            Some((_, last, _, _)) if last == button => self.count.max(1),
+            _ => 1,
+        }
     }
 }
 
@@ -60,7 +64,7 @@ mod tests {
         assert_eq!(clicks.press(node(1), MouseButton::Left, (10.0, 10.0), t), 1);
         assert_eq!(clicks.press(node(1), MouseButton::Left, (12.0, 9.0), t + Duration::from_millis(200)), 2);
         assert_eq!(clicks.press(node(1), MouseButton::Left, (12.0, 9.0), t + Duration::from_millis(400)), 3);
-        assert_eq!(clicks.current(), 3);
+        assert_eq!(clicks.count_for(MouseButton::Left), 3);
     }
 
     #[test]
@@ -78,6 +82,19 @@ mod tests {
     }
 
     #[test]
+    fn count_for_is_the_count_for_the_last_button_and_one_for_another() {
+        let mut clicks = ClickCounter::default();
+        let t = Instant::now();
+        assert_eq!(clicks.count_for(MouseButton::Left), 1, "nothing counted yet");
+        clicks.press(node(1), MouseButton::Left, (0.0, 0.0), t);
+        clicks.press(node(1), MouseButton::Left, (0.0, 0.0), t + Duration::from_millis(100));
+        assert_eq!(clicks.count_for(MouseButton::Left), 2);
+        assert_eq!(clicks.count_for(MouseButton::Right), 1, "a button that was not the last counted");
+        clicks.reset();
+        assert_eq!(clicks.count_for(MouseButton::Left), 1, "after reset");
+    }
+
+    #[test]
     fn a_press_on_another_tab_or_off_the_page_starts_over() {
         let mut clicks = ClickCounter::default();
         let t = Instant::now();
@@ -89,7 +106,7 @@ mod tests {
         );
         assert_eq!(clicks.press(node(2), MouseButton::Left, (0.0, 0.0), t + Duration::from_millis(200)), 2);
         clicks.reset();
-        assert_eq!(clicks.current(), 1, "a release after a press on the chrome");
+        assert_eq!(clicks.count_for(MouseButton::Left), 1, "a release after a press on the chrome");
         assert_eq!(
             clicks.press(node(2), MouseButton::Left, (0.0, 0.0), t + Duration::from_millis(300)),
             1,

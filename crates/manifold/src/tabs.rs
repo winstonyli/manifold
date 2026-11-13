@@ -811,6 +811,10 @@ impl App {
         if self.focused == Some(spawn.id) {
             self.spawns.pending_respawn_focus = Some(spawn.id);
         }
+        // The old host is gone: its gesture ends here, with no cancel, and the new view never saw the press.
+        if self.page_input.press.is_some_and(|p| p.page == Some(spawn.id)) {
+            self.page_input.press = None;
+        }
         self.spawn_tab_async(spawn);
     }
 

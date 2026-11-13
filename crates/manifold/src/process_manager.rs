@@ -307,6 +307,12 @@ impl ViewTab {
         self.writer.send(msg);
     }
 
+    /// Whether the app last sent this host `SetVisible(true)`: a new host starts shown, and `sync_tab_visibility`
+    /// corrects it each frame.
+    pub(crate) fn shown(&self) -> bool {
+        self.shown
+    }
+
     /// Tells the host whether to capture and send frames (`HostToView::SetVisible`), if that changed; only
     /// `App::sync_tab_visibility` decides it.
     pub fn set_visible(&mut self, visible: bool) {

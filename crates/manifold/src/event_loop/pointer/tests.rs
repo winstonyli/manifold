@@ -1,47 +1,633 @@
+//! The pointer rule and the press gesture (page cursor spec "The press gesture", "The rule", "Checks").
+//!
+//! A tab is a fake host (`live_tab`); a frame is the app's own order, `settle_press` then `sync_tab_visibility`, on
+//! the output of `run_ui` over the app's own context, with a Foreground area standing in for a popup.
+
 use super::*;
-use crate::store::model::ActorId;
-use manifold_view_protocol::buttons::{LEFT, MIDDLE, RIGHT};
+use crate::process_manager::FakePeer;
+use crate::session_sync::tests::live_tab;
+use manifold_view_protocol::buttons::{LEFT, RIGHT};
+use std::time::{Duration, Instant};
+use winit::event::ElementState::{Pressed, Released};
+use winit::event::MouseButton as Win;
 
-fn page(n: u64) -> NodeId {
-    NodeId { actor: ActorId(1), counter: n }
+/// Over the content, clear of the popup.
+const CONTENT: (f64, f64) = (600.0, 500.0);
+/// Over the content too, far enough from `CONTENT` not to count as a repeated click.
+const CONTENT_B: (f64, f64) = (700.0, 450.0);
+/// In the chrome (the tab strip and the toolbar).
+const CHROME: (f64, f64) = (500.0, 10.0);
+/// Inside the popup, which covers 300..380 on both axes.
+const POPUP: (f64, f64) = (330.0, 330.0);
+/// Past the window's right edge (1024 px wide with no window).
+const OUTSIDE: (f64, f64) = (1100.0, 500.0);
+
+/// One frame, in the order `run_egui_frame` has: the UI (a popup when asked), `settle_press`, `sync_tab_visibility`.
+fn frame(app: &mut App, popup: bool) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0))),
+        ..Default::default()
+    };
+    let mut output = app.egui_ctx.run_ui(input, |ui| {
+        if popup {
+            egui::Area::new(egui::Id::new("popup"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(300.0, 300.0))
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::click());
+                });
+        }
+    });
+    output.textures_delta.clear();
+    app.settle_press();
+    app.sync_tab_visibility(false, Instant::now() + Duration::from_secs(10));
+}
+
+/// Two frames, so egui's layer rects are the ones of this UI (the hit test reads the last frame's).
+fn frames(app: &mut App, popup: bool) {
+    frame(app, popup);
+    frame(app, popup);
+}
+
+/// A new tab that has framed already, so a background one is hidden by the first `sync_tab_visibility`.
+fn framed_tab(app: &mut App) -> (NodeId, FakePeer) {
+    let (id, peer) = live_tab(app, ViewKind::Servo, "https://t/");
+    app.note_tab_frame(id, Instant::now());
+    (id, peer)
+}
+
+/// The pointer at `at`, with no event sent anywhere.
+fn place(app: &mut App, at: (f64, f64)) {
+    app.page_input.cursor_pos = at;
+    app.page_input.pointer_inside = true;
+}
+
+/// An app in Tab view with tab A focused and framed, and the pointer over the content.
+fn rig() -> (App, NodeId, FakePeer) {
+    let mut app = App::default();
+    let (a, pa) = framed_tab(&mut app);
+    app.focused = Some(a);
+    frames(&mut app, false);
+    place(&mut app, CONTENT);
+    (app, a, pa)
+}
+
+/// `rig` plus a background tab B, framed and so hidden.
+fn rig2() -> (App, NodeId, FakePeer, NodeId, FakePeer) {
+    let mut app = App::default();
+    let (a, pa) = framed_tab(&mut app);
+    let (b, pb) = framed_tab(&mut app);
+    app.focused = Some(a);
+    frames(&mut app, false);
+    place(&mut app, CONTENT);
+    (app, a, pa, b, pb)
+}
+
+fn down(app: &mut App, button: Win) {
+    app.on_mouse_input(Pressed, button, false);
+}
+
+fn up(app: &mut App, button: Win) {
+    app.on_mouse_input(Released, button, false);
+}
+
+fn show(message: &HostToView) -> String {
+    match message {
+        HostToView::Input(InputEvent::MouseMove { buttons, .. }) => format!("mv{buttons}"),
+        HostToView::Input(InputEvent::MouseDown { button, click_count, .. }) => {
+            format!("down {button:?} {click_count}")
+        }
+        HostToView::Input(InputEvent::MouseUp { button, click_count, .. }) => format!("up {button:?} {click_count}"),
+        HostToView::Input(InputEvent::PointerCancel { buttons }) => format!("cancel {buttons}"),
+        HostToView::Input(InputEvent::Scroll { .. }) => "scroll".into(),
+        HostToView::SetVisible(visible) => format!("vis {visible}"),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Everything the tab was sent, a run of equal moves as one (the send queue merges them when the writer lags).
+fn raw(peer: &mut FakePeer) -> Vec<String> {
+    let mut all: Vec<String> = peer.sent().iter().map(show).collect();
+    all.dedup_by(|a, b| a.starts_with("mv") && a == b);
+    all
+}
+
+/// The input the tab was sent (not its visibility, size or shutdown).
+fn got(peer: &mut FakePeer) -> Vec<String> {
+    raw(peer).into_iter().filter(|m| !["vis ", "Shutdown", "Resize"].iter().any(|skip| m.starts_with(skip))).collect()
+}
+
+fn s(items: &[&str]) -> Vec<String> {
+    items.iter().map(|i| (*i).to_owned()).collect()
 }
 
 #[test]
-fn a_second_button_on_the_same_page_joins_the_press() {
-    let p = pressed(None, page(1), LEFT);
-    assert_eq!(p, Press { page: page(1), held: LEFT });
-    assert_eq!(pressed(Some(p), page(1), RIGHT), Press { page: page(1), held: LEFT | RIGHT });
+fn the_rule_holds_over_content() {
+    let (app, a, _pa) = rig();
+    assert_eq!(app.point_owner(), Some(a));
 }
 
 #[test]
-fn a_press_on_another_page_leaves_the_first_page_holding_its_buttons() {
-    let p = Press { page: page(1), held: LEFT | MIDDLE };
-    assert_eq!(pressed(Some(p), page(2), RIGHT), p, "page 1 still gets its releases");
+fn the_rule_fails_over_a_foreground_area() {
+    let (mut app, a, _pa) = rig();
+    frames(&mut app, true);
+    place(&mut app, POPUP);
+    assert_eq!(app.point_owner(), None);
+    place(&mut app, CONTENT);
+    assert_eq!(app.point_owner(), Some(a), "content beside the popup");
 }
 
 #[test]
-fn a_held_release_goes_to_the_press_page_and_the_last_ends_the_press() {
-    let mut p = Some(Press { page: page(3), held: LEFT | RIGHT });
-    assert_eq!(released(&mut p, LEFT), Some(page(3)));
-    assert_eq!(p, Some(Press { page: page(3), held: RIGHT }));
-    assert_eq!(released(&mut p, RIGHT), Some(page(3)));
-    assert_eq!(p, None);
+fn the_rule_fails_during_a_transition() {
+    let (mut app, a, _pa) = rig();
+    app.transition = Some(Transition { node_id: a, kind: TransitionKind::ToGraph, start: Instant::now() });
+    assert_eq!(app.point_owner(), None);
 }
 
 #[test]
-fn a_release_of_a_button_not_held_has_no_page() {
-    let mut p = Some(Press { page: page(3), held: LEFT });
-    assert_eq!(released(&mut p, MIDDLE), None);
-    assert_eq!(p, Some(Press { page: page(3), held: LEFT }));
-    assert_eq!(released(&mut None, LEFT), None);
+fn the_rule_fails_after_cursor_left() {
+    let (mut app, _a, _pa) = rig();
+    app.on_cursor_left();
+    assert_eq!(app.point_owner(), None);
 }
 
 #[test]
-fn moves_carry_the_held_set_only_to_the_press_page() {
-    let p = Some(Press { page: page(1), held: LEFT | MIDDLE });
-    assert_eq!(held_on(p, page(1)), LEFT | MIDDLE);
-    assert_eq!(held_on(p, page(2)), 0);
-    assert_eq!(held_on(None, page(1)), 0);
+fn the_rule_fails_after_a_captured_release_outside() {
+    let (mut app, _a, _pa) = rig();
+    down(&mut app, Win::Left);
+    app.on_cursor_moved(OUTSIDE.0, OUTSIDE.1);
+    up(&mut app, Win::Left);
+    assert_eq!(app.page_input.press, None);
+    assert_eq!(app.point_owner(), None, "the last point is outside the window");
+}
+
+#[test]
+fn the_rule_fails_past_the_right_edge_without_cursor_left() {
+    let (mut app, _a, _pa) = rig();
+    app.on_cursor_moved(1030.0, 500.0);
+    assert!(app.page_input.pointer_inside);
+    assert_eq!(app.point_owner(), None);
+}
+
+#[test]
+fn the_rule_fails_after_entered_without_a_move_then_holds_after_the_next_move() {
+    let (mut app, a, _pa) = rig();
+    app.on_cursor_moved(OUTSIDE.0, OUTSIDE.1);
+    app.on_cursor_left();
+    app.on_cursor_entered();
+    assert_eq!(app.point_owner(), None, "the last point is still outside");
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    assert_eq!(app.point_owner(), Some(a));
+}
+
+#[test]
+fn the_rule_fails_on_a_json_view_where_a_press_starts_an_app_gesture() {
+    let mut app = App::default();
+    let (a, mut pa) = framed_tab(&mut app);
+    let note = app.alloc_node_id();
+    app.insert_note_at(note, None);
+    app.focused = Some(note);
+    frames(&mut app, false);
+    place(&mut app, CONTENT);
+    assert_eq!(app.point_owner(), None);
+    down(&mut app, Win::Left);
+    assert_eq!(app.page_input.press, Some(Press { page: None, held: LEFT }));
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), Vec::<String>::new(), "tab {a:?} was not focused");
+}
+
+#[test]
+fn the_rule_fails_after_a_press_on_padding_moved_onto_and_off_the_area() {
+    let (mut app, a, mut pa) = rig();
+    frames(&mut app, true);
+    place(&mut app, POPUP);
+    down(&mut app, Win::Left);
+    assert_eq!(app.page_input.press, Some(Press { page: None, held: LEFT }));
+    app.on_cursor_moved(POPUP.0 + 20.0, POPUP.1 + 20.0);
+    assert_eq!(app.point_owner(), None, "moved onto the area");
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    assert_eq!(app.point_owner(), None, "moved off it onto content");
+    up(&mut app, Win::Left);
+    assert_eq!(app.point_owner(), Some(a), "the gesture ended");
+    assert_eq!(got(&mut pa), Vec::<String>::new(), "no page event went through to the release");
+}
+
+#[test]
+fn a_page_drag_keeps_its_moves_over_a_popup_the_chrome_and_outside() {
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    down(&mut app, Win::Left);
+    for at in [POPUP, CHROME, OUTSIDE, (-5.0, 500.0)] {
+        app.on_cursor_moved(at.0, at.1);
+    }
+    assert_eq!(got(&mut pa), s(&["down Left 1", "mv1"]));
+    assert_eq!(app.page_input.press, Some(Press { page: app.focused, held: LEFT }));
+}
+
+#[test]
+fn focus_loss_cancels_once_and_the_late_release_reaches_no_tab() {
+    let (mut app, _a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    app.on_window_focus(false);
+    app.on_window_focus(false);
+    assert_eq!(app.page_input.press, None);
+    up(&mut app, Win::Left);
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "mv0"]), "one cancel; moves follow the rule again");
+}
+
+#[test]
+fn a_focus_round_trip_with_no_frame_still_cancels() {
+    let (mut app, _a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    app.on_window_focus(false);
+    app.on_window_focus(true);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+}
+
+#[test]
+fn a_tab_switch_then_a_right_press_before_the_frame_sends_one_cancel_and_no_press() {
+    let (mut app, _a, mut pa, b, mut pb) = rig2();
+    down(&mut app, Win::Left);
+    app.focused = Some(b);
+    down(&mut app, Win::Right);
+    up(&mut app, Win::Right);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+    assert_eq!(got(&mut pb), Vec::<String>::new(), "B is hidden until the next frame shows it");
+}
+
+#[test]
+fn the_frame_after_a_focus_change_cancels_and_the_release_reaches_neither_tab() {
+    let (mut app, _a, mut pa, b, mut pb) = rig2();
+    down(&mut app, Win::Left);
+    app.focused = Some(b);
+    frames(&mut app, false);
+    up(&mut app, Win::Left);
+    assert_eq!(raw(&mut pa), s(&["down Left 1", "cancel 1", "vis false"]), "the cancel, then the hide");
+    assert_eq!(got(&mut pb), Vec::<String>::new());
+}
+
+#[test]
+fn a_move_or_press_before_that_frame_cancels_at_the_event() {
+    let (mut app, _a, mut pa, b, mut pb) = rig2();
+    down(&mut app, Win::Left);
+    app.focused = Some(b);
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    assert_eq!(app.page_input.press, None);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+    assert_eq!(got(&mut pb), Vec::<String>::new(), "B is hidden");
+}
+
+#[test]
+fn leaving_tab_view_or_opening_an_image_mid_drag_cancels_before_the_hide() {
+    for leave in [0, 1] {
+        let (mut app, _a, mut pa) = rig();
+        down(&mut app, Win::Left);
+        let _ = raw(&mut pa);
+        if leave == 0 {
+            app.view_mode = ViewMode::Graph;
+        } else {
+            app.viewed_image = Some(crate::card_id::testutil::node(99));
+        }
+        frames(&mut app, false);
+        assert_eq!(raw(&mut pa), s(&["cancel 1", "vis false"]), "case {leave}");
+    }
+}
+
+#[test]
+fn restart_swap_and_spawn_fallback_mid_drag_end_the_gesture_without_a_cancel() {
+    for restart in [true, false] {
+        let (mut app, a, mut pa) = rig();
+        down(&mut app, Win::Left);
+        let spawn =
+            TabSpawn::new(a, "https://t/".into(), ViewKind::Servo, egui::Vec2::ZERO, SpawnPurpose::Respawn, 1.0);
+        if restart {
+            app.restart_with(a, spawn);
+        } else {
+            app.nodes.remove(&a);
+            app.respawn_tab(spawn);
+        }
+        assert_eq!(app.page_input.press, None, "ended at respawn_tab (restart {restart})");
+        // The spawn result lands before any frame.
+        let (tab, mut new_peer) = ViewTab::fake(ViewKind::Servo);
+        app.test_node(a, crate::store::model::Kind::Tab, crate::node::Runtime::Tab(Box::new(payload(tab))));
+        app.note_tab_frame(a, Instant::now());
+        app.on_cursor_moved(CONTENT.0, CONTENT.1);
+        up(&mut app, Win::Left);
+        assert_eq!(got(&mut pa), s(&["down Left 1"]), "the old host got no cancel and no release");
+        assert_eq!(got(&mut new_peer), s(&["mv0"]), "the new host gets the move and no release");
+    }
+}
+
+fn payload(tab: ViewTab) -> crate::node::TabPayload {
+    crate::node::TabPayload {
+        tab,
+        url: "https://t/".into(),
+        title: String::new(),
+        can_go_back: false,
+        can_go_forward: false,
+        loading: false,
+        audio_playing: false,
+        muted: false,
+        zoom_factor: 1.0,
+        swap_target: None,
+    }
+}
+
+#[test]
+fn a_focus_change_and_the_release_in_one_batch_cancel_once() {
+    let (mut app, _a, mut pa, b, mut pb) = rig2();
+    down(&mut app, Win::Left);
+    app.focused = Some(b);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+    assert_eq!(got(&mut pb), Vec::<String>::new());
+}
+
+#[test]
+fn a_chord_on_content_gets_all_four_events_and_ends_at_the_last_release() {
+    let (mut app, a, mut pa) = rig();
+    frames(&mut app, true);
+    down(&mut app, Win::Left);
+    down(&mut app, Win::Right);
+    place(&mut app, POPUP);
+    up(&mut app, Win::Left);
+    assert_eq!(app.page_input.press, Some(Press { page: Some(a), held: RIGHT }));
+    place(&mut app, CHROME);
+    up(&mut app, Win::Right);
+    assert_eq!(app.page_input.press, None);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "down Right 1", "up Left 1", "up Right 1"]));
+}
+
+#[test]
+fn a_right_press_over_a_popup_or_the_strip_during_a_left_drag_reaches_no_tab() {
+    let (mut app, a, mut pa) = rig();
+    frames(&mut app, true);
+    down(&mut app, Win::Left);
+    for at in [POPUP, CHROME] {
+        place(&mut app, at);
+        down(&mut app, Win::Right);
+        up(&mut app, Win::Right);
+    }
+    assert_eq!(app.page_input.press, Some(Press { page: Some(a), held: LEFT }), "egui's presses join nothing");
+    place(&mut app, CONTENT);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "up Left 1"]));
+}
+
+#[test]
+fn a_chord_begun_on_a_popup_reaches_no_tab() {
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    place(&mut app, POPUP);
+    down(&mut app, Win::Left);
+    down(&mut app, Win::Right);
+    place(&mut app, CONTENT);
+    up(&mut app, Win::Left);
+    up(&mut app, Win::Right);
+    assert_eq!(app.page_input.press, None);
+    assert_eq!(got(&mut pa), Vec::<String>::new());
+}
+
+#[test]
+fn left_on_a_popup_then_right_on_content_reaches_no_tab() {
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    place(&mut app, POPUP);
+    down(&mut app, Win::Left);
+    place(&mut app, CONTENT);
+    down(&mut app, Win::Right);
+    up(&mut app, Win::Right);
+    up(&mut app, Win::Left);
+    assert_eq!(app.page_input.press, None);
+    assert_eq!(got(&mut pa), Vec::<String>::new());
+}
+
+#[test]
+fn a_second_press_of_a_lost_button_cancels_then_presses() {
+    // A page gesture: the release of the first press was lost.
+    let (mut app, _a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    place(&mut app, CONTENT_B);
+    down(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "down Left 1"]));
+    // An app gesture on a popup's padding: nothing to cancel, and the new press is the page's.
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    place(&mut app, POPUP);
+    down(&mut app, Win::Left);
+    place(&mut app, CONTENT);
+    down(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1"]));
+}
+
+#[test]
+fn a_navigation_mid_drag_sends_no_cancel_and_the_release_arrives() {
+    let (mut app, a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    let navigated = |url: &str| ViewToHost::NavigationStateChanged {
+        url: url.into(),
+        title: String::new(),
+        can_go_back: false,
+        can_go_forward: false,
+        loading: false,
+        user_started: Some(true),
+    };
+    app.handle_view_message(a, navigated("https://t/next"));
+    frames(&mut app, false);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "up Left 1"]));
+}
+
+/// Click, then press again at the same point: a double click, left held.
+fn double_click_held(app: &mut App) {
+    down(app, Win::Left);
+    up(app, Win::Left);
+    down(app, Win::Left);
+}
+
+#[test]
+fn a_double_click_drag_keeps_count_two_on_its_release_and_a_chord_button_counts_one() {
+    let (mut app, _a, mut pa) = rig();
+    double_click_held(&mut app);
+    down(&mut app, Win::Right);
+    up(&mut app, Win::Right);
+    up(&mut app, Win::Left);
+    assert_eq!(
+        got(&mut pa),
+        s(&["down Left 1", "up Left 1", "down Left 2", "down Right 1", "up Right 1", "up Left 2"])
+    );
+    // The right release first, then the left, and a double click with a right release after it.
+    let (mut app, _a, mut pa) = rig();
+    double_click_held(&mut app);
+    down(&mut app, Win::Right);
+    up(&mut app, Win::Left);
+    up(&mut app, Win::Right);
+    assert_eq!(
+        got(&mut pa),
+        s(&["down Left 1", "up Left 1", "down Left 2", "down Right 1", "up Left 2", "up Right 1"])
+    );
+    // A right press over a popup during the drag leaves the left release at 2.
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    double_click_held(&mut app);
+    place(&mut app, POPUP);
+    down(&mut app, Win::Right);
+    place(&mut app, CONTENT);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "up Left 1", "down Left 2", "up Left 2"]));
+}
+
+#[test]
+fn back_with_history_keeps_the_gesture_back_to_the_trail_parent_cancels_it() {
+    // A tab with its own history: Back navigates it and the gesture stays.
+    let (mut app, a, mut pa) = rig();
+    for url in ["https://t/one", "https://t/two"] {
+        app.handle_view_message(
+            a,
+            ViewToHost::NavigationStateChanged {
+                url: url.into(),
+                title: String::new(),
+                can_go_back: true,
+                can_go_forward: false,
+                loading: false,
+                user_started: Some(true),
+            },
+        );
+    }
+    down(&mut app, Win::Left);
+    app.on_mouse_input(Pressed, Win::Back, false);
+    up(&mut app, Win::Left);
+    assert_eq!(app.focused, Some(a));
+    assert_eq!(got(&mut pa), s(&["down Left 1", "GoBack", "up Left 1"]));
+    // A tab without one: Back moves focus to its parent, and the next move cancels the gesture.
+    let (mut app, a, mut pa, parent, mut pp) = rig2();
+    app.edit_parent(a, Some(parent));
+    down(&mut app, Win::Left);
+    app.on_mouse_input(Pressed, Win::Back, false);
+    assert_eq!(app.focused, Some(parent));
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+    assert_eq!(got(&mut pp), Vec::<String>::new());
+}
+
+#[test]
+fn page_chrome_page_clicks_at_one_point_count_one() {
+    let (mut app, _a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    up(&mut app, Win::Left);
+    place(&mut app, CHROME);
+    down(&mut app, Win::Left);
+    up(&mut app, Win::Left);
+    place(&mut app, CONTENT);
+    down(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "up Left 1", "down Left 1"]));
+}
+
+#[test]
+fn after_a_cancel_a_move_reaches_the_tab_and_the_left_release_does_not() {
+    let (mut app, _a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    app.cancel_press();
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "mv0"]));
+}
+
+#[test]
+fn a_release_outside_after_cursor_left_reaches_the_owner_at_the_last_point() {
+    let (mut app, _a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    app.on_cursor_moved(OUTSIDE.0, OUTSIDE.1);
+    app.on_cursor_left();
+    up(&mut app, Win::Left);
+    let chrome = app.chrome_height_px() as f64;
+    let release = pa.sent().into_iter().find_map(|m| match m {
+        HostToView::Input(InputEvent::MouseUp { x, y, .. }) => Some((x, y)),
+        _ => None,
+    });
+    assert_eq!(release, Some((OUTSIDE.0, OUTSIDE.1 - chrome)));
+}
+
+#[test]
+fn closing_the_tab_mid_drag_ends_the_gesture_without_a_send() {
+    let (mut app, a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    app.nodes.remove(&a);
+    frames(&mut app, false);
+    assert_eq!(app.page_input.press, None);
+    up(&mut app, Win::Left);
+    assert_eq!(got(&mut pa), s(&["down Left 1"]));
+}
+
+#[test]
+fn one_cursor_moved_from_chrome_into_content_sends_one_move() {
+    let (mut app, _a, mut pa) = rig();
+    place(&mut app, CHROME);
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    assert_eq!(got(&mut pa), s(&["mv0"]));
+}
+
+#[test]
+fn a_return_at_the_same_point_lets_a_press_and_wheel_through() {
+    let (mut app, _a, mut pa) = rig();
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    app.on_cursor_left();
+    app.on_cursor_entered();
+    down(&mut app, Win::Left);
+    app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+    assert_eq!(got(&mut pa), s(&["mv0", "down Left 1", "scroll"]));
+}
+
+#[test]
+fn a_wheel_over_content_sends_one_scroll_and_no_move_over_a_popup_none_even_mid_drag() {
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    let wheel = |app: &mut App| app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+    wheel(&mut app);
+    place(&mut app, POPUP);
+    wheel(&mut app);
+    place(&mut app, CONTENT);
+    down(&mut app, Win::Left);
+    place(&mut app, POPUP);
+    wheel(&mut app);
+    assert_eq!(got(&mut pa), s(&["scroll", "down Left 1"]));
+}
+
+#[test]
+fn a_right_press_on_content_reaches_the_page_and_on_a_popup_does_not() {
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    // egui reports the press consumed: the old bypass was the only thing that let a right press through.
+    app.on_mouse_input(Pressed, Win::Right, true);
+    app.on_mouse_input(Released, Win::Right, true);
+    place(&mut app, POPUP);
+    app.on_mouse_input(Pressed, Win::Right, true);
+    app.on_mouse_input(Released, Win::Right, true);
+    assert_eq!(got(&mut pa), s(&["down Right 1", "up Right 1"]));
+}
+
+#[test]
+fn a_right_press_just_after_a_popup_closes_reaches_the_page() {
+    let (mut app, _a, mut pa) = rig();
+    frames(&mut app, true);
+    place(&mut app, POPUP);
+    frames(&mut app, false);
+    app.on_mouse_input(Pressed, Win::Right, true);
+    assert_eq!(got(&mut pa), s(&["down Right 1"]));
+}
+
+#[test]
+fn cursor_left_clears_inside_and_entered_sets_it() {
+    let mut app = App::default();
+    app.on_cursor_moved(10.0, 10.0);
+    assert!(app.page_input.pointer_inside);
+    app.on_cursor_left();
+    assert!(!app.page_input.pointer_inside);
+    app.on_cursor_entered();
+    assert!(app.page_input.pointer_inside);
 }
 
 #[test]

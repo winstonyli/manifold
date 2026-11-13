@@ -1,45 +1,20 @@
-//! The page's press: which tab the buttons went down on, and which of them are still down. A release of a held
-//! button goes to that tab wherever it lands (a release over the toolbar would otherwise never reach the page, and
-//! the engine would keep the button held), and each move to that tab carries the held set as
-//! `InputEvent::MouseMove::buttons`, so hosts keep no button state of their own.
+//! The page's pointer: which tab, if any, owns it, and the press gesture. The rule (`point_owner`) is one position
+//! test (the pointer is over the page and nothing egui draws covers it) on the focused tab that shows a view
+//! (`focused_view_tab`); presses, the wheel and moves go to its answer, so the page and egui never both act on one
+//! event. A press starts a gesture (`Press`): a page gesture sends every move and the release of its buttons to the
+//! tab wherever the pointer goes, as a browser keeps a drag, and an app gesture, begun on anything egui draws, keeps
+//! the page out until it ends. A gesture whose tab stops qualifying is cancelled (`PointerCancel`), so the engine
+//! never keeps a button the app has let go.
 
-use crate::store::model::NodeId;
-use crate::App;
+use super::*;
 
-/// A press forwarded to a page whose buttons are not all released yet (`PageInput::press`). `held` is a
-/// `manifold_view_protocol::buttons` set and never empty.
+/// The buttons pressed since no button was down and still held (`PageInput::press`). `page` is the tab the gesture's
+/// presses went to, `None` for an app gesture; `held` is a `manifold_view_protocol::buttons` set, never empty, and each
+/// move to `page` carries it as `InputEvent::MouseMove::buttons`, so hosts keep no button state of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Press {
-    pub(crate) page: NodeId,
+    pub(crate) page: Option<NodeId>,
     pub(crate) held: u8,
-}
-
-/// `bit` went down on `page`: added to the press on the same page, or the start of a press when none is held. A
-/// press on another page while one is held leaves it alone: the first page still holds its buttons and must get their
-/// releases (the page cursor spec's focus-change cancel ends that case); the new page's release then goes by the
-/// content rule, as before.
-pub(crate) fn pressed(press: Option<Press>, page: NodeId, bit: u8) -> Press {
-    match press {
-        Some(p) if p.page == page => Press { page, held: p.held | bit },
-        Some(p) => p,
-        None => Press { page, held: bit },
-    }
-}
-
-/// `bit` came up: the page its press went to, if `bit` was held. The press ends when no button is left.
-pub(crate) fn released(press: &mut Option<Press>, bit: u8) -> Option<NodeId> {
-    let p = press.as_mut().filter(|p| p.held & bit != 0)?;
-    let page = p.page;
-    p.held &= !bit;
-    if p.held == 0 {
-        *press = None;
-    }
-    Some(page)
-}
-
-/// The buttons a move to `page` carries: the held set of a press on that page, else none.
-pub(crate) fn held_on(press: Option<Press>, page: NodeId) -> u8 {
-    press.filter(|p| p.page == page).map_or(0, |p| p.held)
 }
 
 impl App {
@@ -50,6 +25,150 @@ impl App {
         let in_primary_pane = self.split_divider_x_px().is_none_or(|divider| x < divider);
         let in_window = x >= 0.0 && x < size.width as f64 && y < size.height as f64;
         in_window && y >= self.chrome_height_px() as f64 && in_primary_pane
+    }
+
+    /// The tab the app shows as a page: Tab view with no transition running, and the focused node a tab whose view
+    /// is shown (a JSON or other view egui draws is not one; a hidden tab focused since the last frame is shown only
+    /// by the next).
+    pub(crate) fn focused_view_tab(&self) -> Option<NodeId> {
+        if !self.showing_tab_view() || self.transition.is_some() {
+            return None;
+        }
+        let id = self.focused?;
+        self.nodes.get(&id)?.as_tab()?.tab.shown().then_some(id)
+    }
+
+    /// Who gets a press, the wheel or a move outside a page gesture: `None` during an app gesture, else the focused
+    /// view tab when the pointer is over the page (inside the window, over the content, and not under anything egui
+    /// draws above the background). Read after `settle_press`, so during a page gesture it is the gesture's tab or
+    /// `None`.
+    pub(crate) fn point_owner(&self) -> Option<NodeId> {
+        if self.page_input.press.is_some_and(|p| p.page.is_none()) || !self.page_input.pointer_inside {
+            return None;
+        }
+        let (x, y) = self.page_input.cursor_pos;
+        let ppp = self.ppp();
+        let over_page = self.pointer_in_content(x, y)
+            && !crate::input::covered(&self.egui_ctx, egui::pos2((x / ppp) as f32, (y / ppp) as f32));
+        over_page.then(|| self.focused_view_tab()).flatten()
+    }
+
+    /// Ends a page gesture whose tab is no longer the focused view tab, with a cancel while the old tab can still
+    /// hear it. Runs first in each pointer event and once per frame before `sync_tab_visibility`.
+    pub(crate) fn settle_press(&mut self) {
+        if let Some(page) = self.page_input.press.and_then(|p| p.page) {
+            if self.focused_view_tab() != Some(page) {
+                self.cancel_press();
+            }
+        }
+    }
+
+    /// Ends the gesture. A page gesture sends its tab, if still live, one `PointerCancel` for the buttons held, which
+    /// ends every button the engine holds; an app gesture sends nothing.
+    pub(crate) fn cancel_press(&mut self) {
+        let Some(Press { page, held }) = self.page_input.press.take() else { return };
+        if let Some(id) = page {
+            self.send_input(id, InputEvent::PointerCancel { buttons: held });
+        }
+    }
+
+    pub(crate) fn on_cursor_left(&mut self) {
+        self.page_input.pointer_inside = false;
+    }
+
+    pub(crate) fn on_cursor_entered(&mut self) {
+        self.page_input.pointer_inside = true;
+    }
+
+    /// A move goes to the gesture's tab during a page gesture (carrying its held buttons, wherever the pointer is),
+    /// else to the rule's owner (no button held).
+    pub(crate) fn on_cursor_moved(&mut self, x: f64, y: f64) {
+        self.page_input.cursor_pos = (x, y);
+        self.page_input.pointer_inside = true;
+        self.settle_press();
+        let (target, buttons) = match self.page_input.press {
+            Some(Press { page: Some(page), held }) => (Some(page), held),
+            _ => (self.point_owner(), 0),
+        };
+        if let Some(id) = target {
+            let modifiers = self.page_input.key_modifiers;
+            let y = y - self.chrome_height_px() as f64;
+            self.send_input(id, InputEvent::MouseMove { x, y, buttons, modifiers });
+        }
+    }
+
+    /// `consumed_by_egui` gates only the back and forward buttons, which are app navigation, not page input.
+    pub(super) fn on_mouse_input(&mut self, state: ElementState, button: WinitMouseButton, consumed_by_egui: bool) {
+        if state == ElementState::Pressed && self.showing_tab_view() && !consumed_by_egui {
+            self.side_button_nav(button);
+        }
+        let Some(button) = translate_mouse_button(button) else { return };
+        self.settle_press();
+        let bit = button.bit();
+        let (x, y) = self.page_input.cursor_pos;
+        let at = (x, y - self.chrome_height_px() as f64);
+        let modifiers = self.page_input.key_modifiers;
+        match state {
+            ElementState::Pressed => {
+                // A button already held lost its release: end that gesture, then judge this press with none.
+                if self.page_input.press.is_some_and(|p| p.held & bit != 0) {
+                    self.cancel_press();
+                }
+                let Some(id) = self.point_owner() else {
+                    match &mut self.page_input.press {
+                        None => {
+                            self.page_input.click_counter.reset();
+                            self.page_input.press = Some(Press { page: None, held: bit });
+                        }
+                        Some(Press { page: None, held }) => *held |= bit,
+                        // A page gesture: egui's press joins nothing, and its release reaches no tab.
+                        Some(_) => {}
+                    }
+                    return;
+                };
+                let click_count = if self.page_input.press.is_none() {
+                    self.page_input.click_counter.press(id, button, at, std::time::Instant::now())
+                } else {
+                    self.page_input.click_counter.count_for(button)
+                };
+                let held = self.page_input.press.map_or(0, |p| p.held);
+                self.page_input.press = Some(Press { page: Some(id), held: held | bit });
+                self.send_input(id, InputEvent::MouseDown { x: at.0, y: at.1, button, modifiers, click_count });
+            }
+            ElementState::Released => {
+                let Some(press) = self.page_input.press.as_mut().filter(|p| p.held & bit != 0) else { return };
+                press.held &= !bit;
+                let page = press.page;
+                if press.held == 0 {
+                    self.page_input.press = None;
+                }
+                if let Some(id) = page {
+                    let click_count = self.page_input.click_counter.count_for(button);
+                    self.send_input(id, InputEvent::MouseUp { x: at.0, y: at.1, button, modifiers, click_count });
+                }
+            }
+        }
+    }
+
+    pub(super) fn on_wheel(&mut self, delta: winit::event::MouseScrollDelta) {
+        self.settle_press();
+        let Some(id) = self.point_owner() else { return };
+        let (x, y) = self.page_input.cursor_pos;
+        let modifiers = self.page_input.key_modifiers;
+        // Passed on in the device's own unit: each view host turns notches or pixels into its engine's unit once
+        // (`ScrollDelta`).
+        let delta = match delta {
+            winit::event::MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines { x: x as f64, y: y as f64 },
+            winit::event::MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels { x: p.x, y: p.y },
+        };
+        self.send_input(id, InputEvent::Scroll { x, y: y - self.chrome_height_px() as f64, delta, modifiers });
+    }
+
+    /// Queues `event` for tab `id`'s engine, if it has a live view.
+    fn send_input(&self, id: NodeId, event: InputEvent) {
+        if let Some(node) = self.nodes.get(&id).and_then(|n| n.as_tab()) {
+            node.tab.send(&HostToView::Input(event));
+        }
     }
 }
 
