@@ -31,14 +31,29 @@ impl Shots {
             send!(s, "TABKEY")?;
             s.shot("graph-menu-key-tab")?;
             // Still open: Down through the rows.
-            // A shot after each Down: the frame it forces is what lets the next key see the new focus.
             for i in 1..=5 {
                 send!(s, "ARROWDOWN")?;
                 s.shot(&format!("graph-menu-key-down{i}"))?;
             }
             send!(s, "ESCAPE")?;
             s.shot("graph-menu-key-closed")?;
-            s.reset()
+            s.reset()?;
+            // Keys sent back to back act in order, as with a wait between each: Down, Down, Enter opens the same page.
+            let page = |s: &mut Self, keys: &[&str]| -> io::Result<Vec<String>> {
+                s.tab_to("Tab: ")?;
+                send!(s, "SHIFTF10", "WAITIDLE", "TABKEY", "WAITIDLE")?;
+                s.send_all(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>())?;
+                send!(s, "WAITIDLE")?;
+                let names = s.state()?.popup_controls().iter().map(|c| c["name"].to_string()).collect();
+                send!(s, "ESCAPE", "WAITIDLE", "ESCAPE", "WAITIDLE", "ESCAPE", "WAITIDLE")?;
+                s.reset()?;
+                Ok(names)
+            };
+            let paced = page(s, &["ARROWDOWN", "WAITIDLE", "ARROWDOWN", "WAITIDLE", "ENTER"])?;
+            let burst = page(s, &["ARROWDOWN", "ARROWDOWN", "ENTER"])?;
+            println!("Down Down Enter, paced: {paced:?}; back to back: {burst:?}");
+            check("Down, Down, Enter sent back to back open the page they do with a wait between", burst == paced);
+            Ok(())
         })?;
         // Space on a Tab-focused tab card selects it (and Space again clears it).
         self.view("graph-select-key", |s| {

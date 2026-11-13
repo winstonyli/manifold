@@ -1242,7 +1242,6 @@ impl Shots {
                             "EGUITEXT wiki",
                             "WAITIDLE"
                         )?;
-                        // A shot forces the frame that `controls` is read from (see PARKED.md, headless debug keys).
                         s.shot("popup-history-typed")?;
                         let st = s.state()?;
                         let row = |name: &str| st.popup_controls().into_iter().find(|c| c["name"] == name).cloned();
