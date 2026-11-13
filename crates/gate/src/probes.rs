@@ -135,7 +135,7 @@ pub(crate) fn cursor_page() -> String {
          #g{{display:grid;grid-template-columns:repeat({CURSOR_COLS},{w}px);grid-auto-rows:{h}px}}\
          .c{{box-sizing:border-box;border:1px solid #888;overflow:hidden;font:11px monospace;user-select:none}}\
          .c a{{display:block;height:100%}}.c input{{box-sizing:border-box;width:100%;height:100%}}\
-         #drag a{{display:inline-block}}#drag-grab:active{{cursor:grabbing}}</style>\
+         #drag a{{display:inline-block}}#drag-grab:active{{cursor:grabbing !important}}</style>\
          <script>document.documentElement.style.zoom = 1 / devicePixelRatio;</script>\
          <div id=g>{cells}</div><script>\
          let down = null, hit = 1;\
