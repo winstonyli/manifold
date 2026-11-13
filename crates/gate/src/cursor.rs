@@ -84,12 +84,15 @@ const EXPECT: &[(&str, [Want; 4])] = &[
     ("input", [kinds!(Text), kinds!(Text), kinds!(Text), kinds!(Text)]),
     ("scroll", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
     ("switch", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
-    // After the focus returns or a navigation, the page gets a `move` line with no move sent from here; after the focus
-    // it also shows `wait`. WebView2 shows none of it: the re-entry move lands on the point the page last saw and the
-    // engine drops it (PARKED.md "WebView2 drops a move at the point the page last saw"), though the new page's own
-    // `wait` shows. `reentry-moved` has no kinds; only whether it is asserted matters.
-    ("switch-hidden", [UNREACHED, kinds!(Wait), kinds!(Wait), BLIND]),
-    ("reentry-moved", [UNREACHED, kinds!(Default), kinds!(Default), kinds!(Default)]),
+    // After the focus returns the page shows `wait` and gets a `move` line, and after a navigation the new page gets a
+    // `move` line, with no move sent from here. WebView2 and Servo drop the re-entry move, which lands on the point the
+    // page last saw (PARKED.md "WebView2 and Servo drop a move at the point the page last saw"), though a new page's own
+    // `wait` shows; so neither is asserted for WebView2, and the focus return is not for Servo. Servo's page also never
+    // sees its tab hidden, so `wait` is not set (PARKED.md "Servo's hidden pages stay visible"). `reentry-moved` and
+    // `nav-moved` have no kinds; only whether each is asserted matters.
+    ("switch-hidden", [UNREACHED, kinds!(Wait), UNREACHED, BLIND]),
+    ("reentry-moved", [UNREACHED, kinds!(Default), UNREACHED, kinds!(Default)]),
+    ("nav-moved", [UNREACHED, kinds!(Default), kinds!(Default), kinds!(Default)]),
     // One wheel notch, no move: WebView2 scrolls the cell but reports no change (PARKED.md "WebView2 shows no cursor
     // change after a wheel scroll").
     ("scroll-link", [UNREACHED, kinds!(Pointer), kinds!(Pointer), UNREACHED]),
@@ -417,7 +420,7 @@ impl Run<'_> {
                 &format!("cursor {}: after the navigation the new page shows {} (got {got})", self.view, names(next)),
                 ok,
             );
-            if want("reentry-moved", self.view).is_some() {
+            if want("nav-moved", self.view).is_some() {
                 check(
                     &format!("cursor {}: and gets a move without one being sent", self.view),
                     wait_line(self.site, "move next", 1, 10),
@@ -498,7 +501,7 @@ mod tests {
             assert_eq!(EXPECT.iter().filter(|(row, _)| *row == k.css_name()).count(), 1, "{}", k.css_name());
         }
         let webkit: Vec<&str> = EXPECT.iter().filter(|(_, kinds)| kinds[3].is_some()).map(|(row, _)| *row).collect();
-        assert_eq!(webkit, ["default", "link", "input", "scroll", "switch", "reentry-moved", "nav-next"]);
+        assert_eq!(webkit, ["default", "link", "input", "scroll", "switch", "reentry-moved", "nav-moved", "nav-next"]);
         assert_eq!(centre("none"), (50.0, 38.0 + 35.0));
     }
 }

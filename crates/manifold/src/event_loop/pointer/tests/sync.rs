@@ -274,3 +274,25 @@ fn a_fragment_change_waits_for_no_frame() {
     step(&mut app);
     assert_eq!(got(&mut pa), s(&[]));
 }
+
+#[test]
+fn a_tab_shown_again_gets_another_reentry_move_on_its_first_frame() {
+    let (mut app, a, mut pa, b, _pb) = rig2();
+    step(&mut app);
+    raw(&mut pa);
+    app.focused = Some(b);
+    step(&mut app);
+    app.focused = Some(a);
+    step(&mut app);
+    assert_eq!(raw(&mut pa), s(&["vis false", "vis true", "mv0"]));
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(
+        raw(&mut pa),
+        s(&["mv0"]),
+        "the first frame after the show, which an engine may not have taken input for"
+    );
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(raw(&mut pa), s(&[]), "only the first");
+}

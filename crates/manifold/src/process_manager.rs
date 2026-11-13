@@ -324,7 +324,7 @@ impl ViewTab {
         if self.shown != visible {
             self.shown = visible;
             if !visible {
-                self.hover = None;
+                self.clear_hover();
             }
             self.send(&HostToView::SetVisible(visible));
         }

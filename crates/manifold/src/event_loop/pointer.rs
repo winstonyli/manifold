@@ -72,7 +72,7 @@ impl App {
             self.send_input(id, InputEvent::PointerCancel { buttons: held });
             // A leave-based cancel clears the page's hover: the next frame the rule holds sends a re-entry move.
             if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-                node.tab.hover = None;
+                node.tab.clear_hover();
             }
         }
     }

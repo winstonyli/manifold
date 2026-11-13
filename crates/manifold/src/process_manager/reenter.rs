@@ -10,3 +10,12 @@ pub(crate) enum Reenter {
     /// The move went out; the next frame clears `hover` once more.
     AwaitFrame,
 }
+
+impl super::ViewTab {
+    /// Forgets where the page last saw the pointer, so `App::sync_page_pointer` sends a re-entry move, and arms the
+    /// second one for the tab's next frame. Every clearer goes through here.
+    pub(crate) fn clear_hover(&mut self) {
+        self.hover = None;
+        self.reenter = Reenter::Armed;
+    }
+}
