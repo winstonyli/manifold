@@ -243,3 +243,34 @@ fn a_real_move_needs_no_reentry_move_after_it() {
     step(&mut app);
     assert_eq!(got(&mut pa), s(&["mv0"]));
 }
+
+#[test]
+fn the_first_frame_after_a_load_end_sends_another_reentry_move_and_a_later_one_none() {
+    let (mut app, a, mut pa) = settled();
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&[]), "a frame with no navigation clears nothing");
+    report(&mut app, a, "https://t/next", false);
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(
+        got(&mut pa),
+        s(&["mv0"]),
+        "the load end's own move, which a slow engine drops, after a frame drained with it"
+    );
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["mv0"]), "the new document's first frame");
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&[]), "only the first");
+}
+
+#[test]
+fn a_fragment_change_waits_for_no_frame() {
+    let (mut app, a, mut pa) = settled();
+    report(&mut app, a, "https://t/#x", false);
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&[]));
+}

@@ -123,6 +123,9 @@ impl App {
         if idle && tab.tab.hover != Some(at) {
             tab.tab.send(&HostToView::Input(event));
             tab.tab.hover = Some(at);
+            if tab.tab.reenter == crate::process_manager::Reenter::Armed {
+                tab.tab.reenter = crate::process_manager::Reenter::AwaitFrame;
+            }
         }
         out.cursor_icon = page_cursor_icon(tab.tab.cursor);
     }

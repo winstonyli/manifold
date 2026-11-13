@@ -71,6 +71,7 @@ impl App {
                 let moved = (old.address, old.query) != (new.address, new.query);
                 if !loading && (moved || node.loading) {
                     node.tab.hover = None;
+                    node.tab.reenter = crate::process_manager::Reenter::Armed;
                 }
                 node.url = url.clone();
                 node.title = title;

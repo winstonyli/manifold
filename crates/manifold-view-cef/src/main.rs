@@ -432,9 +432,6 @@ fn main() {
         }
 
         if let Some(m) = nav_state.borrow_mut().take_message() {
-            if matches!(m, ViewToHost::NavigationStateChanged { loading: false, .. }) {
-                gate.navigated();
-            }
             let _ = control.send(&m);
         }
 

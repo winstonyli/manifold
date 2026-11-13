@@ -251,6 +251,8 @@ pub struct ViewTab {
     /// The window point the last move to this tab was sent at; `None` once something may have changed what lies
     /// under the pointer (`App::sync_page_pointer`).
     pub(crate) hover: Option<(f64, f64)>,
+    /// See `Reenter`.
+    pub(crate) reenter: Reenter,
 }
 
 /// No new frame for this long after the loaded page's last one: the page has settled. Hosts send only changed frames,
@@ -396,6 +398,7 @@ impl ViewTab {
             settings: HostSettings::default(),
             cursor: PageCursor::default(),
             hover: None,
+            reenter: Reenter::Idle,
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -1133,12 +1136,15 @@ pub fn spawn_tab(
         settings: settings.clone(),
         cursor: PageCursor::default(),
         hover: None,
+        reenter: Reenter::Idle,
     })
 }
 
 mod availability;
 mod job;
 mod profiles;
+mod reenter;
+pub(crate) use reenter::Reenter;
 pub(crate) mod runtime;
 pub(crate) mod view_io;
 mod webkit;
