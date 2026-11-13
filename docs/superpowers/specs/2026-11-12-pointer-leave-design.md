@@ -64,13 +64,14 @@ goes out as a distinct event.
     point the page last saw."
   - `PROTOCOL_VERSION` goes 12 -> 13. The history line in `lib.rs`: "13: `InputEvent::ReenterMove`, the first idle
     move after a clearer."
-- **App** (`process_manager/reenter.rs`, `impl ViewTab`): one `send_move(x, y, buttons, modifiers, at) -> bool` serves
-  both move sites, `on_cursor_moved` and `sync_page_pointer`.
+- **App** (`process_manager/reenter.rs`, `impl ViewTab`): one `send_move(at, top, buttons, modifiers)` serves
+  both move sites, `on_cursor_moved` and `sync_page_pointer`. `at` is the pointer in the window and `top` the chrome
+  height, so the page point is `(at.0, at.1 - top)`.
   - With no button held and `reenter == Armed`, it sends `ReenterMove`. Otherwise it sends `MouseMove`.
-  - If the send was accepted, it calls `moved_to(at)`.
-  - `moved_to` advances `Armed` to `AwaitFrame` only for an idle move. A move during a gesture records `hover` but
-    leaves `Armed`: a leave mid-press would end the press on WebView2, so the first idle move after the gesture is the
-    re-entry.
+  - If the send was accepted, it records `hover = Some(at)`, and for an idle move advances `Armed` to `AwaitFrame`.
+    It takes over `moved_to`, whose only callers were the two move sites, and `moved_to` is deleted.
+  - A move during a gesture records `hover` but leaves `Armed`: a leave mid-press would end the press on WebView2, so
+    the first idle move after the gesture is the re-entry.
   - `Reenter`'s second pass (`AwaitFrame` -> `framed` -> `Idle`) is a plain `MouseMove`.
   - No field is added. `process_manager.rs` is at 1199 of its 1,200-line limit (`gate/src/limits.rs`), so the method
     and its doc live in `reenter.rs`.
@@ -88,8 +89,9 @@ goes out as a distinct event.
     `PointerCancel` makes, and the two arms share one helper.
   - **Servo:** `translate_input_event` returns
     `[MouseLeftViewport(MouseLeftViewportEvent::default()), MouseMove(..)]`.
-  - **CEF and WebKitGTK:** the move their `MouseMove` arm sends, with no buttons, through a helper both arms call.
-    Their engines take a same-point move.
+  - **CEF and WebKitGTK:** the arm calls its own `send_input` again with the `MouseMove` at the point, with no
+    buttons. Their engines take a same-point move.
+  - WebView2 and Servo end the same way: the leave, then their own `MouseMove` handling of that move.
   - The PDF view (`manifold-view-pdfium`) has no `InputEvent` use. The CEF input gate (`input_gate.rs`) holds and
     replays any event in order. Neither changes.
 
@@ -153,44 +155,36 @@ goes out as a distinct event.
 - **WebView2 after a load end:** if the first pass reaches WebView2 before the new document takes input, the plain
   second pass lands at the same point and may be dropped. The probe cannot tell, so implementation step 1 is the gate
   run that settles it (Tests).
-  - If `nav-moved` fails, the fallback is to send a `ReenterMove` whenever `hover` is `None` with no button held. Both
-    passes then qualify, because `clear_hover` and `framed` set it. This is one condition, with no new state.
+  - If `nav-moved` fails, the fallback widens the condition to: no button held, and `reenter == Armed` or `hover` is
+    `None`. The second pass then qualifies too, because `framed` clears `hover`. `Armed` stays: it still starts the
+    second pass, and it keeps a clearer during a press, whose gesture moves set `hover`. No new state.
   - With the fallback, the page sees a second pair a frame or more later, possibly mid-motion, and a fresh tab's first
     move qualifies too.
 
-## Open decision
+## Decision
 
-**Shape of the re-entry on the wire.** The review rounds ranked these differently: round 1 the variant, round 2 a
-flag, rounds 3-4 the reset, round 5 the variant, round 6 the reset again. Rounds 5 and 6 each found the other
-shape's cost overstated; both costs are stated below as round 6 checked them. Each keeps the same app rule (the `Armed` read in `send_move`)
-and the same host behaviour.
+**Shape of the re-entry on the wire: `InputEvent::ReenterMove`** (user, 2026-11-12, o1). The review rounds ranked the
+shapes differently (round 1 the variant, round 2 a flag, rounds 3-4 a reset, round 5 the variant, round 6 the reset
+again), so the user chose. All three keep the same app rule and the same host behaviour.
 
-- **`InputEvent::ReenterMove { x, y, modifiers }`** (this spec):
-  - It is one message, so it is atomic in the queue: no ordering case and no partial failure. It needs no new
-    `coalesce` or cap rule, since `coalesce` merges only `MouseMove` and a full queue drops it like a move.
-  - All four arms do something.
-  - Cost: a second move-shaped event that repeats `MouseMove`'s fields. Its CEF and WebKitGTK arms need a move
-    helper shared with `MouseMove`.
-- **`InputEvent::PointerReset` (round 6 suggests the name `PointerLeave`), with no fields, sent before a plain
-  move:**
-  - It names only the extra step. Servo's arm is the single `[MouseLeftViewport]`, WebView2's is the existing leave
-    call, and CEF and WebKitGTK get empty arms with no helper.
-  - A later real "pointer left the page" event (Not covered) could grow out of it by giving CEF and WebKitGTK real
-    arms. `ReenterMove` cannot serve that case.
-  - Cost: two sends. `send_move` returns early if the reset is refused; if the reset is accepted and the move
-    refused, the reset repeats next frame, which is harmless because a leave is idempotent. That is one line.
-  - Against today, a queued reset ends the queue's newest message, so an armed idle move no longer merges into a
-    queued move when the queue is full: it is dropped and retried, the same outcome as a refused `ReenterMove`.
-  - Named `PointerLeave`, it would mean "the pointer left the page" while the app sends it only before a re-entry,
-    not at a real leave (Not covered), so the name would promise more than it does until that case is built.
-- **A `reenter: bool` on `MouseMove`:** a field on every move and a `coalesce` rule that ORs it. Ranked last.
+- **Chosen, `ReenterMove { x, y, modifiers }`:** one message, so it is atomic in the queue, with no ordering case and
+  no partial failure. It needs no new `coalesce` or cap rule. Every arm does something. Cost: it repeats
+  `MouseMove`'s fields.
+- **Rejected, a fieldless `PointerReset` (or `PointerLeave`) sent before a plain move:**
+  - It had real merits: empty CEF and WebKitGTK arms, and room to grow into a real "pointer left the page" event
+    (Not covered).
+  - It costs two sends, with a one-line rule for when one is refused.
+  - A queued reset stops an armed idle move from merging into a full queue.
+  - Named `PointerLeave`, it would promise a real leave the app does not send.
+- **Rejected, a `reenter: bool` on `MouseMove`:** a field on every move and a `coalesce` rule that ORs it.
 
 ## Searched
 
 The deletion pass over five rounds removed:
 
 - the `hover == None` condition, replaced by `Armed`. It is kept only as the fallback.
-- a `reset_pending` field, replaced by `Armed` with `moved_to` advancing only on idle moves.
+- a `reset_pending` field, replaced by `Armed` advancing only on idle moves.
+- `moved_to`, folded into `send_move` (its only caller).
 - the queue-cap exemption.
 - the `coalesce` rule.
 - a field at every `MouseMove` constructor.
@@ -215,7 +209,7 @@ Rejected alternatives:
 - **A re-entry for selected clearers only** (hide and cancel, plus load end on WebView2), to spare url rewrites: a
   per-clearer, per-engine table. Rejected in favour of parking the churn with a trigger.
 - **`PointerCancel` as the re-entry:** only WebView2's cancel is a leave. CEF's is a capture-lost event. Servo and
-  WebKitGTK release at the corner, and send nothing for `buttons == 0` (`manifold-view-servo/src/main.rs:294-296`).
+  WebKitGTK release at the corner, and send nothing for `buttons == 0` (`manifold-view-servo/src/main.rs:295-297`).
   Kept separate; WebView2 shares the leave call. Sending `PointerCancel { buttons: 0 }` as the leave is rejected for
   the same reason: it would mean both "end a press" and "forget the pointer".
 - **Dropping `Reenter`'s second pass:** not here. CEF and WebKitGTK lose the first pass after a load end because they
@@ -233,10 +227,10 @@ Rejected alternatives:
 |---|---|---|---|
 | `InputEvent::ReenterMove`, version 13 and its history line | `manifold-view-protocol/src/messages.rs`, `lib.rs` | - | - |
 | wire-shape test | `messages/tests.rs`: `INPUT_EVENT_VARIANTS` 8 -> 9, `input_slot` slot 8, a sample in `input_samples`, `RECORDED_FOR_VERSION`, `RECORDED_FINGERPRINT` | - | - |
-| `send_move`; `moved_to` advances only on an idle move | `process_manager/reenter.rs` | the two move sends and their `moved_to` calls in `event_loop/pointer.rs` | - |
+| `send_move`, advancing `Armed` only on an idle move | `process_manager/reenter.rs` | the two move sends and their `moved_to` calls in `event_loop/pointer.rs` | `ViewTab::moved_to` |
 | send reports whether it queued (own commit) | `view_io.rs` `Writer::send`; `process_manager.rs` `ViewTab::send`, same line count | - | - |
-| host arms | WebView2 `input.rs` (leave helper shared with `PointerCancel`); Servo `translate_input_event` and its test helper `shape` (learns the leave); CEF and WebKitGTK `input.rs` (a move helper shared by both arms) | - | - |
-| unit tests | `pointer/tests.rs`: `show` prints `re` for a `ReenterMove`. A first pass after a clearer changes `mv0` to `re` (`pointer/tests.rs:247,557`; `tests/sync.rs:85,91,102,108,120,173,225,258,274,298`; the plan confirms each). The popup, chrome and outside test's collector (`pointer/tests.rs:226`) reads only `MouseMove` and learns `ReenterMove`. Second passes (`sync.rs:263,277,303`) and moves with no clearer before them stay `mv0` (`sync.rs:53,82,140,151,161,184,194,244`; `tests.rs:340,591,602`: a new `ViewTab` starts `Idle`). `view_io/tests.rs` | - | - |
+| host arms | WebView2 `input.rs` (leave helper shared with `PointerCancel`); Servo `translate_input_event` and its test helper `shape` (learns the leave); CEF and WebKitGTK `input.rs` (the arm re-enters `send_input` with the `MouseMove`) | - | - |
+| unit tests | `pointer/tests.rs`: `show` prints `re` for a `ReenterMove`. A first pass after a clearer changes `mv0` to `re` (`pointer/tests.rs:247,557`; `tests/sync.rs:85,91,102,108,120,173,225,258,274,298`; the plan confirms each). The popup, chrome and outside test's collector (`pointer/tests.rs:226`) reads only `MouseMove`, which stays right: its moves carry a held button. Second passes (`sync.rs:263,277,303`) and moves with no clearer before them stay `mv0` (`sync.rs:53,82,140,151,161,184,194,244`; `tests.rs:340,591,602`: a new `ViewTab` starts `Idle`). `view_io/tests.rs` | - | - |
 | gate cells | `gate/src/cursor.rs` `EXPECT` (`:93-95`): WebView2 `switch-hidden` (`Wait`), `reentry-moved`, `nav-moved`; Servo `reentry-moved` | `UNREACHED` | in the `:87-92` comment, the "WebView2 and Servo drop the re-entry move" and "so neither is asserted for WebView2" sentences (the Servo hidden-page sentence stays) |
 | docs | below | - | PARKED "WebView2 and Servo drop a move..." |
 | changelog | none now. At the next bump the `PROTOCOL_VERSION` notice reads 10 -> 13 (VERSIONING.md: no Unreleased section) | - | - |
@@ -248,7 +242,7 @@ The docs edits:
 - **Page-cursor spec "Clearing it":** "The move" bullet, and the sentence "does not help an engine that drops a
   same-point move". Its `Reenter` line (`:271`, "`AwaitFrame` once a move reaches the tab, the re-entry move or a
   real one") becomes "once an idle move reaches the tab".
-- **Code docs:** `reenter.rs` `moved_to` (`:23-24`: only an idle move advances `Armed`); `pointer.rs`
+- **Code docs:** `reenter.rs` (`Reenter::Armed`; `send_move` takes `moved_to`'s doc); `pointer.rs`
   `sync_page_pointer` (`:108-111`: the move it sends is a `ReenterMove` while armed).
 - **Page-cursor spec Non-goals:** unchanged. The protocol still has no leave event.
 - **PARKED.md:**
@@ -266,7 +260,7 @@ Servo's `switch-hidden` stays `UNREACHED`. Since `a9c6018d` its host calls `hide
 
 - **Unit** (`pointer/tests/sync.rs`, `pointer/tests.rs`):
   - After each clearer, the first idle move is `re`, whether it is a real move or the sync's.
-  - `Reenter`'s second pass is `mv0`. This flips if the Hazards fallback is taken.
+  - `Reenter`'s second pass is `mv0`. Under the Hazards fallback it flips to `re`, and so does every first idle move of a new tab.
   - Two clearers before a move give one `re`.
   - A move during a gesture is `mv<buttons>`, and the first idle move after it is `re`.
   - A tab with no clearer yet sends `mv0`.
