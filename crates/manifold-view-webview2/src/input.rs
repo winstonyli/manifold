@@ -60,14 +60,10 @@ impl Pointer {
     /// Sends the same-point move due by `now`, if any, and says when the next is due.
     pub fn send_due(&self, comp_controller: &ICoreWebView2CompositionController, now: Instant) -> Option<Instant> {
         let mut flush = self.flush.borrow_mut();
-        if let Some(Point { x, y, keys }) = flush.take_due(now) {
+        if let Some(Point { x, y, buttons, modifiers }) = flush.take_due(now) {
             unsafe {
-                let _ = comp_controller.SendMouseInput(
-                    COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
-                    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(keys),
-                    0,
-                    POINT { x, y },
-                );
+                let keys = mouse_keys(buttons, modifiers);
+                let _ = comp_controller.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE, keys, 0, POINT { x, y });
             }
         }
         flush.next()
@@ -79,21 +75,24 @@ impl Pointer {
     }
 }
 
-/// Every input restarts the same-point moves: a mouse event at its own point with the keys it sent, a key or a
-/// character at the last point. A cancel's leave takes the pointer out of the view; a re-entry is armed by the move it
-/// sends.
+/// Every input restarts the same-point moves: a mouse event at its own point, a key or a character at the last point.
+/// The moves carry every button still held (a move carries the set; a press adds its button, a release takes its own
+/// away, a scroll keeps them) and the modifiers of the latest event that has them. A cancel's leave takes the pointer
+/// out of the view; a re-entry is armed by the move it sends.
 fn arm_flush(flush: &mut Flush, event: &InputEvent, now: Instant) {
-    let at =
-        |x: f64, y: f64, keys: COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS| Point { x: x as i32, y: y as i32, keys: keys.0 };
+    let at = |x: f64, y: f64, buttons: u8, modifiers: u8| Point { x: x as i32, y: y as i32, buttons, modifiers };
+    let held = flush.buttons();
     match *event {
-        InputEvent::MouseMove { x, y, buttons, modifiers } => flush.note(at(x, y, mouse_keys(buttons, modifiers)), now),
+        InputEvent::MouseMove { x, y, buttons, modifiers } => flush.note(at(x, y, buttons, modifiers), now),
         InputEvent::MouseDown { x, y, button, modifiers, .. } => {
-            flush.note(at(x, y, mouse_keys(button.bit(), modifiers)), now)
+            flush.note(at(x, y, held | button.bit(), modifiers), now)
         }
-        InputEvent::MouseUp { x, y, modifiers, .. } | InputEvent::Scroll { x, y, modifiers, .. } => {
-            flush.note(at(x, y, mouse_keys(0, modifiers)), now)
+        InputEvent::MouseUp { x, y, button, modifiers, .. } => {
+            flush.note(at(x, y, held & !button.bit(), modifiers), now)
         }
-        InputEvent::KeyDown { .. } | InputEvent::KeyUp { .. } | InputEvent::Char { .. } => flush.rearm(now),
+        InputEvent::Scroll { x, y, modifiers, .. } => flush.note(at(x, y, held, modifiers), now),
+        InputEvent::KeyDown { modifiers, .. } | InputEvent::KeyUp { modifiers, .. } => flush.keyed(modifiers, now),
+        InputEvent::Char { .. } => flush.rearm(now),
         InputEvent::PointerCancel { .. } => flush.forget(),
         InputEvent::ReenterMove { .. } => {}
     }
@@ -331,6 +330,39 @@ fn dispatch_key_event(webview: &ICoreWebView2, cdp_type: &str, key: KeyCode, mod
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The keys the flush's move carries after `events`, armed in order.
+    fn flush_keys(events: &[InputEvent]) -> Option<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS> {
+        let (mut flush, now) = (Flush::default(), Instant::now());
+        events.iter().for_each(|e| arm_flush(&mut flush, e, now));
+        flush.take_due(now + crate::flush::DELAYS[1]).map(|p| mouse_keys(p.buttons, p.modifiers))
+    }
+
+    const fn down(button: MouseButton) -> InputEvent {
+        InputEvent::MouseDown { x: 5.0, y: 5.0, button, modifiers: 0, click_count: 1 }
+    }
+
+    #[test]
+    fn the_flush_keeps_a_button_held_through_a_scroll_and_another_release() {
+        let scroll = InputEvent::Scroll {
+            x: 5.0,
+            y: 9.0,
+            delta: manifold_view_protocol::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+            modifiers: 0,
+        };
+        assert_eq!(flush_keys(&[down(MouseButton::Left), scroll]), Some(mouse_keys(buttons::LEFT, 0)));
+        let up_left = InputEvent::MouseUp { x: 5.0, y: 5.0, button: MouseButton::Left, modifiers: 0, click_count: 1 };
+        let both = [down(MouseButton::Left), down(MouseButton::Right), up_left];
+        assert_eq!(flush_keys(&both), Some(mouse_keys(buttons::RIGHT, 0)));
+    }
+
+    #[test]
+    fn a_key_moves_the_flush_with_its_modifiers_and_a_cancel_stops_it() {
+        let moved = InputEvent::MouseMove { x: 5.0, y: 5.0, buttons: 0, modifiers: modifiers::CONTROL };
+        let ctrl_up = InputEvent::KeyUp { key: KeyCode::ControlLeft, modifiers: 0 };
+        assert_eq!(flush_keys(&[moved, ctrl_up]), Some(mouse_keys(0, 0)));
+        assert_eq!(flush_keys(&[moved, InputEvent::PointerCancel { buttons: 0 }]), None);
+    }
 
     #[test]
     fn mouse_keys_carry_modifiers_and_every_held_button() {

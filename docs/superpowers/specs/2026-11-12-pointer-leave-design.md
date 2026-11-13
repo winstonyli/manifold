@@ -28,7 +28,7 @@ Two engines then lose its effect:
     probably Microsoft's `SendMouseInput` layer (an inference).
 
 So the `wait` cursor set while the page was hidden, and WebView2's hover on a new page after a navigation, stay stale
-until the user moves (that PARKED.md entry was deleted when this landed). CEF and WebKitGTK
+until the user moves (its PARKED.md entry, "WebView2 and Servo drop a move at the point the page last saw", was deleted when this landed). CEF and WebKitGTK
 take a same-point move, and their rows pass today.
 
 ## Evidence
@@ -176,7 +176,7 @@ Found while running Task 4 (2026-11-13; runs `2026-11-13-reentry-webview2-flush-
   - After a wheel notch the link scrolled under the pointer stays held, so `scroll-link` showed `default`.
   - A page that restyles under a still pointer on a click or a key is the same case (inference: not gated).
 - **The fix, in the host (`flush.rs`):** every input event re-arms two same-point moves at the last pointer point,
-  300 ms and 1000 ms later, carrying the held keys. A mouse event sets the point; a key or a character restarts the
+  300 ms and 1000 ms later, carrying every button still held and the latest modifiers, so a move never tells the page a held button was let go (final review I1). A mouse event sets the point; a key or a character restarts the
   moves at the last point; `PointerCancel` and hiding the view forget the point. The host loop sends due moves and
   sleeps until the next one or its device check.
   - WebView2 does not pass a same-point move on to the page (the page counted one `mousemove`), so the page sees

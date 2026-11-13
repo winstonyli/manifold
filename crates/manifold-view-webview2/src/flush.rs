@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 /// `CursorChanged`, so an early move costs nothing (gate `cursor`, run `2026-11-13-webview2-cursor-hold-measure`).
 pub const DELAYS: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(1000)];
 
-/// Where the pointer last was in the view, and the keys the move carries (`COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS`).
+/// Where the pointer last was in the view, with the buttons and modifiers held there (protocol `buttons` and
+/// `modifiers` sets), so a move never tells the page a held button was let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
     pub x: i32,
     pub y: i32,
-    pub keys: i32,
+    pub buttons: u8,
+    pub modifiers: u8,
 }
 
 /// The last point and the moves still due there.
@@ -37,7 +39,20 @@ impl Flush {
         self.rearm(now);
     }
 
-    /// An input with no point (a key, a character): the moves restart at the last point, if there is one.
+    /// The buttons held at the last point.
+    pub fn buttons(&self) -> u8 {
+        self.point.map_or(0, |p| p.buttons)
+    }
+
+    /// A key with the modifiers now held: the moves restart at the last point and carry them.
+    pub fn keyed(&mut self, modifiers: u8, now: Instant) {
+        if let Some(point) = &mut self.point {
+            point.modifiers = modifiers;
+        }
+        self.rearm(now);
+    }
+
+    /// An input with no point (a character): the moves restart at the last point, if there is one.
     pub fn rearm(&mut self, now: Instant) {
         self.due.clear();
         if self.point.is_some() {
@@ -71,7 +86,7 @@ impl Flush {
 mod tests {
     use super::*;
 
-    const AT: Point = Point { x: 10, y: 20, keys: 0 };
+    const AT: Point = Point { x: 10, y: 20, buttons: 0, modifiers: 0 };
 
     #[test]
     fn an_input_arms_one_move_per_delay_at_its_point() {
