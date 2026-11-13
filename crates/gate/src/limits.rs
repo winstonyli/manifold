@@ -304,3 +304,13 @@ fn the_store_reaches_nothing_above_it() {
     }
     assert!(upward.is_empty(), "the store names code above it: {upward:#?}");
 }
+
+/// The gate's copy of the toolbar height (`state::CHROME_HEIGHT`, where the page starts) equals the app's.
+#[test]
+fn the_gate_chrome_height_is_the_apps() {
+    let source = std::fs::read_to_string(crates_dir().join("manifold/src/theme.rs")).unwrap();
+    let line = source.lines().find(|l| l.contains("const CHROME_HEIGHT_POINTS: f32 =")).expect("CHROME_HEIGHT_POINTS");
+    let value: f64 =
+        line.split('=').nth(1).unwrap().trim().trim_end_matches(';').trim_end_matches("f32").parse().unwrap();
+    assert_eq!(value, crate::state::CHROME_HEIGHT, "theme.rs CHROME_HEIGHT_POINTS moved: update state::CHROME_HEIGHT");
+}

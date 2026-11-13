@@ -13,7 +13,7 @@ use manifold_view_protocol::PageCursor as P;
 use crate::check::check;
 use crate::instance::{poll, Instance};
 use crate::probes::{cursor_cells, for_each_view, quit, tab_node, Site, CURSOR_CELL, CURSOR_COLS};
-use crate::state::{State, W};
+use crate::state::{State, CHROME_HEIGHT, H, W};
 use crate::windows_main::Ctx;
 
 /// What an engine must show over a cell: any one of these kinds, or `None` for not asserted.
@@ -87,10 +87,9 @@ const EXPECT: &[(&str, [Want; 4])] = &[
 ];
 
 /// The cells the stage drives by hand, not as plain hovers.
-const PARTS: [&str; 5] = ["scroll", "drag", "drag-grab", "switch", "nav"];
-
-/// Window points from the window's top to the page's top: egui's `CHROME_HEIGHT_POINTS`, the toolbar row.
-const CONTENT_TOP: f64 = 38.0;
+/// In the order the stage runs them: `switch` before `drag`, whose part 3 hides the page and so turns `switch` to `wait`;
+/// `nav` last, it leaves the page.
+const PARTS: [&str; 5] = ["scroll", "switch", "drag", "drag-grab", "nav"];
 
 /// Longest a report is awaited: the host sends it asynchronously (and WebKitGTK from WSL).
 const REPORT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -104,7 +103,7 @@ fn want(cell: &str, view: &str) -> Want {
 fn centre(cell: &str) -> (f64, f64) {
     let index = cursor_cells().iter().position(|id| *id == cell).unwrap_or_else(|| panic!("no cell {cell}"));
     let (w, h) = (f64::from(CURSOR_CELL.0), f64::from(CURSOR_CELL.1));
-    ((index % CURSOR_COLS) as f64 * w + w / 2.0, CONTENT_TOP + (index / CURSOR_COLS) as f64 * h + h / 2.0)
+    ((index % CURSOR_COLS) as f64 * w + w / 2.0, CHROME_HEIGHT + (index / CURSOR_COLS) as f64 * h + h / 2.0)
 }
 
 /// A point on the `drag` cell's link, which fills its left 60 px.
@@ -187,15 +186,25 @@ impl Run<'_> {
     fn away_and_back(&mut self) -> io::Result<()> {
         let page = self.site.url("/cursor");
         self.inst.send("NEWTAB")?;
-        self.inst.export_until("away", |s| page_of(s.focused_url()) != page)?;
+        let away = self.inst.export_until("away", |s| page_of(s.focused_url()) != page)?;
+        let went = page_of(away.focused_url()) != page;
+        check(&format!("cursor {}: a new tab takes the focus (at {})", self.view, away.focused_url()), went);
+        let mut back = away;
         for _ in 0..4 {
             self.inst.send("PREVTAB")?;
-            let state = self.inst.export_until("back", |s| page_of(s.focused_url()) == page)?;
-            if page_of(state.focused_url()) == page {
+            back = self.inst.export_until("back", |s| page_of(s.focused_url()) == page)?;
+            if page_of(back.focused_url()) == page {
                 break;
             }
         }
-        self.inst.send("WAITIDLE")
+        let returned = page_of(back.focused_url()) == page;
+        check(&format!("cursor {}: the focus returns to the page (at {})", self.view, back.focused_url()), returned);
+        self.inst.send("WAITIDLE")?;
+        if went && returned {
+            Ok(())
+        } else {
+            Err(io::Error::other("the focus change the checks rest on did not happen"))
+        }
     }
 
     fn url(&mut self) -> io::Result<String> {
@@ -312,7 +321,18 @@ impl Run<'_> {
         if !self.visit(at, "the switch cell", rest)? {
             return Ok(());
         }
-        let moves = count(self.site, "move switch");
+        // The polls' last re-sent move may still be on its way to the page: take the baseline once the count holds still
+        // across round trips to the app.
+        let mut moves = count(self.site, "move switch");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.inst.barrier()?;
+            let now = count(self.site, "move switch");
+            if now == moves || Instant::now() >= deadline {
+                break;
+            }
+            moves = now;
+        }
         self.away_and_back()?;
         if let Some(kinds) = hidden {
             let (ok, got) = self.poll(None, kinds)?;
@@ -375,14 +395,25 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
             inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the /cursor page to load", || site.hits("/cursor") > 0)?;
             // Input sent before Tab view is drawn goes nowhere.
             inst.export_until(&format!("tabview-{view}"), State::tab_view)?;
+            // The cells' window points and the point outside the window assume this size and a scale of 1.
+            inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
             // CEF drops input sent before the view's first frame at Tab view's size.
             inst.send("WAITIDLE")?;
+            let window = inst.export_until(&format!("window-{view}"), |s| s.window() == Some([W, H]))?.window();
+            if !check(
+                &format!("cursor {view}: the window is {W} x {H} points (got {window:?})"),
+                window == Some([W, H]),
+            ) {
+                return Err(io::Error::other(
+                    "the window is not 816 x 639 points: a display scale factor other than 1 is the likely cause, and                      the cell points and the point outside the window would be wrong",
+                ));
+            }
             let mut run = Run { inst: &mut *inst, site, view };
             let done = (|| {
                 run.hovers()?;
                 run.scroll()?;
-                run.drag()?;
                 run.switch()?;
+                run.drag()?;
                 run.nav()
             })();
             if done.is_err() {

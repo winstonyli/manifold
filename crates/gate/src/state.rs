@@ -29,11 +29,15 @@ pub const TAB_ACTIONS_DUPLICATE: &str = "Duplicate Ctrl+D";
 pub const TAB_ACTIONS_CLOSE_TAB: &str = "Close Tab Ctrl+W";
 pub const DOWNLOAD: &str = "application/octet-stream";
 
-/// The headless window the smoke test sizes with RESIZE, and the graph toolbar's height rounded up:
-/// `W, H, TOP`. `xy`/`lt` warn on stderr about a point outside it, as the python did.
+/// The headless window the smoke test sizes with RESIZE, and the toolbar band above the page: `W, H, TOP`. `xy`/`lt`
+/// warn on stderr about a point outside it, as the python did.
 pub const W: f64 = 816.0;
 pub const H: f64 = 639.0;
-pub const TOP: f64 = 40.0;
+/// The app's `CHROME_HEIGHT_POINTS` (`manifold/src/theme.rs`; `limits.rs` checks the copy): where the page starts.
+pub const CHROME_HEIGHT: f64 = 38.0;
+/// The toolbar band, `CHROME_HEIGHT` and 2 points of slack for a control's stroke: a control ending within it is on
+/// the bar, and a point below it is on the canvas.
+pub const TOP: f64 = CHROME_HEIGHT + 2.0;
 
 /// A float rounded to the nearest integer, ties to the even one (0.5 -> 0, 1.5 -> 2, 2.5 -> 2), as python's `round`.
 pub fn round_i(x: f64) -> i64 {
@@ -334,6 +338,12 @@ impl State {
             fmt0((max(2) + 20.0).min(W - 1.0)),
             fmt0((max(3) + 20.0).min(H - 1.0)),
         )
+    }
+
+    /// The window's size in points (`window`), when the export has one.
+    pub fn window(&self) -> Option<[f64; 2]> {
+        let size = self.0["window"].as_array()?;
+        Some([size.first()?.as_f64()?, size.get(1)?.as_f64()?])
     }
 
     /// `focused_url`, `""` when null (the python's `s["focused_url"] or ""`).
