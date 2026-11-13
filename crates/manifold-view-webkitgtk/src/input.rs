@@ -126,6 +126,11 @@ pub fn send_input(
                 );
             }
         }
+        // WebKitGTK delivers a move at the same point, so a re-entry is a plain move.
+        InputEvent::ReenterMove { x, y, modifiers } => {
+            let event = InputEvent::MouseMove { x, y, buttons: 0, modifiers };
+            send_input(webview, event, keyboard_device, pointer_device, pending_context_menu);
+        }
         InputEvent::Scroll { x, y, delta, .. } => {
             let (delta_x, delta_y) = gdk_smooth_delta(delta);
             send_scroll_event(&window, pointer_device, x, y, delta_x, delta_y);

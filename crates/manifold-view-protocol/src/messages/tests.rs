@@ -153,12 +153,12 @@ mod wire_shape_tests {
     use std::io::Cursor;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 12;
+    const RECORDED_FOR_VERSION: u32 = 13;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xc08c_712a_8090_8a92;
+    const RECORDED_FINGERPRINT: u64 = 0x1d86_56a4_f6ee_9455;
     const HOST_TO_VIEW_VARIANTS: usize = 22;
     const VIEW_TO_HOST_VARIANTS: usize = 18;
-    const INPUT_EVENT_VARIANTS: usize = 8;
+    const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
 
@@ -226,6 +226,7 @@ mod wire_shape_tests {
             InputEvent::KeyUp { .. } => 5,
             InputEvent::Char { .. } => 6,
             InputEvent::PointerCancel { .. } => 7,
+            InputEvent::ReenterMove { .. } => 8,
         }
     }
 
@@ -279,6 +280,7 @@ mod wire_shape_tests {
             InputEvent::KeyUp { key, modifiers: modifiers::CONTROL },
             InputEvent::Char { codepoint: 0x1F600 },
             InputEvent::PointerCancel { buttons: crate::buttons::LEFT },
+            InputEvent::ReenterMove { x: 3.0, y: 4.0, modifiers: modifiers::SHIFT },
         ]
     }
 

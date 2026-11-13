@@ -247,10 +247,15 @@ pub enum InputEvent {
     /// plus one `Char{'A'}`, not two key events).
     Char { codepoint: u32 },
     /// The page's press is cancelled (the app took the pointer, e.g. for a window-edge resize): it ends with no click
-    /// and no context menu. `buttons` is the held set of the press it ends. The page may see no closing event at all
-    /// (none on CEF and WebView2), so its own drag state stays open until its next press; on Servo and WebKitGTK it
-    /// gets `pointerup` and `mouseup` on the element at the view's corner.
+    /// and no context menu. `buttons` is the held set of the press it ends. The page may see no closing event at all,
+    /// no `pointerup` or `mouseup` (none on CEF and WebView2), so its own drag state stays open until its next press;
+    /// on Servo and WebKitGTK it gets `pointerup` and `mouseup` on the element at the view's corner. On WebView2 the
+    /// page also sees an enter after it, from the re-entry (`ReenterMove`).
     PointerCancel { buttons: u8 },
+    /// A move with no button held to a page that may have lost track of the pointer: its tab was hidden, its document
+    /// changed, or a press was cancelled. It must reach the page and refresh its hover and cursor, even at the point
+    /// the page last saw.
+    ReenterMove { x: f64, y: f64, modifiers: u8 },
 }
 
 /// The app's settings a host acts on, given at spawn (`host_env::ENV_SETTINGS`) and sent again on every change

@@ -44,7 +44,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 10: `InputEvent::Scroll` carries a `ScrollDelta` (notches or pixels) instead of `delta_x`/`delta_y`.
 /// 11: `InputEvent::MouseMove` carries `buttons`, the held set of the page's press, so hosts keep no button state.
 /// 12: `ViewToHost::Cursor` and `InputEvent::PointerCancel` (page cursor).
-pub const PROTOCOL_VERSION: u32 = 12;
+/// 13: `InputEvent::ReenterMove`, the first idle move after a clearer.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

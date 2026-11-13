@@ -11,8 +11,9 @@ use manifold_view_protocol::{
 };
 use servo::{
     Code, EventLoopWaker, InputEvent as ServoInputEvent, JSValue, Key, KeyState, KeyboardEvent, Location, Modifiers,
-    MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NamedKey, RenderingContext,
-    ServoBuilder, SoftwareRenderingContext, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+    MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
+    NamedKey, RenderingContext, ServoBuilder, SoftwareRenderingContext, WebViewPoint, WheelDelta, WheelEvent,
+    WheelMode,
 };
 use url::Url;
 
@@ -272,6 +273,8 @@ fn main() {
 /// point outside the view as leaving it (`MouseLeftViewport`), which leaves held buttons held, so a drag that goes
 /// past the edge is sent as a drag to the edge. `PointerCancel` is a move to the corner and a release of each held
 /// button there (the spike's candidate for Servo, `docs/superpowers/specs/2026-11-11-page-cursor-design.md`).
+/// `ReenterMove` is a leave and then the move: the leave makes Servo forget the point it last saw, so a move at the
+/// same point is not dropped.
 fn translate_input_event(event: HostInputEvent, viewport: (f32, f32)) -> Vec<ServoInputEvent> {
     let point = |x: f64, y: f64| {
         let clamp = |v: f64, size: f32| f64::from((v as f32).clamp(0.0, (size - 1.0).max(0.0)));
@@ -281,6 +284,12 @@ fn translate_input_event(event: HostInputEvent, viewport: (f32, f32)) -> Vec<Ser
         // Servo keeps its own held buttons from the down and up events, so a move's `buttons` is not needed.
         HostInputEvent::MouseMove { x, y, .. } => {
             vec![ServoInputEvent::MouseMove(MouseMoveEvent::new(point(x, y)))]
+        }
+        // Servo drops a move at the point it last saw (`most_recent_mousemove_point`); the leave resets that point.
+        HostInputEvent::ReenterMove { x, y, modifiers } => {
+            let mut out = vec![ServoInputEvent::MouseLeftViewport(MouseLeftViewportEvent::default())];
+            out.extend(translate_input_event(HostInputEvent::MouseMove { x, y, buttons: 0, modifiers }, viewport));
+            out
         }
         HostInputEvent::MouseDown { x, y, button, .. } => vec![ServoInputEvent::MouseButton(MouseButtonEvent::new(
             MouseButtonAction::Down,
@@ -491,7 +500,7 @@ fn translate_mouse_button(button: manifold_view_protocol::MouseButton) -> ServoM
 mod tests {
     use super::*;
 
-    /// A Servo mouse event as (kind, device x, device y): kinds are "move", "up", "down".
+    /// A Servo mouse event as (kind, device x, device y): kinds are "move", "up", "down", "leave".
     fn shape(event: &ServoInputEvent) -> (String, f32, f32, Option<ServoMouseButton>) {
         let device = |p: &WebViewPoint| match p {
             WebViewPoint::Device(d) => (d.x, d.y),
@@ -507,6 +516,7 @@ mod tests {
                 let kind = if e.action == MouseButtonAction::Up { "up" } else { "down" };
                 (kind.into(), x, y, Some(e.button))
             }
+            ServoInputEvent::MouseLeftViewport(_) => ("leave".into(), 0.0, 0.0, None),
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -516,6 +526,13 @@ mod tests {
         let event = HostInputEvent::MouseMove { x: -5.0, y: 900.0, buttons: 0, modifiers: 0 };
         let out = translate_input_event(event, (800.0, 600.0));
         assert_eq!(out.iter().map(shape).collect::<Vec<_>>(), vec![("move".to_string(), 0.0, 599.0, None)]);
+    }
+
+    #[test]
+    fn a_reentry_leaves_the_viewport_then_moves_to_the_point() {
+        let event = HostInputEvent::ReenterMove { x: 10.0, y: 20.0, modifiers: 0 };
+        let out: Vec<_> = translate_input_event(event, (800.0, 600.0)).iter().map(shape).collect();
+        assert_eq!(out, vec![("leave".to_string(), 0.0, 0.0, None), ("move".to_string(), 10.0, 20.0, None)]);
     }
 
     #[test]

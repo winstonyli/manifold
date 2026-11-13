@@ -107,6 +107,18 @@ fn parse_json_string_or_null(json: &str) -> Option<String> {
     trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string)
 }
 
+/// One LEAVE: the page forgets the pointer, and a press it holds ends with no click.
+fn send_leave(comp_controller: &ICoreWebView2CompositionController) {
+    unsafe {
+        let _ = comp_controller.SendMouseInput(
+            COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
+            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
+            0,
+            POINT { x: 0, y: 0 },
+        );
+    }
+}
+
 /// Translates and dispatches one `manifold_view_protocol::InputEvent` -- mouse events
 /// via `ICoreWebView2CompositionController::SendMouseInput`, keyboard/text
 /// events via CDP on `webview` (see this module's doc
@@ -208,14 +220,13 @@ pub fn send_input(
         },
         // The press is cancelled: one LEAVE ends it with no click and no context menu, and the page gets no closing
         // event (the spike; spec "Cancel").
-        InputEvent::PointerCancel { .. } => unsafe {
-            let _ = comp_controller.SendMouseInput(
-                COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
-                COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
-                0,
-                POINT { x: 0, y: 0 },
-            );
-        },
+        InputEvent::PointerCancel { .. } => send_leave(comp_controller),
+        // WebView2 drops a move at the point the page last saw: the leave makes the move an enter.
+        InputEvent::ReenterMove { x, y, modifiers } => {
+            send_leave(comp_controller);
+            let event = InputEvent::MouseMove { x, y, buttons: 0, modifiers };
+            send_input(webview, comp_controller, event, pending_context_menu, pointer);
+        }
         // See this module's own doc comment for why a CDP-injected key
         // event, unlike a hand-dispatched DOM `KeyboardEvent`, actually
         // triggers a key's default action.

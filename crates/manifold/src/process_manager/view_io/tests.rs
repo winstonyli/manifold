@@ -109,6 +109,20 @@ fn nothing_merges_across_another_message_or_a_modifier_change() {
 }
 
 #[test]
+fn a_reentry_move_merges_with_neither_neighbour_and_a_full_queue_drops_it() {
+    let reenter = HostToView::Input(InputEvent::ReenterMove { x: 1.0, y: 2.0, modifiers: 0 });
+    let mut queue = SendQueue::default();
+    for msg in [mouse(1.0, 0), reenter.clone(), mouse(2.0, 0)] {
+        assert!(queue.push(msg));
+    }
+    assert_eq!(drain(&mut queue).len(), 3);
+    for n in 0..SEND_QUEUE_CAP {
+        assert!(queue.push(url(n)));
+    }
+    assert!(!queue.push(reenter), "not a button event: dropped like a move");
+}
+
+#[test]
 fn a_change_of_held_buttons_ends_a_run_of_moves() {
     let mut queue = SendQueue::default();
     let held = |x, buttons| HostToView::Input(InputEvent::MouseMove { x, y: 0.0, buttons, modifiers: 0 });
