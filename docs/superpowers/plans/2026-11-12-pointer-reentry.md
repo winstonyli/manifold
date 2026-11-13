@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 
 # Pointer Re-entry Move Implementation Plan
