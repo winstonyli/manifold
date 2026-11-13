@@ -13,12 +13,16 @@ pub(crate) struct InputGate {
     /// A paint at `target` has arrived since `target` last changed.
     open: bool,
     held: VecDeque<InputEvent>,
+    /// The newest `MouseMove` pushed.
+    last_move: Option<InputEvent>,
+    /// A navigation has ended and no paint has followed: the next one replays `last_move`.
+    replay: bool,
 }
 
 impl InputGate {
     /// Closed, at the size the browser starts with.
     pub(crate) fn new(width: u32, height: u32) -> Self {
-        Self { target: (width, height), open: false, held: VecDeque::new() }
+        Self { target: (width, height), open: false, held: VecDeque::new(), last_move: None, replay: false }
     }
 
     /// A `HostToView::Resize`. A zero dimension changes nothing, as `view_rect` ignores it (`render_handler.rs`); the
@@ -35,9 +39,22 @@ impl InputGate {
     /// that CEF delivers after `was_resized()`, leaves the gate as it was.
     pub(crate) fn painted(&mut self, size: (u32, u32)) {
         self.open |= size == self.target;
+        if std::mem::take(&mut self.replay) {
+            self.held.extend(self.last_move.clone());
+        }
+    }
+
+    /// A navigation's load ended. CEF reports it about half a second before the new document's first paint, and a move
+    /// sent in between (the app's re-entry move) is lost, so the newest move is sent again after the next paint. Input
+    /// is not held meanwhile: if no paint comes, nothing is lost that was not already.
+    pub(crate) fn navigated(&mut self) {
+        self.replay = true;
     }
 
     pub(crate) fn push(&mut self, event: InputEvent) {
+        if matches!(event, InputEvent::MouseMove { .. }) {
+            self.last_move = Some(event.clone());
+        }
         self.held.push_back(event);
     }
 
@@ -143,5 +160,46 @@ mod tests {
         assert!(g.drain().is_empty());
         g.painted(A);
         assert_eq!(texts(g.drain()), texts(vec![mv(1.0)]));
+    }
+
+    #[test]
+    fn a_navigation_replays_the_last_move_after_the_next_paint() {
+        let mut g = open_at_a();
+        g.push(mv(1.0));
+        g.push(mv(2.0));
+        g.drain();
+        g.navigated();
+        g.painted(A);
+        assert_eq!(texts(g.drain()), texts(vec![mv(2.0)]));
+        g.painted(A);
+        assert!(g.drain().is_empty(), "replayed once");
+    }
+
+    #[test]
+    fn a_paint_before_the_navigation_replays_nothing() {
+        let mut g = open_at_a();
+        g.push(mv(1.0));
+        g.drain();
+        g.painted(A);
+        g.navigated();
+        assert!(g.drain().is_empty());
+    }
+
+    #[test]
+    fn a_navigation_without_a_move_replays_nothing() {
+        let mut g = open_at_a();
+        g.navigated();
+        g.painted(A);
+        assert!(g.drain().is_empty());
+    }
+
+    #[test]
+    fn a_navigation_replay_never_holds_input() {
+        let mut g = open_at_a();
+        g.push(mv(1.0));
+        g.drain();
+        g.navigated();
+        g.push(mv(2.0));
+        assert_eq!(texts(g.drain()), texts(vec![mv(2.0)]), "no paint yet, and the gate stays open");
     }
 }
