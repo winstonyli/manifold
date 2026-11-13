@@ -16,6 +16,7 @@ mod composition;
 mod cursor;
 mod download;
 mod find;
+mod flush;
 mod input;
 mod jar_cdp;
 mod nav_state;
@@ -342,6 +343,9 @@ fn main() {
                 // A hidden WebView2 stops rendering, so its capture stops delivering frames and the loop sleeps
                 // (CEF's `was_hidden` is the same step).
                 HostToView::SetVisible(v) => unsafe {
+                    if !v {
+                        pointer.forget();
+                    }
                     let _ = controller.SetIsVisible(v);
                     sink.set_visible(v);
                 },
@@ -556,7 +560,9 @@ fn main() {
             }
         }
 
-        wake.wait(last_device_check + DEVICE_CHECK_INTERVAL);
+        let device_check = last_device_check + DEVICE_CHECK_INTERVAL;
+        let flush = pointer.send_due(&comp_controller, std::time::Instant::now());
+        wake.wait(flush.map_or(device_check, |at| at.min(device_check)));
     }
 }
 

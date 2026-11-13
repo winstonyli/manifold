@@ -19,6 +19,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller3, COREWEBVIEW2_MOUSE_EVENT_KIND,
@@ -37,6 +38,8 @@ use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptComp
 use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::POINT;
 
+use crate::flush::{Flush, Point};
+
 use manifold_view_protocol::wheel::WheelUnits;
 use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton};
 
@@ -49,6 +52,51 @@ pub type PendingContextMenu = Rc<RefCell<Option<(f64, f64, String)>>>;
 pub struct Pointer {
     /// The fraction of a wheel unit each scroll left over.
     wheel: RefCell<WheelUnits>,
+    /// The same-point moves that bring out a held cursor (`flush`).
+    flush: RefCell<Flush>,
+}
+
+impl Pointer {
+    /// Sends the same-point move due by `now`, if any, and says when the next is due.
+    pub fn send_due(&self, comp_controller: &ICoreWebView2CompositionController, now: Instant) -> Option<Instant> {
+        let mut flush = self.flush.borrow_mut();
+        if let Some(Point { x, y, keys }) = flush.take_due(now) {
+            unsafe {
+                let _ = comp_controller.SendMouseInput(
+                    COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
+                    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(keys),
+                    0,
+                    POINT { x, y },
+                );
+            }
+        }
+        flush.next()
+    }
+
+    /// The view was hidden: no moves until the pointer is back.
+    pub fn forget(&self) {
+        self.flush.borrow_mut().forget();
+    }
+}
+
+/// Every input restarts the same-point moves: a mouse event at its own point with the keys it sent, a key or a
+/// character at the last point. A cancel's leave takes the pointer out of the view; a re-entry is armed by the move it
+/// sends.
+fn arm_flush(flush: &mut Flush, event: &InputEvent, now: Instant) {
+    let at =
+        |x: f64, y: f64, keys: COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS| Point { x: x as i32, y: y as i32, keys: keys.0 };
+    match *event {
+        InputEvent::MouseMove { x, y, buttons, modifiers } => flush.note(at(x, y, mouse_keys(buttons, modifiers)), now),
+        InputEvent::MouseDown { x, y, button, modifiers, .. } => {
+            flush.note(at(x, y, mouse_keys(button.bit(), modifiers)), now)
+        }
+        InputEvent::MouseUp { x, y, modifiers, .. } | InputEvent::Scroll { x, y, modifiers, .. } => {
+            flush.note(at(x, y, mouse_keys(0, modifiers)), now)
+        }
+        InputEvent::KeyDown { .. } | InputEvent::KeyUp { .. } | InputEvent::Char { .. } => flush.rearm(now),
+        InputEvent::PointerCancel { .. } => flush.forget(),
+        InputEvent::ReenterMove { .. } => {}
+    }
 }
 
 fn call_cdp(webview: &ICoreWebView2, method: &str, params: serde_json::Value) {
@@ -130,6 +178,7 @@ pub fn send_input(
     pending_context_menu: &PendingContextMenu,
     pointer: &Pointer,
 ) {
+    arm_flush(&mut pointer.flush.borrow_mut(), &event, Instant::now());
     match event {
         InputEvent::MouseDown { x, y, button, modifiers: mods, click_count } => unsafe {
             let _ = comp_controller.SendMouseInput(

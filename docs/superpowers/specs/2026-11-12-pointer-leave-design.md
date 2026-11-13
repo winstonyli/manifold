@@ -163,6 +163,32 @@ goes out as a distinct event.
   - With the fallback, the page sees a second pair a frame or more later, possibly mid-motion, and a fresh tab's first
     move qualifies too.
 
+## WebView2's held cursor
+
+Found while running Task 4 (2026-11-13; runs `2026-11-13-reentry-webview2-flush-spike` and
+`2026-11-13-webview2-cursor-hold-measure`; user picks t1, u1, v1, v3).
+
+- **The cause:** WebView2's composition controller raises `CursorChanged` only while it handles a `SendMouseInput`
+  call. A cursor the renderer settles after that call returns is held until the next mouse input, so with the pointer
+  at rest it never shows. Polling `SystemCursorId` does not see the held value either.
+  - After a tab is shown the renderer answers the re-entry's hit test late, so `switch-hidden` showed `default`
+    instead of the hidden page's `wait`.
+  - After a wheel notch the link scrolled under the pointer stays held, so `scroll-link` showed `default`.
+  - A page that restyles under a still pointer on a click or a key is the same case (inference: not gated).
+- **The fix, in the host (`flush.rs`):** every input event re-arms two same-point moves at the last pointer point,
+  300 ms and 1000 ms later, carrying the held keys. A mouse event sets the point; a key or a character restarts the
+  moves at the last point; `PointerCancel` and hiding the view forget the point. The host loop sends due moves and
+  sleeps until the next one or its device check.
+  - WebView2 does not pass a same-point move on to the page (the page counted one `mousemove`), so the page sees
+    nothing new.
+  - A move with nothing held raises no `CursorChanged`, so a needless move shows nothing.
+  - With a move every 50 ms (3 runs), the shown tab's `wait` came out 50-150 ms after the input and the wheel's link
+    at 550 ms: the first move covers a tab show, the second a wheel notch.
+- **Why the host:** the hold is WebView2's own, no other engine has it, and the host sees every input it sends. The
+  app's `ReenterMove` is unchanged.
+- **Refuted on the way:** the `a9c6018d` regression, the Hazards fallback, the page not hidden in time, the leave
+  resetting `wait`, a delay alone, an off-point move, and polling the cursor property.
+
 ## Decision
 
 **Shape of the re-entry on the wire: `InputEvent::ReenterMove`** (user, 2026-11-12, o1). The review rounds ranked the
@@ -233,7 +259,8 @@ Rejected alternatives:
 | send reports whether it queued (own commit) | `view_io.rs` `Writer::send`; `process_manager.rs` `ViewTab::send`, same line count | - | - |
 | host arms | WebView2 `input.rs` (leave helper shared with `PointerCancel`); Servo `translate_input_event` and its test helper `shape` (learns the leave); CEF and WebKitGTK `input.rs` (the arm re-enters `send_input` with the `MouseMove`) | - | - |
 | unit tests | `pointer/tests.rs`: `show` prints `re` for a `ReenterMove`. A first pass after a clearer changes `mv0` to `re` (`pointer/tests.rs:247,557`; `tests/sync.rs:85,91,102,108,120,173,225,258,274,298`; the plan confirms each). The popup, chrome and outside test's collector (`pointer/tests.rs:226`) reads only `MouseMove`, which stays right: its moves carry a held button. Second passes (`sync.rs:263,277,303`) and moves with no clearer before them stay `mv0` (`sync.rs:53,82,140,151,161,184,194,244`; `tests.rs:340,591,602`: a new `ViewTab` starts `Idle`). `view_io/tests.rs` | - | - |
-| gate cells | `gate/src/cursor.rs` `EXPECT` (`:93-95`): WebView2 `switch-hidden` (`Wait`), `reentry-moved`, `nav-moved`; Servo `reentry-moved` | `UNREACHED` | in the `:87-92` comment, the "WebView2 and Servo drop the re-entry move" and "so neither is asserted for WebView2" sentences (the Servo hidden-page sentence stays) |
+| WebView2 held-cursor flush (WebView2's held cursor) | new `manifold-view-webview2/src/flush.rs` (schedule and its unit tests); `input.rs` `Pointer` owns it, `send_input` arms it; `main.rs` forgets it on hide and waits for the next move | - | - |
+| gate cells | `gate/src/cursor.rs` `EXPECT` (`:93-95`): WebView2 `switch-hidden` (`Wait`), `reentry-moved`, `nav-moved`, `scroll-link` (`Pointer`); Servo `reentry-moved` | `UNREACHED` | in the `:87-92` comment, the "WebView2 and Servo drop the re-entry move" and "so neither is asserted for WebView2" sentences (the Servo hidden-page sentence stays) |
 | docs | below | - | PARKED "WebView2 and Servo drop a move..." |
 | changelog | none now. At the next bump the `PROTOCOL_VERSION` notice reads 10 -> 13 (VERSIONING.md: no Unreleased section) | - | - |
 
@@ -280,3 +307,7 @@ Servo's `switch-hidden` stays `UNREACHED`. Since `a9c6018d` its host calls `hide
   - For WebView2 this is implementation step 1: if `nav-moved` fails, apply the Hazards fallback and say so.
   - `reentry-moved` passes on WebView2 without the fix (Evidence), so it is a regression guard there.
   - The `drag` cell, which runs a cancel, must still pass.
+  - On WebView2, `switch-hidden` and `scroll-link` pass only with the held-cursor flush.
+- **WebView2 flush** (`flush.rs`): an input arms one move per delay at its point; a late turn spends every due move
+  in one; a later input restarts the moves; a key rearms at the last point and with none arms nothing; forgetting
+  drops both.
