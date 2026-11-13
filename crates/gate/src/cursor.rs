@@ -85,17 +85,16 @@ const EXPECT: &[(&str, [Want; 4])] = &[
     ("scroll", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
     ("switch", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
     // After the focus returns the page shows `wait` and gets a `move` line, and after a navigation the new page gets a
-    // `move` line, with no move sent from here. WebView2 and Servo drop the re-entry move, which lands on the point the
-    // page last saw (PARKED.md "WebView2 and Servo drop a move at the point the page last saw"), though a new page's own
-    // `wait` shows; so neither is asserted for WebView2, and the focus return is not for Servo. Servo's page also never
-    // sees its tab hidden, so `wait` is not set (PARKED.md "Servo's hidden pages stay visible"). `reentry-moved` and
-    // `nav-moved` have no kinds; only whether each is asserted matters.
-    ("switch-hidden", [UNREACHED, kinds!(Wait), UNREACHED, BLIND]),
-    ("reentry-moved", [UNREACHED, kinds!(Default), UNREACHED, kinds!(Default)]),
-    ("nav-moved", [UNREACHED, kinds!(Default), kinds!(Default), kinds!(Default)]),
-    // One wheel notch, no move: WebView2 scrolls the cell but reports no change (PARKED.md "WebView2 shows no cursor
-    // change after a wheel scroll").
-    ("scroll-link", [UNREACHED, kinds!(Pointer), kinds!(Pointer), UNREACHED]),
+    // `move` line, with no move sent from here: the app's re-entry move, which WebView2 and Servo precede with a leave
+    // (`InputEvent::ReenterMove`); WebView2 shows the `wait` only at its host's later same-point move (`flush.rs`).
+    // Servo's page never sees its tab hidden, so `wait` is not set there (PARKED.md "Servo's hidden pages stay
+    // visible"). `reentry-moved` and `nav-moved` have no kinds; only whether each is asserted matters.
+    ("switch-hidden", [kinds!(Wait), kinds!(Wait), UNREACHED, BLIND]),
+    ("reentry-moved", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
+    ("nav-moved", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
+    // One wheel notch, no move: WebView2 shows the link at its host's later same-point move (`flush.rs`); WebKitGTK
+    // reports no change (PARKED.md "WebKitGTK shows no cursor change after a wheel scroll").
+    ("scroll-link", [kinds!(Pointer), kinds!(Pointer), kinds!(Pointer), UNREACHED]),
     // The second page's `wait` area: WebKitGTK sees no CSS cursor, so it shows `Default`, which still differs from the
     // link's `Pointer` the pointer was on.
     ("nav-next", [kinds!(Wait), kinds!(Wait), kinds!(Wait), kinds!(Default)]),
