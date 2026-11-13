@@ -18,6 +18,7 @@ mod click_count;
 #[cfg(windows)]
 mod closed;
 #[cfg(windows)]
+mod cursor;
 #[cfg(windows)]
 mod download;
 #[cfg(windows)]
@@ -162,6 +163,7 @@ mod windows_main {
         Stage::work("hostrate", crate::hostrate::hostrate),
         Stage::work("failed-spawn", crate::probes::failed_spawn),
         Stage::work("wheel", crate::probes::wheel),
+        Stage::work("cursor", crate::cursor::cursor),
         Stage::work("key", crate::probes::key),
         Stage::work("page-kind", crate::probes::page_kind),
         Stage::work("download", crate::download::download),

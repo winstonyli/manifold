@@ -341,6 +341,11 @@ impl State {
         self.0["focused_url"].as_str().unwrap_or("")
     }
 
+    /// The focused tab's page cursor as a css name (`page_cursor`), `None` when no tab is focused.
+    pub fn page_cursor(&self) -> Option<&str> {
+        self.0["page_cursor"].as_str()
+    }
+
     /// Whether a tab's trail has its cursor on the focused url: a Back or Forward has arrived, not only been sent (the
     /// tab's url changes when a plain move is sent).
     pub fn trail_at_focus(&self) -> bool {

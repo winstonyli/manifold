@@ -239,3 +239,13 @@ fn fmt0_matches_python_percent_dot0f() {
     assert_eq!(fmt0(-1.5), "-2");
     assert_eq!(fmt_pair(407.5, 332.4), "408 332");
 }
+
+/// The page's cursor as the app exports it: a css name while a focused tab has one, `null` (or no key) otherwise.
+#[test]
+fn page_cursor_reads_the_export() {
+    let shown = State(serde_json::json!({"focused_url": "http://h/", "page_cursor": "pointer"}));
+    assert_eq!(shown.page_cursor(), Some("pointer"));
+    let none = State(serde_json::json!({"focused_url": null, "page_cursor": null}));
+    assert_eq!(none.page_cursor(), None);
+    assert_eq!(State(serde_json::json!({})).page_cursor(), None);
+}

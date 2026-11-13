@@ -82,9 +82,79 @@ if (location.search.includes('dirty')) document.getElementById('i').value = 'dra
 fetch('/s?e=load&y=' + Math.round(scrollY));\nlet t;\n\
 addEventListener('scroll', () => {\n  clearTimeout(t);\n  t = setTimeout(() => fetch('/s?e=scroll&y=' + Math.round(scrollY)), 300);\n});\n</script>";
 
+/// The cursor page's grid: cells of `CURSOR_CELL` CSS px in rows of `CURSOR_COLS`, from the page's top left, in the order
+/// of `cursor_cells`.
+pub(crate) const CURSOR_COLS: usize = 8;
+pub(crate) const CURSOR_CELL: (u32, u32) = (100, 70);
+
+/// The cursor page's cell ids in grid order: one per CSS keyword (its id the keyword), then the stage's other cells.
+pub(crate) fn cursor_cells() -> Vec<&'static str> {
+    let keywords = manifold_view_protocol::PageCursor::ALL.map(manifold_view_protocol::PageCursor::css_name);
+    keywords
+        .into_iter()
+        .chain(["url-crosshair", "link", "input", "scroll", "drag", "drag-grab", "switch", "nav"])
+        .collect()
+}
+
+/// The page of the `cursor` stage: a grid of cells, each with its cursor (see `cursor_cells`), and the parts the stage
+/// drives. `url-crosshair` has an image cursor (a 1x1 gif) with a `crosshair` fallback; `scroll` is a scroller whose
+/// plain top is `Default` and whose link, under the pointer after one wheel notch, is `Pointer`; `drag` holds a link
+/// (its href counts up, `#hit1`, `#hit2`, so each click is seen) beside text; `drag-grab` is `grab` and `grabbing`
+/// while `:active`; `switch` turns `wait` when the page is hidden; `nav` links to `/cursor-next`. Every move, press and
+/// release beacons `/m?c=<cell>&t=<type>` (`move`, `mousedown`, `mouseup`); a release counts for the cell its press
+/// began on, so a release outside the page still reads as one on that cell.
+pub(crate) fn cursor_page() -> String {
+    const GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    let cell = |id: &str, style: &str, inner: &str| format!("<div id=\"{id}\" class=c style=\"{style}\">{inner}</div>");
+    let cells: String = cursor_cells()
+        .into_iter()
+        .map(|id| match id {
+            "url-crosshair" => cell(id, &format!("cursor:url({GIF}) 0 0,crosshair"), id),
+            "link" => cell(id, "", "<a href=\"#link\">link</a>"),
+            "input" => cell(id, "", "<input type=text value=input>"),
+            "scroll" => cell(
+                id,
+                "cursor:default;overflow:auto;scrollbar-width:none;overscroll-behavior:contain",
+                "<div style=\"height:70px\">scroll</div><a href=\"#scroll\" style=\"display:block;height:120px\">more</a>\
+                 <div style=\"height:200px\"></div>",
+            ),
+            "drag" => cell(id, "", "<a href=\"#hit1\" style=\"display:inline-block;width:60px\">drag</a>text"),
+            "drag-grab" => cell(id, "cursor:grab", "grab"),
+            "switch" => cell(id, "cursor:default", "switch"),
+            "nav" => cell(id, "", "<a href=\"/cursor-next\">nav</a>"),
+            keyword => cell(keyword, &format!("cursor:{keyword}"), keyword),
+        })
+        .collect();
+    let (w, h) = CURSOR_CELL;
+    format!(
+        "<!doctype html><title>cursor</title><style>html,body{{margin:0;overflow:hidden}}\
+         #g{{display:grid;grid-template-columns:repeat({CURSOR_COLS},{w}px);grid-auto-rows:{h}px}}\
+         .c{{box-sizing:border-box;border:1px solid #888;overflow:hidden;font:11px monospace;user-select:none}}\
+         .c a{{display:block;height:100%}}.c input{{box-sizing:border-box;width:100%;height:100%}}\
+         #drag a{{display:inline-block}}#drag-grab:active{{cursor:grabbing}}</style>\
+         <div id=g>{cells}</div><script>\
+         let down = null, hit = 1;\
+         const cellOf = e => {{ const c = e.target.closest ? e.target.closest('.c') : null; return c ? c.id : '-'; }};\
+         const beacon = (t, c) => fetch('/m?c=' + c + '&t=' + t);\
+         addEventListener('mousemove', e => beacon('move', cellOf(e)));\
+         addEventListener('mousedown', e => {{ down = cellOf(e); beacon('mousedown', down); }});\
+         addEventListener('mouseup', e => {{ beacon('mouseup', down || cellOf(e)); down = null; }});\
+         const a = document.querySelector('#drag a');\
+         a.addEventListener('click', () => setTimeout(() => {{ a.href = '#hit' + (++hit); }}, 0));\
+         document.addEventListener('visibilitychange', () => {{\
+           if (document.visibilityState === 'hidden') document.getElementById('switch').style.cursor = 'wait';\
+         }});</script>"
+    )
+}
+
+/// The second page of the cursor stage's navigation cell: `wait` all over, so it shows at the point the link was.
+pub(crate) const CURSOR_NEXT_PAGE: &str = "<!doctype html><title>cursor-next</title><body style=\"margin:0\">\
+<div style=\"position:fixed;top:0;left:0;width:100%;height:100%;cursor:wait\"></div><script>\
+addEventListener('mousemove', () => fetch('/m?c=next&t=move'));</script>";
+
 /// The local site: `/` reports keydowns (`/k`), `/plane` scroll positions (`/w`), `/tall` vertical scrolls (`/s`),
 /// `/text` a fixed page for the page-text probe (and a still page for `hostrate`), `/animate` a page that changes every
-/// frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real content types; `/slow`, `/color`, `/hop`,
+/// frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real content types; `/cursor` (with `/cursor-next` and the beacon `/m`) the `cursor` stage's cell grid, `/slow`, `/color`, `/hop`,
 /// `/go`, `/swap` (with `/armed`, `/swapped`), `/spa` (with `/fetched`) and `/deep` are the `loads` stage's. Everything the page reports lands in `lines`.
 pub(crate) struct Site {
     server: http::Server,
@@ -146,6 +216,12 @@ impl Site {
                     note(format!("wheel {} {}", param("x"), param("y")));
                     response("204 No Content", &[], "text/plain", b"")
                 }
+                "/m" => {
+                    note(format!("{} {}", param("t"), param("c")));
+                    response("204 No Content", &[], "text/plain", b"")
+                }
+                "/cursor" => response("200 OK", &[], "text/html", cursor_page().as_bytes()),
+                "/cursor-next" => response("200 OK", &[], "text/html", CURSOR_NEXT_PAGE.as_bytes()),
                 "/data.json" => response("200 OK", &[], "application/json", br#"{"probe": [1, 2, 3]}"#),
                 "/pixel.png" => response("200 OK", &[], "image/png", &png),
                 "/plane" => response("200 OK", &[], "text/html", PLANE.as_bytes()),
@@ -736,6 +812,24 @@ fn unloadable(mut image: Vec<u8>) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cursor page has one cell per CSS keyword, its id the keyword, plus the eight cells of the stage's other
+    /// parts; the grid holds them all, and the second page answers the navigation cell.
+    #[test]
+    fn the_cursor_page_has_a_cell_per_keyword() {
+        let page = cursor_page();
+        for cursor in manifold_view_protocol::PageCursor::ALL {
+            assert!(page.contains(&format!("id=\"{}\"", cursor.css_name())), "no cell for {}", cursor.css_name());
+        }
+        let extras = ["url-crosshair", "link", "input", "scroll", "nav", "drag", "drag-grab", "switch"];
+        for id in extras {
+            assert!(page.contains(&format!("id=\"{id}\"")), "no cell {id}");
+        }
+        let cells = cursor_cells();
+        assert_eq!(cells.len(), manifold_view_protocol::PageCursor::ALL.len() + extras.len());
+        assert!(cells.len() <= CURSOR_COLS * 6, "{} cells overflow the visible grid", cells.len());
+        assert!(CURSOR_NEXT_PAGE.contains("cursor:wait"));
+    }
 
     /// The copy differs from the image only in the PE optional header's magic, and a file that is not a PE image is
     /// refused, so the stage fails loudly instead of running a host that still starts.
