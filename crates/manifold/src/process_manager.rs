@@ -305,11 +305,11 @@ impl FirstFrame {
 }
 
 impl ViewTab {
-    /// Queues `msg` for the engine and returns at once. A run of pointer moves, resizes or wheel steps the engine has
-    /// not read yet merges into one (`view_io::coalesce`). Dropped when the engine has stopped reading and its queue
-    /// is full (the tab then reads as unresponsive), and after `Shutdown`.
-    pub fn send(&self, msg: &HostToView) {
-        self.writer.send(msg);
+    /// Queues `msg` for the engine and returns at once; true when it was queued or merged. A run of pointer moves,
+    /// resizes or wheel steps the engine has not read yet merges into one (`view_io::coalesce`). Dropped when the
+    /// engine has stopped reading and its queue is full (the tab then reads as unresponsive), and after `Shutdown`.
+    pub fn send(&self, msg: &HostToView) -> bool {
+        self.writer.send(msg)
     }
 
     /// Whether the app last sent this host `SetVisible(true)`: a new host starts shown, and `sync_tab_visibility`

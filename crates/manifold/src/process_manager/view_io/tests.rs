@@ -354,3 +354,18 @@ fn the_frame_map_reuses_reopens_and_retries() {
     drop((first, second, third));
     manifold_view_protocol::remove_frame_file(&id);
 }
+
+#[test]
+fn send_reports_whether_the_message_was_queued() {
+    let (writer, permits, _bytes) = gated(false);
+    assert!(writer.send(&url(0)), "queued");
+    // One message can be in the blocked write, so CAP + 2 more always overflows the queue.
+    let mut last = true;
+    for n in 1..=SEND_QUEUE_CAP + 2 {
+        last = writer.send(&url(n));
+    }
+    assert!(!last, "a full queue refuses");
+    drop(permits);
+    writer.shutdown();
+    assert!(!writer.send(&url(0)), "closed");
+}
