@@ -11,8 +11,12 @@ impl App {
         match (self.egui_state.take(), self.window.clone()) {
             (Some(mut state), Some(window)) => {
                 let mut raw_input = state.take_egui_input(window.as_ref());
+                // Taken live too, where the wall clock is the time, so the `SLEEP`s of a live run add up to nothing.
+                let step = self.debug.clock_step.take();
                 if self.headless {
-                    crate::frame_time::step_headless(&mut raw_input);
+                    crate::frame_time::headless_input(&self.egui_ctx, &mut raw_input, step);
+                } else {
+                    crate::frame_time::mark_live(&self.egui_ctx, &raw_input);
                 }
                 // Before the UI is built and the wheel is mapped below, so a transition that has run its course
                 // already shows its destination this frame.
@@ -293,9 +297,7 @@ impl App {
         // Tab view went away, since the bar won't be built again.
         if self.debug.debug_address_bar_typing.is_some() {
             if self.showing_tab_view() || self.transition.is_some() {
-                if let Some(window) = &self.window {
-                    window.request_redraw();
-                }
+                self.ask_frame();
             } else {
                 eprintln!("ADDRESSBAR: left Tab view before the address bar took focus; text dropped");
                 self.debug.debug_address_bar_typing = None;
@@ -311,9 +313,7 @@ impl App {
                 event_loop.exit();
             } else {
                 self.debug.quit_after_redraws = Some(left - 1);
-                if let Some(window) = &self.window {
-                    window.request_redraw();
-                }
+                self.ask_frame();
             }
         }
     }

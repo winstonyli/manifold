@@ -158,7 +158,11 @@ impl App {
         // `Some` regardless of `view_mode` (see its own doc comment) —
         // `finish_transition_if_done` is what actually matters once the
         // animation completes.
-        self.transition = Some(Transition { node_id: id, kind: TransitionKind::ToItem, start: self.egui_ctx.time() });
+        self.transition = Some(Transition {
+            node_id: id,
+            kind: TransitionKind::ToItem,
+            start: crate::frame_time::now(&self.egui_ctx),
+        });
     }
 
     /// Checked once per frame, before rendering: once a `Transition`'s
@@ -309,5 +313,25 @@ impl App {
             self.interaction.hovered = None;
         }
         self.respawn_tab(spawn);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::session_sync::tests::{add, sleeping_tab};
+    use crate::store::model::Kind;
+    use crate::App;
+
+    /// Asked for two seconds after a live window's last frame began, a transition starts then, not at that frame's
+    /// time, or its first frame would already be at its end.
+    #[test]
+    fn a_transition_asked_for_after_an_idle_wait_starts_then() {
+        let mut app = App::default();
+        let id = add(&mut app, Kind::Tab, sleeping_tab("https://a/", "A"));
+        let frame = app.egui_ctx.time();
+        crate::frame_time::mark(&app.egui_ctx, frame, std::time::Instant::now() - std::time::Duration::from_secs(2));
+        app.start_transition_to_item(id);
+        let start = app.transition.as_ref().unwrap().start;
+        assert!(start - frame >= 2.0, "started {start}, the last frame began at {frame}");
     }
 }

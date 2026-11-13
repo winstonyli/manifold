@@ -136,7 +136,7 @@ impl App {
         self.drain_tab_events();
         // A non-blocking present mode leaves the active loop waiting out its frame interval; a page's own frame
         // draws at once instead (the page's frame rate bounds how often).
-        if self.draws_unasked() && !self.present_blocks() {
+        if !self.present_blocks() {
             if let Some(window) = &self.window {
                 window.request_redraw();
             }
@@ -157,13 +157,6 @@ impl App {
         if self.pacing.frame_burst.1 >= BUSY_FRAMES {
             self.mark_active();
         }
-    }
-
-    /// Whether the loop draws frames nobody asked for (the display's rate, a page's new frame). A headless window
-    /// draws only the frames the debug commands draw or wait on: its clock steps once a frame (`frame_time`), so a
-    /// frame drawn between two commands would move everything timed by however many the machine had time for.
-    pub(super) fn draws_unasked(&self) -> bool {
-        !self.headless
     }
 
     /// Whether the loop can run at `IDLE_FRAME`: a real window, nothing

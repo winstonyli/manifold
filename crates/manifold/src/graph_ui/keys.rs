@@ -277,7 +277,7 @@ impl App {
         if let Some(id) = number.checked_sub(1).and_then(|n| order.get(n)) {
             ui.memory_mut(|m| m.request_focus(id.widget()));
             if let Some(rect) = self.level_card_rect(*id) {
-                self.camera.pan_to(rect, ui.ctx().time());
+                self.camera.pan_to(rect, crate::frame_time::now(ui.ctx()));
             }
         }
     }

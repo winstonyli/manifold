@@ -172,9 +172,7 @@ pub(super) fn quit(app: &mut App, event_loop: &ActiveEventLoop) {
     // same way an unconsumed Enter could). `quit_after_redraws` holds how many frames to wait.
     if app.debug_input_pending() {
         app.debug.quit_after_redraws = Some(3);
-        if let Some(window) = &app.window {
-            window.request_redraw();
-        }
+        app.ask_frame();
     } else {
         event_loop.exit();
     }
@@ -271,9 +269,7 @@ pub(super) const VERBS: &[Verb] = &[
         if app.showing_tab_view() {
             app.pending_focus = Some(FocusTarget::Omni(Host::Item));
             app.debug.debug_address_bar_typing = Some(text);
-            if let Some(window) = &app.window {
-                window.request_redraw();
-            }
+            app.ask_frame();
         } else {
             eprintln!("debug: ADDRESSBAR ignored: not in Tab view");
         }
@@ -387,9 +383,7 @@ pub(super) const VERBS: &[Verb] = &[
             if let Some(gpu) = app.gpu.as_mut() {
                 gpu.force_surface_fault(fault);
             }
-            if let Some(window) = &app.window {
-                window.request_redraw();
-            }
+            app.ask_frame();
         })
     }),
     row("QUIT", "Exit the app", |_| job(quit)),

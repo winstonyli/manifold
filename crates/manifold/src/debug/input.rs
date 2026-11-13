@@ -74,9 +74,23 @@ impl App {
         }
         if ready(self) {
             waiters(self).release();
-        } else if let Some(window) = &self.window {
+        } else {
+            self.ask_frame();
+        }
+    }
+
+    /// Asks for the next frame on the debug commands' behalf, so it steps the headless clock (`frame_time`).
+    pub(crate) fn ask_frame(&mut self) {
+        self.debug.clock_step.get_or_insert(crate::frame_time::HEADLESS_FRAME_STEP);
+        if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+
+    /// Draws a frame now on the debug commands' behalf, stepping the headless clock (`frame_time`).
+    pub(crate) fn draw_asked_frame(&mut self, event_loop: &ActiveEventLoop) {
+        self.debug.clock_step.get_or_insert(crate::frame_time::HEADLESS_FRAME_STEP);
+        self.dispatch_window_event(event_loop, WindowEvent::RedrawRequested);
     }
 
     /// Whether the page-text index has caught up: every live tab whose text is wanted has the text of the page it
@@ -118,10 +132,21 @@ impl App {
         const TRIPLE_CLICK_WINDOW: f32 = 0.6;
         const MARGIN: f32 = 0.05;
         if count >= 2 {
-            self.dispatch_window_event(event_loop, WindowEvent::RedrawRequested);
-            let since = self.egui_ctx.input(|i| i.pointer.time_since_last_click());
-            if since < TRIPLE_CLICK_WINDOW {
-                std::thread::sleep(std::time::Duration::from_secs_f32(TRIPLE_CLICK_WINDOW + MARGIN - since));
+            // Frames until the window has passed on egui's clock: a headless one steps a frame at a time
+            // (`frame_time`), a live one is the wall clock, so it sleeps out the rest first.
+            self.draw_asked_frame(event_loop);
+            let mut since = self.egui_ctx.input(|i| i.pointer.time_since_last_click());
+            while since < TRIPLE_CLICK_WINDOW + MARGIN {
+                if !self.headless {
+                    std::thread::sleep(std::time::Duration::from_secs_f32(TRIPLE_CLICK_WINDOW + MARGIN - since));
+                }
+                self.draw_asked_frame(event_loop);
+                let before = since;
+                since = self.egui_ctx.input(|i| i.pointer.time_since_last_click());
+                if since <= before {
+                    // No frame ran (a minimized live window ticks instead of drawing): waiting more can't help.
+                    break;
+                }
             }
         }
         self.dispatch_window_event(
@@ -144,7 +169,7 @@ impl App {
         }
         if ctrl {
             // The click's frame, with Ctrl still down, before it is let go.
-            self.dispatch_window_event(event_loop, WindowEvent::RedrawRequested);
+            self.draw_asked_frame(event_loop);
             self.dispatch_window_event(event_loop, WindowEvent::ModifiersChanged(Default::default()));
         }
     }

@@ -25,7 +25,7 @@ impl GraphCamera {
         self.reveal = None;
     }
 
-    /// Eases from the current rect to `to` over `TRANSITION_DURATION`, from frame time `now`.
+    /// Eases from the current rect to `to` over `TRANSITION_DURATION`, from frame time `now` (`frame_time::now`).
     pub(crate) fn ease_to(&mut self, to: egui::Rect, now: f64) {
         self.tween = Some(GraphCameraTween { from: self.rect, to, start: now });
         self.momentum = None;
@@ -255,7 +255,7 @@ impl App {
         if let Some((id, rect)) = self.camera.reveal.and_then(|id| Some((id, self.card_rect(id)?))) {
             self.camera.reveal = None;
             if self.in_level(id) && self.camera.drag_history.is_empty() {
-                self.camera.pan_to(rect, self.egui_ctx.time());
+                self.camera.pan_to(rect, crate::frame_time::now(&self.egui_ctx));
             }
         }
         // An ease would move the world under a dragged card, so a drag ends any (a press-drag can follow

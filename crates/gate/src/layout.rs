@@ -138,8 +138,8 @@ fn union(rects: &[(String, Rect)]) -> Rect {
 
 /// Lets fades and the next frame finish.
 fn settle(inst: &mut Instance) -> io::Result<()> {
-    // Each command draws one frame and SLEEP draws none: frames spaced in time let a popup's sizing pass and
-    // its fades and hover animations finish.
+    // Each command draws one frame, and `SLEEP n` one whose time is n s later: frames spaced on the frame clock let
+    // a popup's sizing pass and its fades and hover animations finish.
     inst.send("WAITIDLE")?;
     for _ in 0..3 {
         inst.send("MOUSEMOVE 2 2")?;

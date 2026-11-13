@@ -6,9 +6,18 @@ use super::*;
 fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let (timeout, waiting_for, job): (_, String, Job) = match op {
+        // The slept time passes on the headless clock too, in the frame the job draws (`frame_time`): what a script
+        // sleeps through (a transition, an ease, a toast) has run its course after, as on the wall clock.
         ReaderOp::Sleep(duration) => {
             std::thread::sleep(duration);
-            return true;
+            (
+                std::time::Duration::from_secs(30),
+                "SLEEP: the clock not moved after 30 s; continuing".to_owned(),
+                Box::new(move |app, _| {
+                    *app.debug.clock_step.get_or_insert(0.0) += duration.as_secs_f64();
+                    let _ = tx.send(());
+                }),
+            )
         }
         // The app sends `()` on `tx` once `tab_spawns_in_flight` is zero.
         ReaderOp::WaitTabs(timeout) => (
@@ -53,9 +62,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
             Box::new(move |app, _| {
                 app.debug.pending_screenshot = Some(path);
                 app.debug.screenshot_waiter = Some(tx);
-                if let Some(window) = &app.window {
-                    window.request_redraw();
-                }
+                app.ask_frame();
             }),
         ),
     };
@@ -164,6 +171,10 @@ pub(crate) struct HeadlessDebug {
     /// this runs out (an `ADDRESSBAR` needs two frames, focus then typing;
     /// a screenshot on a stalled surface might never land).
     pub(crate) quit_after_redraws: Option<u8>,
+    /// How far the next frame moves the headless clock (`frame_time`), when the debug commands asked for it
+    /// (`App::ask_frame`, `App::draw_asked_frame`, plus what a `SLEEP` slept); `None` holds it, for a frame an engine or
+    /// the OS caused.
+    pub(crate) clock_step: Option<f64>,
     /// Set by a headless `SCREENSHOT` command; consumed on the next
     /// `RedrawRequested` and passed into `gpu::GpuState::render` (`render_frame`).
     pub(crate) pending_screenshot: Option<String>,

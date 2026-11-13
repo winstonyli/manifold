@@ -130,6 +130,8 @@ fn run_phase(exe: &Path, work: &Path, view: &str, phase: &str, path: &str, label
     log.new_lines()?;
     if phase == "hidden" {
         inst.send("ESCAPE")?;
+        // Only frames the commands ask for move a headless clock, so ask for them until the view transition ends.
+        inst.send("WAITIDLE")?;
         // The window starts once the host has applied `SetVisible(false)`: its first hidden turn.
         poll(&format!("{label}: a hidden turn ([frame] -) after leaving Tab view"), STEP_TIMEOUT, || {
             log.new_lines().is_ok_and(|lines| lines.iter().any(|l| l == "[frame] -"))

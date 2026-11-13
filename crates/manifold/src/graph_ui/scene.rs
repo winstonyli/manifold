@@ -133,7 +133,7 @@ impl App {
         // Read after `sync_json_level`, which may have left an unenterable JSON level for its group.
         let view = self.scoped.level_views.get(&self.current_group).copied().unwrap_or_default();
         self.groups_collapsed = view.collapsed;
-        self.camera.ease_to(view.camera_or(self.fit_all_nodes_scene_rect()), self.egui_ctx.time());
+        self.camera.ease_to(view.camera_or(self.fit_all_nodes_scene_rect()), crate::frame_time::now(&self.egui_ctx));
         self.interaction.selected.clear();
         self.interaction.rect_select_start = None;
         self.interaction.pending_new_node = None;
