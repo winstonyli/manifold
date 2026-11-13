@@ -82,13 +82,13 @@ fn one_reentry_move_after_a_focus_change_and_none_next_frame() {
     assert_eq!((got(&mut pa), got(&mut pb)), (s(&["mv0"]), s(&[])));
     app.focused = Some(b);
     step(&mut app);
-    assert_eq!((got(&mut pa), got(&mut pb)), (s(&[]), s(&["mv0"])), "B gets one, A none");
+    assert_eq!((got(&mut pa), got(&mut pb)), (s(&[]), s(&["re"])), "B gets one, A none");
     assert_eq!(tab_of(&mut app, a).tab.hover, None, "A was hidden");
     step(&mut app);
     assert_eq!((got(&mut pa), got(&mut pb)), (s(&[]), s(&[])), "none on the next frame");
     app.focused = Some(a);
     step(&mut app);
-    assert_eq!((got(&mut pa), got(&mut pb)), (s(&["mv0"]), s(&[])), "and one back on A");
+    assert_eq!((got(&mut pa), got(&mut pb)), (s(&["re"]), s(&[])), "and one back on A");
 }
 
 #[test]
@@ -99,13 +99,13 @@ fn a_load_end_or_a_new_path_sends_one_and_a_fragment_change_none() {
     assert_eq!(got(&mut pa), s(&[]), "a load's start clears nothing");
     report(&mut app, a, "https://t/", false);
     step(&mut app);
-    assert_eq!(got(&mut pa), s(&["mv0"]), "a load's end");
+    assert_eq!(got(&mut pa), s(&["re"]), "a load's end");
     report(&mut app, a, "https://t/#x", false);
     step(&mut app);
     assert_eq!(got(&mut pa), s(&[]), "a fragment change only");
     report(&mut app, a, "https://t/next", false);
     step(&mut app);
-    assert_eq!(got(&mut pa), s(&["mv0"]), "a new path with no load seen");
+    assert_eq!(got(&mut pa), s(&["re"]), "a new path with no load seen");
     report(&mut app, a, "https://t/next?q=1", true);
     step(&mut app);
     assert_eq!(got(&mut pa), s(&[]), "a new url that is still loading");
@@ -117,7 +117,7 @@ fn a_new_path_report_after_a_reentry_move_sends_another() {
     for path in ["https://t/one", "https://t/two"] {
         report(&mut app, a, path, false);
         step(&mut app);
-        assert_eq!(got(&mut pa), s(&["mv0"]), "{path}");
+        assert_eq!(got(&mut pa), s(&["re"]), "{path}");
     }
 }
 
@@ -170,7 +170,7 @@ fn a_framed_hidden_tab_switched_to_gets_one_after_its_set_visible() {
     raw(&mut pb);
     app.focused = Some(b);
     step(&mut app);
-    assert_eq!(raw(&mut pb), s(&["vis true", "mv0"]));
+    assert_eq!(raw(&mut pb), s(&["vis true", "re"]));
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn focus_loss_then_the_next_frame_with_the_rule_holding_sends_one_reentry_move()
     app.on_window_focus(true);
     step(&mut app);
     step(&mut app);
-    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "mv0"]));
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "re"]));
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn the_first_frame_after_a_load_end_sends_another_reentry_move_and_a_later_one_n
     step(&mut app);
     assert_eq!(
         got(&mut pa),
-        s(&["mv0"]),
+        s(&["re"]),
         "the load end's own move, which a slow engine drops, after a frame drained with it"
     );
     app.note_tab_frame(a, Instant::now());
@@ -271,7 +271,7 @@ fn a_real_move_after_a_clearer_still_gets_the_second_reentry_move() {
     let (mut app, a, mut pa) = settled();
     tab_of(&mut app, a).tab.clear_hover();
     app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
-    assert_eq!(got(&mut pa), s(&["mv0"]), "the real move");
+    assert_eq!(got(&mut pa), s(&["re"]), "the real move");
     app.note_tab_frame(a, Instant::now());
     step(&mut app);
     assert_eq!(got(&mut pa), s(&["mv0"]), "the second re-entry move, after the new document's first frame");
@@ -295,7 +295,7 @@ fn a_tab_shown_again_gets_another_reentry_move_on_its_first_frame() {
     step(&mut app);
     app.focused = Some(a);
     step(&mut app);
-    assert_eq!(raw(&mut pa), s(&["vis false", "vis true", "mv0"]));
+    assert_eq!(raw(&mut pa), s(&["vis false", "vis true", "re"]));
     app.note_tab_frame(a, Instant::now());
     step(&mut app);
     assert_eq!(
@@ -306,4 +306,56 @@ fn a_tab_shown_again_gets_another_reentry_move_on_its_first_frame() {
     app.note_tab_frame(a, Instant::now());
     step(&mut app);
     assert_eq!(raw(&mut pa), s(&[]), "only the first");
+}
+
+#[test]
+fn two_clearers_before_a_move_give_one_reentry() {
+    let (mut app, a, mut pa) = settled();
+    report(&mut app, a, "https://t/", true);
+    report(&mut app, a, "https://t/", false);
+    report(&mut app, a, "https://t/next", false);
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["re"]), "one re-entry for a load end and a new path");
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["mv0"]), "the second pass");
+    app.note_tab_frame(a, Instant::now());
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&[]), "nothing more");
+}
+
+#[test]
+fn a_clearer_during_a_press_waits_for_the_first_idle_move() {
+    let (mut app, a, mut pa) = settled();
+    down(&mut app, Win::Left);
+    report(&mut app, a, "https://t/next", false);
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "mv1"]), "a held move stays a move");
+    up(&mut app, Win::Left);
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    assert_eq!(got(&mut pa), s(&["up Left 1", "re"]), "the first idle move is the re-entry");
+}
+
+#[test]
+fn a_release_where_the_drag_stopped_still_reenters() {
+    let (mut app, a, mut pa) = settled();
+    down(&mut app, Win::Left);
+    report(&mut app, a, "https://t/next", false);
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    up(&mut app, Win::Left);
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "mv1", "up Left 1", "re"]), "the sync re-enters at the same point");
+}
+
+#[test]
+fn a_reentry_waits_while_the_pointer_is_over_a_popup() {
+    let (mut app, a, mut pa) = settled();
+    sync_frame(&mut app, true); // egui's layer rects lag a frame
+    place(&mut app, POPUP);
+    report(&mut app, a, "https://t/next", false);
+    sync_frame(&mut app, true);
+    assert_eq!(got(&mut pa), s(&[]), "over the popup: nothing");
+    place(&mut app, CONTENT);
+    step(&mut app);
+    assert_eq!(got(&mut pa), s(&["re"]), "the first move over the page");
 }

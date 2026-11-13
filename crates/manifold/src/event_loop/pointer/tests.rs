@@ -94,6 +94,7 @@ fn up(app: &mut App, button: Win) {
 fn show(message: &HostToView) -> String {
     match message {
         HostToView::Input(InputEvent::MouseMove { buttons, .. }) => format!("mv{buttons}"),
+        HostToView::Input(InputEvent::ReenterMove { .. }) => "re".into(),
         HostToView::Input(InputEvent::MouseDown { button, click_count, .. }) => {
             format!("down {button:?} {click_count}")
         }
@@ -244,7 +245,7 @@ fn focus_loss_cancels_once_and_the_late_release_reaches_no_tab() {
     assert_eq!(app.page_input.press, None);
     up(&mut app, Win::Left);
     app.on_cursor_moved(CONTENT.0, CONTENT.1);
-    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "mv0"]), "one cancel; moves follow the rule again");
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "re"]), "one cancel; moves follow the rule again");
 }
 
 #[test]
@@ -554,7 +555,7 @@ fn after_a_cancel_a_move_reaches_the_tab_and_the_left_release_does_not() {
     app.cancel_press();
     app.on_cursor_moved(CONTENT.0, CONTENT.1);
     up(&mut app, Win::Left);
-    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "mv0"]));
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1", "re"]));
 }
 
 #[test]

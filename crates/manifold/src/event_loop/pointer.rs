@@ -96,33 +96,26 @@ impl App {
             _ => (self.point_owner(), 0),
         };
         if let Some(id) = target {
-            let modifiers = self.page_input.key_modifiers;
-            let y = y - self.chrome_height_px() as f64;
-            self.send_input(id, InputEvent::MouseMove { x, y, buttons, modifiers });
+            let (modifiers, top) = (self.page_input.key_modifiers, self.chrome_height_px() as f64);
             if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-                node.tab.moved_to(self.page_input.cursor_pos);
+                node.tab.send_move((x, y), top, buttons, modifiers);
             }
         }
     }
 
     /// Once per frame, after `sync_tab_visibility`: when the rule holds with no page gesture, sends the owner one
     /// move at the pointer if its `hover` is not that point (a focus change, a popup closed, a navigation or a hide
-    /// since its last move left it stale), then writes the owner's cursor into `out`. Where the rule fails it writes
+    /// since its last move left it stale; a `ReenterMove` while the tab is armed), then writes the owner's cursor into
+    /// `out`. Where the rule fails it writes
     /// nothing, so over the chrome or a popup, even mid page drag, egui's cursor stays.
     pub(crate) fn sync_page_pointer(&mut self, out: &mut egui::PlatformOutput) {
         let Some(id) = self.point_owner() else { return };
         let at = self.page_input.cursor_pos;
-        let event = InputEvent::MouseMove {
-            x: at.0,
-            y: at.1 - self.chrome_height_px() as f64,
-            buttons: 0,
-            modifiers: self.page_input.key_modifiers,
-        };
+        let (modifiers, top) = (self.page_input.key_modifiers, self.chrome_height_px() as f64);
         let idle = self.page_input.press.is_none();
         let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if idle && tab.tab.hover != Some(at) {
-            tab.tab.send(&HostToView::Input(event));
-            tab.tab.moved_to(at);
+            tab.tab.send_move(at, top, 0, modifiers);
         }
         out.cursor_icon = page_cursor_icon(tab.tab.cursor);
     }
