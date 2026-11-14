@@ -14,6 +14,7 @@
 use std::io;
 
 use super::Shots;
+use crate::check::note_failure;
 use crate::state::State;
 
 /// A stored card: its type, name, engine state (`loaded`: `Some(true)` for a live tab, `Some(false)` for one asleep
@@ -51,6 +52,37 @@ pub(super) struct Session {
 }
 
 impl Shots {
+    /// Runs one step; an I/O error (a timeout, no such card) is a failure of that step and the run goes on, unless
+    /// the instance is gone. The cards it closed, opened or moved are put back after it (`restore`), and anything else
+    /// it leaves different (a sleeping tab, the focus) fails it (`changes`). A step run after the shared instance quit
+    /// starts its own, so it has no session to keep.
+    pub(super) fn step(&mut self, label: &str, body: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
+        let before = if self.inst.is_running() { Some(self.session()?) } else { None };
+        if let Err(e) = body(self) {
+            println!("FAIL: {label}: {e}");
+            note_failure();
+            if !self.inst.is_running() {
+                return Err(io::Error::other("the instance exited"));
+            }
+        }
+        let Some(before) = before else { return Ok(()) };
+        self.restore(&before)?;
+        let changed = changes(&before, &self.session()?);
+        if !changed.is_empty() {
+            println!("FAIL: {label}: the session is not as it found it: {}", changed.join(", "));
+            note_failure();
+        }
+        Ok(())
+    }
+
+    /// `step` when the view `name` is asked for.
+    pub(super) fn view(&mut self, name: &str, body: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
+        if self.has(name) {
+            self.step(name, body)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn session(&mut self) -> io::Result<Session> {
         let st = self.state()?;
         let mut cards: Vec<Card> = st

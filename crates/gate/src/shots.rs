@@ -291,37 +291,6 @@ impl Shots {
         self.inst.export_state("state")
     }
 
-    /// Runs one step; an I/O error (a timeout, no such card) is a failure of that step and the run goes on, unless
-    /// the instance is gone. The cards it closed or opened are put back after it, and anything else it leaves
-    /// different (a pin, a sleeping tab, the focus) fails it (`session`). A step run after the shared instance quit
-    /// starts its own, so it has no session to keep.
-    fn step(&mut self, label: &str, body: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
-        let before = if self.inst.is_running() { Some(self.session()?) } else { None };
-        if let Err(e) = body(self) {
-            println!("FAIL: {label}: {e}");
-            note_failure();
-            if !self.inst.is_running() {
-                return Err(io::Error::other("the instance exited"));
-            }
-        }
-        let Some(before) = before else { return Ok(()) };
-        self.restore(&before)?;
-        let changed = session::changes(&before, &self.session()?);
-        if !changed.is_empty() {
-            println!("FAIL: {label}: the session is not as it found it: {}", changed.join(", "));
-            note_failure();
-        }
-        Ok(())
-    }
-
-    /// `step` when the view `name` is asked for.
-    fn view(&mut self, name: &str, body: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
-        if self.has(name) {
-            self.step(name, body)?;
-        }
-        Ok(())
-    }
-
     /// Waits for the tabs to be up and the app idle. Nothing here waits on the clock: a sleep long enough on a quiet
     /// machine is too short on a busy one, and `limits` fails on one.
     fn settle(&mut self) -> io::Result<()> {
