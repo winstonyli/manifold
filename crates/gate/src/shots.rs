@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::check::{check, check_eq, note_failure, Section};
+use crate::check::{check, note_failure, Section};
 use crate::instance::{seed_settings, Instance};
 use crate::probes::{import_session, quit};
 use crate::shots_img::{hover_report, write_sheet};
@@ -212,6 +212,8 @@ macro_rules! send {
 mod aim;
 mod engine_states;
 mod keyboard;
+mod mouse_regress;
+mod session;
 
 impl Shots {
     fn start(exe: &Path, work: &Path, cfg: Config) -> io::Result<Shots> {
@@ -291,14 +293,24 @@ impl Shots {
     }
 
     /// Runs one step; an I/O error (a timeout, no such card) is a failure of that step and the run goes on, unless
-    /// the instance is gone.
+    /// the instance is gone. The cards it closed or opened are put back after it, and anything else it leaves
+    /// different (a pin, a sleeping tab, the focus) fails it (`session`). A step run after the shared instance quit
+    /// starts its own, so it has no session to keep.
     fn step(&mut self, label: &str, body: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
+        let before = if self.inst.is_running() { Some(self.session()?) } else { None };
         if let Err(e) = body(self) {
             println!("FAIL: {label}: {e}");
             note_failure();
             if !self.inst.is_running() {
                 return Err(io::Error::other("the instance exited"));
             }
+        }
+        let Some(before) = before else { return Ok(()) };
+        self.restore(&before)?;
+        let changed = session::changes(&before, &self.session()?);
+        if !changed.is_empty() {
+            println!("FAIL: {label}: the session is not as it found it: {}", changed.join(", "));
+            note_failure();
         }
         Ok(())
     }
@@ -953,45 +965,6 @@ impl Shots {
         Ok(())
     }
 
-    /// Mouse behaviour that the Tab-focus model must not disturb, asserted rather than shot: dragging a card moves
-    /// it, middle-click closes it.
-    fn mouse_regress(&mut self) -> io::Result<()> {
-        let note_rect = |s: &mut Self| -> io::Result<[i64; 4]> {
-            let st = s.state()?;
-            let c = st
-                .all_cards()
-                .iter()
-                .find(|c| State::card_is(c, NOTE, None))
-                .ok_or_else(|| io::Error::other("no note"))?;
-            Ok(rect(c)?.map(|v| v as i64))
-        };
-        let [x0, y0, x1, y1] = note_rect(self)?;
-        let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
-        send!(
-            self,
-            format!("MOUSEMOVE {cx} {cy}"),
-            format!("MOUSEDOWN {cx} {cy}"),
-            format!("MOUSEMOVE {} {}", cx + 30, cy + 15),
-            format!("MOUSEMOVE {} {}", cx + 60, cy + 30),
-            format!("MOUSEMOVE {} {}", cx + 90, cy + 45),
-            format!("MOUSEUP {} {}", cx + 90, cy + 45),
-            "WAITIDLE"
-        )?;
-        let [n0, m0, n1, m1] = note_rect(self)?;
-        check_eq("drag moves the card by the drag distance", "90,45".to_string(), format!("{},{}", n0 - x0, m0 - y0));
-        let before = self.card_count()?;
-        let (mx, my) = ((n0 + n1) / 2, (m0 + m1) / 2);
-        send!(
-            self,
-            format!("MOUSEMOVE {mx} {my}"),
-            format!("MOUSEDOWN {mx} {my} middle"),
-            format!("MOUSEUP {mx} {my} middle"),
-            "WAITIDLE"
-        )?;
-        check_eq("middle-click closes the card", before - 1, self.card_count()?);
-        self.reset()
-    }
-
     fn json_views(&mut self) -> io::Result<()> {
         let names = ["json-level", "json-menu", "json-tooltip", "json-keys", "hover-json", "hover-json-sel"];
         if !self.has_any(&names) {
@@ -1147,6 +1120,9 @@ impl Shots {
                 s.click_named(TAB_ACTIONS)?;
                 s.click_named(TAB_ACTIONS_PIN)?;
                 check("Tab actions > Pin pins the tab", pinned(s)? == pins0 + 1);
+                // Unpinned again: a pin left behind holds the tab in place under every later view.
+                send!(s, "TOGGLEPIN", "WAITIDLE")?;
+                check("Ctrl+P unpins it", pinned(s)? == pins0);
                 s.click_named(TAB_ACTIONS)?;
                 s.inst.click_control(TAB_ACTIONS_DUPLICATE)?;
                 s.settle()?;
@@ -1156,6 +1132,8 @@ impl Shots {
                 s.settle()?;
                 let now = s.card_count()?;
                 check(&format!("Tab actions > Close Tab removes the tab ({now} vs {cards0})"), now == cards0);
+                // Open again, so the tab stays focused for the views after this one.
+                s.open_tab()?;
             }
             s.reset()
         })

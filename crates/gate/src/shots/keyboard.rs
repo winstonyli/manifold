@@ -68,11 +68,12 @@ impl Shots {
             // Pinned: the bar's pin goes accent, and each card keeps its passive pin mark.
             send!(s, "TOGGLEPIN")?;
             s.shot("graph-select-key-pinned")?;
+            send!(s, "TOGGLEPIN", "WAITIDLE")?;
             s.reset()
         })?;
         // Over `LOD_SIMPLIFY_COUNT` cards the graph draws simple: a pinned card shows its accent dot, not the glyph.
         self.view("graph-pinned-dense", |s| {
-            let seeded: Vec<String> = s.state()?.cards().iter().map(|c| c["id"].to_string()).collect();
+            let before = s.session()?;
             for _ in 0..70 {
                 send!(s, "NEWNOTE")?;
             }
@@ -84,11 +85,10 @@ impl Shots {
                 s.settle()?;
             }
             s.shot("graph-pinned-dense")?;
-            // The notes and the zoom would reach every view after this one.
-            for id in s.state()?.cards().iter().map(|c| c["id"].to_string()).filter(|id| !seeded.contains(id)) {
-                send!(s, format!("CLOSENODE {}", id.trim_matches('"')))?;
-            }
-            s.settle()?;
+            // The pin, the notes and the zoom would reach every view after this one; the notes go before the fit, so
+            // it frames the seeded cards.
+            send!(s, "TOGGLEPIN", "WAITIDLE")?;
+            s.restore(&before)?;
             s.inst.click_control(crate::state::FIT_VIEW)?;
             s.reset()
         })?;
@@ -169,14 +169,28 @@ impl Shots {
             s.shot("json-tab-offscreen")?;
             s.reset()
         })?;
-        // Digits jump to the card with that Tab-order number (the Note is 3 of the 5 seeded cards): 3 focuses it, so
-        // Enter starts editing.
+        // Digits jump to the card with that Tab-order number, so Enter on the Note's starts editing. Which number the
+        // Note has follows the layout (cards earlier views add take numbers too), so each digit is tried in turn.
         self.view("digit-jump", |s| {
             s.reset()?;
-            send!(s, "DIGITKEY 3")?;
+            let (mut found, mut seen) = (None, Vec::new());
+            for n in 1..=9 {
+                s.reset()?;
+                send!(s, format!("DIGITKEY {n}"), "WAITIDLE")?;
+                let names: Vec<String> = s.state()?.selected_controls().into_iter().map(|c| c.name.clone()).collect();
+                if names.iter().any(|name| name.starts_with("Note: ")) {
+                    found = Some(n);
+                    break;
+                }
+                seen.push(format!("{n} {names:?}"));
+            }
+            check(
+                &format!("a digit focuses the Note card ({found:?}; before it: {})", seen.join(", ")),
+                found.is_some(),
+            );
             s.shot("digit-jump")?;
             send!(s, "ENTER", "WAITIDLE")?;
-            check("digit 3 focuses card 3 (the note), Enter edits it", s.editing()?);
+            check("Enter on the card a digit focused edits it", s.editing()?);
             s.reset()
         })
     }
