@@ -31,6 +31,16 @@ impl GraphCamera {
         self.momentum = None;
     }
 
+    /// Zooms with `zoom` (a rect to the zoomed rect): `rect` now, and a running ease's target too, so the ease ends at
+    /// the zoom rather than writing its old target back over it. A zoom asked for mid-ease would otherwise be lost
+    /// (`trail`'s `GRAPHZOOM 100` during the strip's pan, 2026-11-13).
+    pub(crate) fn zoom(&mut self, zoom: impl Fn(egui::Rect) -> egui::Rect) {
+        self.rect = zoom(self.rect);
+        if let Some(tween) = &mut self.tween {
+            tween.to = zoom(tween.to);
+        }
+    }
+
     /// Where the camera is headed: the running ease's target, else where it is. A frame of a running ease is not a place
     /// the user chose (`App::live_level_view`, the JSON level's reveal check).
     pub(crate) fn target(&self) -> egui::Rect {
@@ -293,16 +303,15 @@ impl App {
             // (`.min_elem()` of the two axis ratios), so matching the world
             // rect's size to the screen's own size on both axes makes that
             // ratio exactly 1.0, the definition of "100%" this readout uses.
-            let center = self.camera.rect.center();
-            self.camera.rect = egui::Rect::from_center_size(center, scene_outer_rect.size());
+            self.camera.zoom(|r| egui::Rect::from_center_size(r.center(), scene_outer_rect.size()));
         }
         if let Some(scale) = self.graph.pending_zoom.take() {
             let scale = scale.clamp(GRAPH_ZOOM_MIN, GRAPH_ZOOM_MAX);
-            self.camera.rect = egui::Rect::from_center_size(self.camera.rect.center(), scene_outer_rect.size() / scale);
+            self.camera.zoom(|r| egui::Rect::from_center_size(r.center(), scene_outer_rect.size() / scale));
         }
         if let Some(factor) = graph_zoom_step {
-            self.camera.rect =
-                step_scene_rect(self.camera.rect, factor, scene_outer_rect.size(), GRAPH_ZOOM_MIN, GRAPH_ZOOM_MAX);
+            let screen = scene_outer_rect.size();
+            self.camera.zoom(|r| step_scene_rect(r, factor, screen, GRAPH_ZOOM_MIN, GRAPH_ZOOM_MAX));
         }
     }
 

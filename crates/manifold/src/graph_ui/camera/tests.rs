@@ -341,3 +341,18 @@ fn a_change_of_height_keeps_the_centred_fit() {
     camera.fill(taller);
     assert_eq!(camera.rect, egui::Rect::from_center_size(egui::pos2(250.0, 0.0), egui::vec2(1000.0, 800.0)));
 }
+
+/// A zoom asked for while an ease runs holds once the ease is over, at the ease's target: the ease does not write its old
+/// target back over it (`trail`'s `GRAPHZOOM 100` came during the strip's pan and was lost, 2026-11-13).
+#[test]
+fn a_zoom_during_an_ease_holds() {
+    let mut app = App::default();
+    let outer = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+    let to = egui::Rect::from_center_size(egui::pos2(300.0, 200.0), egui::vec2(675.0, 506.25));
+    app.camera.ease_to(to, 0.0);
+    app.graph.pending_zoom = Some(1.0);
+    app.apply_zoom_requests(outer, false, None);
+    app.camera.advance(TRANSITION_DURATION.as_secs_f64());
+    assert_eq!(app.camera.rect, egui::Rect::from_center_size(to.center(), outer.size()), "at the target, at 100%");
+    assert!(!app.camera.is_moving());
+}
