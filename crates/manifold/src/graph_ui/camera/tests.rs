@@ -356,3 +356,19 @@ fn a_zoom_during_an_ease_holds() {
     assert_eq!(app.camera.rect, egui::Rect::from_center_size(to.center(), outer.size()), "at the target, at 100%");
     assert!(!app.camera.is_moving());
 }
+
+/// A zoom mid-ease takes effect at once and stays: the rest of the ease runs at the new zoom, with no frame back
+/// toward the old scale.
+#[test]
+fn a_zoom_mid_ease_does_not_jump_back() {
+    let mut app = App::default();
+    let outer = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+    app.camera.jump_to(egui::Rect::from_center_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)));
+    app.camera.ease_to(egui::Rect::from_center_size(egui::pos2(300.0, 200.0), egui::vec2(675.0, 506.25)), 0.0);
+    let mid = TRANSITION_DURATION.as_secs_f64() / 2.0;
+    app.camera.advance(mid);
+    app.graph.pending_zoom = Some(1.0);
+    app.apply_zoom_requests(outer, false, None);
+    app.camera.advance(mid);
+    assert_eq!(app.camera.rect.size(), outer.size());
+}

@@ -31,12 +31,14 @@ impl GraphCamera {
         self.momentum = None;
     }
 
-    /// Zooms with `zoom` (a rect to the zoomed rect): `rect` now, and a running ease's target too, so the ease ends at
-    /// the zoom rather than writing its old target back over it. A zoom asked for mid-ease would otherwise be lost
-    /// (`trail`'s `GRAPHZOOM 100` during the strip's pan, 2026-11-13).
+    /// Zooms with `zoom` (a rect to the zoomed rect): `rect` now, and a running ease's ends too, so the rest of the ease
+    /// runs at the new zoom rather than writing its old frames back over it. A zoom asked for mid-ease would otherwise
+    /// be lost (`trail`'s `GRAPHZOOM 100` during the strip's pan, 2026-11-13), and zooming only the target would jump
+    /// back toward the old scale for a frame.
     pub(crate) fn zoom(&mut self, zoom: impl Fn(egui::Rect) -> egui::Rect) {
         self.rect = zoom(self.rect);
         if let Some(tween) = &mut self.tween {
+            tween.from = zoom(tween.from);
             tween.to = zoom(tween.to);
         }
     }
