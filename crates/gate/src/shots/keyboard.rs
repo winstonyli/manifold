@@ -82,15 +82,12 @@ impl Shots {
             }
             s.settle()?;
             let notes = super::session::new_ids(&before, &s.session()?);
-            send!(s, format!("SELECTCARDS {}", notes.join(" ")), "WAITIDLE", "TOGGLEPIN", "WAITIDLE")?;
-            for _ in 0..6 {
-                s.inst.click_control(crate::state::ZOOM_OUT)?;
-                s.settle()?;
-            }
+            // Unselected after, so the shot shows the pins, not the selection's box; the fit frames all 77 cards.
+            send!(s, format!("SELECTCARDS {}", notes.join(" ")), "WAITIDLE", "TOGGLEPIN", "SELECTCARDS", "WAITIDLE")?;
+            s.inst.click_control(crate::state::FIT_VIEW)?;
+            s.settle()?;
             s.shot("graph-pinned-dense")?;
-            // The notes and the zoom would reach every view after this one; the notes go before the fit, so it frames
-            // the seeded cards.
-            send!(s, "SELECTCARDS", "WAITIDLE")?;
+            // The notes would reach every view after this one; they go before the fit, so it frames the seeded cards.
             s.restore(&before)?;
             s.inst.click_control(crate::state::FIT_VIEW)?;
             s.reset()
