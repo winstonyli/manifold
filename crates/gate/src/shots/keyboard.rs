@@ -62,8 +62,16 @@ impl Shots {
             s.shot("graph-select-key-on")?;
             send!(s, "SPACEKEY")?;
             s.shot("graph-select-key-off")?;
-            // Two more cards selected: the selection bar sits on a box around both.
-            send!(s, "TABKEY", "WAITIDLE", "SPACEKEY", "WAITIDLE", "TABKEY", "WAITIDLE", "SPACEKEY")?;
+            // Two more cards selected, by name (both on screen): the selection bar sits on a box around both.
+            s.tab_to("JSON: ")?;
+            send!(s, "SPACEKEY", "WAITIDLE")?;
+            s.tab_to("Group: ")?;
+            send!(s, "SPACEKEY", "WAITIDLE")?;
+            let selected = s.state()?.0["selected"].as_array().map_or(0, Vec::len);
+            check(
+                &format!("Space on the JSON card and on the Group selects both ({selected} selected)"),
+                selected == 2,
+            );
             s.shot("graph-select-key-two")?;
             // Pinned: the bar's pin goes accent, and each card keeps its passive pin mark.
             send!(s, "TOGGLEPIN")?;
