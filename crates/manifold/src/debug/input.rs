@@ -34,17 +34,28 @@ impl App {
     /// sizing itself), and neither the focused tab nor the split's pane is loading, waking or short of its first frame.
     /// It must hold for `QUIET_FRAMES` frame ends in a row (see `release_idle_waiters`).
     fn debug_idle(&self) -> bool {
-        let loading = [self.focused, self.split_tab].iter().flatten().filter_map(|id| self.nodes.get(id)).any(|n| {
-            n.as_tab().is_some_and(|t| t.loading || !t.tab.first_frame.framed())
-                || n.as_unloaded().is_some_and(|t| t.state == UnloadedState::Waking)
-        });
-        !self.debug_input_pending()
-            && self.transition.is_none()
-            && !(self.view_mode == ViewMode::Graph && self.camera.is_moving())
-            && !self.omni.fetcher.is_busy()
-            && !self.omni_popup.fetcher.is_busy()
-            && !self.debug.egui_wants_frame
-            && !loading
+        self.debug_idle_blockers().is_empty()
+    }
+
+    /// What keeps `debug_idle` from holding, one name per condition (none when idle); a `WAITIDLE` that times out
+    /// prints them.
+    pub(crate) fn debug_idle_blockers(&self) -> Vec<&'static str> {
+        let shown = || [self.focused, self.split_tab].into_iter().flatten().filter_map(|id| self.nodes.get(&id));
+        let tab = |f: fn(&crate::node::TabPayload) -> bool| shown().any(|n| n.as_tab().is_some_and(f));
+        [
+            (self.debug_input_pending(), "debug input"),
+            (self.transition.is_some(), "a view transition"),
+            (self.view_mode == ViewMode::Graph && self.camera.is_moving(), "the Graph camera"),
+            (self.omni.fetcher.is_busy(), "an address-bar suggestion"),
+            (self.omni_popup.fetcher.is_busy(), "an address-popup suggestion"),
+            (self.debug.egui_wants_frame, "egui asking for a frame"),
+            (tab(|t| t.loading), "a tab loading"),
+            (tab(|t| !t.tab.first_frame.framed()), "a tab short of its first frame"),
+            (shown().any(|n| n.as_unloaded().is_some_and(|t| t.state == UnloadedState::Waking)), "a tab waking"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect()
     }
 
     /// Releases the `WAITIDLE` commands waiting once `debug_idle` has held for `QUIET_FRAMES` frame ends in a row,
@@ -215,7 +226,7 @@ mod tests {
         let mut app = App::default();
         let (id, _peer) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
         app.split_tab = Some(id);
-        assert!(!app.debug_idle(), "its page hasn't painted");
+        assert_eq!(app.debug_idle_blockers(), ["a tab short of its first frame"], "its page hasn't painted");
         let now = std::time::Instant::now();
         app.note_tab_frame(id, now);
         app.sync_tab_visibility(false, now + std::time::Duration::from_secs(1));

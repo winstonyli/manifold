@@ -5,7 +5,8 @@ use super::*;
 /// Runs one reader-thread op. `false` when the event loop is gone.
 fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
-    let (timeout, waiting_for, job): (_, String, Job) = match op {
+    // `explain`, sent on a timeout, prints what the app was still waiting on.
+    let (timeout, waiting_for, job, explain): (_, String, Job, Option<Job>) = match op {
         // The slept time passes on the headless clock too, in the frame the job draws (`frame_time`): what a script
         // sleeps through (a transition, an ease, a toast) has run its course after, as on the wall clock.
         ReaderOp::Sleep(duration) => {
@@ -17,6 +18,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                     *app.debug.clock_step.get_or_insert(0.0) += duration.as_secs_f64();
                     let _ = tx.send(());
                 }),
+                None,
             )
         }
         // The app sends `()` on `tx` once `tab_spawns_in_flight` is zero.
@@ -30,6 +32,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                     app.spawns.tabs_spawned_waiters.push(tx);
                 }
             }),
+            None,
         ),
         // The app sends `()` on `tx` once `App::debug_idle` holds, checked when it arrives and at the end of every
         // frame.
@@ -42,6 +45,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                 // Pending input needs frames to land, and the check runs at the end of each.
                 app.release_idle_waiters();
             }),
+            Some(Box::new(|app, _| eprintln!("WAITIDLE: still waiting on {}", app.debug_idle_blockers().join(", ")))),
         ),
         // The app sends `()` on `tx` once `App::index_settled` holds, checked when it arrives and at the end of every
         // frame. An engine that never answers `QueryPageText` (Servo, WebKitGTK and CEF have no arm yet) keeps it from
@@ -53,6 +57,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                 app.debug.index_waiters.push(tx);
                 app.release_index_waiters();
             }),
+            None,
         ),
         // Frames can stall for seconds and the app holds one pending screenshot, so an unblocked second
         // `SCREENSHOT` (or a `QUIT`) would drop the first.
@@ -64,6 +69,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                 app.debug.screenshot_waiter = Some(tx);
                 app.ask_frame();
             }),
+            None,
         ),
     };
     if proxy.send_event(UserEvent::Debug(DebugJob::new(false, job))).is_err() {
@@ -71,6 +77,9 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
     }
     if rx.recv_timeout(timeout).is_err() {
         eprintln!("{waiting_for}");
+        if let Some(explain) = explain {
+            let _ = proxy.send_event(UserEvent::Debug(DebugJob::new(false, explain)));
+        }
     }
     true
 }
