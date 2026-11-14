@@ -111,6 +111,14 @@ impl App {
         self.queue_toast(message);
     }
 
+    /// Forgets every step: nothing to undo or redo, and the toast offers no Undo. The shots guard sends it after each
+    /// view (`CLEARUNDO`), so a view's steps are not left for a later view's Ctrl+Z.
+    pub(crate) fn clear_undo(&mut self) {
+        self.undo.undo.clear();
+        self.undo.redo.clear();
+        self.toasts.undo = None;
+    }
+
     /// Undoes (or, with `redo`, redoes) entry `serial`, the newest when `None`, and offers the way back in a toast.
     /// An entry that restored nothing is dropped: its cards have all moved on.
     pub(crate) fn step_history(&mut self, serial: Option<u64>, redo: bool) {

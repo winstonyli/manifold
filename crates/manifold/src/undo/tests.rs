@@ -467,3 +467,16 @@ fn undoing_a_body_edit_refreshes_the_open_level() {
     app.step_history(None, false);
     assert_eq!(*app.json_level.as_ref().unwrap().value, serde_json::json!({}));
 }
+
+/// `clear_undo` (the `CLEARUNDO` verb) leaves nothing to undo or redo and no Undo on the toast.
+#[test]
+fn clearing_undo_empties_both_lists_and_the_toast() {
+    let mut app = App::default();
+    app.record_undo("a".into(), fold(node(1)));
+    app.record_undo("b".into(), fold(node(2)));
+    let entry = app.undo.take(None, false).expect("newest");
+    app.undo.put(entry, true);
+    app.clear_undo();
+    assert!(app.undo.take(None, false).is_none() && app.undo.take(None, true).is_none());
+    assert!(app.toasts.undo.is_none());
+}

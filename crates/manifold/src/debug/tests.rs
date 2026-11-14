@@ -192,6 +192,7 @@ fn every_verb_has_a_parsing_sample() {
         "SETNOTETEXT 0000000000000001-1 hello",
         "MOVENODE 0000000000000001-1 10 -20",
         r#"SETPLACE 0000000000000001-1 {"pos":null,"anchor":null}"#,
+        "CLEARUNDO",
         "SLEEPNODE 0000000000000001-4",
         r"TEXTOF 0000000000000001-4 C:\x.txt",
         "RESTARTVIEW 0000000000000001-4",

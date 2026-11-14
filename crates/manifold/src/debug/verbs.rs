@@ -327,6 +327,9 @@ pub(super) const VERBS: &[Verb] = &[
     row("UNDOKEY [shift]", "Ctrl+Z (or Ctrl+Shift+Z) -- undo (redo) the last drop or fold in the Graph view", |rest| {
         key_job(egui::Key::Z, egui::Modifiers { command: true, ctrl: true, shift: rest == "shift", ..Default::default() })
     }),
+    row("CLEARUNDO", "Forget every undo and redo step, and the toast's Undo; the shots guard sends it after each view", |_| {
+        job(|app, _| app.clear_undo())
+    }),
     row("TABKEY [shift]", "Tab (or Shift+Tab) -- move egui keyboard focus to the next (previous) widget", |rest| {
         key_job(egui::Key::Tab, if rest == "shift" { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE })
     }),

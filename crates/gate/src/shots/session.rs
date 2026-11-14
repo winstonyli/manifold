@@ -9,7 +9,8 @@
 //! undo. A step that ends on another level (its body failed inside a group) gets no restore: its cards are another
 //! level's. Drawn positions are left out, since the layout moves cards itself. A card is matched by id first; one
 //! left over matches a card just like it under a new id, because `missing-file` imports a copy of the session, which
-//! gives every card a new id (an import carries pos but never an anchor).
+//! gives every card a new id (an import carries pos but never an anchor). The undo history is emptied after each step
+//! too (`CLEARUNDO`): no stored state shows it, and a view's steps left there would be a later view's Ctrl+Z.
 
 use std::io;
 
@@ -53,9 +54,10 @@ pub(super) struct Session {
 
 impl Shots {
     /// Runs one step; an I/O error (a timeout, no such card) is a failure of that step and the run goes on, unless
-    /// the instance is gone. The cards it closed, opened or moved are put back after it (`restore`), and anything else
-    /// it leaves different (a sleeping tab, the focus) fails it (`changes`). A step run after the shared instance quit
-    /// starts its own, so it has no session to keep.
+    /// the instance is gone. The cards it closed, opened or moved are put back after it (`restore`) and its undo steps
+    /// forgotten (`CLEARUNDO`, so none is left for a later view's Ctrl+Z), and anything else it leaves different (a
+    /// sleeping tab, the focus) fails it (`changes`). A step run after the shared instance quit starts its own, so it
+    /// has no session to keep.
     pub(super) fn step(&mut self, label: &str, body: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
         let before = if self.inst.is_running() { Some(self.session()?) } else { None };
         if let Err(e) = body(self) {
@@ -67,6 +69,7 @@ impl Shots {
         }
         let Some(before) = before else { return Ok(()) };
         self.restore(&before)?;
+        self.inst.send("CLEARUNDO")?;
         let changed = changes(&before, &self.session()?);
         if !changed.is_empty() {
             println!("FAIL: {label}: the session is not as it found it: {}", changed.join(", "));
