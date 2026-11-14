@@ -1,10 +1,11 @@
-//! What a step must leave as it found it: the stored cards on the level it ends on (which of them are pinned, which
-//! tabs are live) and the focused tab. Views share one instance, so a card a view leaves closed, open, pinned or asleep,
+//! What a step must leave as it found it: the level, its stored cards (which of them are pinned, which tabs are live)
+//! and the focused tab. Views share one instance, so a card a view leaves closed, open, pinned or asleep,
 //! or a tab it leaves unfocused, changes what every later view finds, and the failure shows up there instead
 //! (`cards-f`'s wake click landed on a pinned note that a pinned tab had been pushed under; `settings` found no
 //! "Engine" row once `tabview-actions-click` closed the focused tab; 2026-11-13). `step` puts back the cards a step
 //! closed or opened (`restore`), even after one that failed half-way, and fails on what is still different: a card
-//! changed in place or the focus, which only the view can undo. Positions are left out, since the layout moves cards
+//! changed in place, the focus or the level, which only the view can undo. A step that ends on another level (its body
+//! failed inside a group) gets no restore: its cards are another level's. Positions are left out, since the layout moves cards
 //! itself. A card is matched by id first; one left over matches a card just like it under a new id, because
 //! `missing-file` imports a copy of the session, which gives every card a new id.
 
@@ -13,8 +14,8 @@ use std::io;
 use super::Shots;
 use crate::state::State;
 
-/// A stored card: its type, name, whether it is pinned, its engine state (`loaded`: `Some(false)` for a tab asleep and
-/// for a card with no engine), and its id (to reopen or close it by; compared only to pair a card with itself).
+/// A stored card: its type, name, whether it is pinned, its engine state (`loaded`: `Some(true)` for a live tab,
+/// `Some(false)` for one asleep and for a card with no engine), and its id (to reopen or close it by; compared only to pair a card with itself).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Card {
     ty: String,
@@ -31,14 +32,16 @@ impl Card {
 
     fn label(&self) -> String {
         let pinned = if self.pinned { " pinned" } else { "" };
-        let not_live = if self.loaded == Some(false) { " not live" } else { "" };
-        format!("{} {}{pinned}{not_live}", self.ty, self.name)
+        let live = if self.loaded == Some(true) { " live" } else { "" };
+        format!("{} {}{pinned}{live}", self.ty, self.name)
     }
 }
 
-/// The stored cards, sorted, and the focused tab's url (empty when no tab is focused).
+/// The level (its group, and whether a JSON level is open; empty at the top), its stored cards, sorted, and the
+/// focused tab's url (empty when no tab is focused).
 #[derive(Clone, Debug, Default)]
 pub(super) struct Session {
+    level: String,
     cards: Vec<Card>,
     focused_url: String,
 }
@@ -51,21 +54,28 @@ impl Shots {
             .iter()
             .filter(|c| !State::is_virtual(c))
             .map(|c| Card {
-                ty: c["type"].to_string(),
-                name: c["name"].to_string(),
+                ty: c["type"].as_str().unwrap_or_default().to_owned(),
+                name: c["name"].as_str().unwrap_or_default().to_owned(),
                 pinned: c["pinned"] == true,
                 loaded: c["loaded"].as_bool(),
                 id: c["id"].as_str().unwrap_or_default().to_owned(),
             })
             .collect();
         cards.sort();
-        Ok(Session { cards, focused_url: st.focused_url().to_owned() })
+        let group = st.current_group().map(|g| format!("group {g}"));
+        let json = st.0["json_level"].is_object().then(|| "json".to_owned());
+        let level = group.into_iter().chain(json).collect::<Vec<_>>().join(" ");
+        Ok(Session { level, cards, focused_url: st.focused_url().to_owned() })
     }
 
     /// Puts the stored cards back to `before`: reopens each one gone and closes each one new. A card changed in place
     /// (pinned, unpinned, put to sleep or woken) is left alone: reopening or closing it would not undo that.
     pub(super) fn restore(&mut self, before: &Session) -> io::Result<()> {
-        let (gone, new) = diff(&before.cards, &self.session()?.cards);
+        let now = self.session()?;
+        if now.level != before.level {
+            return Ok(());
+        }
+        let (gone, new) = diff(&before.cards, &now.cards);
         let in_place = |c: &&Card| gone.iter().chain(&new).any(|o| o.id == c.id && !o.same(c));
         let cmds: Vec<String> = gone
             .iter()
@@ -96,9 +106,12 @@ fn diff(before: &[Card], after: &[Card]) -> (Vec<Card>, Vec<Card>) {
     (gone, rest)
 }
 
-/// How `after` differs from `before`: each card gone or new, marked pinned or not live (a card changed in place shows
-/// as gone in one state and new in the other), and the focused tab if it moved.
+/// How `after` differs from `before`: the level alone if it moved; else each card gone or new, marked pinned or live
+/// (a card changed in place shows as gone in one state and new in the other), and the focused tab if it moved.
 pub(super) fn changes(before: &Session, after: &Session) -> Vec<String> {
+    if before.level != after.level {
+        return vec![format!("level {:?} -> {:?}", before.level, after.level)];
+    }
     let (gone, new) = diff(&before.cards, &after.cards);
     let mut out: Vec<String> = gone
         .iter()
@@ -120,7 +133,22 @@ mod tests {
     }
 
     fn session(cards: Vec<Card>) -> Session {
-        Session { cards, focused_url: String::new() }
+        Session { cards, ..Session::default() }
+    }
+
+    /// A step that ends on another level (one whose body failed inside a group) names the level, not every card.
+    #[test]
+    fn changes_name_the_level_alone() {
+        let after = Session { level: "group g".into(), ..session(vec![card("child", false, "7")]) };
+        assert_eq!(changes(&session(vec![card("a", false, "1")]), &after), [r#"level "" -> "group g""#]);
+    }
+
+    /// A tab's engine state shows as live; a card with no engine shows nothing.
+    #[test]
+    fn labels_mark_a_live_card() {
+        let tab = Card { ty: "tab".into(), loaded: Some(true), ..card("x", false, "1") };
+        let asleep = Card { loaded: Some(false), ..tab.clone() };
+        assert_eq!(changes(&session(vec![tab]), &session(vec![asleep])), ["tab x live gone", "tab x new"]);
     }
 
     #[test]

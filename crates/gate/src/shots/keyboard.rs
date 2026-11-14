@@ -170,27 +170,35 @@ impl Shots {
             s.reset()
         })?;
         // Digits jump to the card with that Tab-order number, so Enter on the Note's starts editing. Which number the
-        // Note has follows the layout (cards earlier views add take numbers too), so each digit is tried in turn.
+        // Note has follows the layout, so each digit is tried in turn; Tab from card 1 must then reach the Note in as
+        // many steps, which ties the digit to the Tab order.
         self.view("digit-jump", |s| {
-            s.reset()?;
+            let focus = |s: &mut Self| -> io::Result<Vec<String>> {
+                Ok(s.state()?.selected_controls().into_iter().map(|c| c.name.clone()).collect())
+            };
             let (mut found, mut seen) = (None, Vec::new());
             for n in 1..=9 {
                 s.reset()?;
                 send!(s, format!("DIGITKEY {n}"), "WAITIDLE")?;
-                let names: Vec<String> = s.state()?.selected_controls().into_iter().map(|c| c.name.clone()).collect();
+                let names = focus(s)?;
                 if names.iter().any(|name| name.starts_with("Note: ")) {
-                    found = Some(n);
+                    found = Some((n, names));
                     break;
                 }
                 seen.push(format!("{n} {names:?}"));
             }
-            check(
-                &format!("a digit focuses the Note card ({found:?}; before it: {})", seen.join(", ")),
-                found.is_some(),
-            );
+            let Some((n, note)) = found else {
+                return Err(io::Error::other(format!("no digit focuses the Note card: {}", seen.join(", "))));
+            };
             s.shot("digit-jump")?;
             send!(s, "ENTER", "WAITIDLE")?;
-            check("Enter on the card a digit focused edits it", s.editing()?);
+            check(&format!("Enter on card {n}, the Note, edits it"), s.editing()?);
+            s.reset()?;
+            send!(s, "DIGITKEY 1", "WAITIDLE")?;
+            for _ in 1..n {
+                send!(s, "TABKEY", "WAITIDLE")?;
+            }
+            check(&format!("{} Tabs from card 1 reach the Note, as digit {n} does", n - 1), focus(s)? == note);
             s.reset()
         })
     }
