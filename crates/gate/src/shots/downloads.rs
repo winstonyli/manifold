@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 
 use super::Shots;
-use crate::shots_net::{resume_body, Downloads};
+use crate::shots_net::{resume_body, Downloads, SLOW_SENT};
 use crate::state::{State, TAB};
 
 impl Shots {
@@ -26,13 +26,14 @@ impl Shots {
             let server = Downloads::start()?;
             self.open_tab(&tab)?;
             let (url, slow) = (server.url("/slow"), at("slow.zip"));
-            // Still arriving: 300 KB of 1 MB. The fit button frames the new card, which opens above the tab's.
+            // Still arriving: all 300 KB the server sends before it stalls, so the shot shows the same count each run.
+            // The fit button frames the new card, which opens above the tab's.
             send!(self, format!("ADDRESSBAR {url}"), "WAITIDLE", "ENTER", "WAITIDLE")?;
-            let named = |s: &State| matches!(s.downloads_from(&url)[..], [d] if d["path"] == slow.as_str());
+            let named = |s: &State| matches!(s.downloads_from(&url)[..], [d] if d["path"] == slow.as_str() && d["bytes"] == SLOW_SENT);
             let state = self.inst.export_until("download-progress", named)?;
             if !named(&state) {
                 return Err(io::Error::other(format!(
-                    "the download of {url} is not one card saving to {slow}: {:?}",
+                    "the download of {url} is not one card saving to {slow} with {SLOW_SENT} bytes in: {:?}",
                     state.downloads_from(&url)
                 )));
             }

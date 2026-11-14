@@ -128,6 +128,9 @@ const DOWNLOADS_PORT: u16 = 47_311;
 const RESUME_LEN: usize = 1_000_000;
 const RESUME_BREAK: usize = 300_000;
 
+/// What `/slow` sends before it holds the connection: `download-progress` waits for the card to show all of it.
+pub const SLOW_SENT: usize = 300_000;
+
 /// `/resume`'s bytes: not all one value, so a resume that continues from the wrong place makes a different file.
 pub fn resume_body() -> Vec<u8> {
     (0..RESUME_LEN).map(|i| (i % 251) as u8).collect()
@@ -164,7 +167,7 @@ fn answer(path: &str, range: Option<usize>, first: bool) -> Answer {
     let head = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"{name}.zip\"\r\nContent-Length: {len}\r\n\r\n"
     );
-    let body: &[u8] = if slow { &[b'x'; 300_000] } else { b"data" };
+    let body: &[u8] = if slow { &[b'x'; SLOW_SENT] } else { b"data" };
     Answer { bytes: [head.as_bytes(), body].concat(), hold: slow, partial: false }
 }
 
