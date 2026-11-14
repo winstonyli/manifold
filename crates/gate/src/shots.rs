@@ -59,7 +59,7 @@ use crate::shots_img::{hover_report, write_sheet};
 use crate::shots_net::{resume_body, Downloads};
 use crate::state::{
     bar_stops, round_i, unvisited_bar_stops, Control, State, COPY_VALUE, GROUP, IMAGE, JSON, NOTE, SEARCH, SPLIT_VIEW,
-    TAB, TAB_ACTIONS, TAB_ACTIONS_CLOSE_TAB, TAB_ACTIONS_DUPLICATE, TAB_ACTIONS_PIN,
+    TAB, TAB_ACTIONS,
 };
 use crate::windows_main::Ctx;
 
@@ -212,6 +212,7 @@ mod engine_states;
 mod keyboard;
 mod mouse_regress;
 mod session;
+mod tab_actions;
 
 impl Shots {
     fn start(exe: &Path, work: &Path, cfg: Config) -> io::Result<Shots> {
@@ -1108,30 +1109,9 @@ impl Shots {
                 s.shot("tabview-split")?;
                 send!(s, "CLOSESPLIT", "WAITIDLE")?;
             }
-            // Asserted: the popup's Pin row pins the focused tab, its Duplicate row adds a card, its Close Tab row
-            // removes one. Last, because Close Tab ends the Tab view and a view after it would find no toolbar to click.
+            // Last, because Close Tab ends the Tab view and a view after it would find no toolbar to click.
             if s.has("tabview-actions-click") {
-                let pinned = |s: &mut Self| -> io::Result<usize> {
-                    Ok(s.state()?.cards().iter().filter(|c| c["pinned"].as_bool() == Some(true)).count())
-                };
-                let (pins0, cards0) = (pinned(s)?, s.card_count()?);
-                s.click_named(TAB_ACTIONS)?;
-                s.click_named(TAB_ACTIONS_PIN)?;
-                check("Tab actions > Pin pins the tab", pinned(s)? == pins0 + 1);
-                // Unpinned again: a pin left behind holds the tab in place under every later view.
-                send!(s, "TOGGLEPIN", "WAITIDLE")?;
-                check("Ctrl+P unpins it", pinned(s)? == pins0);
-                s.click_named(TAB_ACTIONS)?;
-                s.inst.click_control(TAB_ACTIONS_DUPLICATE)?;
-                s.settle()?;
-                check("Tab actions > Duplicate adds a card", s.card_count()? == cards0 + 1);
-                s.click_named(TAB_ACTIONS)?;
-                s.inst.click_control(TAB_ACTIONS_CLOSE_TAB)?;
-                s.settle()?;
-                let now = s.card_count()?;
-                check(&format!("Tab actions > Close Tab removes the tab ({now} vs {cards0})"), now == cards0);
-                // Open again, so the tab stays focused for the views after this one.
-                s.open_tab()?;
+                s.tab_actions_click()?;
             }
             s.reset()
         })
