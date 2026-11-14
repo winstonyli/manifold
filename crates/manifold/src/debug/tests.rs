@@ -1,5 +1,6 @@
 use super::verbs::{
-    parse_add_file, parse_click, parse_move_node, parse_rename, parse_secs, parse_use_jar, parse_zoom_pct, split_id,
+    parse_add_file, parse_click, parse_move_node, parse_rename, parse_secs, parse_set_place, parse_use_jar,
+    parse_zoom_pct, split_id,
 };
 use super::*;
 use crate::card_id::testutil::node;
@@ -190,6 +191,7 @@ fn every_verb_has_a_parsing_sample() {
         "OPENEDFROM 0000000000000001-1 0000000000000001-2",
         "SETNOTETEXT 0000000000000001-1 hello",
         "MOVENODE 0000000000000001-1 10 -20",
+        r#"SETPLACE 0000000000000001-1 {"pos":null,"anchor":null}"#,
         "SLEEPNODE 0000000000000001-4",
         r"TEXTOF 0000000000000001-4 C:\x.txt",
         "RESTARTVIEW 0000000000000001-4",
@@ -337,6 +339,32 @@ fn name_text_and_pos_commands_write_the_document() {
     let anchor = crate::store::model::Anchor { pos: [12.0, -34.0], group: app.doc.mirror.group(note), explicit: false };
     assert_eq!(app.doc.mirror.anchor(note), Some(anchor), "MOVENODE drops as a drag release does");
     assert!(!app.debug_move_node(node(9999), egui::vec2(1.0, 1.0)), "no such node");
+
+    // SETPLACE puts back what MOVENODE (or a pin) wrote: a pos with no anchor, then nothing at all.
+    assert!(app.debug_set_place(note, Some(egui::vec2(-300.0, 0.0)), None));
+    assert_eq!(stored(&app, note, field::POS), FieldValue::Pos(Some((-300.0, 0.0))));
+    assert_eq!(app.doc.mirror.anchor(note), None);
+    let pin = crate::store::model::Anchor { pos: [5.0, 6.0], group: None, explicit: true };
+    assert!(app.debug_set_place(note, None, Some(pin)));
+    assert_eq!(stored(&app, note, field::POS), FieldValue::Pos(None));
+    assert!(app.doc.mirror.pinned(note));
+    assert_eq!(app.layout_pos(note), egui::vec2(5.0, 6.0), "a held card is drawn at its anchor");
+    assert!(!app.debug_set_place(node(9999), None, None), "no such node");
+}
+
+/// `SETPLACE id {"pos":..,"anchor":..}` takes EXPORTSTATE's `mirror_pos` and `mirror_anchor` values as they are.
+#[test]
+fn set_place_parses_exportstate_values() {
+    let (n, g) = (node(1), node(3));
+    let anchor = crate::store::model::Anchor { pos: [1.5, -2.0], group: Some(g), explicit: false };
+    let json =
+        serde_json::json!({"pos": [3.0, 4.0], "anchor": {"pos": anchor.pos, "group": anchor.group, "explicit": false}});
+    assert_eq!(parse_set_place(&format!("{n} {json}")), Some((n, Some(egui::vec2(3.0, 4.0)), Some(anchor))));
+    assert_eq!(parse_set_place(&format!(r#"{n} {{"pos":null,"anchor":null}}"#)), Some((n, None, None)));
+    for bad in ["", "{}", r#"{"pos":[1],"anchor":null}"#, r#"{"pos":null,"anchor":{"pos":[1,2]}}"#, "x"] {
+        assert!(parse_set_place(&format!("{n} {bad}")).is_none(), "{bad}");
+    }
+    assert!(parse_set_place(r#"n1 {"pos":null,"anchor":null}"#).is_none(), "a word that is no node id");
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use super::reader::debug_key_event;
 use super::*;
+use crate::store::model::Anchor;
 
 fn job<R>(run: impl FnOnce(&mut App, &ActiveEventLoop) -> R + Send + 'static) -> Option<Parsed> {
     Some(Parsed::Job(Box::new(move |app, event_loop| {
@@ -112,6 +113,32 @@ pub(super) fn parse_move_node(rest: &str) -> Option<(NodeId, f32, f32)> {
     let mut coord = || parts.next()?.parse::<f32>().ok().filter(|v| v.is_finite());
     let (x, y) = (coord()?, coord()?);
     parts.next().is_none().then_some((id, x, y))
+}
+
+/// `SETPLACE id {"pos":[x,y]|null,"anchor":{"pos":[x,y],"group":id|null,"explicit":bool}|null}`: EXPORTSTATE's
+/// `mirror_pos` and `mirror_anchor` values for the node, as they are.
+pub(super) fn parse_set_place(rest: &str) -> Option<(NodeId, Option<egui::Vec2>, Option<Anchor>)> {
+    let (id, json) = split_id(rest)?;
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let point = |p: &serde_json::Value| -> Option<[f32; 2]> {
+        let [x, y] = p.as_array()?.as_slice() else { return None };
+        Some([x.as_f64()? as f32, y.as_f64()? as f32])
+    };
+    let pos = match &v["pos"] {
+        serde_json::Value::Null if v.get("pos").is_some() => None,
+        p => Some(point(p).map(|[x, y]| egui::vec2(x, y))?),
+    };
+    let anchor = match &v["anchor"] {
+        serde_json::Value::Null if v.get("anchor").is_some() => None,
+        a => {
+            let group = match &a["group"] {
+                serde_json::Value::Null => None,
+                g => Some(g.as_str()?.parse().ok()?),
+            };
+            Some(Anchor { pos: point(&a["pos"])?, group, explicit: a["explicit"].as_bool()? })
+        }
+    };
+    Some((id, pos, anchor))
 }
 
 /// `GRAPHZOOM pct`.
@@ -766,6 +793,14 @@ pub(super) const VERBS: &[Verb] = &[
             }
         })
     }),
+    row("SETPLACE id json", "Write card `id`'s document pos and anchor as given (`{\"pos\":..,\"anchor\":..}`, EXPORTSTATE's `mirror_pos` and `mirror_anchor` values), with no undo step, and save; a held card is drawn at its anchor. The shots guard puts back what a view's drag or pin wrote", |rest| {
+        let (id, pos, anchor) = parse_set_place(rest)?;
+        job(move |app, _| {
+            if !app.debug_set_place(id, pos, anchor) {
+                eprintln!("SETPLACE: no node {id}; ignored");
+            }
+        })
+    }),
     row("SLEEPNODE id", "Ask the tab `id` (or every tab of the group `id`) to sleep, same as its \"Sleep\" context-menu action; it sleeps when the engine answers the page-state query (wait a second)", |rest| {
         with_id(rest, |app, id| {
             if app.is_container(id) {
@@ -885,6 +920,22 @@ impl App {
         }
         self.snap_layout(id, pos);
         self.drop_at(id);
+        self.save_session();
+        true
+    }
+
+    /// `SETPLACE`: node `id`'s document pos and anchor written as given, through their one writers (`edit_pos`,
+    /// `edit_anchor`, which record no undo step), and saved. A card the anchor holds is snapped there, as a settle
+    /// would draw it. `false` when there is no such node.
+    pub(super) fn debug_set_place(&mut self, id: NodeId, pos: Option<egui::Vec2>, anchor: Option<Anchor>) -> bool {
+        if !self.nodes.contains_key(&id) {
+            return false;
+        }
+        self.edit_pos(id, pos);
+        self.edit_anchor(id, anchor);
+        if let Some(at) = self.doc.mirror.held(id) {
+            self.snap_layout(id, at);
+        }
         self.save_session();
         true
     }
