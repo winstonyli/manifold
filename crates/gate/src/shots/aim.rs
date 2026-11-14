@@ -3,6 +3,8 @@
 
 use std::io;
 
+use serde_json::Value;
+
 use super::{rect, Shots};
 use crate::state::State;
 
@@ -12,15 +14,25 @@ impl Shots {
     /// jar chip hangs, a fixed number of screen points above the card's bottom-left corner.
     pub(super) fn center(&mut self, ty: &str, place: &str, loaded: Option<bool>) -> io::Result<(i64, i64)> {
         let s = self.state()?;
-        let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
         let c = s
             .all_cards()
             .iter()
             .find(|c| State::card_is(c, ty, loaded) && (place != "top" || c["group"].is_null()))
             .ok_or_else(|| io::Error::other(format!("no {place} card of type {ty}")))?;
+        self.aim(c, place)
+    }
+
+    /// The centre of the visible part of card `id`, as `center` aims.
+    pub(super) fn center_of(&mut self, id: &str) -> io::Result<(i64, i64)> {
+        let s = self.state()?;
+        self.aim(s.require_card(id).map_err(io::Error::other)?, "top")
+    }
+
+    fn aim(&self, c: &Value, place: &str) -> io::Result<(i64, i64)> {
+        let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
         let r = rect(c)?;
         if r[2] <= 0.0 || r[0] >= w || r[3] <= 36.0 || r[1] >= h {
-            return Err(io::Error::other(format!("the {ty} card is off the window: {r:?}")));
+            return Err(io::Error::other(format!("the {} card {} is off the window: {r:?}", c["type"], c["id"])));
         }
         Ok(if place == "chip" {
             ((r[0] + 18.0) as i64, (r[3] - 33.0) as i64)

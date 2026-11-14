@@ -351,13 +351,13 @@ impl Shots {
         self.await_state("find result", |s| !s.0["find_result"].is_null())
     }
 
-    /// Double-clicks the first top-level loaded tab card, looked up now (a fit or a new card moves it), and waits for
-    /// its Tab view.
-    fn open_tab(&mut self) -> io::Result<()> {
-        let (x, y) = self.center(TAB, "top", Some(true))?;
+    /// Double-clicks tab card `id`, looked up now (a fit or a new card moves it), and waits for its Tab view (which
+    /// wakes a tab asleep). By id, since a step that has made more tabs would otherwise open the first one.
+    fn open_tab(&mut self, id: &str) -> io::Result<()> {
+        let (x, y) = self.center_of(id)?;
         send!(self, format!("DOUBLECLICK {x} {y}"))?;
         if !self.inst.export_until("tab-view", State::tab_view)?.tab_view() {
-            return Err(io::Error::other(format!("a double-click at {x} {y} did not open Tab view")));
+            return Err(io::Error::other(format!("a double-click on tab {id} at {x} {y} did not open Tab view")));
         }
         self.settle()
     }
@@ -661,10 +661,7 @@ impl Shots {
             s.inst.click_control(crate::state::FIT_VIEW)?;
             s.shot("cards-f")?;
             // Awake again: the views after this one open a live tab.
-            let (x, y) = s.center(TAB, "top", Some(false))?;
-            send!(s, format!("DOUBLECLICK {x} {y}"))?;
-            s.await_state("woken tab", State::tab_view)?;
-            s.settle()?;
+            s.open_tab(&tab)?;
             s.reset()
         })?;
         // A note being edited: a double-click on the rendered note enters the editor in place.
@@ -1038,7 +1035,8 @@ impl Shots {
         }
         let band = knob("HOVER_BAND", 34);
         self.step("tab view", |s| {
-            s.open_tab()?;
+            let tab = s.card_id(TAB)?;
+            s.open_tab(&tab)?;
             if s.has("tabview") {
                 s.shot("tabview")?;
             }
@@ -1059,7 +1057,7 @@ impl Shots {
                 // Tabbing out closes the dropdown, so this Escape can be the one that leaves Tab view.
                 send!(s, "ESCAPE", "WAITIDLE")?;
                 if !s.state()?.tab_view() {
-                    s.open_tab()?;
+                    s.open_tab(&tab)?;
                 }
             }
             if s.has("hover-dropdown") {
@@ -1239,9 +1237,11 @@ impl Shots {
             fs::remove_dir_all(&folder)?;
         }
         let at = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        // The seeded tab, which each download opens in (the steps add download cards, not tabs).
+        let tab = self.card_id(TAB)?;
         if self.has_any(&["download-progress", "download-failed"]) {
             let server = Downloads::start()?;
-            self.open_tab()?;
+            self.open_tab(&tab)?;
             let (url, slow) = (server.url("/slow"), at("slow.zip"));
             // Still arriving: 300 KB of 1 MB. The fit button frames the new card, which opens above the tab's.
             send!(self, format!("ADDRESSBAR {url}"), "WAITIDLE", "ENTER", "WAITIDLE")?;
@@ -1292,7 +1292,7 @@ impl Shots {
         if self.has("download-real") {
             // A server of its own: `download-failed` killed the first.
             let server = Downloads::start()?;
-            self.open_tab()?;
+            self.open_tab(&tab)?;
             let (url, real) = (server.url("/real.zip"), at("real.zip"));
             send!(self, format!("ADDRESSBAR {url}"), "WAITIDLE", "ENTER", "WAITIDLE")?;
             // Framed as before (S16): the tab six seconds after the download started.
@@ -1320,7 +1320,7 @@ impl Shots {
             // and the WebView2 host gives that retry the first one's path (`retry_path`), so one card completes one
             // whole file.
             let server = Downloads::start()?;
-            self.open_tab()?;
+            self.open_tab(&tab)?;
             let (url, resume) = (server.url("/resume"), at("resume.zip"));
             send!(self, format!("ADDRESSBAR {url}"), "WAITIDLE", "ENTER")?;
             let arriving = |s: &State| s.downloads_from(&url).iter().any(|d| d["bytes"].as_u64() > Some(0));

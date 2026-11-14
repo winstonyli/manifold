@@ -3,9 +3,9 @@
 use std::io;
 
 use super::session::new_ids;
-use super::{rect, Shots};
+use super::Shots;
 use crate::check::check;
-use crate::state::{State, TAB_ACTIONS, TAB_ACTIONS_CLOSE_TAB, TAB_ACTIONS_DUPLICATE, TAB_ACTIONS_PIN};
+use crate::state::{TAB_ACTIONS, TAB_ACTIONS_CLOSE_TAB, TAB_ACTIONS_DUPLICATE, TAB_ACTIONS_PIN};
 
 impl Shots {
     /// The popup's Pin row pins the focused tab, its Duplicate row adds a card, its Close Tab row removes one.
@@ -36,9 +36,6 @@ impl Shots {
         let closed = new_ids(&self.session()?, &before);
         let [id] = closed.as_slice() else { return Err(io::Error::other(format!("Close Tab closed {closed:?}"))) };
         self.restore(&before)?;
-        let [x0, y0, x1, y1] = rect(self.state()?.require_card(id).map_err(io::Error::other)?)?;
-        send!(self, format!("DOUBLECLICK {} {}", ((x0 + x1) / 2.0) as i64, ((y0 + y1) / 2.0) as i64))?;
-        check("The reopened tab opens in Tab view", self.inst.export_until("tab-view", State::tab_view)?.tab_view());
-        self.settle()
+        self.open_tab(id)
     }
 }
