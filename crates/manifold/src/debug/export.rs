@@ -54,7 +54,7 @@ impl App {
         Value::Object(state)
     }
 
-    /// `export_state`'s `tab_view`, `transition`, `focused_url` and `page_cursor` (the CSS keyword of the focused live
+    /// `export_state`'s `tab_view`, `transition`, `focused` (the focused tab's id), `focused_url` and `page_cursor` (the CSS keyword of the focused live
     /// tab's last reported cursor, else null).
     fn focus_state(&self) -> Value {
         let focused_url =
@@ -68,6 +68,7 @@ impl App {
         json!({
             "tab_view": self.showing_tab_view(),
             "transition": self.transition.is_some(),
+            "focused": self.focused,
             "focused_url": focused_url,
             "page_cursor": page_cursor,
         })

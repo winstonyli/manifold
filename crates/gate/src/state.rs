@@ -346,6 +346,11 @@ impl State {
         Some([size.first()?.as_f64()?, size.get(1)?.as_f64()?])
     }
 
+    /// `focused`, the focused tab's id; `""` with no focused tab.
+    pub fn focused_id(&self) -> &str {
+        self.0["focused"].as_str().unwrap_or("")
+    }
+
     /// `focused_url`, `""` when null (the python's `s["focused_url"] or ""`).
     pub fn focused_url(&self) -> &str {
         self.0["focused_url"].as_str().unwrap_or("")

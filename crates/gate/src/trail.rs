@@ -111,16 +111,17 @@ fn overlap(a: [f64; 4], b: [f64; 4]) -> bool {
 /// under its tab's card and follows it, so that card can never be brought over the strip; the layout puts any other
 /// card anywhere, even off screen.
 fn park_card(inst: &mut Instance) -> io::Result<Option<(State, String)>> {
-    let is_strip = |c: &Value| c["virtual"].as_str() == Some("trail");
     for _ in 0..3 {
         // The strip's arrival eases the camera, so rects read now may be mid-ease by the time the pointer gets there.
         inst.send("WAITIDLE")?;
         let s = inst.export_state("drag-settled")?;
         let (w, h) = (s.0["window"][0].as_f64().unwrap_or(0.0), s.0["window"][1].as_f64().unwrap_or(0.0));
-        // A strip page's id is `virtual:trail:<tab>:<epoch>:<entry>`.
+        // The strip hangs under the focused tab (`trail_strip_tab`).
         let cards = s.all_cards();
-        let strip_tab =
-            cards.iter().find(|c| is_strip(c)).and_then(|c| c["id"].as_str()?.split(':').nth(2)).unwrap_or_default();
+        let strip_tab = s.focused_id();
+        if strip_tab.is_empty() {
+            return Err(bad("no focused tab for the strip to hang under".to_string()));
+        }
         let Some(moving) = cards.iter().find(|c| c["id"] != strip_tab && c["virtual"].is_null()) else {
             return Err(bad("no card besides the strip's tab to drag".to_string()));
         };

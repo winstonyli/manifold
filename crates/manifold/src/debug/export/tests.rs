@@ -273,3 +273,12 @@ fn export_state_is_written_through_the_atomic_replace() {
     app.write_export_state(&path);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), app.export_state().to_string());
 }
+
+/// `focused` names the focused tab as its card's `id` does, so `gate trail` finds the tab the strip hangs under.
+#[test]
+fn export_state_names_the_focused_tab_by_its_card_id() {
+    let mut app = App::default();
+    assert!(app.export_state()["focused"].is_null());
+    app.focused = Some(node(1));
+    assert_eq!(app.export_state()["focused"], serde_json::json!(CardId::from(node(1))));
+}
