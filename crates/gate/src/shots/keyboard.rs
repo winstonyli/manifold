@@ -72,22 +72,25 @@ impl Shots {
             s.reset()
         })?;
         // Over `LOD_SIMPLIFY_COUNT` cards the graph draws simple: a pinned card shows its accent dot, not the glyph.
+        // The new notes are the ones pinned, by id: a pin writes the card's drawn position into the document and
+        // unpin leaves it there, so a seeded card pinned here (the first in Tab order among 77, which varied between
+        // launches) kept its dense-layout spot and moved the layout of every view after this one (2026-11-13).
         self.view("graph-pinned-dense", |s| {
             let before = s.session()?;
             for _ in 0..70 {
                 send!(s, "NEWNOTE")?;
             }
             s.settle()?;
-            send!(s, "TABKEY", "WAITIDLE")?;
-            send!(s, "SPACEKEY", "WAITIDLE", "TOGGLEPIN", "WAITIDLE")?;
+            let notes = super::session::new_ids(&before, &s.session()?);
+            send!(s, format!("SELECTCARDS {}", notes.join(" ")), "WAITIDLE", "TOGGLEPIN", "WAITIDLE")?;
             for _ in 0..6 {
                 s.inst.click_control(crate::state::ZOOM_OUT)?;
                 s.settle()?;
             }
             s.shot("graph-pinned-dense")?;
-            // The pin, the notes and the zoom would reach every view after this one; the notes go before the fit, so
-            // it frames the seeded cards.
-            send!(s, "TOGGLEPIN", "WAITIDLE")?;
+            // The notes and the zoom would reach every view after this one; the notes go before the fit, so it frames
+            // the seeded cards.
+            send!(s, "SELECTCARDS", "WAITIDLE")?;
             s.restore(&before)?;
             s.inst.click_control(crate::state::FIT_VIEW)?;
             s.reset()
@@ -169,9 +172,9 @@ impl Shots {
             s.shot("json-tab-offscreen")?;
             s.reset()
         })?;
-        // Digits jump to the card with that Tab-order number, so Enter on the Note's starts editing. Which number the
-        // Note has follows the layout, so each digit is tried in turn; Tab from card 1 must then reach the Note in as
-        // many steps, which ties the digit to the Tab order.
+        // Digits jump to the card with that badge number, so Enter on the Note's starts editing. Which number the Note
+        // has follows the layout, so each digit is tried in turn. (Tab order is not badge order: Tab also stops on a
+        // card's jar chip.)
         self.view("digit-jump", |s| {
             let focus = |s: &mut Self| -> io::Result<Vec<String>> {
                 Ok(s.state()?.selected_controls().into_iter().map(|c| c.name.clone()).collect())
@@ -182,23 +185,17 @@ impl Shots {
                 send!(s, format!("DIGITKEY {n}"), "WAITIDLE")?;
                 let names = focus(s)?;
                 if names.iter().any(|name| name.starts_with("Note: ")) {
-                    found = Some((n, names));
+                    found = Some(n);
                     break;
                 }
                 seen.push(format!("{n} {names:?}"));
             }
-            let Some((n, note)) = found else {
+            let Some(n) = found else {
                 return Err(io::Error::other(format!("no digit focuses the Note card: {}", seen.join(", "))));
             };
             s.shot("digit-jump")?;
             send!(s, "ENTER", "WAITIDLE")?;
             check(&format!("Enter on card {n}, the Note, edits it"), s.editing()?);
-            s.reset()?;
-            send!(s, "DIGITKEY 1", "WAITIDLE")?;
-            for _ in 1..n {
-                send!(s, "TABKEY", "WAITIDLE")?;
-            }
-            check(&format!("{} Tabs from card 1 reach the Note, as digit {n} does", n - 1), focus(s)? == note);
             s.reset()
         })
     }

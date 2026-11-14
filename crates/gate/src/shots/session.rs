@@ -106,6 +106,11 @@ fn diff(before: &[Card], after: &[Card]) -> (Vec<Card>, Vec<Card>) {
     (gone, rest)
 }
 
+/// The ids of the cards in `after` that `before` doesn't have.
+pub(super) fn new_ids(before: &Session, after: &Session) -> Vec<String> {
+    diff(&before.cards, &after.cards).1.into_iter().map(|c| c.id).collect()
+}
+
 /// How `after` differs from `before`: the level alone if it moved; else each card gone or new, marked pinned or live
 /// (a card changed in place shows as gone in one state and new in the other), and the focused tab if it moved.
 pub(super) fn changes(before: &Session, after: &Session) -> Vec<String> {
