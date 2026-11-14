@@ -23,8 +23,6 @@
 //!   `focus-graph` does the same for a click into the Graph search field. Tab scans press Tab until focus drops or
 //!   repeats (`tab_scan`) and print each stop; `tab-graph` and the JSON bar's scan (in `json-keys`) fail if a focusable
 //!   named control of the bar was never a stop, so no stop count goes stale and a walk that ends early cannot pass
-//! - assertion views, which print `PASS:`/`FAIL:`: `mouse-regress` (drag, middle-click close),
-//!   `note-key`, `digit-jump`, `graph-shift-tab`, `json-tab-offscreen`, `tabview-actions-click`
 //! - `graph-menu-jars graph-menu-chip graph-menu-group-jars`: the menu's Jar page
 //!
 //! `engine-states-picker engine-states-settings engine-install-confirm` (any one runs the block) start more instances
@@ -65,7 +63,7 @@ use crate::state::{
 };
 use crate::windows_main::Ctx;
 
-const DEFAULT_VIEWS: &str = "graph graph-hover graph-menu-tab graph-menu-group graph-menu-note graph-link graph-menu-links graph-link-hover graph-link-handles graph-link-drag graph-drop-hint graph-dissolve-undo graph-filter graph-group json-level json-menu tabview tabview-dropdown tabview-find tabview-actions tabview-split settings popup-bookmarks popup-history popup-downloads shortcuts quickswitch graph-closed graph-newnode-menu newnode-zoom graph-tooltip image-view cards-f note-edit missing-file download-real download-progress download-failed download-resume json-zoom settings-engine settings-engine-tab settings-combo toast tabview-engine json-tooltip engine-states-picker engine-states-settings engine-install-confirm graph-enter-group graph-enter-json graph-menu-key graph-select-key graph-pinned-dense json-keys tabview-split-key";
+const DEFAULT_VIEWS: &str = "graph graph-hover graph-menu-tab graph-menu-group graph-menu-note graph-link graph-menu-links graph-link-hover graph-link-handles graph-link-drag graph-drop-hint graph-dissolve-undo graph-filter graph-group json-level json-menu tabview tabview-dropdown tabview-find tabview-actions tabview-split settings popup-bookmarks popup-history popup-downloads shortcuts quickswitch graph-closed graph-newnode-menu newnode-zoom graph-tooltip image-view cards-f note-edit missing-file download-real download-progress download-failed download-resume json-zoom settings-engine settings-engine-tab settings-combo toast tabview-engine json-tooltip engine-states-picker engine-states-settings engine-install-confirm graph-enter-group graph-enter-json graph-menu-key graph-select-key graph-pinned-dense json-keys tabview-split-key note-key digit-jump graph-shift-tab json-tab-offscreen mouse-regress tabview-actions-click";
 const SIZES_VIEWS: &str = "graph graph-menu-tab graph-newnode-menu shortcuts quickswitch settings tabview";
 /// Where a click outside every popup lands and closes it.
 const AWAY: &str = "CLICK 1100 300";

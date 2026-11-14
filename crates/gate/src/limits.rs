@@ -14,7 +14,7 @@ const APP_FIELDS_MAX: usize = 60;
 
 /// Files over `PROD_LIMIT` today: path under `crates/` and the prod line count the file may not exceed.
 const PROD_ALLOWED: &[(&str, usize)] = &[
-    ("gate/src/shots.rs", 1473),
+    ("gate/src/shots.rs", 1471),
     ("manifold/src/card.rs", 1624),
     ("manifold/src/gpu.rs", 1542),
     ("manifold/src/store/journal.rs", 1492),
