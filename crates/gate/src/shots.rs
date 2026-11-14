@@ -9,12 +9,12 @@
 //! - `crop/<view>.png`: the top `CROP_PX` (110) rows (toolbar and address bar)
 //! - `sheet.png`: every view in one grid
 //!
-//! Each view starts from Graph view at the top level and leaves the app there, so `VIEWS` picks any subset and a run is
-//! about 2 to 4 min. `SIZE` (`"1280 800"`) is the window size; the clicks on fixed coordinates (card positions on the
-//! canvas, parking the pointer) assume the default. Chrome controls (toolbar buttons, the search field, the Tab actions
-//! popup's rows) are clicked or hovered by the name `EXPORTSTATE`'s `controls` lists (`crate::state`), wherever the
-//! toolbar puts them; a name that is not on screen fails the view, naming it. The default views are `DEFAULT_VIEWS`;
-//! the rest are opt-in:
+//! Each view starts from Graph view at the top level and leaves the app there, with the session as it found it (`step`,
+//! `shots/session.rs`), so `VIEWS` picks any subset and a run is about 2 to 4 min. `SIZE` (`"1280 800"`) is the window
+//! size; the clicks on fixed coordinates (card positions on the canvas, parking the pointer) assume the default. Chrome
+//! controls (toolbar buttons, the search field, the Tab actions popup's rows) are clicked or hovered by the name
+//! `EXPORTSTATE`'s `controls` lists (`crate::state`), wherever the toolbar puts them; a name that is not on screen
+//! fails the view, naming it. The default views are `DEFAULT_VIEWS`; the rest are opt-in:
 //!
 //! - hover scans (`hover-graph hover-json hover-json-sel hover-tabview hover-find hover-settings hover-menu-tab
 //!   hover-dropdown hover-quickswitch`) and Tab-key scans (`tab-graph tab-tabview tab-settings tab-find tab-quickswitch
