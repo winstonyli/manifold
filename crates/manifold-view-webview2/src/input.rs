@@ -284,11 +284,16 @@ pub fn send_input(
         // The press is cancelled: one LEAVE ends it with no click and no context menu, and the page gets no closing
         // event (the spike; spec "Cancel").
         InputEvent::PointerCancel { .. } => send_leave(comp_controller),
-        // WebView2 drops a move at the point the page last saw: the leave makes the move an enter.
+        // WebView2 drops a move at the point the page last saw: the leave makes the move an enter. Chromium still
+        // drops it when it can't read the real cursor (`GetCursorPos` fails on a desktop that isn't the active one,
+        // as the gate's is), so the enter lands 1 px off and the move to the point follows as a real move.
         InputEvent::ReenterMove { x, y, modifiers } => {
             send_leave(comp_controller);
-            let event = InputEvent::MouseMove { x, y, buttons: 0, modifiers };
-            send_input(webview, comp_controller, event, pending_context_menu, pointer);
+            let beside = if x >= 1.0 { x - 1.0 } else { x + 1.0 };
+            for x in [beside, x] {
+                let event = InputEvent::MouseMove { x, y, buttons: 0, modifiers };
+                send_input(webview, comp_controller, event, pending_context_menu, pointer);
+            }
         }
         // See this module's own doc comment for why a CDP-injected key
         // event, unlike a hand-dispatched DOM `KeyboardEvent`, actually
