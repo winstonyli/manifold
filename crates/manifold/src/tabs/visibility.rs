@@ -42,6 +42,14 @@ impl App {
             tab.tab.framed();
         }
     }
+
+    /// Tab `id`'s host reported at `now` whether its page is loading; the end of a load starts `FirstFrame`'s cap for
+    /// a page that never sends a frame.
+    pub(crate) fn note_tab_loading(&mut self, id: NodeId, loading: bool, now: std::time::Instant) {
+        if let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
+            tab.tab.first_frame.loading(loading, now);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -116,6 +124,56 @@ mod tests {
         assert!(!framed(&app, id), "the frame from before the minimize doesn't count");
         app.note_tab_frame(id, ms(t0, 5000));
         app.sync_tab_visibility(false, ms(t0, 5400));
+        assert!(framed(&app, id));
+    }
+
+    /// A page that finished loading but sends no frame (a blank page, or an engine that paints nothing while hidden)
+    /// settles `FRAME_CAP` after its host said it stopped loading, not never: otherwise it renders in the background
+    /// and holds `WAITIDLE` for good. The cap runs from that report, not from the spawn, so a host still starting up
+    /// is not cut short.
+    #[test]
+    fn a_loaded_page_that_never_paints_settles_at_the_cap() {
+        let mut app = App::default();
+        let (id, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        let t0 = Instant::now();
+        app.sync_tab_visibility(false, ms(t0, 10_000));
+        assert!(!framed(&app, id), "no report from the host yet");
+        app.note_tab_loading(id, true, ms(t0, 10_000));
+        app.note_tab_loading(id, false, ms(t0, 11_000));
+        app.sync_tab_visibility(false, ms(t0, 13_900));
+        assert!(!framed(&app, id), "2.9 s after the load ended");
+        app.sync_tab_visibility(false, ms(t0, 14_000));
+        assert!(framed(&app, id));
+    }
+
+    /// Another load before the cap starts it over; a frame after the load settles as usual.
+    #[test]
+    fn a_new_load_restarts_the_cap_and_a_frame_settles_as_usual() {
+        let mut app = App::default();
+        let (id, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        let t0 = Instant::now();
+        app.note_tab_loading(id, false, t0);
+        app.note_tab_loading(id, true, ms(t0, 2000));
+        app.note_tab_loading(id, false, ms(t0, 2500));
+        app.sync_tab_visibility(false, ms(t0, 5000));
+        assert!(!framed(&app, id), "the cap runs from the second load's end");
+        app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().loading = false;
+        app.note_tab_frame(id, ms(t0, 5000));
+        app.sync_tab_visibility(false, ms(t0, 5300));
+        assert!(framed(&app, id), "quiet for FRAME_QUIET after its frame");
+    }
+
+    /// While minimized the host is hidden and paints nothing, so the cap waits for the restore.
+    #[test]
+    fn minimizing_holds_the_cap_of_a_page_that_never_paints() {
+        let mut app = App::default();
+        let (id, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        let t0 = Instant::now();
+        app.note_tab_loading(id, false, t0);
+        app.sync_tab_visibility(true, ms(t0, 5000));
+        app.sync_tab_visibility(false, ms(t0, 7900));
+        assert!(!framed(&app, id), "2.9 s since the restore");
+        app.sync_tab_visibility(false, ms(t0, 8000));
         assert!(framed(&app, id));
     }
 

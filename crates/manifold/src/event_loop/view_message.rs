@@ -83,8 +83,10 @@ impl App {
                 if url_changed {
                     self.request_favicons([url.as_str()]);
                 }
+                let now = std::time::Instant::now();
+                self.note_tab_loading(tab_id, loading, now);
                 if !loading {
-                    self.note_settled(tab_id, &url, load_ended, std::time::Instant::now());
+                    self.note_settled(tab_id, &url, load_ended, now);
                 }
                 let restore = self.scoped.saved_scroll.get_mut(&tab_id).is_some_and(|s| s.on_loading(loading));
                 if restore {

@@ -435,16 +435,7 @@ impl App {
         if let Some(split_id) = self.split_tab {
             self.build_split_pane_label(ui, split_id);
         }
-        // A freshly-spawned or just-respawned tab's content pane draws as
-        // plain black until its view-host's first real frame arrives (see
-        // `record_content_pass`'s own doc comment -- the pane still clears,
-        // it just has nothing to draw) -- a jarring
-        // blank screen with zero feedback, unlike the Graph-view card's own
-        // spinner for the exact same "no thumbnail yet" state. Only covers
-        // the primary pane; the split view's secondary pane (view-only,
-        // still a first cut per `split_tab`'s own doc comment) is left as-is.
-        let has_content = self.gpu.as_ref().is_some_and(|g| g.has_tab_texture(focused_id));
-        if !has_content {
+        if self.pane_waits_for_frame(focused_id) {
             self.build_content_spinner(ui);
         }
         if toggle_bookmark_requested {
@@ -547,6 +538,16 @@ impl App {
             });
     }
 
+    /// Whether tab `id`'s pane shows the spinner: it has no frame to draw and its page has not settled
+    /// (`FirstFrame`). A new or respawned tab's pane would otherwise sit plain black with no feedback
+    /// (`record_content_pass` clears it with nothing to draw); a page that settled with no frame at all (CEF paints
+    /// nothing for a first load that answers 204) stays blank rather than spinning for good. Only the primary pane;
+    /// the split's secondary pane is left as-is.
+    pub(crate) fn pane_waits_for_frame(&self, id: NodeId) -> bool {
+        let settled = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.first_frame.framed());
+        !settled && !self.gpu.as_ref().is_some_and(|g| g.has_tab_texture(id))
+    }
+
     /// A spinner over the primary pane until its first frame arrives.
     fn build_content_spinner(&self, ui: &mut egui::Ui) {
         let ppp = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
@@ -561,5 +562,26 @@ impl App {
                 ui.add(egui::Spinner::new().size(32.0));
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::process_manager::ViewKind;
+    use crate::session_sync::tests::live_tab;
+    use crate::App;
+    use std::time::{Duration, Instant};
+
+    /// The pane spins only while its tab is short of its first frame: a page that never paints (CEF's first load
+    /// answering 204) settles at `FirstFrame`'s cap, and an endless spinner would keep egui asking for frames.
+    #[test]
+    fn the_pane_stops_spinning_once_a_page_that_never_paints_settles() {
+        let mut app = App::default();
+        let (id, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        assert!(app.pane_waits_for_frame(id), "no frame yet");
+        let t0 = Instant::now();
+        app.note_tab_loading(id, false, t0);
+        app.sync_tab_visibility(false, t0 + Duration::from_secs(3));
+        assert!(!app.pane_waits_for_frame(id), "settled with nothing to show");
     }
 }
