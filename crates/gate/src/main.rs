@@ -20,6 +20,8 @@ mod closed;
 #[cfg(windows)]
 mod cursor;
 #[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
 mod download;
 #[cfg(windows)]
 mod focus;
@@ -218,7 +220,10 @@ mod windows_main {
         let name = args.next().unwrap_or_default();
         let rest: Vec<String> = args.collect();
         match STAGES.iter().find(|s| s.name == name) {
-            Some(Stage { name, run: Run::Work(f), .. }) => run_stage(name, rest.first().map(PathBuf::from), true, *f),
+            // Every stage that launches manifold runs on the gate's own desktop, out of reach of the user's keys.
+            Some(Stage { name, run: Run::Work(f), .. }) => {
+                crate::desktop::relaunch().unwrap_or_else(|| run_stage(name, rest.first().map(PathBuf::from), true, *f))
+            }
             Some(Stage { run: Run::Args(f), .. }) => f(&rest),
             Some(Stage { run: Run::Bare(f), .. }) => f(),
             None => {
