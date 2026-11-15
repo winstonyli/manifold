@@ -33,10 +33,12 @@ hook and CEF gives only the popup's pixels.
 - `alert`, `confirm` and `prompt` on all four engines show an app-drawn dialog over the tab; the user's answer reaches
   the page.
 - A `beforeunload` the engine raises (the page asks before it is navigated away) shows a Leave/Stay dialog.
+- Closing a tab whose page has a `beforeunload` handler asks Leave/Stay first; Stay keeps the tab, and everything the
+  close would have taken with it, open (Closing a tab).
 - Clicking a `<select>` (or opening it with the keyboard) on all four engines shows an app-drawn list under it; a pick
   sets the value and the page gets `input` and `change`.
 - Every ask ends: the user answers it, the engine withdraws it, or it ends with the engine's default when the tab is
-  navigated, closed, manually slept, swapped or its host goes. A dialog on a tab that is not shown waits (Showing).
+  navigated, closed, manually slept, swapped or its host goes. A dialog on a tab that is not shown waits (Showing), except a close's own question, which opens its tab (Decide h).
 - The gate checks each kind on each engine (Gate).
 
 ## Non-goals
@@ -44,12 +46,14 @@ hook and CEF gives only the popup's pixels.
 - File chooser, colour picker, permission prompts, HTTP sign-in, client certificates, datalist and autofill lists.
   They are new `Ask` kinds on the same family when picked up; `PARKED.md` keeps them, with this spec's family as the
   route.
-- `beforeunload` when the user closes a tab: closing stays immediate (Decide d).
+- `beforeunload` when a tab's engine goes for another reason than the user closing it (app quit, engine swap, a jar
+  switch's respawn, sleep, a crash): the session keeps those tabs, so they do not ask (Decide i).
 - `<select multiple>` and `size > 1` lists: engines draw them inline in the page, with no popup.
 - A "stop this page from showing dialogs" option, and a badge on a card whose hidden tab is waiting on a dialog.
 - Naming the frame that asked: a dialog names the tab's host, so one from a cross-origin iframe names the top page
   (my call; WebView2, CEF and WebKitGTK know the frame's origin, Servo does not).
 - A `<select>` inside a cross-origin iframe on WebView2 and CEF: covered only if the script reaches that frame (Risks).
+- A `beforeunload` guard inside a cross-origin iframe when a tab is closed: the probe cannot reach it (Risk P7).
 
 ## Anti-goals
 
@@ -72,6 +76,7 @@ Ask { id: u32, ask: Ask },          // the engine wants an answer
 AskWithdrawn { id: u32 },           // the engine took it back (it will not take an answer)
 // HostToView
 Answer { id: u32, answer: Answer },
+// and QueryPageState gains `leave_guard: bool`, its reply PageState `leave_guard: Option<bool>` (Closing a tab)
 
 pub enum Ask {
     Dialog { message: String, kind: DialogKind },
@@ -98,7 +103,7 @@ pub enum Answer { Ok, Cancel, Text(String), Pick(u32) }
 - The host cuts a message to 10,000 characters and a list to 10,000 items (my call).
 - `HostToView::Answer` joins the messages `SendQueue::push` never refuses (`process_manager/view_io.rs`, beside
   `MouseDown`, `MouseUp` and `PointerCancel`) and is never coalesced, with a test.
-- Version 14's history line: "14: page asks (`Ask`, `AskWithdrawn`, `Answer`)".
+- Version 14's history line: "14: page asks (`Ask`, `AskWithdrawn`, `Answer`); `leave_guard` on `QueryPageState` and `PageState`".
 
 ### Hosts
 
@@ -162,7 +167,8 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   can raise a second dialog while one is open (a `beforeunload` behind an alert) is unchecked, and the queue needs no
   rule for it.
 - **Showing**: the front ask shows while its tab is the focused tab in Tab view, or the split pane's tab (Decide f).
-  Elsewhere (graph view, a hidden tab, mid-transition, minimized) a dialog waits and the page stays blocked. A
+  Elsewhere (graph view, a hidden tab, mid-transition, minimized) a dialog waits and the page stays blocked; a close's
+  own `Leave` opens its tab instead (Closing a tab, Decide h). A
   `Select` never waits: it is answered `Cancel` when it arrives anywhere but the front of a shown tab, and the
   moment it stops being shown (the user moved away, and its rect would be stale).
 - **Dialog**: the existing `confirm_dialog` (`popups/confirm.rs:8`, one caller and one test) takes an options struct
@@ -196,6 +202,82 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
 - **Code**: the message arms in `event_loop/view_message.rs`; the dialog in `popups/confirm.rs`; the list in
   `popups/page_ask.rs`.
 
+### Closing a tab (d2)
+
+Today `close_node` (`closed.rs:53`), the single user-facing close (a card's ✕, Ctrl+W, the menus, Close Selected),
+hides or destroys a subtree at once and shuts its engines down. It becomes two steps. No engine closes or navigates
+before the user answers, so Stay keeps every page loaded and where it was (Decide j). The page's own handlers do run
+once, as in any browser's close, so what a handler does by itself (a save, a beacon) can stay done after Stay.
+
+- **Probe**: the question "would this page ask before it is left?" rides the existing page-state round trip, which
+  all four engines answer. `QueryPageState` gains `leave_guard: bool`, and the script becomes
+  `page_state_script(leave_guard)` (replacing the constant `PAGE_STATE_SCRIPT` and its `lib.rs` export). WebView2,
+  Servo and WebKitGTK run it from their query arm; CEF's browser process passes the flag as a bool argument of its
+  `CHECK_PAGE_STATE` process message, and the render process (`render_process_handler.rs`) runs the script with it.
+  Only a close sets the flag, so sleep's queries run no page handler and sleep is unchanged. With it set, the script
+  first checks `navigator.userActivation.hasBeenActive`: false reports no guard and dispatches nothing, as Chromium and
+  WebKit decline the dialog then, so a tab never clicked (a freshly woken one too) closes without asking and runs no
+  handler; where the API is missing it counts as activated (Risk P7). Otherwise it does `e = document.createEvent('BeforeUnloadEvent'); e.initEvent('beforeunload', false, true);
+  window.dispatchEvent(e)` in the top frame and each same-origin child frame it can reach, and reports a guard when
+  any event came back `defaultPrevented` or with a non-empty `returnValue`. The dispatch sits in a `try`, so a throw
+  still returns the other fields and reports no guard.
+- **Reply**: `PageState` gains `leave_guard: Option<bool>`, `None` when the query did not ask. The script's text gains
+  a fourth token, `-` only when the flag was off and otherwise always `0` or `1` (a throw, an inactive page or a missing
+  API give `0`), `PageState::parse` reads it, and CEF's renderer relays the text as today. Replies
+  carry no id, so the option is what tells a close's answer from a sleep's already in flight. Each host keeps its
+  unsent page-state replies in a queue drained in order (today one slot per host, `*pending.borrow_mut() = Some(..)`,
+  and CEF's `Client` slot), so a sleep reply and a close reply in one tick both arrive. The `PageState` arm
+  (`event_loop/view_message.rs`) hands a reply with `Some` to the pending close before the cookie hold and
+  `finish_sleep`, and a reply with `None` goes on as today; sleep's table and rules do not change (Decide k).
+- **Ask**: `close_nodes(roots)` is the set form; `close_node(id)` calls it with one root. It takes over Close
+  Selected's ordering and filtering (`graph_ui.rs:293-304`: sort by group depth, skip a node no longer linked). The
+  three bulk callers (`graph_ui.rs:293`, `node_ops.rs:144` and `:242`) call it once with their set and drop their
+  `begin_tabs_shutdown` call, which would now run before the answer (inside the body only `closed.rs:101`, for a
+  restorable subtree, and `destroy_group` shut tabs down; Finishing's one call covers every case). A root that
+  overlaps a pending close is handled first (Again). The rest collect the tab nodes (`as_tab()`) under the roots with
+  a running host and no dialog of their own (an `Ask::Dialog` from the engine; a `Select` or a close's `Leave` does
+  not count). A tab holding an engine's dialog is blocked on the user already, and closing answers its asks with the
+  default, so it is ready at once (a page looping `alert` still closes). With none left, it closes at once. Otherwise
+  it sends each `QueryPageState { leave_guard: true }` and records a pending close
+  `{roots, waiting: NodeId -> sent, guarded}` in a list (closes of other subtrees can be pending at once; the list
+  joins an existing `App` group, as `limits.rs` requires), and returns.
+  Cards and selection stay as they are.
+- **Ready**: each frame (`drain_tab_events`), every pending close drops from `waiting` each tab that has answered with
+  no guard, was sent its query over 5 s ago (sleep's `PENDING_TIMEOUT`; a hung page) with no answer, no longer has a
+  node or a running engine, or has gained an engine's dialog; the last three drop a tab from `guarded` too. Readiness is read from that state each frame, so nothing
+  else (node removal, respawn, sweeps) has to tell the close. A page that cannot run script costs the close up to
+  those 5 s (accepted). A reply with a guard moves its tab from `waiting` to the close's `guarded` list, in the sorted
+  order. A reply whose tab is in no pending close's `waiting` is ignored. Replies carry no id, so a late reply from an
+  abandoned close can stand in for a later close's reply on the same tab; both probed the same page, so this is
+  accepted. A tab that comes to live under a root while the close waits (opened, woken or moved in) is not probed and
+  closes with the rest (accepted).
+- **Asking**: a pending close shows one question at a time: when none of its questions is up, it pushes an app-made
+  `Leave` for the first tab of `guarded` onto that tab's queue (a `PendingAsk` whose origin is `Close` rather than a
+  host id, the only ask the app makes, so only the answer path looks at the origin) and opens the tab in Tab view if
+  it is not shown (Decide h). Leave makes the tab ready and the next guarded tab is asked. Stay drops the whole
+  pending close, as a browser window's close stops at the first Stay: tabs already answered Leave and unguarded
+  roots of the same action stay open too, and so do the close's other
+  waiting tabs; their late replies then find no close and are ignored, and nothing goes to any engine. A host that
+  goes while its close `Leave` shows (crash, swap, manual sleep) drops the `Leave` with its other asks and the tab
+  counts as ready: the page it guarded is gone. Tabs already ready are not asked again while another tab's question
+  is up. Close Selected takes the selection when the action starts (`take_selected_stored`), so after Stay the cards
+  stay but are no longer selected (accepted).
+- **Finishing**: when a pending close has nothing waiting or guarded and no question up, `begin_tabs_shutdown` runs
+  once over the live tabs under its roots still linked (so their `SHUTDOWN_FLUSH` waits share one deadline, as the bulk
+  callers' call does today; `destroy_node` on a tab root has no shutdown call of its own), then `close_node_now`
+  (today's `close_node` body) runs for each of those roots in the sorted order.
+  `destroy_group` (`groups.rs:102`) runs inside that body, so it is already after the answer.
+- **Again**: a root that overlaps pending closes (the same node, an ancestor or a descendant) merges them into one
+  and joins it: the root is added, its tabs not already in the close are probed, and the close's question, if one is up, is shown again (its
+  tab opened, as h1). The other roots of the same action go on as their own pending close.
+- **Callers and tests**: `fold_group` (`groups.rs:61`, an emptied group) and any other close of a node with no tab
+  call `close_node_now`, as there is nothing to ask. Unit tests that assert right after a close call `close_node_now`,
+  or answer the fake host's query. `CLOSETAB` and `CLOSENODE` take the two-step path (the gate's close row needs it);
+  with no handler the close ends one round trip later. The gate stages that close a node holding a live tab and then
+  act wait until `EXPORTSTATE` no longer lists it: `trail.rs:394` (`CLOSENODE`, then `TOGGLEVIEW` at once),
+  `smoke.rs:937` and `:962` (a group holding a live tab, read straight after `settle`), and `shots/session.rs:139`
+  if it closes a live tab; `jar.rs:465` and `:500` sleep 14 s and 6 s after `CLOSETAB` and are checked.
+
 ### Lifecycle
 
 | Event | Who ends the ask | How |
@@ -204,7 +286,8 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
 | The engine takes it back (element removed, CEF reset, Servo hide, WebKit close) | host | `AskWithdrawn` |
 | A top-level navigation, from the app or the page | host | ends each with the default, `AskWithdrawn` |
 | A `Select` not shown (arriving anywhere but the front of a shown tab, or its tab stops being shown) | app | `Answer::Cancel`, pop |
-| Tab close, crash, respawn, engine swap, manual sleep | app drops, host's end answers | the app drops its copies; the host or the engine's drop default answers the engine |
+| An app-made close `Leave`: answered, or its close abandoned | app | pop; nothing goes to the host |
+| Tab close (once ready), crash, respawn, engine swap, manual sleep | app drops, host's end answers | the app drops its copies; the host or the engine's drop default answers the engine |
 | Idle or jar-switch sleep | - | skipped while the tab has asks |
 | A late `Answer` for an id the host no longer has | host | ignored |
 
@@ -221,6 +304,10 @@ table), on a test page in `probes.rs` whose buttons call each dialog and log the
   and the value); a click outside leaves it unchanged; one row at a page zoom other than 1 checks the list's place.
 - `beforeunload` after a click in the page: the app navigates, `ESCAPE` stays (url unchanged), the next navigation
   and `ENTER` leave (Servo's row may differ: Risks P6).
+- Close with `beforeunload` (the `CLOSETAB` verb) after a click in the page: `ESCAPE` keeps the tab (still in
+  `EXPORTSTATE`, page intact), closing again and `ENTER` closes it; the same page never clicked closes at once (on
+  engines with `navigator.userActivation`, per the stage's engine table); a tab with no handler closes at once; a
+  hidden tab's close (`CLOSENODE <id>`) opens it to ask; a tab showing an alert closes at once.
 - An alert from a hidden tab shows when the tab is shown; idle sleep leaves that tab awake. A list open when the
   user switches tab is cancelled (value unchanged, no list on return).
 - An app navigation, and the page navigating itself, while a list is open each withdraw it.
@@ -232,19 +319,36 @@ buttons or rows in the window points `CLICK` takes), beside `page_cursor`; the g
 
 ## Decide
 
-- **c (`<select>` on WebView2 and CEF)**: c1 the shared page script on the two Chromium hosts, native hooks on Servo
-  and WebKitGTK (recommended, the design above); c4 the page script on all four (one select path and one rect space;
-  drops the Servo and WebKitGTK hooks and P4, but rests on P1 holding on engines where native hooks already work,
-  and loses Servo's trusted events); c2 CEF composites `PET_POPUP` into its frame (WebView2 gets nothing, two list
-  mechanisms); c3 native hosting of the focused tab (`PARKED.md`, breaks overlays and swaps).
-- **d (`beforeunload` on tab close)**: d1 only engine-raised (navigation) now, tab close stays immediate, parked with
-  a trigger (recommended); d2 tab close asks the host first and waits for the answer (needs an asynchronous close and
-  a "try close" on each engine; WebView2 has none, so it would navigate to `about:blank` to run the handler).
-- **e (modality)**: e1 tab-modal as above (recommended); e2 app-modal, the way Edge's dialogs block the whole window.
-- **f (split pane)**: the split pane shows a live page that never gets input, so only its dialogs matter (a `<select>`
-  there cannot be opened). f1 its dialog shows over the split pane and is answered by click, or by keys when the
-  focused tab shows none (recommended: the page is visible and blocked, so its question should be too); f2 only the
-  focused tab shows asks, and the split pane's page stays blocked until it is focused or the split closes.
+Decided 2026-11-15:
+
+- **c1**: `<select>` on WebView2 and CEF through the shared page script; Servo and WebKitGTK through their native
+  hooks. (Weighed: the script on all four, CEF compositing its popup pixels, native hosting.)
+- **d2**: closing a tab runs its `beforeunload` first (Closing a tab).
+- **e1**: dialogs are tab-modal.
+- **f1**: a split pane's dialog shows over the split pane.
+
+Open (from d2):
+
+- **h (a close question on a hidden tab)**: h1 open the tab in Tab view to ask, as Chrome activates the tab
+  (recommended, the design above); h2 show the dialog where the user is (over graph view, naming the tab), which
+  breaks "drawn over the tab's area".
+- **i (what asks)**: i1 only the user's close (`close_node`) (recommended, the design above); i2 app quit asks too,
+  though the session restores every tab on the next start.
+- **j (how the close asks)**: Searched: new close messages (`TryClose`, `CloseReady`) removed by riding the existing
+  page-state query; a host-side close path removed by having the app make the `Leave` ask itself. j1 a script probe
+  on the page-state query, and the app asks (recommended, the design above: no engine closes or navigates before the
+  answer, one mechanism on four engines, no new messages; the handlers run once, untrusted, so one that checks
+  `isTrusted` never asks); j2 each
+  engine's own close path (CEF `try_close_browser`, WebKitGTK `try_close`, WebView2 and Servo navigating to
+  `about:blank`), which uses trusted events and the engine's own rules but has already blanked or closed every page
+  that said yes when another says Stay.
+- **k (where a close waits per tab)**: Searched: tried sharing sleep's table of unanswered queries to remove the
+  close's own timeout and cleanup; it removed nothing, since the shared cleanup deletes entries without telling the
+  close, so the close would still need owner ids and notifications. Readiness read from state each frame removes those
+  instead. k1 the pending close keeps its own `waiting` map, read each frame, and a `Some` reply is routed to it before
+  sleep's path (recommended, the design above: sleep untouched, no notifications, one rule for every way a tab stops
+  waiting); k2 one table for sleep and close queries with a reason, which needs the close to learn of each removal
+  (node, respawn, cookie cancel) and to own its entries for Stay.
 
 ## Risks and what the first task settles
 
@@ -262,6 +366,13 @@ buttons or rows in the window points `CLICK` takes), beside `page_cursor`; the g
   navigation starts on Chromium; checked on both). Servo's `request_unload` fires only for a default-prevented
   `beforeunload`, and whether `Views::load` swaps in a new view while the old one's unload is pending is unchecked
   (`views.rs`).
+- P7: the `leave_guard` probe on each engine: the initialised event dispatched on `window` reaches `onbeforeunload`,
+  `<body onbeforeunload>` and listeners, and `returnValue`/`defaultPrevented` read back; Servo's support for
+  `BeforeUnloadEvent` and `navigator.userActivation` (where the latter is missing, every guarded page asks, and the
+  gate's per-engine table records it). Cross-origin child frames are out of the script's reach, so a guard there is
+  missed (Non-goals). A handler that only sets `e.returnValue = ''` (an old idiom Chromium and WebKit still honour on
+  a real unload) reads back as no guard; whether any engine exposes it is probed, and if none does it joins the
+  Non-goals. Probed on each before the close task.
 - Checked, no risk: Servo writes "ALERT: <message>" to stdout for every alert, and a host's stdout goes to its log
   file (`process_manager.rs:1023`), not the protocol pipe.
 
@@ -269,6 +380,9 @@ buttons or rows in the window points `CLICK` takes), beside `page_cursor`; the g
 
 | Change | Where | Replaces | Deletes |
 |---|---|---|---|
+| Two-step close: `close_nodes(roots)`, pending closes, finish when none waits | `closed.rs` (`close_nodes` asks, `close_node_now` is today's body) | the immediate close; Close Selected's ordering and filtering (moved in); the shutdown-first calls in `graph_ui.rs` and `node_ops.rs` | - |
+| Pending closes, readiness each frame, `Some` replies routed | `closed.rs` (222 lines), `event_loop/view_message.rs` (the `PageState` arm), `event_loop/fetchers.rs` (`drain_tab_events`) | - | - |
+| `leave_guard` | `page_state_script(leave_guard)`, each host's page-state reply queue (was one slot), `QueryPageState`, `PageState` and `PageState::parse` (`messages.rs`, its tests, the `PageState` literals in tests), the four hosts' query arms, CEF's `CHECK_PAGE_STATE` argument and `render_process_handler.rs`, the `lib.rs` export | the constant `PAGE_STATE_SCRIPT` | - |
 | `Ask`, `DialogKind`, `SelectItem`, `Answer`, three messages, version 14 | `manifold-view-protocol/src/messages.rs`, `lib.rs` | - | - |
 | `AskTable<H>`, `SELECT_SCRIPT` | `manifold-view-protocol` | - | - |
 | A host's engine glue | `ask.rs` in each host crate; CEF's script path in `render_process_handler.rs` | WebView2's default dialogs, Servo's drop of `SimpleDialog`/`SelectElement` | the Servo doc comment saying they are dropped (`views.rs:284-293`) |
@@ -277,8 +391,8 @@ buttons or rows in the window points `CLICK` takes), beside `page_cursor`; the g
 | Sleep skips a tab with asks | `tabs/sleep/idle.rs` (`busy`), `tabs/sleep.rs` (`finish_sleep`) | - | - |
 | Dialog | `popups/confirm.rs` (`confirm_dialog` takes an options struct) | its positional parameters; a second dialog widget is never written | - |
 | List | `popups/page_ask.rs` | - | - |
-| Gate stage `asks`, `page_ask` export | `crates/gate/src/asks.rs`, `all.rs`, `main.rs`, `state.rs`; `crates/manifold/src/debug/export.rs` | - | - |
-| Docs | `PARKED.md` "UI the engine owns" narrowed to the kinds still open, its Evidence line re-cited (`on_paint` at `render_handler.rs:72`, the scale at `:66`); d1's tab-close entry; the frame-origin non-goal; ROADMAP unchanged until done | - | - |
+| Gate stage `asks`, `page_ask` export | `crates/gate/src/asks.rs`, `all.rs`, `main.rs`, `state.rs`; `crates/manifold/src/debug/export.rs`; the wait after a close in `trail.rs`, `smoke.rs` (and `shots/session.rs` if it closes a live tab) | - | - |
+| Docs | `PARKED.md` "UI the engine owns" narrowed to the kinds still open, its Evidence line re-cited (`on_paint` at `render_handler.rs:72`, the scale at `:66`); the frame-origin non-goal; ROADMAP unchanged until done | - | - |
 
 ## Left to the builder
 
