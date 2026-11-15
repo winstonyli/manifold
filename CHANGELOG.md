@@ -2,7 +2,7 @@
 
 One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries the same text. Releases before v0.4.0 have no entry: see `git log --first-parent --decorate`.
 
-## 0.11.0 - 2026-11-14
+## 0.11.0 - 2026-11-15
 
 *View protocol 8 -> 13: a 0.10.0 host does not start with this build (the app names which side to rebuild); the hosts in the release match. Session store format unchanged (journal 4); a session saved by 0.10.0 loses its pins once, and its camera and Collapse Groups toggle reset once.*
 
@@ -21,7 +21,7 @@ One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries t
 
 ### Added
 
-- Show the page's cursor over a web tab on all four engines, and update the page's hover and cursor when the pointer comes back to it after a focus change, a navigation or a hidden tab ([00847119](https://github.com/winstonyli/manifold/commit/00847119), [79778319](https://github.com/winstonyli/manifold/commit/79778319), [e4099d7a](https://github.com/winstonyli/manifold/commit/e4099d7a), [33519eeb](https://github.com/winstonyli/manifold/commit/33519eeb), [1a8e1143](https://github.com/winstonyli/manifold/commit/1a8e1143), [86d975b1](https://github.com/winstonyli/manifold/commit/86d975b1), [926591b1](https://github.com/winstonyli/manifold/commit/926591b1), [0d88d0a9](https://github.com/winstonyli/manifold/commit/0d88d0a9)).
+- Show the page's cursor over a web tab on all four engines, and update the page's hover and cursor when the pointer comes back to it after a focus change, a navigation or a hidden tab ([00847119](https://github.com/winstonyli/manifold/commit/00847119), [79778319](https://github.com/winstonyli/manifold/commit/79778319), [e4099d7a](https://github.com/winstonyli/manifold/commit/e4099d7a), [33519eeb](https://github.com/winstonyli/manifold/commit/33519eeb), [1a8e1143](https://github.com/winstonyli/manifold/commit/1a8e1143), [86d975b1](https://github.com/winstonyli/manifold/commit/86d975b1), [926591b1](https://github.com/winstonyli/manifold/commit/926591b1), [0d88d0a9](https://github.com/winstonyli/manifold/commit/0d88d0a9), [960d6d3f](https://github.com/winstonyli/manifold/commit/960d6d3f)).
 - Add Tidy (toolbar and omnibar): it lets dropped cards move again, and pins stay (one undo step) ([189abdbd](https://github.com/winstonyli/manifold/commit/189abdbd), [b0bee97a](https://github.com/winstonyli/manifold/commit/b0bee97a)).
 - Pull the camera to a new card, tab or imported group, and place a card with no position at the centre of the view ([f51e5a2e](https://github.com/winstonyli/manifold/commit/f51e5a2e), [cd0c1d6c](https://github.com/winstonyli/manifold/commit/cd0c1d6c), [b82fb44c](https://github.com/winstonyli/manifold/commit/b82fb44c)).
 - Cancel a download that receives no byte for 60 s and show it as failed, on WebView2, CEF and WebKit ([b80a815b](https://github.com/winstonyli/manifold/commit/b80a815b)).
@@ -56,6 +56,7 @@ One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries t
 - Name every host environment variable once for the app and its host, and move the view delegate of the Servo host to `views.rs` ([848daa66](https://github.com/winstonyli/manifold/commit/848daa66), [04981745](https://github.com/winstonyli/manifold/commit/04981745)).
 - Install Servo's logger, so its errors reach the tab log, and keep a host's exit code (a panic's 101) when its process ends ([a24d0136](https://github.com/winstonyli/manifold/commit/a24d0136), [628f9664](https://github.com/winstonyli/manifold/commit/628f9664)).
 - Draw everything on one frame clock that a headless run steps a frame at a time, add the gate's `cursor` stage, have each shot put back the session it changed, and have a timed-out `WAITIDLE` name what it waits on ([28b5a72e](https://github.com/winstonyli/manifold/commit/28b5a72e), [467b335f](https://github.com/winstonyli/manifold/commit/467b335f), [a9312b6d](https://github.com/winstonyli/manifold/commit/a9312b6d), [7d544127](https://github.com/winstonyli/manifold/commit/7d544127), [1519d2ef](https://github.com/winstonyli/manifold/commit/1519d2ef), [bc1c42f8](https://github.com/winstonyli/manifold/commit/bc1c42f8)); log WebView2 process failures, real modifier keys held at a press and new-window requests ([541b925a](https://github.com/winstonyli/manifold/commit/541b925a), [002795bb](https://github.com/winstonyli/manifold/commit/002795bb)).
+- Run the gate's stages that launch manifold on their own desktop, so a key held in another app no longer reaches their clicks ([2cbfb4b8](https://github.com/winstonyli/manifold/commit/2cbfb4b8)).
 
 ## 0.10.0 - 2026-10-31
 
