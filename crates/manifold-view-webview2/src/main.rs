@@ -62,6 +62,24 @@ const PROFILE_RETRY_PAUSE: Duration = Duration::from_millis(100);
 /// How often the capture's D3D device is checked for removal (`Capture::device_lost`).
 const DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Logs each WebView2 process failure (a renderer that hangs or exits, a GPU process lost) to this tab's log. The app
+/// sees none of them otherwise: a hung renderer leaves the host reading its pipe, so the tab never reads as
+/// unresponsive (gate `cursor`, 2026-11-14).
+fn log_process_failures(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
+    let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(|_sender, args| {
+        let mut kind = Default::default();
+        if let Some(args) = args {
+            let _ = unsafe { args.ProcessFailedKind(&mut kind) };
+        }
+        eprintln!("process failed: {kind:?}");
+        Ok(())
+    }));
+    let mut token = Default::default();
+    if unsafe { webview.add_ProcessFailed(&handler, &mut token) }.is_err() {
+        eprintln!("process failed: could not register the handler");
+    }
+}
+
 fn main() {
     // WebView2 spawns its own Chromium-like multi-process tree
     // (msedgewebview2.exe browser/renderer/GPU processes) that are NOT
@@ -246,6 +264,7 @@ fn main() {
     let find_state = find::register(&environment, &webview).ok();
     let pending_audio_playing = audio::register(&webview).ok();
     let pending_cursor = cursor::register(&comp_controller).ok();
+    log_process_failures(&webview);
     let pending_context_menu: input::PendingContextMenu = Default::default();
     let pointer = input::Pointer::default();
     let (pending_download, stall_check) = match download::register(&webview) {

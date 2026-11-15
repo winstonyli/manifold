@@ -127,6 +127,17 @@ fn mouse_keys(held: u8, mods: u8) -> COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS {
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS(bits)
 }
 
+/// The modifier keys the user holds on the real keyboard right now, e.g. "Ctrl+Shift", or "" for none. Chromium ORs
+/// the real keyboard's modifiers (`GetKeyState`) into a mouse event's flags on top of the keys `SendMouseInput` passes,
+/// so a key held in another app can turn a click into a Ctrl+click; this is logged at each press to tell when.
+pub(crate) fn real_modifiers() -> String {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT};
+    let held =
+        |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetAsyncKeyState(vk.0 as i32) } < 0;
+    let names = [(VK_CONTROL, "Ctrl"), (VK_SHIFT, "Shift"), (VK_MENU, "Alt"), (VK_LWIN, "Win")];
+    names.into_iter().filter(|&(vk, _)| held(vk)).map(|(_, name)| name).collect::<Vec<_>>().join("+")
+}
+
 /// The press kind: Windows sends the second press of a double click as
 /// `*_DOUBLE_CLICK` instead of `*_DOWN`, which is what makes the page see a
 /// `dblclick` and select a word.
@@ -180,6 +191,10 @@ pub fn send_input(
     arm_flush(&mut pointer.flush.borrow_mut(), &event, Instant::now());
     match event {
         InputEvent::MouseDown { x, y, button, modifiers: mods, click_count } => unsafe {
+            let real = real_modifiers();
+            if !real.is_empty() {
+                eprintln!("input: {real} held on the real keyboard at a {button:?} press (sent modifiers {mods:#04b})");
+            }
             let _ = comp_controller.SendMouseInput(
                 down_kind(button, click_count),
                 mouse_keys(button.bit(), mods),

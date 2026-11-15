@@ -53,7 +53,11 @@ pub fn register(webview: &ICoreWebView2, nav_state: SharedNavState) -> PendingPo
             // can dispatch this event re-entrantly; treat that as no gesture.
             let user_gesture = user_initiated && nav_state.try_borrow().is_ok_and(|s| s.label.had_recent_input());
             if unsafe { args.Uri(&mut uri) }.is_ok() {
-                pending_for_handler.borrow_mut().push((take_pwstr(uri), user_gesture));
+                let uri = take_pwstr(uri);
+                // A plain link click that opens a tab means a modifier reached the page (two-1, 2026-11-14).
+                let real = crate::input::real_modifiers();
+                eprintln!("popup: {uri} user_initiated={user_initiated} gesture={user_gesture} real_keys={real:?}");
+                pending_for_handler.borrow_mut().push((uri, user_gesture));
             }
             unsafe {
                 let _ = args.SetHandled(true);

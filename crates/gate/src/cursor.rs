@@ -465,6 +465,7 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
                     "the window is not 816 x 639 after RESIZE, so the cell points and the point outside the window would be wrong",
                 ));
             }
+            let failed_before = crate::check::failures();
             let mut run = Run { inst: &mut *inst, site, view, hidden: false };
             let done = (|| {
                 run.hovers()?;
@@ -473,7 +474,8 @@ pub(crate) fn cursor(ctx: &mut Ctx) -> io::Result<()> {
                 run.drag()?;
                 run.nav()
             })();
-            if done.is_err() {
+            // A failed check as well as an error: the page's own lines tell lost input from a cursor not reported.
+            if done.is_err() || crate::check::failures() > failed_before {
                 for l in site.lines().iter().rev().take(40).rev() {
                     println!("    page: {l}");
                 }
