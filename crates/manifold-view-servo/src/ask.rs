@@ -29,7 +29,7 @@ pub(crate) enum Event {
     New(Box<ServoAsk>, Ask),
     /// Servo took the control back (`hide_embedder_control`).
     Hide(EmbedderControlId),
-    /// The page started a navigation of its own (`request_navigation`): its open asks end.
+    /// The top level started a document fetch (`load_web_resource`, main frame only): its open asks end.
     Navigating,
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn flatten(options: &[SelectElementOptionOrOptgroup]) -> (Vec<SelectI
     out.into_iter().unzip()
 }
 
-/// The ask and handle for a select. The rect is the element's `position()` as is: device pixels are the surface's.
+/// The ask and handle for a select (a multiple select reports only its first selected option). The rect is the element's `position()` as is: device pixels are the surface's.
 pub(crate) fn select_ask(select: SelectElement) -> (ServoAsk, Ask) {
     let (items, ids) = flatten(select.options());
     let selected = select.selected_options().first().and_then(|id| ids.iter().position(|i| *i == Some(*id)));

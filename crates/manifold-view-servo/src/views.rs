@@ -254,13 +254,13 @@ impl Views {
         }
     }
 
-    /// Once the pending view has committed it replaces the shown one, which is dropped; true when it did, and the
-    /// caller then ends the old view's open asks first (`ask::withdraw_all`: the old delegate is going away). Never
+    /// Once the pending view has committed it replaces the shown one, which is dropped; the old view's open
+    /// asks end first (`ask::end_all`: its delegate is going away). Never
     /// marked loading before: Servo says nothing of a pending view whose load ends in a 204, so the tab would stay
     /// loading.
-    pub(crate) fn promote(&mut self, asks: &mut ask::Asks) -> bool {
+    pub(crate) fn promote(&mut self, asks: &mut ask::Asks) {
         if !self.pending.as_ref().is_some_and(|p| !p.delegate.entries.borrow().0.is_empty()) {
-            return false;
+            return;
         }
         ask::end_all(&mut self.shown.delegate.asks.borrow_mut(), asks);
         let next = self.pending.take().expect("checked");
@@ -272,7 +272,6 @@ impl Views {
         *next.delegate.frame_ready.borrow_mut() = true;
         next.delegate.nav.borrow_mut().dirty = true;
         self.shown = next;
-        true
     }
 
     /// A view not shown has no use for its asks: each gets its default (spec Risks P6).
@@ -380,7 +379,6 @@ impl WebViewDelegate for Delegate {
     /// The request is left to drop, which allows it.
     fn request_navigation(&self, _webview: WebView, _request: NavigationRequest) {
         self.load.borrow_mut().load_sent();
-        self.asks.borrow_mut().push_back(Event::Navigating);
     }
 
     /// A document fetch the page started without asking: its own Back or Forward to an entry Servo discarded, which
@@ -389,6 +387,9 @@ impl WebViewDelegate for Delegate {
     fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
         if load.request().is_for_main_frame {
             self.load.borrow_mut().load_sent();
+            // Only the top level's own fetch ends the asks: `request_navigation` also fires for a child frame, and a
+            // frame that navigates must not dismiss the page's dialog or list.
+            self.asks.borrow_mut().push_back(Event::Navigating);
         }
     }
 
