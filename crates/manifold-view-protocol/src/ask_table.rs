@@ -3,8 +3,8 @@
 use crate::messages::{Answer, Ask, DialogKind, ViewToHost};
 
 const MESSAGE_CAP: usize = 10_000;
-const ITEMS_CAP: usize = 10_000;
-const LABEL_CAP: usize = 1_000;
+pub(crate) const ITEMS_CAP: usize = 10_000;
+pub(crate) const LABEL_CAP: usize = 1_000;
 
 /// Pending asks, each with the host's handle for answering the engine. A `Vec`, not a map: Servo's
 /// `EmbedderControlId` is not `Hash`. The table never sends; `outbox` hands out the queued messages.
@@ -20,7 +20,7 @@ impl<H> Default for AskTable<H> {
     }
 }
 
-fn cut(s: &mut String, max_chars: usize) {
+pub(crate) fn cut(s: &mut String, max_chars: usize) {
     if let Some((i, _)) = s.char_indices().nth(max_chars) {
         s.truncate(i);
     }

@@ -141,6 +141,10 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   the page hides.
   - WebView2: `AddScriptToExecuteOnDocumentCreated` installs it (as `DRAG_GUARD_SCRIPT` is, `main.rs:226-232`), and
     `chrome.webview.postMessage` + `WebMessageReceived` carry it back.
+    Only the top frame posts: a child frame hands its select up with a tagged `parent.postMessage`, each parent adds
+    the iframe's content-box offset, clamps the rect to that box and forwards under its own token, and the answer is
+    routed back down the tokens each level kept (a relay, chosen over `FrameCreated`/`ICoreWebView2Frame2` handlers;
+    task 10, controller ruling R3). The gate checks one cross-origin level.
   - CEF has no document-start install today. As each frame's context is created (`on_context_created`, method name
     unverified) the render process binds a native function and evaluates the script; the script calls the function,
     which sends a process message to the browser process, and answers come back as a process message the render
@@ -360,7 +364,7 @@ Decided 2026-11-18 (from d2):
   browser, so no `Page.addScriptToEvaluateOnNewDocument` fallback is needed. A same-origin frame reads its own offset
   through `frameElement`; a cross-origin one cannot (`frameElement` null). The top script maps any iframe's rect from
   the child's `parent.postMessage` handshake (`e.source` is the child's `contentWindow`). Nested cross-origin chains
-  were not tried.
+  were not tried. Chosen on that result (task 10): the relay in the script bullet above, so no host handles frames.
 - P4: settled 2026-11-18: `select()` takes the flat document-order option index, which equals
   `SelectElementOption.id` (`servo-script` 0.8.0 `htmlselectelement.rs` `show_menu` and `handle_embedder_response`);
   pass `option.id`.

@@ -429,6 +429,57 @@ pub fn page_state_script(leave_guard: bool) -> String {
 /// the button-0 `auxclick` a WebKitGTK cancel (`PointerCancel`) would otherwise deliver to the page (spec "Cancel", g1).
 pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preventDefault(), true);addEventListener('auxclick', e => { if (e.button === 0) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);";
 
+/// The page script that takes a single-choice `<select>` from the engine on WebView2 and CEF (spec "Hosts", `<select>`
+/// on WebView2 and CEF). A function expression: a host installs `"(" + SELECT_SCRIPT + ")(" + post + ")"` in every
+/// frame before the page's own script, with `post` sending a string to the host (WebView2: `m =>
+/// chrome.webview.postMessage(m)`). The script stops the opening inputs (a primary `mousedown`, Alt+Down, Alt+Up, F4
+/// and Space), reads the options, and sends `open <token> <x> <y> <w> <h> <selected|-1>` then one line per item
+/// (`g`, `d` or `o`, then the label) or `close <token>` (`select_message` reads them); the rect is in physical pixels
+/// of the top page. Only the top frame posts: a child frame hands its select up with `parent.postMessage` (tagged
+/// `__mfSelect1`), each parent adds the iframe's content-box offset, clamps the rect to that box and forwards, and the
+/// answer (`select_answer_script`) is routed back down by the tokens each level kept (spec Risks P2).
+pub const SELECT_SCRIPT: &str = include_str!("select_script.js");
+
+/// What a select message from `SELECT_SCRIPT` says: its token, and the `Ask::Select` for an `open` (`None` for a
+/// `close`), capped like `AskTable::ask`. A message that does not parse is `None`: a page can post anything, so it is
+/// dropped whole.
+pub fn select_message(text: &str) -> Option<(u32, Option<Ask>)> {
+    let mut lines = text.split('\n');
+    let head: Vec<&str> = lines.next()?.split(' ').collect();
+    match head[..] {
+        ["close", token] => Some((token.parse().ok()?, None)),
+        ["open", token, x, y, w, h, selected] => {
+            let num = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite());
+            let rect = Rect { x: num(x)?, y: num(y)?, w: num(w)?, h: num(h)? };
+            let selected = match selected.parse::<i64>().ok()? {
+                -1 => None,
+                i => Some(u32::try_from(i).ok()?),
+            };
+            let mut items = Vec::new();
+            for line in lines {
+                let flag = line.chars().next()?;
+                if !matches!(flag, 'g' | 'd' | 'o') {
+                    return None;
+                }
+                if items.len() < crate::ask_table::ITEMS_CAP {
+                    let mut label = line[1..].to_string();
+                    crate::ask_table::cut(&mut label, crate::ask_table::LABEL_CAP);
+                    items.push(SelectItem { label, group: flag == 'g', enabled: flag != 'd' });
+                }
+            }
+            Some((token.parse().ok()?, Some(Ask::Select { rect, items, selected })))
+        }
+        _ => None,
+    }
+}
+
+/// The script a host runs in the top frame to answer select `token`: `pick` is an index into the ask's `items`, `None`
+/// leaves the element as it is.
+pub fn select_answer_script(token: u32, pick: Option<u32>) -> String {
+    let pick = pick.map_or(-1, i64::from);
+    format!("window.__mfSelectAnswer&&window.__mfSelectAnswer({token},{pick});")
+}
+
 /// A rectangle in the surface pixels `InputEvent` uses.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {

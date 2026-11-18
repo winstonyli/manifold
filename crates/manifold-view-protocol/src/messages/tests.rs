@@ -620,3 +620,106 @@ mod drag_guard_tests {
         assert!(DRAG_GUARD_SCRIPT.contains("stopImmediatePropagation"));
     }
 }
+
+#[cfg(test)]
+mod select_script_tests {
+    use super::*;
+
+    fn item(label: &str, group: bool, enabled: bool) -> SelectItem {
+        SelectItem { label: label.into(), group, enabled }
+    }
+
+    #[test]
+    fn a_select_message_parses_its_rect_items_and_selection() {
+        let (token, ask) = select_message("open 7 10 20.5 200 30 1\ngGroup\noalpha\ndecho").unwrap();
+        assert_eq!(token, 7);
+        assert_eq!(
+            ask,
+            Some(Ask::Select {
+                rect: Rect { x: 10.0, y: 20.5, w: 200.0, h: 30.0 },
+                items: vec![item("Group", true, true), item("alpha", false, true), item("echo", false, false)],
+                selected: Some(1),
+            })
+        );
+        let Some((_, Some(Ask::Select { selected, items, .. }))) = select_message("open 1 0 0 1 1 -1\no\nox y") else {
+            panic!("an open")
+        };
+        assert_eq!((selected, items.len(), items[1].label.as_str()), (None, 2, "x y"), "-1 is no selection");
+        assert_eq!(select_message("close 7"), Some((7, None)));
+    }
+
+    #[test]
+    fn a_select_message_is_capped_like_an_ask() {
+        let many: String = (0..10_050).map(|i| format!("\no{i}")).collect();
+        let Some((_, Some(Ask::Select { items, .. }))) = select_message(&format!("open 1 0 0 1 1 0{many}")) else {
+            panic!("an open")
+        };
+        assert_eq!(items.len(), 10_000);
+        let long = "x".repeat(1_500);
+        let Some((_, Some(Ask::Select { items, .. }))) = select_message(&format!("open 1 0 0 1 1 0\no{long}")) else {
+            panic!("an open")
+        };
+        assert_eq!(items[0].label.chars().count(), 1_000);
+    }
+
+    #[test]
+    fn a_malformed_select_message_is_dropped() {
+        for text in [
+            "",
+            "open",
+            "open 1 2 3 4 5",
+            "open 1 2 3 4 5 6 7",
+            "open x 1 2 3 4 -1",
+            "open 1 a 2 3 4 -1",
+            "open 1 1 2 3 4 y",
+            "open 1 1 2 3 4 -2",
+            "open 1 NaN 2 3 4 -1",
+            "open 1 1 2 inf 4 -1",
+            "open -1 1 2 3 4 -1",
+            "open 1 1 2 3 4 -1\nxlabel",
+            "open 1 1 2 3 4 -1\n",
+            "open 1 1 2 3 4 -1\noa\n\nob",
+            "close",
+            "close x",
+            "close 1 2",
+            "shut 1",
+        ] {
+            assert_eq!(select_message(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_names_the_token_and_the_pick() {
+        assert_eq!(select_answer_script(7, Some(3)), "window.__mfSelectAnswer&&window.__mfSelectAnswer(7,3);");
+        assert_eq!(select_answer_script(7, None), "window.__mfSelectAnswer&&window.__mfSelectAnswer(7,-1);");
+    }
+
+    #[test]
+    fn the_select_script_guards_each_opening_input() {
+        let s = SELECT_SCRIPT;
+        for needle in [
+            "'ArrowDown'",
+            "'ArrowUp'",
+            "'F4'",
+            "e.key === ' '",
+            "'mousedown'",
+            "'keydown'",
+            "'keypress'",
+            "getOwnPropertyDescriptor(HTMLSelectElement.prototype",
+            "'input'",
+            "'change'",
+            "bubbles:true",
+            "'pagehide'",
+            "el.multiple",
+            "el.size > 1",
+            "MutationObserver",
+            "e.isTrusted",
+            "e.source === window.parent",
+            "contentWindow",
+            "postMessage",
+        ] {
+            assert!(s.contains(needle), "the select script lacks {needle}");
+        }
+        assert!(s.trim_start().starts_with("function(post)"), "a function expression taking `post`");
+    }
+}

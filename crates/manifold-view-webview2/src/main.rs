@@ -461,7 +461,7 @@ fn main() {
                         webview.ExecuteScript(&HSTRING::from(manifold_view_protocol::PAGE_TEXT_SCRIPT), &handler)
                     };
                 }
-                HostToView::Answer { id, answer } => ask::answer(&asks, id, answer),
+                HostToView::Answer { id, answer } => ask::answer(&webview, &asks, id, answer),
                 HostToView::RestoreScroll { x, y } => {
                     let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                     let script = manifold_view_protocol::restore_scroll_script(x, y);

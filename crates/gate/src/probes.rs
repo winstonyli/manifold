@@ -182,6 +182,45 @@ pub(crate) fn asks_page(query: &str, guard: bool) -> String {
     )
 }
 
+/// The page of the `asks` stage's `<select>` rows: one single-choice select at CSS (10, 20), 200 x 30, holding a group
+/// `Group` over `alpha` (selected), `bravo`, `charlie` and a disabled `echo`. It beacons `geom <x> <y> <w> <h>` (the
+/// select's `getBoundingClientRect()` times `devicePixelRatio`: its place in physical pixels in this page's viewport) at
+/// load and on `resize`, and again as `rect` on a mousedown on the select, then `input` and `change` with the value. Not
+/// zoomed: the stage reads the geometry from the page, so a page zoom shows. `go` navigates the page itself to
+/// `/select?2` 1.5 s after the select is pressed; `frame` is the copy a cross-origin iframe shows (`select_outer`).
+pub(crate) fn select_page(query: &str) -> String {
+    let go = if query == "go" {
+        "s.addEventListener('mousedown', () => setTimeout(() => { location.href = '/select?2'; }, 1500));"
+    } else {
+        ""
+    };
+    format!(
+        "<!doctype html><title>select</title><style>html,body{{margin:0;overflow:hidden}}\
+             #s{{position:absolute;left:10px;top:20px;width:200px;height:30px;font:12px monospace}}</style>\
+             <select id=s><optgroup label=Group><option value=a>alpha<option value=b>bravo<option value=c>charlie</optgroup>\
+             <option value=e disabled>echo</select><script>\
+             const m = (t, c) => fetch('/m?t=' + t + '&c=' + encodeURIComponent(c));\
+             const s = document.getElementById('s');\
+             const geom = () => {{ const r = s.getBoundingClientRect(), d = devicePixelRatio;\
+             return [r.left, r.top, r.width, r.height].map(v => Math.round(v * d)).join(' '); }};\
+             m('load', '{query}'); m('dpr', devicePixelRatio); m('geom', geom());\
+             addEventListener('resize', () => m('geom', geom()));\
+             s.addEventListener('mousedown', () => m('rect', geom()));\
+             s.addEventListener('input', () => m('input', s.value));\
+             s.addEventListener('change', () => m('change', s.value));{go}</script>"
+    )
+}
+
+/// The outer page of the `<select>` row in a cross-origin iframe: `src` (another origin's `/select?frame`) in an
+/// iframe whose content box starts at CSS (35, 45) (30 + 5 border, 40 + 5 border), 420 x 300.
+pub(crate) fn select_outer(src: &str) -> String {
+    format!(
+        "<!doctype html><title>outer</title><body style=\"margin:0\"><iframe src=\"{}\"\
+             style=\"position:absolute;left:30px;top:40px;border:5px solid #c33;padding:0;width:420px;height:300px\"></iframe>",
+        src.replace('"', "")
+    )
+}
+
 /// The second page of the cursor stage's navigation cell: `wait` all over, so it shows at the point the link was.
 pub(crate) const CURSOR_NEXT_PAGE: &str = "<!doctype html><title>cursor-next</title><body style=\"margin:0\">\
 <div style=\"position:fixed;top:0;left:0;width:100%;height:100%;cursor:wait\"></div><script>\
@@ -262,6 +301,8 @@ impl Site {
                     "text/html",
                     asks_page(&query, !matches!(query.as_str(), "2" | "plain")).as_bytes(),
                 ),
+                "/select" => response("200 OK", &[], "text/html", select_page(&query).as_bytes()),
+                "/selouter" => response("200 OK", &[], "text/html", select_outer(&param("src")).as_bytes()),
                 "/cursor-next" => response("200 OK", &[], "text/html", CURSOR_NEXT_PAGE.as_bytes()),
                 "/data.json" => response("200 OK", &[], "application/json", br#"{"probe": [1, 2, 3]}"#),
                 "/pixel.png" => response("200 OK", &[], "image/png", &png),
