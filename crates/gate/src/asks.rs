@@ -37,10 +37,13 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 /// - `frame-offset`: a list over a cross-origin iframe's `<select>` sits under the element in the window. Servo's
 ///   `SelectElement::position` is the element's place in its own frame, so the frame's offset is missing there
 ///   (`PARKED.md`, "Servo select in an iframe").
+/// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
+///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their engines.
 const EXPECT: &[(&str, [bool; 4])] = &[
     ("activation", [true, false, false, true]),
     ("nav-leave", [true, true, false, true]),
     ("frame-offset", [true, true, false, true]),
+    ("page-script", [true, true, false, false]),
 ];
 
 fn expects(row: &str, view: &str) -> bool {
@@ -345,6 +348,7 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         guarded(&format!("{view} asks frame-nav"), || run.frame_nav());
         guarded(&format!("{view} asks switch"), || run.switch());
         guarded(&format!("{view} asks frame"), || run.frame());
+        guarded(&format!("{view} asks frame-nested"), || run.frame_nested());
     }
     Ok(())
 }

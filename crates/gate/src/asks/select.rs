@@ -243,44 +243,71 @@ impl Run<'_> {
     /// the frame's content box (`FRAME_BOX`) its parent reports; the pick runs in that frame, and the embedding page's
     /// `message` listener sees no label.
     pub(super) fn frame(&self) -> io::Result<()> {
+        self.framed("frame", 1)
+    }
+
+    /// The same two levels down: outer, a middle page and the select's page, each on its own origin. The list sits at
+    /// the sum of both content boxes, so the `where` chain and the host's registration of a nested frame both work.
+    pub(super) fn frame_nested(&self) -> io::Result<()> {
+        self.framed("frame-nested", 2)
+    }
+
+    /// `depth` iframes down (each page `probes::select_outer`'s, the last frame `/select?frame`), a click on the
+    /// select, a pick, and every embedding page's `message` listener checked.
+    fn framed(&self, name: &str, depth: usize) -> io::Result<()> {
         let (v, work, exe) = (self.view, self.work, self.exe);
-        let (outer, inner) = (Site::start()?, Site::start()?);
-        let url = format!("{}?src={}", outer.url("/selouter"), inner.url("/select?frame"));
-        let profile = work.join(format!("appdata-asks-frame-{v}"));
+        let sites = (0..=depth).map(|_| Site::start()).collect::<io::Result<Vec<_>>>()?;
+        let (embedders, inner) = (&sites[..depth], &sites[depth]);
+        let mut url = inner.url("/select?frame");
+        for site in embedders.iter().rev() {
+            url = format!("{}?src={url}", site.url("/selouter"));
+        }
+        let profile = work.join(format!("appdata-asks-{name}-{v}"));
         seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
-        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-frame-{v}.log"))?;
+        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-{name}-{v}.log"))?;
         let inst = &mut inst;
         inst.settle()?;
         inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the frame to load", || inner.hits("/select?frame") > 0)?;
-        inst.export_until("frame-tabview", State::tab_view)?;
+        inst.export_until(&format!("{name}-tabview"), State::tab_view)?;
         inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
         inst.send("WAITIDLE")?;
-        wait_logged(&inner, "geom", 1)?;
-        wait_logged(&inner, "dpr", 1)?;
-        let d = logged(&inner, "dpr").1.first().copied().unwrap_or(1.0);
-        let offset = (FRAME_BOX.0 * d, FRAME_BOX.1 * d);
-        click(inst, middle(&logged(&inner, "geom").1, offset))?;
-        let s = shown(inst, "frame-open", "select")?;
+        wait_logged(inner, "geom", 1)?;
+        wait_logged(inner, "dpr", 1)?;
+        let d = logged(inner, "dpr").1.first().copied().unwrap_or(1.0);
+        let n = depth as f64;
+        let offset = (FRAME_BOX.0 * d * n, FRAME_BOX.1 * d * n);
+        click(inst, middle(&logged(inner, "geom").1, offset))?;
+        let s = shown(inst, &format!("{name}-open"), "select")?;
         check(
-            &format!("asks {v}: a select in a cross-origin iframe opens a list (got {:?})", s.page_ask()),
+            &format!("asks {v} {name}: a select in a cross-origin iframe opens a list (got {:?})", s.page_ask()),
             items(&s) == ITEMS,
         );
-        wait_logged(&inner, "rect", 1)?;
+        wait_logged(inner, "rect", 1)?;
         // Where the engine reports the element in its own frame, the list is checked against that.
         let listed = if expects("frame-offset", v) { offset } else { (0.0, 0.0) };
-        self.under(&s, &inner, listed, "the list over an iframe's select");
+        self.under(&s, inner, listed, &format!("the list over a select {depth} iframe(s) down"));
         inst.send("ARROWDOWN")?;
         inst.send("ENTER")?;
-        check(&format!("asks {v}: a pick reaches the iframe's select"), wait_line(&inner, "change b", 1, 10));
-        check(&format!("asks {v}: and the list is gone"), kind_of(&cleared(inst, "frame-picked")?) == "none");
-        // The embedding page listened to every `message` through all of it: none held a label.
+        check(&format!("asks {v} {name}: a pick reaches the iframe's select"), wait_line(inner, "change b", 1, 10));
+        let gone = kind_of(&cleared(inst, &format!("{name}-picked"))?) == "none";
+        check(&format!("asks {v} {name}: and the list is gone"), gone);
+        // Each embedding page listened to every `message` through all of it: none held a label, and where the select is
+        // the page script's each saw the `where` of the frame below it (so the listener was live).
         inst.barrier()?;
-        let leaked: Vec<String> = outer.lines().into_iter().filter(|l| l.starts_with("leak ")).collect();
-        check(
-            &format!("asks {v}: the embedding page's message listener saw no option label (saw {leaked:?})"),
-            leaked.is_empty(),
-        );
-        quit(inst, &format!("asks {v} frame"));
+        for (i, site) in embedders.iter().enumerate() {
+            let leaked: Vec<String> = site.lines().into_iter().filter(|l| l.starts_with("leak ")).collect();
+            check(
+                &format!("asks {v} {name}: embedder {i}'s message listener saw no option label (saw {leaked:?})"),
+                leaked.is_empty(),
+            );
+            if expects("page-script", v) {
+                check(
+                    &format!("asks {v} {name}: and embedder {i} saw the child's `where` (the listener works)"),
+                    wait_logged(site, "msg", 1).is_ok(),
+                );
+            }
+        }
+        quit(inst, &format!("asks {v} {name}"));
         Ok(())
     }
 }

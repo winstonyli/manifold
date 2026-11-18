@@ -132,6 +132,16 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
     asks
 }
 
+/// Withdraws the selects `pred` names. A list needs no engine call (its page is going or its script closed it), so the
+/// taken handles are dropped; one that is not a select would need its default applied, hence the assertion.
+fn withdraw_selects(table: &mut AskTable<Handle>, pred: impl Fn(&Handle) -> bool) {
+    let taken = table.withdraw_where(pred);
+    debug_assert!(
+        taken.iter().all(|(h, _)| matches!(h, Handle::Select { .. })),
+        "a withdrawn ask that is not a select"
+    );
+}
+
 /// Handles a select message text from a frame (`None`: the top one). The text is the page's, so one that does not
 /// parse is dropped; a new `open` replaces any list before it (one list at a time), and a `close` ends that frame's
 /// own list under that token.
@@ -139,7 +149,7 @@ fn select_posted(asks: &Asks, frame: Option<FrameRef>, text: &str) {
     let Some((token, ask)) = select_message(text) else { return };
     let id = frame_id(&frame);
     let mut table = asks.borrow_mut();
-    table.withdraw_where(|h| match (h, &ask) {
+    withdraw_selects(&mut table, |h| match (h, &ask) {
         (Handle::Select { frame, token: t }, None) => *t == token && frame_id(frame) == id,
         (Handle::Select { .. }, Some(_)) => true,
         _ => false,
@@ -171,7 +181,8 @@ fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, frame: ICoreWebView2Frame) {
     let ends = |asks: &Asks| {
         let asks = asks.clone();
         move || {
-            asks.borrow_mut().withdraw_where(|h| matches!(h, Handle::Select { frame: Some(f), .. } if f.id == id));
+            let mut table = asks.borrow_mut();
+            withdraw_selects(&mut table, |h| matches!(h, Handle::Select { frame: Some(f), .. } if f.id == id));
         }
     };
     let (destroyed, navigating) = (ends(asks), ends(asks));

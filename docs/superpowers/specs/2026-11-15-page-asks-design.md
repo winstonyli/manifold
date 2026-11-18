@@ -53,7 +53,7 @@ hook and CEF gives only the popup's pixels.
 - Naming the frame that asked: a dialog names the tab's host, so one from a cross-origin iframe names the top page
   (my call; WebView2, CEF and WebKitGTK know the frame's origin, Servo does not).
 - A `<select>` inside a nested cross-origin iframe chain: P2 showed the script runs in and posts from a one-level
-  cross-origin iframe on WebView2 and CEF; deeper chains were not tried (the gate's iframe rows are one level).
+  cross-origin iframe on WebView2 and CEF; deeper chains were not tried by P2 (the gate's `frame-nested` row runs two levels).
 - A `beforeunload` guard inside a cross-origin iframe when a tab is closed: the probe cannot reach it (Risk P7).
 - A `beforeunload` handler that only sets `e.returnValue = ''`: no engine reads it back as a guard (Risk P7).
 
@@ -147,7 +147,7 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
     `Destroyed`; an ask holds its frame and the answer runs `ExecuteScript` on it. Only geometry crosses frames: a child
     asks its parent `where` and gets its content box's origin and clip back (a lie only misplaces the list; no reply in
     200 ms places it by the child's own viewport). The script binds the host's post and its built-ins at install.
-    The gate checks one cross-origin level and that the embedding page's `message` listener sees no label.
+    The gate checks one and two cross-origin levels (`frame`, `frame-nested`) and that the embedding page's `message` listener sees no label.
   - CEF has no document-start install today. As each frame's context is created (`on_context_created`, method name
     unverified) the render process binds a native function and evaluates the script; the script calls the function,
     which sends a process message to the browser process, and answers come back as a process message the render

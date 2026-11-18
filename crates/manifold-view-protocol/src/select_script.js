@@ -17,8 +17,12 @@ function(post) {
   var slice = uncurry(String.prototype.slice), join = uncurry(Array.prototype.join);
   var NewEvent = Event;
 
-  // This frame's one open list: {tok, el, els, posted}. Tokens are this frame's own; the host keeps them per frame.
-  var next = 1, own = null, observer = null, waiters = [], waiting = 0;
+  // This frame's one open list: {tok, el, els, posted}. Tokens are this document's own (the host keeps them per
+  // frame) and start at a random 30-bit number, so an answer that outlives its document, or a guess, names nothing
+  // in the next one.
+  var seed = new Uint32Array(1);
+  try { crypto.getRandomValues(seed); } catch (x) { seed[0] = Math.random() * 4294967296; }
+  var next = (seed[0] & 0x3fffffff) + 1, own = null, observer = null, waiters = [], waiting = 0;
 
   // Each frame posts its own list to the host, so the embedding page never sees a label, the selection or an answer.
   // Only geometry crosses frames: a child asks its parent `where` and gets back its content box's origin and visible

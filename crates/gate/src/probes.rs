@@ -239,9 +239,13 @@ pub(crate) fn select_outer(src: &str) -> String {
     format!(
         "<!doctype html><title>outer</title><body style=\"margin:0\"><iframe src=\"{}\"\
              style=\"position:absolute;left:30px;top:40px;border:5px solid #c33;padding:0;width:420px;height:300px\"></iframe>\
-             <script>addEventListener('message', e => {{ let s; try {{ s = JSON.stringify(e.data); }} catch (x) {{ s = String(e.data); }}\
+             <script>\
+             addEventListener('message', e => {{\
+             let s;\
+             try {{ s = JSON.stringify(e.data); }} catch (x) {{ s = String(e.data); }}\
              const t = /alpha|bravo|charlie|echo|Group/.test(s) ? 'leak' : 'msg';\
-             fetch('/m?t=' + t + '&c=' + encodeURIComponent(s)); }});</script>",
+             fetch('/m?t=' + t + '&c=' + encodeURIComponent(s));\
+             }});</script>",
         src.replace('"', "")
     )
 }
