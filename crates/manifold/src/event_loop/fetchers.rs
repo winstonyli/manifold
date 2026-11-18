@@ -59,6 +59,7 @@ impl App {
     /// too, and frame uploads run last so none lands on a removed tab.
     pub(crate) fn drain_tab_events(&mut self) {
         let frame_updates = self.drain_view_ipc();
+        self.sweep_page_asks();
         let now = std::time::Instant::now();
         self.poll_text_timers(now);
         self.expire_trail_moves(now);

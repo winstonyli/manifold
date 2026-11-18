@@ -1,4 +1,13 @@
 use super::*;
+use crate::channel::MessageChannel;
+use std::io::Cursor;
+
+/// Sends `msg` through the real postcard framing and reads it back.
+fn round_trip<T: Serialize + serde::de::DeserializeOwned>(msg: &T) -> T {
+    let mut out = MessageChannel::new(Cursor::new(Vec::new()));
+    out.send(msg).unwrap();
+    MessageChannel::new(Cursor::new(out.into_inner().into_inner())).recv().unwrap()
+}
 
 #[cfg(test)]
 mod mouse_button_tests {
@@ -72,15 +81,6 @@ mod key_code_tests {
 #[cfg(test)]
 mod cookie_message_tests {
     use super::*;
-    use crate::channel::MessageChannel;
-    use std::io::Cursor;
-
-    /// Sends `msg` through the real postcard framing and reads it back.
-    fn round_trip<T: Serialize + serde::de::DeserializeOwned>(msg: &T) -> T {
-        let mut out = MessageChannel::new(Cursor::new(Vec::new()));
-        out.send(msg).unwrap();
-        MessageChannel::new(Cursor::new(out.into_inner().into_inner())).recv().unwrap()
-    }
 
     #[test]
     fn the_cookie_messages_round_trip() {
@@ -142,22 +142,99 @@ mod page_state_tests {
     }
 }
 
+#[cfg(test)]
+mod ask_tests {
+    use super::*;
+
+    fn select() -> Ask {
+        Ask::Select {
+            rect: Rect { x: 1.0, y: 2.0, w: 30.0, h: 4.5 },
+            items: vec![
+                SelectItem { label: "Group".into(), group: true, enabled: true },
+                SelectItem { label: "a".into(), group: false, enabled: true },
+                SelectItem { label: "b".into(), group: false, enabled: false },
+                SelectItem { label: "c".into(), group: false, enabled: true },
+            ],
+            selected: Some(2),
+        }
+    }
+
+    fn dialog(kind: DialogKind) -> Ask {
+        Ask::Dialog { message: "hi".into(), kind }
+    }
+
+    fn all_dialogs() -> Vec<Ask> {
+        vec![
+            dialog(DialogKind::Alert),
+            dialog(DialogKind::Confirm),
+            dialog(DialogKind::Prompt { default: "d".into() }),
+            dialog(DialogKind::Leave),
+        ]
+    }
+
+    #[test]
+    fn every_ask_and_answer_round_trips() {
+        for ask in all_dialogs().into_iter().chain([select()]) {
+            match round_trip(&ViewToHost::Ask { id: 7, ask: ask.clone() }) {
+                ViewToHost::Ask { id: 7, ask: back } => assert_eq!(back, ask),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(matches!(round_trip(&ViewToHost::AskWithdrawn { id: 9 }), ViewToHost::AskWithdrawn { id: 9 }));
+        for answer in [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(3)] {
+            match round_trip(&HostToView::Answer { id: 5, answer: answer.clone() }) {
+                HostToView::Answer { id: 5, answer: back } => assert_eq!(back, answer),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_ask_admits_only_its_own_answers() {
+        let text = || Answer::Text("t".into());
+        let admitted = |ask: &Ask| -> Vec<bool> {
+            [Answer::Ok, Answer::Cancel, text(), Answer::Pick(1)].iter().map(|a| ask.admits(a)).collect()
+        };
+        assert_eq!(admitted(&dialog(DialogKind::Alert)), [true, false, false, false]);
+        assert_eq!(admitted(&dialog(DialogKind::Confirm)), [true, true, false, false]);
+        assert_eq!(admitted(&dialog(DialogKind::Prompt { default: String::new() })), [false, true, true, false]);
+        assert_eq!(admitted(&dialog(DialogKind::Leave)), [true, true, false, false]);
+        // Select: Pick of an enabled non-group item in range, and Cancel.
+        let list = select();
+        assert!(list.admits(&Answer::Cancel));
+        assert!(!list.admits(&Answer::Ok) && !list.admits(&text()));
+        assert!(!list.admits(&Answer::Pick(0)), "a group header");
+        assert!(list.admits(&Answer::Pick(1)));
+        assert!(!list.admits(&Answer::Pick(2)), "a disabled item");
+        assert!(list.admits(&Answer::Pick(3)));
+        assert!(!list.admits(&Answer::Pick(4)), "out of range");
+
+        assert_eq!(dialog(DialogKind::Alert).default_answer(), Answer::Ok);
+        for ask in [
+            dialog(DialogKind::Confirm),
+            dialog(DialogKind::Prompt { default: String::new() }),
+            dialog(DialogKind::Leave),
+            select(),
+        ] {
+            assert_eq!(ask.default_answer(), Answer::Cancel);
+        }
+    }
+}
+
 /// Fails when the wire shape of `HostToView` or `ViewToHost` changes without `PROTOCOL_VERSION` changing.
 /// The fingerprint is FNV-1a over the frames `MessageChannel::send` writes for one representative value per variant,
 /// including every `InputEvent`, `MouseButton`, `KeyCode` and `FailureKind`.
 #[cfg(test)]
 mod wire_shape_tests {
     use super::*;
-    use crate::channel::MessageChannel;
     use crate::PROTOCOL_VERSION;
-    use std::io::Cursor;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 13;
+    const RECORDED_FOR_VERSION: u32 = 14;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x1d86_56a4_f6ee_9455;
-    const HOST_TO_VIEW_VARIANTS: usize = 22;
-    const VIEW_TO_HOST_VARIANTS: usize = 18;
+    const RECORDED_FINGERPRINT: u64 = 0xa609_0b32_9f09_2215;
+    const HOST_TO_VIEW_VARIANTS: usize = 23;
+    const VIEW_TO_HOST_VARIANTS: usize = 20;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -188,6 +265,7 @@ mod wire_shape_tests {
             HostToView::Shutdown => 19,
             HostToView::SetSettings(_) => 20,
             HostToView::QueryPageText => 21,
+            HostToView::Answer { .. } => 22,
         }
     }
 
@@ -212,6 +290,8 @@ mod wire_shape_tests {
             ViewToHost::RedirectableContent { .. } => 15,
             ViewToHost::PageText { .. } => 16,
             ViewToHost::Cursor { .. } => 17,
+            ViewToHost::Ask { .. } => 18,
+            ViewToHost::AskWithdrawn { .. } => 19,
         }
     }
 
@@ -311,6 +391,7 @@ mod wire_shape_tests {
                 download_dir: Some("C:\\Users\\Zoë Q\\Downloads".into()),
             }),
             HostToView::QueryPageText,
+            HostToView::Answer { id: 3, answer: Answer::Text("typed".into()) },
         ]
     }
 
@@ -354,6 +435,15 @@ mod wire_shape_tests {
             ViewToHost::RedirectableContent { content_type: "image/png".into() },
             ViewToHost::PageText { text: "hello".into() },
             ViewToHost::Cursor { cursor: PageCursor::Pointer },
+            ViewToHost::Ask {
+                id: 4,
+                ask: Ask::Select {
+                    rect: Rect { x: 1.0, y: 2.0, w: 3.0, h: 4.0 },
+                    items: vec![SelectItem { label: "g".into(), group: true, enabled: false }],
+                    selected: Some(2),
+                },
+            },
+            ViewToHost::AskWithdrawn { id: 4 },
         ]
     }
 
@@ -420,6 +510,14 @@ mod wire_shape_tests {
         bytes.extend(frames(&FailureKind::ALL.map(failed)));
         // Every `PageCursor`, as `Cursor` carries it.
         bytes.extend(frames(&PageCursor::ALL.map(|cursor| ViewToHost::Cursor { cursor })));
+        // Every `DialogKind`, as `Ask::Dialog` carries it, and every `Answer`, as `Answer` carries it.
+        let dialogs =
+            [DialogKind::Alert, DialogKind::Confirm, DialogKind::Prompt { default: "d".into() }, DialogKind::Leave];
+        bytes.extend(frames(
+            &dialogs.map(|kind| ViewToHost::Ask { id: 1, ask: Ask::Dialog { message: "m".into(), kind } }),
+        ));
+        let answers = [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(2)];
+        bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
         bytes.extend(frames(&host));
         bytes.extend(frames(&view_kind));
         let actual = fnv1a(&bytes);

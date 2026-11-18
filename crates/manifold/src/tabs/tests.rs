@@ -94,6 +94,26 @@ fn finish_sleep_without_a_request_does_nothing() {
 }
 
 #[test]
+fn a_sleep_reply_after_an_ask_arrived_restarts_the_clock() {
+    use crate::session_sync::tests::live_tab;
+    use manifold_view_protocol::{Ask, DialogKind, ViewToHost};
+    let reply = || PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false };
+    for (why, sleeps) in [(SleepWhy::Idle, false), (SleepWhy::JarSwitch, false), (SleepWhy::Manual, true)] {
+        let mut app = App::default();
+        let (id, _peer) = live_tab(&mut app, crate::process_manager::ViewKind::Servo, "https://a/");
+        // The query went out before the ask arrived.
+        app.scoped.pending_sleeps.insert(id, PendingSleep { why, sent: std::time::Instant::now() });
+        app.handle_view_message(
+            id,
+            ViewToHost::Ask { id: 1, ask: Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm } },
+        );
+        app.finish_sleep(id, reply());
+        let live = app.nodes.get(&id).and_then(|n| n.as_tab()).is_some();
+        assert_eq!(live, !sleeps, "{why:?}");
+    }
+}
+
+#[test]
 fn request_sleep_needs_a_live_tab() {
     let mut app = App::default();
     assert!(!app.request_sleep(node(1), SleepWhy::Manual));

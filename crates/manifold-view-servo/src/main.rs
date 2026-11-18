@@ -193,6 +193,8 @@ fn main() {
                         }
                     });
                 }
+                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
+                HostToView::Answer { .. } => {}
                 HostToView::RestoreScroll { x, y } => {
                     webview.evaluate_javascript(manifold_view_protocol::restore_scroll_script(x, y), |_| {});
                 }

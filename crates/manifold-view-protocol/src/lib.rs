@@ -20,9 +20,10 @@ pub use frame_buffer::{frame_path, remove_frame_file, sweep_stale_frames_in, Sha
 pub use frame_sink::{copy_changed_rows, FrameSink};
 pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
-    buttons, clean_page_text, modifiers, page_text_reply, restore_scroll_script, DownloadFailure, FailureKind,
-    HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, ScrollDelta, ViewToHost,
-    DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_STATE_SCRIPT, PAGE_TEXT_SCRIPT, TEXT_CAP_UNITS,
+    buttons, clean_page_text, modifiers, page_text_reply, restore_scroll_script, Answer, Ask, DialogKind,
+    DownloadFailure, FailureKind, HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState,
+    Rect, ScrollDelta, SelectItem, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_STATE_SCRIPT,
+    PAGE_TEXT_SCRIPT, TEXT_CAP_UNITS,
 };
 pub use page_cursor::PageCursor;
 pub use stamp::host_protocol;
@@ -32,7 +33,7 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// postcard message. postcard encodes enum variants by position, so a host
 /// and engine built from different `messages.rs` would silently misread each
 /// other. Bump it on any change to `HostToView`, `ViewToHost` or a type
-/// they carry. The `wire_shape_tests` test in `messages.rs` fails when that shape changes without a bump.
+/// they carry. The `wire_shape_tests` test in `messages/tests.rs` fails when that shape changes without a bump.
 /// 2: `ViewToHost::OpenTabRequested` carries `user_gesture`.
 /// 3: `InputEvent::MouseDown`/`MouseUp` carry `click_count`; `TabState` drops `zoom`.
 /// 4: `ViewToHost::FrameReady` carries `generation` (frame files are named by generation) and drops `frame_id`.
@@ -45,7 +46,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 11: `InputEvent::MouseMove` carries `buttons`, the held set of the page's press, so hosts keep no button state.
 /// 12: `ViewToHost::Cursor` and `InputEvent::PointerCancel` (page cursor).
 /// 13: `InputEvent::ReenterMove`, the first idle move after a clearer.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// 14: page asks (`Ask`, `AskWithdrawn`, `Answer`); `leave_guard` on `QueryPageState` and `PageState`.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

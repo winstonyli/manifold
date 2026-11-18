@@ -442,6 +442,8 @@ fn main() {
                         webview.ExecuteScript(&HSTRING::from(manifold_view_protocol::PAGE_TEXT_SCRIPT), &handler)
                     };
                 }
+                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
+                HostToView::Answer { .. } => {}
                 HostToView::RestoreScroll { x, y } => {
                     let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                     let script = manifold_view_protocol::restore_scroll_script(x, y);

@@ -321,6 +321,8 @@ fn main() {
                         }
                     }
                 }
+                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
+                HostToView::Answer { .. } => {}
                 HostToView::RestoreScroll { x, y } => {
                     if let Some(frame) = browser.main_frame() {
                         frame.execute_java_script(

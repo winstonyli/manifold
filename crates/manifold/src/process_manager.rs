@@ -253,6 +253,8 @@ pub struct ViewTab {
     pub(crate) hover: Option<(f64, f64)>,
     /// See `Reenter`.
     pub(crate) reenter: Reenter,
+    /// The engine's open asks (`asks`), in arrival order; the front one is shown.
+    pub(crate) asks: std::collections::VecDeque<PendingAsk>,
 }
 
 impl ViewTab {
@@ -350,6 +352,7 @@ impl ViewTab {
             cursor: PageCursor::default(),
             hover: None,
             reenter: Reenter::Idle,
+            asks: Default::default(),
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -1088,9 +1091,12 @@ pub fn spawn_tab(
         cursor: PageCursor::default(),
         hover: None,
         reenter: Reenter::Idle,
+        asks: Default::default(),
     })
 }
 
+mod asks;
+use asks::PendingAsk;
 mod availability;
 mod first_frame;
 pub(crate) use first_frame::FirstFrame;

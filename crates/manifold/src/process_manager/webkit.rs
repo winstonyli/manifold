@@ -192,5 +192,6 @@ pub(super) fn spawn_webkit_tab(
         cursor: manifold_view_protocol::PageCursor::default(),
         hover: None,
         reenter: Default::default(),
+        asks: Default::default(),
     })
 }

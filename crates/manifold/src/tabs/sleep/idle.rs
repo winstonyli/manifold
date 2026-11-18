@@ -21,12 +21,15 @@ pub(crate) struct TabIdleView {
     pub(crate) loading: bool,
     /// A download this tab started has not finished (its card is still filling).
     pub(crate) downloading: bool,
+    /// The engine has asks open (`ViewTab::asks`): its page is blocked on the user.
+    pub(crate) asking: bool,
 }
 
 impl TabIdleView {
-    /// On screen, playing audio, pinned, loading or downloading: never put to sleep by a sweep or a jar switch.
+    /// On screen, playing audio, pinned, loading, downloading or asking: never put to sleep by a sweep or a jar
+    /// switch.
     pub(crate) fn busy(&self) -> bool {
-        self.on_screen || self.audio_playing || self.pinned || self.loading || self.downloading
+        self.on_screen || self.audio_playing || self.pinned || self.loading || self.downloading || self.asking
     }
 }
 
@@ -81,7 +84,15 @@ mod tests {
     use crate::card_id::testutil::node;
 
     fn tab(id: NodeId) -> TabIdleView {
-        TabIdleView { id, on_screen: false, audio_playing: false, pinned: false, loading: false, downloading: false }
+        TabIdleView {
+            id,
+            on_screen: false,
+            audio_playing: false,
+            pinned: false,
+            loading: false,
+            downloading: false,
+            asking: false,
+        }
     }
 
     const LIMIT: Option<Duration> = Some(Duration::from_secs(60));
@@ -133,6 +144,17 @@ mod tests {
         assert!(TabIdleView { pinned: true, ..tab(node(1)) }.busy());
         assert!(TabIdleView { loading: true, ..tab(node(1)) }.busy());
         assert!(TabIdleView { downloading: true, ..tab(node(1)) }.busy());
+    }
+
+    #[test]
+    fn a_tab_with_asks_is_busy() {
+        assert!(TabIdleView { asking: true, ..tab(node(1)) }.busy());
+        let t0 = Instant::now();
+        let mut clock = IdleClock::default();
+        clock.sweep(t0, LIMIT, [tab(node(1))]);
+        let later = t0 + Duration::from_secs(90);
+        assert!(clock.sweep(later, LIMIT, [TabIdleView { asking: true, ..tab(node(1)) }]).is_empty());
+        assert!(clock.sweep(later + Duration::from_secs(30), LIMIT, [tab(node(1))]).is_empty(), "its clock restarted");
     }
 
     #[test]

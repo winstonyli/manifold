@@ -29,9 +29,10 @@ pub(crate) enum Verdict {
     Stay,
 }
 
-/// Only a manual sleep discards a dirty form: it is an explicit act; idle sleep and a jar switch wait.
-pub(crate) fn verdict(why: SleepWhy, state: &PageState) -> Verdict {
-    if why != SleepWhy::Manual && state.dirty_form {
+/// Only a manual sleep discards a dirty form or an open ask (`asking`): it is an explicit act; idle sleep and a jar
+/// switch wait.
+pub(crate) fn verdict(why: SleepWhy, state: &PageState, asking: bool) -> Verdict {
+    if why != SleepWhy::Manual && (state.dirty_form || asking) {
         Verdict::Stay
     } else {
         Verdict::Sleep
@@ -109,9 +110,9 @@ mod tests {
     /// Only a manual sleep discards a dirty form.
     #[test]
     fn only_idle_sleep_stays_awake_for_a_dirty_form() {
-        assert_eq!(verdict(SleepWhy::Idle, &state(true)), Verdict::Stay);
-        assert_eq!(verdict(SleepWhy::Idle, &state(false)), Verdict::Sleep);
-        assert_eq!(verdict(SleepWhy::Manual, &state(true)), Verdict::Sleep);
+        assert_eq!(verdict(SleepWhy::Idle, &state(true), false), Verdict::Stay);
+        assert_eq!(verdict(SleepWhy::Idle, &state(false), false), Verdict::Sleep);
+        assert_eq!(verdict(SleepWhy::Manual, &state(true), false), Verdict::Sleep);
     }
 
     #[test]
@@ -131,8 +132,8 @@ mod tests {
 
     #[test]
     fn a_jar_switch_stays_awake_for_a_dirty_form() {
-        assert_eq!(verdict(SleepWhy::JarSwitch, &state(true)), Verdict::Stay);
-        assert_eq!(verdict(SleepWhy::JarSwitch, &state(false)), Verdict::Sleep);
+        assert_eq!(verdict(SleepWhy::JarSwitch, &state(true), false), Verdict::Stay);
+        assert_eq!(verdict(SleepWhy::JarSwitch, &state(false), false), Verdict::Sleep);
     }
 
     #[test]

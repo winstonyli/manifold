@@ -160,7 +160,14 @@ fn button_events_are_queued_past_the_cap() {
     });
     assert!(queue.push(up), "a release must not be dropped: the page would keep the button down");
     assert!(queue.push(HostToView::Input(InputEvent::PointerCancel { buttons: 0 })));
+    // An answer is the engine's only way out of a blocked dialog: past the cap too, and never merged into another.
+    let answer = |id| HostToView::Answer { id, answer: manifold_view_protocol::Answer::Cancel };
+    assert!(queue.push(answer(1)) && queue.push(answer(2)), "an answer must not be dropped: the page stays blocked");
     assert!(!queue.push(url(SEND_QUEUE_CAP)), "other messages still obey the cap");
+    let sent = drain(&mut queue);
+    let ids: Vec<u32> =
+        sent.iter().filter_map(|m| if let HostToView::Answer { id, .. } = m { Some(*id) } else { None }).collect();
+    assert_eq!(ids, [1, 2]);
 }
 
 #[test]

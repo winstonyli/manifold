@@ -365,6 +365,10 @@ pub enum HostToView {
     /// `ViewToHost::PageText`, or stays silent when it cannot or the page has none. Sent a moment after a load ends
     /// and just before a tab sleeps.
     QueryPageText,
+    /// The answer to `ViewToHost::Ask` `id` (the user's, or the app's default for an ask it will not show). The
+    /// host reads an answer the ask does not admit (`Ask::admits`) as `Ask::default_answer`. Never refused or
+    /// coalesced by the app's send queue.
+    Answer { id: u32, answer: Answer },
 }
 
 /// The script every engine that reports `JsonBody`/`RedirectableContent` (all but CEF, which
@@ -408,6 +412,87 @@ pub const PAGE_STATE_SCRIPT: &str = "(function(){var d=false;var els=document.qu
 /// keep their pointer and mouse events. CEF needs none: it cancels the drag itself (s2). The `auxclick` listener swallows
 /// the button-0 `auxclick` a WebKitGTK cancel (`PointerCancel`) would otherwise deliver to the page (spec "Cancel", g1).
 pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preventDefault(), true);addEventListener('auxclick', e => { if (e.button === 0) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);";
+
+/// A rectangle in the surface pixels `InputEvent` uses.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// What an engine wants the user to answer: a script dialog, or a `<select>` list the app draws.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Ask {
+    Dialog {
+        message: String,
+        kind: DialogKind,
+    },
+    /// `rect` is the element's; `items` one flat list in page order; `selected` indexes `items`.
+    Select {
+        rect: Rect,
+        items: Vec<SelectItem>,
+        selected: Option<u32>,
+    },
+}
+
+/// Which script dialog a `Ask::Dialog` is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum DialogKind {
+    Alert,
+    Confirm,
+    Prompt {
+        default: String,
+    },
+    /// `beforeunload`; the message is empty.
+    Leave,
+}
+
+/// One entry of a `Ask::Select` list. A group label is an item with `group: true`: drawn as a header, never pickable
+/// (kept apart from `enabled: false` because the two look different).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectItem {
+    pub label: String,
+    pub group: bool,
+    pub enabled: bool,
+}
+
+/// The answer to an `Ask` (`HostToView::Answer`): `Alert` takes `Ok`; `Confirm` `Ok`/`Cancel`; `Prompt`
+/// `Text`/`Cancel`; `Leave` `Ok` (leave) or `Cancel` (stay); `Select` `Pick`/`Cancel` (unchanged).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Answer {
+    Ok,
+    Cancel,
+    Text(String),
+    /// An index into the `Select`'s `items`.
+    Pick(u32),
+}
+
+impl Ask {
+    /// What the engine gets when nobody answers: `Ok` for an alert, `Cancel` for everything else.
+    pub fn default_answer(&self) -> Answer {
+        match self {
+            Ask::Dialog { kind: DialogKind::Alert, .. } => Answer::Ok,
+            _ => Answer::Cancel,
+        }
+    }
+
+    /// Whether `answer` is one this ask takes (the table in `Answer`'s doc; a `Pick` must be an enabled, non-group
+    /// item in range).
+    pub fn admits(&self, answer: &Answer) -> bool {
+        match (self, answer) {
+            (Ask::Dialog { kind: DialogKind::Alert, .. }, Answer::Ok) => true,
+            (Ask::Dialog { kind: DialogKind::Confirm | DialogKind::Leave, .. }, Answer::Ok | Answer::Cancel) => true,
+            (Ask::Dialog { kind: DialogKind::Prompt { .. }, .. }, Answer::Text(_) | Answer::Cancel) => true,
+            (Ask::Select { .. }, Answer::Cancel) => true,
+            (Ask::Select { items, .. }, Answer::Pick(i)) => {
+                items.get(*i as usize).is_some_and(|item| item.enabled && !item.group)
+            }
+            _ => false,
+        }
+    }
+}
 
 /// A tab's page state at the moment of `HostToView::QueryPageState`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -660,6 +745,10 @@ pub enum ViewToHost {
     PageText { text: String },
     /// The cursor the page's element under the pointer resolved to. A host sends it whenever its engine reports one.
     Cursor { cursor: PageCursor },
+    /// The engine wants an answer from the user (`Ask`). `id` is the host's own counter, unique for the host's life.
+    Ask { id: u32, ask: Ask },
+    /// The engine took ask `id` back, or a navigation ended it: it will not take an answer.
+    AskWithdrawn { id: u32 },
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

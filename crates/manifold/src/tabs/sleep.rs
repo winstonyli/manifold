@@ -65,11 +65,12 @@ impl App {
     }
 
     /// Second phase: the engine's answer. Idle sleep stays awake for a dirty
-    /// form (and restarts that tab's idle clock); otherwise the tab sleeps,
-    /// keeping its scroll position for the wake.
+    /// form or an open ask, which may have arrived after the query went out (and restarts that tab's idle clock);
+    /// otherwise the tab sleeps, keeping its scroll position for the wake.
     pub(crate) fn finish_sleep(&mut self, id: NodeId, state: PageState) {
         let Some(pending) = self.scoped.pending_sleeps.remove(&id) else { return };
-        match state::verdict(pending.why, &state) {
+        let asking = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| !t.tab.asks.is_empty());
+        match state::verdict(pending.why, &state, asking) {
             Verdict::Stay => self.idle_clock.restart(id, std::time::Instant::now()),
             Verdict::Sleep => {
                 self.sleep_now(id, Some((state.scroll_x, state.scroll_y)));
@@ -140,6 +141,7 @@ impl App {
                     pinned: self.doc.mirror.pinned(*id),
                     loading: t.loading,
                     downloading: downloading.contains(id),
+                    asking: !t.tab.asks.is_empty(),
                 })
             })
             .collect()
