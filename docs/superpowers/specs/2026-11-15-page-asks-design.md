@@ -52,10 +52,10 @@ hook and CEF gives only the popup's pixels.
 - A "stop this page from showing dialogs" option, and a badge on a card whose hidden tab is waiting on a dialog.
 - Naming the frame that asked: a dialog names the tab's host, so one from a cross-origin iframe names the top page
   (my call; WebView2, CEF and WebKitGTK know the frame's origin, Servo does not).
-- A `<select>` inside a cross-origin iframe on WebView2 and CEF: covered only if the script reaches that frame (Risks).
+- A `<select>` inside a nested cross-origin iframe chain: P2 showed the script runs in and posts from a one-level
+  cross-origin iframe on WebView2 and CEF; deeper chains were not tried.
 - A `beforeunload` guard inside a cross-origin iframe when a tab is closed: the probe cannot reach it (Risk P7).
 - A `beforeunload` handler that only sets `e.returnValue = ''`: no engine reads it back as a guard (Risk P7).
-- Nested cross-origin iframe chains: the P2 probe covered one level only.
 
 ## Anti-goals
 
@@ -374,16 +374,16 @@ Decided 2026-11-18 (from d2):
   `<body onbeforeunload>` and listeners, and `returnValue`/`defaultPrevented` read back; Servo's support for
   `BeforeUnloadEvent` and `navigator.userActivation` (where the latter is missing, every guarded page asks, and the
   gate's per-engine table records it). Settled 2026-11-18 (runs `asks-p7-webview2`, `asks-p7-cef`, `asks-p7-servo2`,
-  `asks-p7-webkit`): all four engines have `navigator.userActivation` and `createEvent('BeforeUnloadEvent')`. Per
-  shape, identically on all four: `onbeforeunload` or `<body onbeforeunload>` returning a string reads as a guard
+  `asks-p7-webkit`): all four engines have `navigator.userActivation` and `createEvent('BeforeUnloadEvent')`. Per shape,
+  identically on all four: `onbeforeunload` or `<body onbeforeunload>` returning a string reads as a guard
   (`returnValue` set, `defaultPrevented` true); `preventDefault()` reads as a guard; `returnValue = 'x'` reads as a
-  guard (`defaultPrevented` false); `returnValue = ''` reads as no guard on every engine (moved to Non-goals); no
-  handler is no guard. `userActivation.hasBeenActive` / `isActive` before the first click: WebView2 true/true (inferred:
-  the host's navigate counts as a gesture), CEF false/false, Servo false/false, WebKit true/false; after a click true/true
-  everywhere, still so 500 ms later. So the activation filter does nothing on WebView2 and WebKit at load. Cross-origin child frames are out of the script's reach, so a guard there is
-  missed (Non-goals). A handler that only sets `e.returnValue = ''` (an old idiom Chromium and WebKit still honour on
-  a real unload) reads back as no guard; no engine exposes it (above), so it joins the
-  Non-goals.
+  guard (`defaultPrevented` false); `returnValue = ''` reads as no guard; no handler is no guard.
+  `userActivation.hasBeenActive` / `isActive` before the first click: WebView2 true/true (inferred: the host's navigate
+  counts as a gesture), CEF false/false, Servo false/false, WebKit true/false; after a click true/true everywhere, still
+  so 500 ms later. So the activation filter does nothing on WebView2 and WebKit at load. The close-time `leave_guard`
+  probe is evaluated from the top frame and reaches only same-origin frames, so a guard in a cross-origin frame is
+  missed (Non-goals); the select script is P2. A handler that only sets `e.returnValue = ''` (an old idiom Chromium and
+  WebKit still honour on a real unload) reads back as no guard on every engine, so it joins the Non-goals.
 - Checked, no risk: Servo writes "ALERT: <message>" to stdout for every alert, and a host's stdout goes to its log
   file (`process_manager.rs:1023`), not the protocol pipe.
 
