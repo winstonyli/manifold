@@ -33,9 +33,8 @@ pub(crate) struct PageInput {
     pub(crate) key_modifiers: u8,
     /// Click counts for page presses (`InputEvent::MouseDown::click_count`).
     pub(crate) click_counter: click_count::ClickCounter,
-    /// Physical keys of a shortcut chord pressed in Tab view, whose release (and typed text) must not
-    /// reach the page either (`shortcuts::claims_chord`).
-    pub(crate) swallowed_keys: std::collections::HashSet<WinitKeyCode>,
+    /// The keys whose press the page got: a release reaches the page exactly when its key is here (`page_key`).
+    pub(crate) keys_down: std::collections::HashSet<WinitKeyCode>,
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -426,39 +425,44 @@ impl App {
 
     /// `to_page`: the tab view is showing and egui didn't take the event.
     fn on_key(&mut self, event: &winit::event::KeyEvent, to_page: bool) {
-        // A key we take as a shortcut isn't also the page's: its press, text and release stay here.
-        let swallowed = match (event.physical_key, event.state) {
-            (PhysicalKey::Code(code), ElementState::Pressed)
-                if crate::shortcuts::claims_chord(code, self.page_input.key_modifiers) =>
-            {
-                self.page_input.swallowed_keys.insert(code);
-                true
-            }
-            (PhysicalKey::Code(code), ElementState::Released) => self.page_input.swallowed_keys.remove(&code),
-            _ => false,
+        self.page_key(event.physical_key, event.state, event.text.as_deref(), to_page);
+    }
+
+    /// A press reaches the page only when `to_page`, no shortcut claims it and the focused tab shows no ask; a
+    /// press that reaches it joins `keys_down`. A release reaches the page exactly when its key is in `keys_down`,
+    /// whatever `to_page` says, so a held key is always let go and a chord's or an ask-time key's release stays home.
+    pub(crate) fn page_key(&mut self, key: PhysicalKey, state: ElementState, text: Option<&str>, to_page: bool) {
+        let code = match key {
+            PhysicalKey::Code(code) => Some(code),
+            PhysicalKey::Unidentified(_) => None,
         };
-        if !to_page || swallowed {
-            return;
-        }
         let modifiers = self.page_input.key_modifiers;
-        if let Some(node) = self.focused_tab_mut() {
-            if let Some(key) = translate_key_code(event.physical_key) {
-                let input = match event.state {
-                    ElementState::Pressed => InputEvent::KeyDown { key, modifiers },
-                    ElementState::Released => InputEvent::KeyUp { key, modifiers },
-                };
-                node.tab.send(&HostToView::Input(input));
+        match state {
+            ElementState::Pressed => {
+                let held_back = self.focused.is_some_and(|id| self.tab_shows_ask(id));
+                if !to_page || held_back || code.is_some_and(|c| crate::shortcuts::claims_chord(c, modifiers)) {
+                    return;
+                }
+                let Some(node) = self.focused_tab_mut() else { return };
+                if let Some(key) = translate_key_code(key) {
+                    node.tab.send(&HostToView::Input(InputEvent::KeyDown { key, modifiers }));
+                }
+                // The produced text (after layout/shift/dead-key processing) is separate from the physical key
+                // above: a page's text field wants this, a shortcut wants the key. winit reports `text` on the
+                // press only.
+                for ch in text.unwrap_or_default().chars() {
+                    node.tab.send(&HostToView::Input(InputEvent::Char { codepoint: ch as u32 }));
+                }
+                if let Some(code) = code {
+                    self.page_input.keys_down.insert(code);
+                }
             }
-            // The produced text (after layout/shift/dead-key
-            // processing) is separate from the physical key
-            // above — a page's text field wants this, a
-            // shortcut wants the key. winit only reports
-            // `text` on the press, not the release.
-            if event.state == ElementState::Pressed {
-                if let Some(text) = &event.text {
-                    for ch in text.chars() {
-                        node.tab.send(&HostToView::Input(InputEvent::Char { codepoint: ch as u32 }));
-                    }
+            ElementState::Released => {
+                if !code.is_some_and(|c| self.page_input.keys_down.remove(&c)) {
+                    return;
+                }
+                if let (Some(node), Some(key)) = (self.focused_tab_mut(), translate_key_code(key)) {
+                    node.tab.send(&HostToView::Input(InputEvent::KeyUp { key, modifiers }));
                 }
             }
         }

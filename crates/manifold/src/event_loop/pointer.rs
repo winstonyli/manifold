@@ -51,14 +51,15 @@ impl App {
         let ppp = self.ppp();
         let over_page = self.pointer_in_content(x, y)
             && !crate::input::covered(&self.egui_ctx, egui::pos2((x / ppp) as f32, (y / ppp) as f32));
-        over_page.then(|| self.focused_view_tab()).flatten()
+        // An ask over the tab holds its page's pointer (`tab_shows_ask`).
+        over_page.then(|| self.focused_view_tab()).flatten().filter(|&id| !self.tab_shows_ask(id))
     }
 
-    /// Ends a page gesture whose tab is no longer the focused view tab, with a cancel while the old tab can still
-    /// hear it. Runs first in each pointer event and once per frame before `sync_tab_visibility`.
+    /// Ends a page gesture whose tab is no longer the focused view tab or now shows an ask, with a cancel while the
+    /// old tab can still hear it. Runs first in each pointer event and once per frame before `sync_tab_visibility`.
     pub(crate) fn settle_press(&mut self) {
         if let Some(page) = self.page_input.press.and_then(|p| p.page) {
-            if self.focused_view_tab() != Some(page) {
+            if self.focused_view_tab() != Some(page) || self.tab_shows_ask(page) {
                 self.cancel_press();
             }
         }

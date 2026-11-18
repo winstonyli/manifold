@@ -101,6 +101,9 @@ fn show(message: &HostToView) -> String {
         HostToView::Input(InputEvent::MouseUp { button, click_count, .. }) => format!("up {button:?} {click_count}"),
         HostToView::Input(InputEvent::PointerCancel { buttons }) => format!("cancel {buttons}"),
         HostToView::Input(InputEvent::Scroll { .. }) => "scroll".into(),
+        HostToView::Input(InputEvent::KeyDown { key, .. }) => format!("kd {key:?}"),
+        HostToView::Input(InputEvent::KeyUp { key, .. }) => format!("ku {key:?}"),
+        HostToView::Input(InputEvent::Char { .. }) => "char".into(),
         HostToView::SetVisible(visible) => format!("vis {visible}"),
         other => format!("{other:?}"),
     }
@@ -688,6 +691,116 @@ fn a_background_panel_inside_content_is_not_covered_but_a_foreground_area_is() {
     frame();
     assert!(crate::input::covered(&ctx, area_at + egui::vec2(30.0, 30.0)), "the foreground area's centre");
     assert!(!crate::input::covered(&ctx, centre), "bare content under a background panel");
+}
+
+/// The host raises a dialog on tab `id`; `frame` then shows it (or not, on a hidden tab).
+fn ask(app: &mut App, id: NodeId) {
+    let confirm =
+        manifold_view_protocol::Ask::Dialog { message: "m".into(), kind: manifold_view_protocol::DialogKind::Confirm };
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(1, confirm);
+}
+
+fn key(app: &mut App, code: winit::keyboard::KeyCode, state: winit::event::ElementState, to_page: bool, text: &str) {
+    let text = (!text.is_empty()).then_some(text);
+    app.page_key(winit::keyboard::PhysicalKey::Code(code), state, text, to_page);
+}
+
+#[test]
+fn an_ask_takes_the_pointer_from_its_page() {
+    let (mut app, a, mut pa) = rig();
+    ask(&mut app, a);
+    frames(&mut app, false);
+    assert_eq!(app.point_owner(), None);
+    app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    assert_eq!(got(&mut pa), Vec::<String>::new(), "no wheel, no move while it shows");
+    app.answer_page_ask(a, manifold_view_protocol::Answer::Ok);
+    let mut out = egui::PlatformOutput::default();
+    app.sync_page_pointer(&mut out);
+    assert_eq!(got(&mut pa).iter().filter(|m| m.starts_with("Answer")).count(), 1, "the answer");
+    assert_eq!(app.point_owner(), Some(a));
+}
+
+#[test]
+fn the_move_after_an_answer_is_the_re_entry_move() {
+    let (mut app, a, mut pa) = rig();
+    app.on_cursor_moved(CONTENT.0, CONTENT.1);
+    let _ = got(&mut pa);
+    ask(&mut app, a);
+    frames(&mut app, false);
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    app.answer_page_ask(a, manifold_view_protocol::Answer::Ok);
+    let _ = got(&mut pa);
+    frames(&mut app, false);
+    app.sync_page_pointer(&mut egui::PlatformOutput::default());
+    assert!(got(&mut pa).iter().any(|m| m == "mv0" || m == "re"), "a move at the pointer");
+}
+
+#[test]
+fn a_press_in_progress_ends_when_the_ask_shows() {
+    let (mut app, a, mut pa) = rig();
+    down(&mut app, Win::Left);
+    ask(&mut app, a);
+    frames(&mut app, false);
+    assert_eq!(app.page_input.press, None);
+    assert_eq!(got(&mut pa), s(&["down Left 1", "cancel 1"]));
+    // An ask on a hidden tab leaves the focused tab's press alone.
+    let (mut app, _a, mut pa, b, _pb) = rig2();
+    down(&mut app, Win::Left);
+    ask(&mut app, b);
+    frames(&mut app, false);
+    assert_eq!(app.page_input.press, Some(Press { page: Some(_a), held: LEFT }));
+    assert_eq!(got(&mut pa), s(&["down Left 1"]));
+}
+
+#[test]
+fn a_key_held_before_the_ask_is_released_to_the_page() {
+    use winit::keyboard::KeyCode::KeyA;
+    let (mut app, a, mut pa) = rig();
+    key(&mut app, KeyA, Pressed, true, "a");
+    ask(&mut app, a);
+    frames(&mut app, false);
+    key(&mut app, KeyA, Released, false, "");
+    let sent = got(&mut pa);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[0].starts_with("kd ") && sent[1] == "char" && sent[2].starts_with("ku "), "{sent:?}");
+    assert!(app.page_input.keys_down.is_empty());
+}
+
+#[test]
+fn a_key_pressed_during_an_ask_never_reaches_the_page() {
+    use winit::keyboard::KeyCode::KeyB;
+    let (mut app, a, mut pa) = rig();
+    ask(&mut app, a);
+    frames(&mut app, false);
+    key(&mut app, KeyB, Pressed, true, "b");
+    key(&mut app, KeyB, Released, true, "");
+    app.answer_page_ask(a, manifold_view_protocol::Answer::Ok);
+    key(&mut app, KeyB, Released, true, "");
+    assert!(got(&mut pa).iter().all(|m| m.starts_with("Answer")), "no KeyDown, Char or KeyUp");
+}
+
+#[test]
+fn a_claimed_chords_release_stays_home() {
+    use winit::keyboard::KeyCode::KeyW;
+    let (mut app, _a, mut pa) = rig();
+    app.page_input.key_modifiers = manifold_view_protocol::modifiers::CONTROL;
+    key(&mut app, KeyW, Pressed, true, "w");
+    app.page_input.key_modifiers = 0;
+    key(&mut app, KeyW, Released, true, "");
+    assert_eq!(got(&mut pa), Vec::<String>::new());
+    assert!(app.page_input.keys_down.is_empty());
+}
+
+#[test]
+fn losing_focus_releases_held_keys_to_the_page() {
+    use winit::keyboard::KeyCode::KeyA;
+    let (mut app, _a, mut pa) = rig();
+    key(&mut app, KeyA, Pressed, true, "");
+    app.on_window_focus(false);
+    assert!(app.page_input.keys_down.is_empty());
+    let sent = got(&mut pa);
+    assert!(sent.len() == 2 && sent[1].starts_with("ku "), "{sent:?}");
 }
 
 mod sync;

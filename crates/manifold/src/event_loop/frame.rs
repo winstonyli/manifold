@@ -223,9 +223,8 @@ impl App {
         egui::pos2(self.page_input.cursor_pos.0 as f32 / ppp, self.page_input.cursor_pos.1 as f32 / ppp)
     }
 
-    /// Window focus changed. A chord's key-up can be lost while the window is
-    /// in the background (Alt-Tab mid-chord); a key left in `swallowed_keys`
-    /// would then swallow that key's next real release in the page. A mouse button's up can be lost the same way, and
+    /// Window focus changed. A key's up can be lost while the window is in the background (Alt-Tab mid-chord): the
+    /// page gets a `KeyUp` for each key it saw go down, or it would see the key stuck. A mouse button's up can be lost the same way, and
     /// egui keeps it down: a connect-drag (and a line press) ends here, or the next ordinary click would link. A card
     /// drag ends as a release where the card is (`release_drag` saves its pos), never as a drop onto what is under it,
     /// and egui's own drag stops too: with the button still down it would carry on, the card following the pointer
@@ -233,7 +232,15 @@ impl App {
     /// likewise; its engine gets no release (one outside the view clicks, page cursor spec "Cancel").
     pub(crate) fn on_window_focus(&mut self, focused: bool) {
         if !focused {
-            self.page_input.swallowed_keys.clear();
+            let held: Vec<_> = self.page_input.keys_down.iter().copied().collect();
+            for code in held {
+                self.page_key(
+                    winit::keyboard::PhysicalKey::Code(code),
+                    winit::event::ElementState::Released,
+                    None,
+                    false,
+                );
+            }
             self.cancel_connect();
             self.link.line_press = None;
             if self.interaction.dragging.is_some() {
@@ -446,14 +453,6 @@ mod tests {
         app.handle_screenshot_result(Some("shot.png".into()), Some(Ok(())));
         assert!(app.toasts.save_toast_queue.iter().any(|t| t == "Saved shot.png"));
         assert!(app.debug.pending_print_to_pdf.is_some(), "still waiting for its own capture");
-    }
-
-    #[test]
-    fn losing_focus_forgets_swallowed_keys() {
-        let mut app = App::default();
-        app.page_input.swallowed_keys.insert(winit::keyboard::KeyCode::ArrowLeft);
-        app.on_window_focus(false);
-        assert!(app.page_input.swallowed_keys.is_empty());
     }
 
     #[test]
