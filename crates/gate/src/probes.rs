@@ -182,6 +182,26 @@ pub(crate) fn asks_page(query: &str, guard: bool) -> String {
     )
 }
 
+/// The outer page of the `asks` stage's `frame-nav` row: `select_page`'s select and an iframe on `src` (another origin's
+/// `/frgo`), which keeps navigating itself.
+pub(crate) fn asks_frame_outer(src: &str) -> String {
+    format!(
+        "{}<iframe src=\"{}\" style=\"position:absolute;left:300px;top:10px;width:300px;height:100px\"></iframe>",
+        select_page("nav"),
+        src.replace('"', "")
+    )
+}
+
+/// The inner page of the `frame-nav` row: beacons `fr <n>` at load and, 2 s later, navigates itself to `n + 1` with
+/// `location.href` (a frame's own navigation, as a link or a refreshing widget makes), until `n` is 40.
+pub(crate) fn frame_go(query: &str) -> String {
+    let n: u32 = query.parse().unwrap_or(1);
+    format!(
+        "<!doctype html><title>frgo</title><script>fetch('/m?t=fr&c={n}');         if ({n} < 40) setTimeout(() => {{ location.href = '/frgo?{}'; }}, 2000);</script>",
+        n + 1
+    )
+}
+
 /// The page of the `asks` stage's `<select>` rows: one single-choice select at CSS (10, 20), 200 x 30, holding a group
 /// `Group` over `alpha` (selected), `bravo`, `charlie` and a disabled `echo`. It beacons `geom <x> <y> <w> <h>` (the
 /// select's `getBoundingClientRect()` times `devicePixelRatio`: its place in physical pixels in this page's viewport) at
@@ -302,6 +322,8 @@ impl Site {
                     asks_page(&query, !matches!(query.as_str(), "2" | "plain")).as_bytes(),
                 ),
                 "/select" => response("200 OK", &[], "text/html", select_page(&query).as_bytes()),
+                "/askframe" => response("200 OK", &[], "text/html", asks_frame_outer(&param("src")).as_bytes()),
+                "/frgo" => response("200 OK", &[], "text/html", frame_go(&query).as_bytes()),
                 "/selouter" => response("200 OK", &[], "text/html", select_outer(&param("src")).as_bytes()),
                 "/cursor-next" => response("200 OK", &[], "text/html", CURSOR_NEXT_PAGE.as_bytes()),
                 "/data.json" => response("200 OK", &[], "application/json", br#"{"probe": [1, 2, 3]}"#),

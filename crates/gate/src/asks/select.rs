@@ -203,6 +203,42 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// The main page's list is open while its cross-origin iframe keeps navigating itself (`location.href`): a frame's
+    /// navigation is not the page's, so the list stays, and a pick still reaches the select (spec "Ending"). It
+    /// pins the engines whose top-level signal is not told apart from a frame's.
+    pub(super) fn frame_nav(&self) -> io::Result<()> {
+        let (v, work, exe) = (self.view, self.work, self.exe);
+        let (outer, inner) = (Site::start()?, Site::start()?);
+        let url = format!("{}?src={}", outer.url("/askframe"), inner.url("/frgo?1"));
+        let profile = work.join(format!("appdata-asks-framenav-{v}"));
+        seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
+        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-framenav-{v}.log"))?;
+        let inst = &mut inst;
+        inst.settle()?;
+        inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the page to load", || logged(&outer, "geom").0 > 0)?;
+        inst.export_until("framenav-tabview", State::tab_view)?;
+        inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
+        inst.send("WAITIDLE")?;
+        let at = self.select_at(&outer)?;
+        click(inst, at)?;
+        shown(inst, "framenav-open", "select")?;
+        let seen = inner.lines().iter().filter(|l| l.starts_with("fr ")).count();
+        let moved = poll("the iframe to navigate twice", STEP_TIMEOUT, || {
+            inner.lines().iter().filter(|l| l.starts_with("fr ")).count() >= seen + 2
+        });
+        let s = inst.export_state("framenav-after")?;
+        check(&format!("asks {v}: the iframe navigated itself while the list was open ({moved:?})"), moved.is_ok());
+        check(
+            &format!("asks {v}: and the main page's list is still open (got {})", kind_of(&s)),
+            kind_of(&s) == "select",
+        );
+        inst.send("ARROWDOWN")?;
+        inst.send("ENTER")?;
+        check(&format!("asks {v}: a pick still reaches the select"), wait_line(&outer, "change b", 1, 10));
+        quit(inst, &format!("asks {v} frame-nav"));
+        Ok(())
+    }
+
     /// A select in an iframe from another origin (another port): the frame's page script hands it up to the top page's,
     /// which offsets it by the frame's content box (`FRAME_BOX`) and posts it; the pick travels back down.
     pub(super) fn frame(&self) -> io::Result<()> {

@@ -377,7 +377,7 @@ Decided 2026-11-18 (from d2):
   Servo settled 2026-11-18 (run `t12-asks-servo1`, `gate asks`): `webview.load` on a clicked, guarded page never calls
   `request_unload`, so the app's navigation raises no `Leave` there (the gate's `nav-leave` is false for Servo) and the
   page leaves at once; `request_unload` came for a close only, and a close's `Leave` and Stay work as on the others.
-  The page's own navigation (`request_navigation`) and a promoted view end open asks.
+  The page's own top-level navigation (`LoadStatus::Started`, sent for a top-level document only; a child frame's navigation does not end asks, pinned by the `frame-nav` rows) and a promoted view end open asks.
   WebView2 settled 2026-11-18 (run `t9-asks-green2`, `gate asks`): the app's `Navigate` on a clicked, guarded page raises a
   `Leave` that stays open (`NavigationStarting` does not fire first); Stay never requests the new page (the probe
   server sees no request) and the tab's url, set optimistically by the app, returns to the page's own within the

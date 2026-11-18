@@ -5,7 +5,7 @@
 //! `page_ask`. Four instances per engine: `dialogs` (the three dialogs, a click on a dialog's button, the app navigating
 //! away from a guarded page, a close with an alert showing), `close` (a guarded page that was clicked), `unclicked`
 //! (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard); `select` adds
-//! three for the `<select>` rows (`asks/select.rs`). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
+//! four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves the list open). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
 //! picks the engine.
 //! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
 
@@ -342,6 +342,7 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         guarded(&format!("{view} asks unclicked"), || run.unclicked());
         guarded(&format!("{view} asks hidden"), || run.hidden());
         guarded(&format!("{view} asks select"), || run.select());
+        guarded(&format!("{view} asks frame-nav"), || run.frame_nav());
         guarded(&format!("{view} asks switch"), || run.switch());
         guarded(&format!("{view} asks frame"), || run.frame());
     }

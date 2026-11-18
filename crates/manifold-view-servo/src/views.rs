@@ -343,6 +343,11 @@ impl WebViewDelegate for Delegate {
     }
 
     fn notify_load_status_changed(&self, webview: WebView, status: servo::LoadStatus) {
+        // `Started` is sent only for a top-level document (servo-script `document.rs`, `is_top_level()`), so a child
+        // frame's own navigation, which `request_navigation` and `load_web_resource` also report, does not end the asks.
+        if matches!(status, servo::LoadStatus::Started) {
+            self.asks.borrow_mut().push_back(Event::Navigating);
+        }
         if matches!(status, servo::LoadStatus::HeadParsed) {
             self.load.borrow_mut().head_parsed();
         }
@@ -387,9 +392,6 @@ impl WebViewDelegate for Delegate {
     fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
         if load.request().is_for_main_frame {
             self.load.borrow_mut().load_sent();
-            // Only the top level's own fetch ends the asks: `request_navigation` also fires for a child frame, and a
-            // frame that navigates must not dismiss the page's dialog or list.
-            self.asks.borrow_mut().push_back(Event::Navigating);
         }
     }
 

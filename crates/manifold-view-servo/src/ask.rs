@@ -29,7 +29,7 @@ pub(crate) enum Event {
     New(Box<ServoAsk>, Ask),
     /// Servo took the control back (`hide_embedder_control`).
     Hide(EmbedderControlId),
-    /// The top level started a document fetch (`load_web_resource`, main frame only): its open asks end.
+    /// The top level started a new document (`LoadStatus::Started`): its open asks end.
     Navigating,
 }
 
