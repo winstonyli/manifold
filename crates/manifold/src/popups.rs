@@ -9,6 +9,7 @@ mod confirm;
 mod dropdowns;
 mod find_bar;
 mod menus;
+mod page_ask;
 mod popup_frame;
 mod shortcuts_help;
 
@@ -17,6 +18,7 @@ pub(crate) use confirm::*;
 pub(crate) use dropdowns::*;
 pub(crate) use find_bar::*;
 pub(crate) use menus::*;
+pub(crate) use page_ask::*;
 pub(crate) use popup_frame::*;
 
 /// A `TextEdit` that a shortcut or click wants focused. The widget may not

@@ -21,6 +21,8 @@ pub(crate) struct PendingAsk {
     pub(crate) ask: Ask,
     /// A prompt's field, which starts as its `default` and which the user edits while the dialog is up.
     pub(crate) text: String,
+    /// A list's highlighted row: its `selected` item on arrival, then wherever the keys and pointer move it.
+    pub(crate) row: Option<u32>,
 }
 
 /// Whether a list has nothing the user could pick.
@@ -38,7 +40,11 @@ impl ViewTab {
             Ask::Dialog { kind: DialogKind::Prompt { default }, .. } => default.clone(),
             _ => String::new(),
         };
-        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, text });
+        let row = match &ask {
+            Ask::Select { selected, .. } => *selected,
+            _ => None,
+        };
+        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, text, row });
         if refuse {
             self.answer_at(self.asks.len() - 1, default);
         }

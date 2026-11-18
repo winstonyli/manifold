@@ -283,7 +283,7 @@ fn export_state_names_the_focused_tab_by_its_card_id() {
     assert_eq!(app.export_state()["focused"], serde_json::json!(CardId::from(node(1))));
 }
 
-/// `page_ask` is the focused shown ask (kind and message), `null` without one.
+/// `page_ask` is the focused shown ask (a dialog's kind and message, a list's items and row), `null` without one.
 #[test]
 fn page_ask_reports_the_focused_shown_ask() {
     use manifold_view_protocol::{Ask, DialogKind, ViewToHost};
@@ -296,6 +296,13 @@ fn page_ask_reports_the_focused_shown_ask() {
     app.handle_view_message(id, ViewToHost::Ask { id: 1, ask });
     let shown = app.export_state()["page_ask"].clone();
     assert_eq!(shown, serde_json::json!({"tab": id, "kind": "confirm", "message": "sure?"}));
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.answer_at(0, manifold_view_protocol::Answer::Ok);
+    let items = ["a", "b"].map(|l| manifold_view_protocol::SelectItem { label: l.into(), group: false, enabled: true });
+    let rect = manifold_view_protocol::Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
+    let ask = Ask::Select { rect, items: items.to_vec(), selected: Some(1) };
+    app.handle_view_message(id, ViewToHost::Ask { id: 2, ask });
+    let shown = app.export_state()["page_ask"].clone();
+    assert_eq!(shown, serde_json::json!({"tab": id, "kind": "select", "items": ["a", "b"], "row": 1}));
     app.focused = None;
     assert!(app.export_state()["page_ask"].is_null(), "not shown");
 }

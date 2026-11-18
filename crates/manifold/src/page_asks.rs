@@ -1,5 +1,6 @@
-//! The engine's open asks (`ViewToHost::Ask`) on the `App` side: which tab shows its front ask, and the per-frame
-//! sweep that ends the `Select`s that cannot be shown. The queue itself is `ViewTab::asks` (`process_manager::asks`).
+//! The engine's open asks (`ViewToHost::Ask`) on the `App` side: which tab shows its front ask, the dialogs and lists drawn
+//! for them, and the per-frame sweep that ends the `Select`s that cannot be shown. The queue itself is `ViewTab::asks`
+//! (`process_manager::asks`).
 
 use super::*;
 use crate::store::model::NodeId;
@@ -41,7 +42,8 @@ impl App {
             let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
             let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &tab.url)) else {
-                continue; // a list: drawn elsewhere
+                self.build_page_list(ui, id, pane, i == 0);
+                continue;
             };
             let front = tab.tab.asks.front_mut().expect("page_dialog_labels found it");
             let area_id = format!("page_ask_{id}_{:?}", front.origin);
@@ -68,6 +70,25 @@ impl App {
                 Some(false) => self.answer_page_ask(id, Answer::Cancel),
                 None => {}
             }
+        }
+    }
+
+    /// Draws tab `id`'s front `Select` under its element (`pane` is where the page is drawn) and answers it. Does
+    /// nothing when the front ask is not a list. `keys` is whether it owns the keyboard.
+    fn build_page_list(&mut self, ui: &mut egui::Ui, id: NodeId, pane: egui::Rect, keys: bool) {
+        let ppp = self.ppp() as f32;
+        let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
+        let Some(front) = tab.tab.asks.front_mut() else { return };
+        let Ask::Select { rect, items, .. } = &front.ask else { return };
+        // The element's rect is in the page's physical pixels: points, from the pane's corner.
+        let origin = pane.min + egui::vec2(rect.x as f32, rect.y as f32) / ppp;
+        let anchor = egui::Rect::from_min_size(origin, egui::vec2(rect.w as f32, rect.h as f32) / ppp);
+        let area_id = format!("page_ask_{id}_{:?}", front.origin);
+        let result = page_list(ui, &area_id, anchor, items, &mut front.row, keys);
+        match result {
+            Some(Some(pick)) => self.answer_page_ask(id, Answer::Pick(pick)),
+            Some(None) => self.answer_page_ask(id, Answer::Cancel),
+            None => {}
         }
     }
 

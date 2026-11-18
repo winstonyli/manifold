@@ -238,3 +238,58 @@ fn a_prompt_opens_with_its_default_and_answers_with_the_field() {
     frame(4, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
     assert_eq!(answers(&mut pa), [(1, Answer::Text("bob".into()))]);
 }
+
+/// A list of three items, the middle one selected, on a 100x20 element at (40, 60) physical pixels.
+fn list() -> Ask {
+    let items = ["a", "b", "c"].map(|l| SelectItem { label: l.into(), group: false, enabled: true }).to_vec();
+    Ask::Select { rect: Rect { x: 40.0, y: 60.0, w: 100.0, h: 20.0 }, items, selected: Some(1) }
+}
+
+/// Draws the app's page asks `n` frames, the last with `events`.
+fn draw(app: &mut App, from: usize, n: usize, events: Vec<egui::Event>) {
+    let ctx = app.egui_ctx.clone();
+    for k in 0..n {
+        let raw = egui::RawInput {
+            time: Some((from + k) as f64),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0))),
+            events: if k + 1 == n { events.clone() } else { vec![] },
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.build_page_dialogs(ui));
+        out.textures_delta.clear();
+    }
+}
+
+#[test]
+fn a_list_opens_on_its_selected_item_and_answers_the_pick_or_a_cancel() {
+    use crate::theme::testutil::key_event as key;
+    let (mut app, a, mut pa, _b, _pb) = rig();
+    raise(&mut app, a, 1, list());
+    draw(&mut app, 0, 4, vec![]);
+    assert!(answers(&mut pa).is_empty(), "it waits");
+    draw(&mut app, 4, 1, vec![key(egui::Key::ArrowDown)]);
+    draw(&mut app, 5, 1, vec![key(egui::Key::Enter)]);
+    assert_eq!(answers(&mut pa), [(1, Answer::Pick(2))]);
+
+    raise(&mut app, a, 2, list());
+    draw(&mut app, 6, 4, vec![]);
+    draw(&mut app, 10, 1, vec![key(egui::Key::Enter)]);
+    assert_eq!(answers(&mut pa), [(2, Answer::Pick(1))], "the selected item is the highlight on open");
+    raise(&mut app, a, 3, list());
+    draw(&mut app, 11, 4, vec![]);
+    draw(&mut app, 15, 1, vec![key(egui::Key::Escape)]);
+    assert_eq!(answers(&mut pa), [(3, Answer::Cancel)]);
+}
+
+#[test]
+fn a_list_sits_under_its_element_in_its_tabs_pane() {
+    let (mut app, a, _pa, _b, _pb) = rig();
+    raise(&mut app, a, 1, list());
+    draw(&mut app, 0, 4, vec![]);
+    let ppp = app.ppp() as f32;
+    let pane = app.content_panes_points(ppp)[0].0;
+    let rect = app.egui_ctx.memory(|m| m.area_rect(egui::Id::new(format!("page_ask_{a}_Host(1)"))));
+    let rect = rect.expect("the list is drawn");
+    let (x, bottom) = (pane.min.x + 40.0 / ppp, pane.min.y + 80.0 / ppp);
+    assert!((rect.left() - x).abs() < 1.0 && (rect.top() - bottom).abs() < 1.0, "{rect:?} vs ({x}, {bottom})");
+}

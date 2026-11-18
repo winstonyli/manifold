@@ -76,13 +76,18 @@ impl App {
         })
     }
 
-    /// `export_state`'s `page_ask`: the focused tab's shown dialog as `{tab, kind, message}`, else null. Its buttons
-    /// are in `controls` by name.
+    /// `export_state`'s `page_ask`: the focused tab's shown ask, else null: a dialog as `{tab, kind, message}`, a list
+    /// as `{tab, kind: "select", items (the labels), row (the highlighted index, or null)}`. Its buttons and rows are
+    /// in `controls` by name.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let ask = self.nodes.get(&id).and_then(|n| n.as_tab()).and_then(|t| t.tab.asks.front());
-        match ask.map(|a| &a.ask) {
-            Some(Ask::Dialog { message, kind }) => {
+        match ask.map(|a| (&a.ask, a.row)) {
+            Some((Ask::Select { items, .. }, row)) => {
+                let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+                json!({"tab": id, "kind": "select", "items": labels, "row": row})
+            }
+            Some((Ask::Dialog { message, kind }, _)) => {
                 let kind = match kind {
                     DialogKind::Alert => "alert",
                     DialogKind::Confirm => "confirm",
