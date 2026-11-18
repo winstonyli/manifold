@@ -381,6 +381,11 @@ impl FakePeer {
         assert!(self.writer.wait_idle(Duration::from_secs(10)), "the writer never went idle");
         std::iter::from_fn(|| self.channel.recv().ok()).collect()
     }
+
+    /// When the tab's writer first began its shutdown, even after the tab is dropped.
+    pub(crate) fn shutdown_started(&self) -> Option<std::time::Instant> {
+        self.writer.shutdown_started()
+    }
 }
 
 #[cfg(test)]

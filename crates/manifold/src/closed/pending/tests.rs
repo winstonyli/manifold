@@ -242,11 +242,15 @@ fn finishing_shuts_the_tabs_down_once_with_one_deadline() {
     let mut app = app("close-finish");
     let (a, mut pa) = tab(&mut app, "https://a/");
     let (b, mut pb) = tab(&mut app, "https://b/");
-    app.close_nodes([a, b]);
+    assert!(a < b, "ids are allocated in order");
+    // Closed b first; the shared start of the shutdowns goes by id, a first. Without it, each tab goes down when its
+    // own root closes (b, then a).
+    app.close_nodes([b, a]);
     for t in [a, b] {
         reply(&mut app, t, Some(false));
     }
     advance(&mut app);
+    assert!(pa.shutdown_started() <= pb.shutdown_started(), "every shutdown began before the first root closed");
     for peer in [&mut pa, &mut pb] {
         let sent = peer.sent();
         assert_eq!(sent.iter().filter(|m| matches!(m, HostToView::Shutdown)).count(), 1);
@@ -278,4 +282,22 @@ fn a_selected_group_and_its_member_close_as_one() {
     reply(&mut app, a, Some(false));
     advance(&mut app);
     assert_eq!(closed_ids(&app), [g], "only the group has a closed root");
+    app.reopen_node(g);
+    assert!(app.nodes.contains_key(&a), "the member comes back with its group: nothing closed or destroyed it twice");
+}
+
+/// A root that was removed while its close waited is skipped, not closed: `close_node_now` on it would still flush the
+/// creates that are pending (a save the finished close has no business making).
+#[test]
+fn a_root_unlinked_while_the_close_waits_is_skipped_at_finishing() {
+    let mut app = app("close-unlinked");
+    let (a, _pa) = tab(&mut app, "https://a/");
+    app.save_session();
+    app.close_node(a);
+    app.remove_node(a);
+    let fresh = add_note(&mut app, "made this tick");
+    assert!(app.doc.writes.has_creates(), "{fresh} is waiting to be saved");
+    advance(&mut app);
+    assert!(app.scoped.pending_closes.is_empty());
+    assert!(app.doc.writes.has_creates(), "nothing was closed, so nothing was flushed");
 }
