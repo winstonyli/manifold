@@ -28,7 +28,7 @@ pub(crate) struct DialogOptions<'a> {
 /// nothing focused, so Enter does nothing and Tab reaches the buttons.
 pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<bool> {
     let DialogOptions { area_id, title, detail, ok, cancel, destructive, text, centre, keys } = opts;
-    let (mut yes, mut no) = (false, false);
+    let (mut yes, mut no, mut button_focused) = (false, false, false);
     let area = egui::Area::new(egui::Id::new(area_id)).order(egui::Order::Foreground);
     let area = match centre {
         Some(rect) => area.fixed_pos(rect.center()).pivot(egui::Align2::CENTER_CENTER),
@@ -44,7 +44,8 @@ pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<b
                 let text = if i == 0 { text.weak() } else { text.color(crate::theme::accent(ui.visuals())) };
                 ui.add(egui::Label::new(text).wrap());
             }
-            let just_opened = popup_just_opened(ui.ctx(), egui::Id::new((area_id, "just_opened")), true) && keys;
+            // Fires on the first frame the dialog has the keyboard, so a waiting prompt focuses when its turn comes.
+            let just_opened = popup_just_opened(ui.ctx(), egui::Id::new((area_id, "just_opened")), keys);
             let has_field = text.is_some();
             if let Some(value) = text {
                 ui.add_space(6.0);
@@ -66,8 +67,11 @@ pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<b
                     main.request_focus();
                 }
                 yes = main.clicked();
+                button_focused = main.has_focus();
                 if let Some(label) = cancel {
-                    no = ui.button(label).clicked();
+                    let other = ui.button(label);
+                    no = other.clicked();
+                    button_focused |= other.has_focus();
                 }
             });
         });
@@ -78,7 +82,8 @@ pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<b
             yes |= cancel.is_none();
             no |= cancel.is_some();
         }
-        if !destructive && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+        // Enter is the focused button (which clicked itself above); with none focused, the main one.
+        if !destructive && !button_focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             yes = true;
         }
     }

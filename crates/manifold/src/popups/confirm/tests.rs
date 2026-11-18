@@ -206,3 +206,50 @@ fn a_prompt_returns_its_field() {
     assert_eq!(got, Some(true));
     assert_eq!(text, "x", "typing replaced the selection");
 }
+
+/// Enter means the focused button: Tab from the main button to Cancel (or Stay), and Enter cancels.
+#[test]
+fn enter_on_a_focused_cancel_cancels() {
+    use crate::theme::testutil::key_event;
+    for (ok, cancel) in [("Go", "Cancel"), ("Leave", "Stay")] {
+        let ctx = crate::theme::testutil::ctx(true);
+        let make = || DialogOptions { cancel: Some(cancel), ..opts("c", ok, false) };
+        for n in 0..4 {
+            frame(&ctx, n, vec![], |ui| {
+                confirm_dialog(ui, make());
+            });
+        }
+        let mut got = None;
+        frame(&ctx, 4, vec![key_event(egui::Key::Tab)], |ui| got = confirm_dialog(ui, make()));
+        assert_eq!(got, None, "Tab only moves focus");
+        frame(&ctx, 5, vec![], |ui| got = confirm_dialog(ui, make()));
+        frame(&ctx, 6, vec![key_event(egui::Key::Enter)], |ui| got = confirm_dialog(ui, make()));
+        assert_eq!(got, Some(false), "Enter on {cancel}");
+    }
+}
+
+/// A prompt that waited without the keyboard focuses and selects its field on the first frame it has it.
+#[test]
+fn a_waiting_prompt_focuses_when_it_gets_keys() {
+    use crate::theme::testutil::key_event;
+    let ctx = crate::theme::testutil::ctx(true);
+    let mut text = String::from("start");
+    let id = egui::Id::new(("w", "field"));
+    for n in 0..4 {
+        frame(&ctx, n, vec![], |ui| {
+            confirm_dialog(ui, DialogOptions { text: Some(&mut text), keys: false, ..opts("w", "OK", false) });
+        });
+    }
+    assert!(!ctx.memory(|m| m.has_focus(id)), "no focus while waiting");
+    for n in 4..7 {
+        frame(&ctx, n, vec![], |ui| {
+            confirm_dialog(ui, DialogOptions { text: Some(&mut text), ..opts("w", "OK", false) });
+        });
+    }
+    assert!(ctx.memory(|m| m.has_focus(id)), "focused once it has keys");
+    let mut got = None;
+    frame(&ctx, 7, vec![egui::Event::Text("x".into()), key_event(egui::Key::Enter)], |ui| {
+        got = confirm_dialog(ui, DialogOptions { text: Some(&mut text), ..opts("w", "OK", false) });
+    });
+    assert_eq!((got, text.as_str()), (Some(true), "x"), "typing replaced the selection");
+}
