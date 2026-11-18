@@ -305,7 +305,7 @@ mod tests {
         app.save_session();
         stored(&mut app, id, "secret words");
         app.sync_search_index(t0);
-        app.close_node(id);
+        app.close_node_now(id);
         assert!(!app.nodes.contains_key(&id), "the tab is closed");
         app.set_jar_ephemeral(jar, true);
         app.sync_search_index(t0 + SYNC_EVERY);

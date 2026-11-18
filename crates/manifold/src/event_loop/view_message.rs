@@ -14,6 +14,10 @@ impl App {
     pub(crate) fn handle_view_message(&mut self, tab_id: NodeId, msg: ViewToHost) -> bool {
         match msg {
             ViewToHost::FrameReady { .. } => {}
+            // A reply to a close's probe (`Some`) is the close's, ahead of the cookie hold; sleep's carries `None`.
+            ViewToHost::PageState(manifold_view_protocol::PageState { leave_guard: Some(guard), .. }) => {
+                self.page_state_for_close(tab_id, guard)
+            }
             ViewToHost::PageState(state) => {
                 if let Some(Held::PageState(state)) = self.hold_for_cookies(tab_id, Held::PageState(state)) {
                     self.finish_sleep(tab_id, state);

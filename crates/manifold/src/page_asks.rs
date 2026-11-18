@@ -3,6 +3,7 @@
 //! (`process_manager::asks`).
 
 use super::*;
+use crate::process_manager::AskOrigin;
 use crate::store::model::NodeId;
 use manifold_view_protocol::{Answer, Ask, DialogKind};
 
@@ -26,10 +27,13 @@ impl App {
         ids
     }
 
-    /// Sends the user's `answer` for tab `id`'s front ask and pops it.
+    /// Sends the user's `answer` for tab `id`'s front ask and pops it. A close's own `Leave` goes to its pending close
+    /// instead (`close_answered`), not to the host.
     pub(crate) fn answer_page_ask(&mut self, id: NodeId, answer: Answer) {
-        if let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-            tab.tab.answer_at(0, answer);
+        let leave = answer == Answer::Ok;
+        let origin = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.answer_at(0, answer));
+        if origin == Some(AskOrigin::Close) {
+            self.close_answered(id, leave);
         }
     }
 

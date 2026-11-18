@@ -141,10 +141,7 @@ impl App {
     /// shape `close_all_except` already has.
     pub(crate) fn close_all_at_current_level(&mut self) {
         let ids = self.tabs_at_current_level();
-        self.begin_tabs_shutdown(&ids);
-        for id in ids {
-            self.close_node(id);
-        }
+        self.close_nodes(ids);
     }
 
     /// Toggles `id`'s mute state and sends the real `SetMuted` — shared by
@@ -239,10 +236,7 @@ impl App {
             .copied()
             .filter(|&id| id != keep_id && self.nodes.get(&id).is_some_and(|n| n.runtime.saved_tab().is_some()))
             .collect();
-        self.begin_tabs_shutdown(&other_ids);
-        for id in other_ids {
-            self.close_node(id);
-        }
+        self.close_nodes(other_ids);
     }
 
     /// Tab view's "Pin All"/"Unpin All" buttons: sets every open tab's

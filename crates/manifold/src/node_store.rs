@@ -38,6 +38,9 @@ pub(crate) enum Removal {
 pub(crate) struct NodeScoped {
     /// Sleep requests awaiting the engine's `PageState` answer, by tab id.
     pub(crate) pending_sleeps: HashMap<NodeId, tabs::sleep::state::PendingSleep>,
+    /// Closes waiting on their pages' `beforeunload` answers (`close_nodes`). `forget` leaves them alone: each frame
+    /// re-reads whether a tab still exists and is live.
+    pub(crate) pending_closes: Vec<crate::closed::PendingClose>,
     /// Scroll positions of woken tabs, restored once their first load finishes.
     pub(crate) saved_scroll: HashMap<NodeId, tabs::sleep::state::SavedScroll>,
     /// Each tab's trail (`nav_history`): its pages as a tree, kept across an engine replacement, a close and a restart.
@@ -62,7 +65,15 @@ pub(crate) struct NodeScoped {
 impl NodeScoped {
     /// Drops `id`, a node removed for good, from every table and draft naming it.
     pub(crate) fn forget(&mut self, id: NodeId) {
-        let Self { pending_sleeps, saved_scroll, nav_history, level_views, naming_jar, renaming_group } = self;
+        let Self {
+            pending_sleeps,
+            pending_closes: _,
+            saved_scroll,
+            nav_history,
+            level_views,
+            naming_jar,
+            renaming_group,
+        } = self;
         level_views.remove(&Some(id));
         pending_sleeps.remove(&id);
         saved_scroll.remove(&id);

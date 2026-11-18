@@ -392,6 +392,8 @@ fn drive(run: &Run, m: &mut Marks) -> io::Result<()> {
     next("closed-popup");
     // A closed tab's row in Recently Closed leads with the same tile (no favicon on these local pages).
     inst.send(&format!("CLOSENODE {b}"))?;
+    // The close probes the page first; it ends one round trip later.
+    inst.send("WAITIDLE")?;
     inst.send("TOGGLEVIEW")?;
     inst.send("TOGGLEPOPUP recentlyclosed")?;
     let in_popup = |s: &State| {

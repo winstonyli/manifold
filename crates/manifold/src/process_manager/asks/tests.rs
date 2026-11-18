@@ -14,8 +14,9 @@ fn list(items: &[(bool, bool)]) -> Ask {
 fn ids(tab: &ViewTab) -> Vec<u32> {
     tab.asks
         .iter()
-        .map(|a| match a.origin {
-            AskOrigin::Host(id) => id,
+        .filter_map(|a| match a.origin {
+            AskOrigin::Host(id) => Some(id),
+            AskOrigin::Close => None,
         })
         .collect()
 }

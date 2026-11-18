@@ -49,6 +49,7 @@ impl App {
             (self.omni.fetcher.is_busy(), "an address-bar suggestion"),
             (self.omni_popup.fetcher.is_busy(), "an address-popup suggestion"),
             (self.debug.egui_wants_frame, "egui asking for a frame"),
+            (self.scoped.pending_closes.iter().any(|c| c.is_probing()), "a close waiting on its pages"),
             (tab(|t| t.loading), "a tab loading"),
             (tab(|t| !t.tab.first_frame.framed()), "a tab short of its first frame"),
             (shown().any(|n| n.as_unloaded().is_some_and(|t| t.state == UnloadedState::Waking)), "a tab waking"),

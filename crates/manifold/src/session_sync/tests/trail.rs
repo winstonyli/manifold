@@ -107,7 +107,7 @@ fn closing_keeps_links_to_the_root_and_across_nesting_and_deletes_a_blank_member
     app.create_link(x, y); // across nested groups
     app.create_link(x, blank); // to a member that is deleted on close
     assert!(app.save_session());
-    app.close_node(outer);
+    app.close_node_now(outer);
     assert!(
         !app.doc.journal.as_ref().unwrap().doc().nodes.contains_key(&blank)
             || !app.doc.journal.as_ref().unwrap().doc().nodes[&blank].is_live()

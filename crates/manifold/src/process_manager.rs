@@ -1096,7 +1096,7 @@ pub fn spawn_tab(
 }
 
 mod asks;
-use asks::PendingAsk;
+pub(crate) use asks::{AskOrigin, PendingAsk};
 mod availability;
 mod first_frame;
 pub(crate) use first_frame::FirstFrame;

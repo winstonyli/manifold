@@ -12,6 +12,8 @@ pub(crate) const MAX_WAITING_ASKS: usize = 16;
 pub(crate) enum AskOrigin {
     /// The engine's host, which numbered it `id`.
     Host(u32),
+    /// The app itself: a pending close's `Leave` question (`closed::pending`). Nothing goes to the host when it ends.
+    Close,
 }
 
 /// One open ask of a tab.
@@ -64,8 +66,31 @@ impl ViewTab {
             AskOrigin::Host(id) => {
                 self.send(&HostToView::Answer { id, answer });
             }
+            AskOrigin::Close => {}
         }
         Some(origin)
+    }
+
+    /// Whether the engine itself has a dialog up here (an `Ask::Dialog` of a host's; a `Select` or a close's `Leave`
+    /// does not count): the page is blocked on the user already.
+    pub(crate) fn has_engine_dialog(&self) -> bool {
+        self.asks.iter().any(|a| matches!((a.origin, &a.ask), (AskOrigin::Host(_), Ask::Dialog { .. })))
+    }
+
+    /// Whether a close's `Leave` is queued here.
+    pub(crate) fn has_close_question(&self) -> bool {
+        self.asks.iter().any(|a| a.origin == AskOrigin::Close)
+    }
+
+    /// Puts a pending close's `Leave` question at the front of the queue, so it shows first.
+    pub(crate) fn ask_close_question(&mut self) {
+        let ask = Ask::Dialog { message: String::new(), kind: DialogKind::Leave };
+        self.asks.push_front(PendingAsk { origin: AskOrigin::Close, ask, text: String::new(), row: None });
+    }
+
+    /// Drops every close `Leave` queued here, with no answer (its close is over).
+    pub(crate) fn drop_close_questions(&mut self) {
+        self.asks.retain(|a| a.origin != AskOrigin::Close);
     }
 }
 

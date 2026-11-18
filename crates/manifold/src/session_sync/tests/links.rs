@@ -291,7 +291,7 @@ fn pick_target_mode_ends_on_another_action_a_level_change_or_its_source_closing(
     assert!(app.link.connecting.is_none(), "a level change");
     app.switch_group_level(None);
     app.apply_node_action(&ctx, a, NodeAction::Connect(LINK));
-    app.close_node(a);
+    app.close_node_now(a);
     assert!(app.link.connecting.is_none(), "its source closed");
     // A stale mode found by the per-frame check: the Graph view not shown.
     app.apply_node_action(&ctx, b, NodeAction::Connect(LINK));

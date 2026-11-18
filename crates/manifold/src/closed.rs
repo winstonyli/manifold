@@ -45,12 +45,17 @@ impl App {
         self.doc.journal.is_some() && self.snapshot(id).is_some_and(|s| worth_reopening(&s.ty, &s.fields))
     }
 
-    /// Closes one node (spec decision 4), the single user-facing close: a card's hover ✕, its context-menu
-    /// Delete/Close/"Remove from List", the Downloads popup's Remove, Ctrl+W, Close Selected and the rest. Typed text
-    /// and the drawn position are written first; a node not worth reopening is destroyed as before; otherwise the
-    /// members not worth reopening go (a blank note, a download), `closed` is queued on the root, and the subtree is
-    /// hidden in place with its engines unloaded. Saves, then evicts past `MAX_CLOSED`.
+    /// `close_nodes` for one root.
     pub(crate) fn close_node(&mut self, id: NodeId) {
+        self.close_nodes([id]);
+    }
+
+    /// Closes one node (spec decision 4), the second step of a close (`close_nodes`): a card's hover ✕, its
+    /// context-menu Delete/Close/"Remove from List", the Downloads popup's Remove, Ctrl+W, Close Selected and the
+    /// rest. Typed text and the drawn position are written first; a node not worth reopening is destroyed as before;
+    /// otherwise the members not worth reopening go (a blank note, a download), `closed` is queued on the root, and
+    /// the subtree is hidden in place with its engines unloaded. Saves, then evicts past `MAX_CLOSED`.
+    pub(crate) fn close_node_now(&mut self, id: NodeId) {
         if self.is_default_jar(id) {
             self.queue_toast("The Default jar can't be closed".to_string());
             return;
@@ -217,6 +222,9 @@ impl App {
         }
     }
 }
+
+mod pending;
+pub(crate) use pending::PendingClose;
 
 #[cfg(test)]
 mod tests;
