@@ -1,3 +1,4 @@
+mod ask;
 mod input;
 mod pages;
 
@@ -235,6 +236,8 @@ fn main() {
     let webview = WebView::new();
     input::install_drag_guard(&webview);
     webview.set_size_request(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    let asks: ask::Asks = Rc::default();
+    ask::connect(&webview, &asks);
     webview.load_uri(&initial_url);
 
     let offscreen = gtk::OffscreenWindow::new();
@@ -448,20 +451,25 @@ fn main() {
 
         while let Ok(msg) = rx.try_recv() {
             match msg {
+                // An app navigation ends the open asks first (a `Leave` as Stay), then loads.
                 HostToView::Navigate { url, .. } => {
+                    ask::withdraw_all(&asks);
                     webview.load_uri(&url);
                 }
                 HostToView::GoBack => {
+                    ask::withdraw_all(&asks);
                     if webview.can_go_back() {
                         webview.go_back();
                     }
                 }
                 HostToView::GoForward => {
+                    ask::withdraw_all(&asks);
                     if webview.can_go_forward() {
                         webview.go_forward();
                     }
                 }
                 HostToView::Reload => {
+                    ask::withdraw_all(&asks);
                     webview.reload();
                 }
                 HostToView::Resize { width: w, height: h, .. } => {
@@ -521,8 +529,23 @@ fn main() {
                         },
                     );
                 }
-                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
-                HostToView::Answer { .. } => {}
+                HostToView::Answer { id, answer } => {
+                    // A Stay changes nothing WebKit reports, and the app keeps the address it sent until a load ends
+                    // (the trail's pending move): report the load that began and ended, as WebView2 does.
+                    if ask::answer(&asks, id, answer) {
+                        for loading in [true, false] {
+                            let (url, title) = (last_nav.0.clone(), last_nav.1.clone());
+                            let _ = to_host.send(&ViewToHost::NavigationStateChanged {
+                                url,
+                                title,
+                                can_go_back: last_nav.2,
+                                can_go_forward: last_nav.3,
+                                loading,
+                                user_started: None,
+                            });
+                        }
+                    }
+                }
                 HostToView::RestoreScroll { x, y } => {
                     webview.run_javascript(
                         &manifold_view_protocol::restore_scroll_script(x, y),
@@ -574,7 +597,9 @@ fn main() {
                     webview.set_is_muted(muted);
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
+                // Every held ask gets its default before the table goes (the page is not left blocked).
                 HostToView::Shutdown => {
+                    ask::withdraw_all(&asks);
                     return;
                 }
             }
@@ -595,6 +620,10 @@ fn main() {
         // A queue, so a sleep's reply and a close's in one tick both go, in order.
         while let Some(state) = pending_page_state.borrow_mut().pop_front() {
             let _ = to_host.send(&ViewToHost::PageState(state));
+        }
+
+        for msg in ask::drain_outbox(&asks) {
+            let _ = to_host.send(&msg);
         }
 
         if let Some(text) = pending_page_text.borrow_mut().take() {

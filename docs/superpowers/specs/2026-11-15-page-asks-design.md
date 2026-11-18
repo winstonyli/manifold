@@ -100,8 +100,8 @@ pub enum Answer { Ok, Cancel, Text(String), Pick(u32) }
 - `Rect` is `{x, y, w, h}` in the surface pixels `InputEvent` uses, so the app maps it to points: over `ppp`,
   plus its pane's origin (`content_panes_points`), which also places the split pane. Each host converts its engine's space: the script's CSS
   pixels times `devicePixelRatio` (Chromium folds page zoom into it; CEF's device scale is fixed at 1.0,
-  `render_handler.rs:66`), Servo's device pixels, WebKitGTK's widget pixels (whether zoom is already in them is
-  unverified: Risks P5).
+  `render_handler.rs:66`), Servo's device pixels, WebKitGTK's widget pixels times the widget's scale factor (zoom is already in
+  them: Risks P5).
 - The host cuts a message to 10,000 characters, a list to 10,000 items and each label to 1,000 (my call).
 - `HostToView::Answer` joins the messages `SendQueue::push` never refuses (`process_manager/view_io.rs`, beside
   `MouseDown`, `MouseUp` and `PointerCancel`) and is never coalesced, with a test.
@@ -368,7 +368,10 @@ Decided 2026-11-18 (from d2):
 - P4: settled 2026-11-18: `select()` takes the flat document-order option index, which equals
   `SelectElementOption.id` (`servo-script` 0.8.0 `htmlselectelement.rs` `show_menu` and `handle_embedder_response`);
   pass `option.id`.
-- P5: whether WebKitGTK's `show-option-menu` rect already includes zoom.
+- P5: settled 2026-11-18 (run `t13-asks-webkit1`, `gate asks` `select` zoom row): WebKitGTK's `show-option-menu` rect
+  already includes the page zoom (the element's rect grew 1.1 times, `[10, 20, 200, 30]` to `[11, 22, 220, 33]` in the
+  page, and the list still opened under it with only the widget scale factor applied), so the host does not apply
+  `set_zoom_level` to it.
 - P6: a navigation-raised `Leave` must not be withdrawn by the navigation that raised it: CEF's `on_load_start` and
   WebView2's `NavigationStarting` must not fire while it is open (expected: `beforeunload` runs before the
   navigation starts on Chromium; checked on both). Servo's `request_unload` fires only for a default-prevented
@@ -378,6 +381,10 @@ Decided 2026-11-18 (from d2):
   `request_unload`, so the app's navigation raises no `Leave` there (the gate's `nav-leave` is false for Servo) and the
   page leaves at once; `request_unload` came for a close only, and a close's `Leave` and Stay work as on the others.
   The page's own top-level navigation (`LoadStatus::Started`, sent for a top-level document only; a child frame's navigation does not end asks, pinned by the `frame-nav` rows) and a promoted view end open asks.
+  WebKitGTK settled 2026-11-18 (run `t13-asks-webkit3`): `load-changed` `Started` is the web view's main frame alone (the
+  `frame-nav` rows pass) and does not fire while the app navigation's `beforeunload` is open, so it ends asks without
+  withdrawing that `Leave`; a Stay changes nothing WebKit reports, so the host sends a load that began and ended for the
+  app to drop its typed address (the trail's pending move would otherwise wait out its deadline).
   WebView2 settled 2026-11-18 (run `t9-asks-green2`, `gate asks`): the app's `Navigate` on a clicked, guarded page raises a
   `Leave` that stays open (`NavigationStarting` does not fire first); Stay never requests the new page (the probe
   server sees no request) and the tab's url, set optimistically by the app, returns to the page's own within the
