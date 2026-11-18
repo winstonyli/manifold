@@ -1,0 +1,152 @@
+//! Page script dialogs, `beforeunload` and `<select>` lists as asks (spec
+//! docs/superpowers/specs/2026-11-15-page-asks-design.md, "Hosts"). Servo hands each over as an owned value
+//! (`SimpleDialog`, `AllowOrDenyRequest`, `SelectElement`) that answers the engine when it is consumed. A view's
+//! delegate callbacks only push `Event`s on its queue (`Delegate::asks`); the loop drains the shown view's into the
+//! shared `AskTable` each tick (`drain`), so a callback never sends. A view not shown (a pending one, before
+//! `promote`) gets each ask's default at once and shows none (spec Risks P6).
+
+use std::collections::VecDeque;
+
+use manifold_view_protocol::{Answer, Ask, AskTable, DialogKind, Rect, SelectItem};
+use servo::{
+    AllowOrDenyRequest, EmbedderControlId, SelectElement, SelectElementOption, SelectElementOptionOrOptgroup,
+    SimpleDialog,
+};
+
+/// What answers the engine for an ask. A control's id is kept for `hide_embedder_control`.
+pub(crate) enum ServoAsk {
+    Dialog(EmbedderControlId, SimpleDialog),
+    Unload(AllowOrDenyRequest),
+    /// The element, and the option id of each of the ask's items (`None` for a group label).
+    Select(EmbedderControlId, SelectElement, Vec<Option<usize>>),
+}
+
+/// The host's pending asks.
+pub(crate) type Asks = AskTable<ServoAsk>;
+
+/// What a delegate callback leaves for the loop, in arrival order.
+pub(crate) enum Event {
+    New(Box<ServoAsk>, Ask),
+    /// Servo took the control back (`hide_embedder_control`).
+    Hide(EmbedderControlId),
+    /// The page started a navigation of its own (`request_navigation`): its open asks end.
+    Navigating,
+}
+
+pub(crate) type Queue = VecDeque<Event>;
+
+/// The ask a dialog is.
+pub(crate) fn dialog_ask(dialog: &SimpleDialog) -> Ask {
+    let message = dialog.message().to_owned();
+    let kind = match dialog {
+        SimpleDialog::Alert(_) => DialogKind::Alert,
+        SimpleDialog::Confirm(_) => DialogKind::Confirm,
+        SimpleDialog::Prompt(prompt) => DialogKind::Prompt { default: prompt.current_value().to_owned() },
+    };
+    Ask::Dialog { message, kind }
+}
+
+/// `beforeunload` is a `Leave` with an empty message.
+pub(crate) fn unload_ask() -> Ask {
+    Ask::Dialog { message: String::new(), kind: DialogKind::Leave }
+}
+
+/// A select's option tree as one flat list in page order (a group label is an item with `group: true`), and the
+/// option id of each item, parallel to it (`None` for a group). Servo's `select` takes the option's id, which is the
+/// count of options before it (spec Risks P4), so a pick is an item index mapped through the second list.
+pub(crate) fn flatten(options: &[SelectElementOptionOrOptgroup]) -> (Vec<SelectItem>, Vec<Option<usize>>) {
+    let option = |o: &SelectElementOption| {
+        (SelectItem { label: o.label.clone(), group: false, enabled: !o.is_disabled }, Some(o.id))
+    };
+    let mut out = Vec::new();
+    for entry in options {
+        match entry {
+            SelectElementOptionOrOptgroup::Option(o) => out.push(option(o)),
+            SelectElementOptionOrOptgroup::Optgroup { label, options } => {
+                out.push((SelectItem { label: label.clone(), group: true, enabled: false }, None));
+                out.extend(options.iter().map(option));
+            }
+        }
+    }
+    out.into_iter().unzip()
+}
+
+/// The ask and handle for a select. The rect is the element's `position()` as is: device pixels are the surface's.
+pub(crate) fn select_ask(select: SelectElement) -> (ServoAsk, Ask) {
+    let (items, ids) = flatten(select.options());
+    let selected = select.selected_options().first().and_then(|id| ids.iter().position(|i| *i == Some(*id)));
+    let p = select.position();
+    let rect = Rect { x: f64::from(p.min.x), y: f64::from(p.min.y), w: f64::from(p.width()), h: f64::from(p.height()) };
+    let ask = Ask::Select { rect, items, selected: selected.map(|i| i as u32) };
+    (ServoAsk::Select(select.id(), select, ids), ask)
+}
+
+/// Ends the engine's ask with `answer` (an answer the ask admits, from the table).
+fn complete(handle: ServoAsk, answer: Answer) {
+    match (handle, answer) {
+        (ServoAsk::Dialog(_, dialog), Answer::Ok) => dialog.confirm(),
+        (ServoAsk::Dialog(_, SimpleDialog::Prompt(mut prompt)), Answer::Text(text)) => {
+            prompt.set_current_value(&text);
+            prompt.confirm();
+        }
+        (ServoAsk::Dialog(_, dialog), _) => dialog.dismiss(),
+        (ServoAsk::Unload(request), Answer::Ok) => request.allow(),
+        (ServoAsk::Unload(request), _) => request.deny(),
+        (ServoAsk::Select(_, mut select, ids), Answer::Pick(i)) => {
+            if let Some(id) = ids.get(i as usize).copied().flatten() {
+                select.select(vec![id]);
+            }
+            select.submit();
+        }
+        // Unchanged: dropping submits the element's current selection.
+        (ServoAsk::Select(_, select, _), _) => select.submit(),
+    }
+}
+
+/// The app's answer to ask `id`; one the table no longer holds is ignored.
+pub(crate) fn answer(asks: &mut Asks, id: u32, answer: Answer) {
+    if let Some((handle, answer)) = asks.answer(id, answer) {
+        complete(handle, answer);
+    }
+}
+
+/// Ends every open ask with its default and queues `AskWithdrawn` for each.
+pub(crate) fn withdraw_all(asks: &mut Asks) {
+    for (handle, answer) in asks.withdraw_where(|_| true) {
+        complete(handle, answer);
+    }
+}
+
+/// Moves a shown view's queued events into the table, in order.
+pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks) {
+    while let Some(event) = queue.pop_front() {
+        match event {
+            Event::New(handle, ask) => {
+                asks.ask(*handle, ask);
+            }
+            Event::Navigating => withdraw_all(asks),
+            Event::Hide(id) => {
+                for (handle, answer) in
+                    asks.withdraw_where(|h| matches!(h, ServoAsk::Dialog(c, _) | ServoAsk::Select(c, ..) if *c == id))
+                {
+                    complete(handle, answer);
+                }
+            }
+        }
+    }
+}
+
+/// Takes the shown view's queued events into the table, then ends every open ask with its default.
+pub(crate) fn end_all(queue: &mut Queue, asks: &mut Asks) {
+    drain(queue, asks);
+    withdraw_all(asks);
+}
+
+/// A view that is not shown: each queued ask gets its default and is never shown (spec Risks P6).
+pub(crate) fn default_all(queue: &mut Queue) {
+    while let Some(event) = queue.pop_front() {
+        if let Event::New(handle, ask) = event {
+            complete(*handle, ask.default_answer());
+        }
+    }
+}

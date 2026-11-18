@@ -17,6 +17,7 @@ use servo::{
 };
 use url::Url;
 
+mod ask;
 mod pages;
 mod views;
 use views::{Load, Views};
@@ -106,10 +107,12 @@ fn main() {
     let mut height = DEFAULT_HEIGHT;
     // The last cursor sent; the page starts on the default arrow.
     let mut last_cursor = PageCursor::default();
+    // The open page asks of the shown view, filled from its delegate's queue each tick.
+    let mut asks = ask::Asks::default();
 
     loop {
         servo.spin_event_loop();
-        views.promote();
+        views.promote(&mut asks);
 
         while let Ok(msg) = rx.try_recv() {
             // Handles to the shown view, so the arms below that change `views` can run beside them.
@@ -117,12 +120,19 @@ fn main() {
             match msg {
                 HostToView::Navigate { url, .. } => {
                     if let Ok(parsed) = Url::parse(&url) {
+                        ask::end_all(&mut delegate.asks.borrow_mut(), &mut asks);
                         views.load(&servo, &rendering_context, Load::Url(parsed));
                     }
                 }
-                HostToView::GoBack => views.traverse(&servo, &rendering_context, true),
-                HostToView::GoForward => views.traverse(&servo, &rendering_context, false),
-                HostToView::Reload => views.load(&servo, &rendering_context, Load::Reload),
+                HostToView::GoBack | HostToView::GoForward | HostToView::Reload => {
+                    // A navigation the app starts ends the page's open asks, as the page's own does elsewhere.
+                    ask::end_all(&mut delegate.asks.borrow_mut(), &mut asks);
+                    match msg {
+                        HostToView::GoBack => views.traverse(&servo, &rendering_context, true),
+                        HostToView::GoForward => views.traverse(&servo, &rendering_context, false),
+                        _ => views.load(&servo, &rendering_context, Load::Reload),
+                    }
+                }
                 HostToView::Resize { width: w, height: h, .. } => {
                     // A minimized window delivers a real 0x0 `inner_size()`
                     // on Windows — nothing to render either way, and a
@@ -197,8 +207,7 @@ fn main() {
                         }
                     });
                 }
-                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
-                HostToView::Answer { .. } => {}
+                HostToView::Answer { id, answer } => ask::answer(&mut asks, id, answer),
                 HostToView::RestoreScroll { x, y } => {
                     webview.evaluate_javascript(manifold_view_protocol::restore_scroll_script(x, y), |_| {});
                 }
@@ -218,11 +227,20 @@ fn main() {
                 | HostToView::OpenDevTools
                 | HostToView::SetMuted { .. } => {}
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
-                HostToView::Shutdown => return,
+                HostToView::Shutdown => {
+                    // Each open ask ends with its default before the table drops.
+                    ask::end_all(&mut delegate.asks.borrow_mut(), &mut asks);
+                    return;
+                }
             }
         }
 
         let views::View { webview, delegate } = views.shown();
+        ask::drain(&mut delegate.asks.borrow_mut(), &mut asks);
+        views.default_pending_asks();
+        for m in asks.outbox() {
+            let _ = control.send(&m);
+        }
         // Servo's `NavigationRequest` carries only the url, so after the host's own first navigation
         // (`NavState::new`) `nav.label` stays at its default and every message says `user_started: None`.
         if let Some(m) = delegate.nav.borrow_mut().take_message() {

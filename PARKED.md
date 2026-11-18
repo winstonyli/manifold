@@ -2,6 +2,10 @@
 
 The one list of deferred work (format: `~/.claude/VERSIONING.md`). Delete an item when it is fixed. "Verified" is the date the evidence was last checked against the code; "not re-verified" means copied from the README or a plan.
 
+## Verified 2026-11-18
+
+- **Servo select in an iframe.** *What:* the app's list for a `<select>` inside a cross-origin iframe opens at the element's place in its own frame, not in the window (`SelectElement::position`, `servo` 0.8.0; `gate asks` row `frame-offset`, run `t12-asks-servo1`: the row was at (15, 119), the window place (45, 159)). *Why parked:* Servo does not say where the frame sits, and the host has no script in the page to ask. *Trigger:* Servo reports the position in the view, or the host gains a document-start script as WebView2 and CEF have. *Status:* parked.
+
 ## Verified 2026-10-17
 
 - **Restore touches own file paths on the UI thread.** `exists` (`session_sync/remote.rs:248`, only when the node has a URL), `fs::metadata` for a Download's size (`session_sync/remote.rs:301`, `fetched.rs:369`) and the json insert's inline read (lines re-verified 2026-11-11). *Why parked:* by decision; the answer picks placeholder vs real card, so the fix needs a "checking" card state and a worker result message. *Trigger:* a restore that freezes on a slow own-network share. *Start with:* the Download byte count (show 0, a worker fills it in). *Status:* parked. (The hostile case, a crafted import naming a UNC path, is closed: foreign imports drop every `path`.)

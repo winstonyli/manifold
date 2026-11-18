@@ -1,4 +1,6 @@
 use super::LoadState;
+use crate::ask::flatten;
+use servo::{SelectElementOption, SelectElementOptionOrOptgroup};
 
 #[test]
 fn a_sent_load_is_not_in_place() {
@@ -74,4 +76,22 @@ fn traversal_complete_never_goes_below_zero() {
     s.traversal_complete();
     s.traversal_started();
     assert!(!s.load_in_place(), "one open traversal after a stray complete");
+}
+
+fn option(id: usize, label: &str) -> SelectElementOption {
+    SelectElementOption { id, label: label.into(), is_disabled: false }
+}
+
+/// A group's label is an item of its own, and a pick's option id is the count of options before it (Risks P4).
+#[test]
+fn a_select_tree_flattens_in_page_order() {
+    let tree = [
+        SelectElementOptionOrOptgroup::Option(option(0, "a")),
+        SelectElementOptionOrOptgroup::Optgroup { label: "g".into(), options: vec![option(1, "b"), option(2, "c")] },
+        SelectElementOptionOrOptgroup::Option(option(3, "d")),
+    ];
+    let (items, ids) = flatten(&tree);
+    let shown: Vec<(&str, bool)> = items.iter().map(|i| (i.label.as_str(), i.group)).collect();
+    assert_eq!(shown, [("a", false), ("g", true), ("b", false), ("c", false), ("d", false)]);
+    assert_eq!(ids, [Some(0), None, Some(1), Some(2), Some(3)]);
 }

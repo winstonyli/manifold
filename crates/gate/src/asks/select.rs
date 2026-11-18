@@ -13,7 +13,7 @@ use crate::instance::{poll, Instance, STEP_TIMEOUT};
 use crate::probes::{quit, seed, tab_node, Site};
 use crate::state::{Control, State, CHROME_HEIGHT, H, W};
 
-use super::{cleared, click, focus, kind_of, shown, Run, BLANK};
+use super::{cleared, click, expects, focus, kind_of, shown, Run, BLANK};
 
 /// The items of the select page's list, in order.
 const ITEMS: [&str; 5] = ["Group", "alpha", "bravo", "charlie", "echo"];
@@ -229,7 +229,9 @@ impl Run<'_> {
             items(&s) == ITEMS,
         );
         wait_logged(&inner, "rect", 1)?;
-        self.under(&s, &inner, offset, "the list over an iframe's select");
+        // Where the engine reports the element in its own frame, the list is checked against that.
+        let listed = if expects("frame-offset", v) { offset } else { (0.0, 0.0) };
+        self.under(&s, &inner, listed, "the list over an iframe's select");
         inst.send("ARROWDOWN")?;
         inst.send("ENTER")?;
         check(&format!("asks {v}: a pick reaches the iframe's select"), wait_line(&inner, "change b", 1, 10));

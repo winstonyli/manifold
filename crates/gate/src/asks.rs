@@ -31,9 +31,17 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   true at load on WebView2 and WebKit and false on CEF and Servo, and the close probe declines where it is false
 ///   (spec Risks P7, runs `asks-p7-*`).
 /// - `nav-leave`: the app navigating a clicked, guarded page away raises the page's `beforeunload` as a `Leave` ask
-///   (spec Risks P6; WebView2 settled in this stage's first run, the others by their tasks).
-const EXPECT: &[(&str, [bool; 4])] =
-    &[("activation", [true, false, false, true]), ("nav-leave", [true, true, true, true])];
+///   (spec Risks P6; WebView2 settled in this stage's first run, the others by their tasks). Servo's `webview.load`
+///   never asks its page to unload (`request_unload` came only for a close: run `t12-asks-servo1`), so there it loads
+///   the new page at once.
+/// - `frame-offset`: a list over a cross-origin iframe's `<select>` sits under the element in the window. Servo's
+///   `SelectElement::position` is the element's place in its own frame, so the frame's offset is missing there
+///   (`PARKED.md`, "Servo select in an iframe").
+const EXPECT: &[(&str, [bool; 4])] = &[
+    ("activation", [true, false, false, true]),
+    ("nav-leave", [true, true, false, true]),
+    ("frame-offset", [true, true, false, true]),
+];
 
 fn expects(row: &str, view: &str) -> bool {
     let column = ENGINES.iter().position(|e| *e == view).unwrap_or_else(|| panic!("no engine column for {view}"));

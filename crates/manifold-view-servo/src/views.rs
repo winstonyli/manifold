@@ -5,11 +5,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::ask::{self, Event, Queue, ServoAsk};
 use dpi::PhysicalSize;
 use manifold_view_protocol::nav_state::NavState;
 use servo::{
-    EmbedderControl, JSValue, NavigationRequest, RenderingContext, Servo, SoftwareRenderingContext, TraversalId,
-    WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
+    AllowOrDenyRequest, EmbedderControl, EmbedderControlId, JSValue, NavigationRequest, RenderingContext, Servo,
+    SoftwareRenderingContext, TraversalId, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
 };
 use url::Url;
 
@@ -102,6 +103,8 @@ pub(crate) struct Delegate {
     pub(crate) load: RefCell<LoadState>,
     /// The last `notify_history_changed`; the view has committed once it is non-empty.
     pub(crate) entries: RefCell<(Vec<Url>, usize)>,
+    /// The page asks Servo raised since the loop last drained them (`ask::drain`).
+    pub(crate) asks: RefCell<Queue>,
 }
 
 impl Delegate {
@@ -114,6 +117,7 @@ impl Delegate {
             redirect_content_type: Rc::new(RefCell::new(None)),
             load: RefCell::new(LoadState::default()),
             entries: RefCell::new((Vec::new(), 0)),
+            asks: RefCell::new(Queue::new()),
         })
     }
 }
@@ -250,12 +254,15 @@ impl Views {
         }
     }
 
-    /// Once the pending view has committed it replaces the shown one, which is dropped. Never marked loading
-    /// before: Servo says nothing of a pending view whose load ends in a 204, so the tab would stay loading.
-    pub(crate) fn promote(&mut self) {
+    /// Once the pending view has committed it replaces the shown one, which is dropped; true when it did, and the
+    /// caller then ends the old view's open asks first (`ask::withdraw_all`: the old delegate is going away). Never
+    /// marked loading before: Servo says nothing of a pending view whose load ends in a 204, so the tab would stay
+    /// loading.
+    pub(crate) fn promote(&mut self, asks: &mut ask::Asks) -> bool {
         if !self.pending.as_ref().is_some_and(|p| !p.delegate.entries.borrow().0.is_empty()) {
-            return;
+            return false;
         }
+        ask::end_all(&mut self.shown.delegate.asks.borrow_mut(), asks);
         let next = self.pending.take().expect("checked");
         eprintln!("[views] promoted");
         if self.visible {
@@ -265,6 +272,14 @@ impl Views {
         *next.delegate.frame_ready.borrow_mut() = true;
         next.delegate.nav.borrow_mut().dirty = true;
         self.shown = next;
+        true
+    }
+
+    /// A view not shown has no use for its asks: each gets its default (spec Risks P6).
+    pub(crate) fn default_pending_asks(&self) {
+        if let Some(p) = &self.pending {
+            ask::default_all(&mut p.delegate.asks.borrow_mut());
+        }
     }
 
     /// Replaces any older pending view: dropping it closes its load.
@@ -281,24 +296,39 @@ impl WebViewDelegate for Delegate {
         *self.frame_ready.borrow_mut() = true;
     }
 
-    /// Fires for every kind of native-ish prompt Servo wants to show
-    /// (`<select>`/color/file pickers, IME, `alert()`/`confirm()`, and a
-    /// right-click's own context menu) -- only `ContextMenu` is handled
-    /// here, since none of the others are wired up by this view-host at
-    /// all. Dropping `menu` without calling `.select()`/`.dismiss()`
-    /// explicitly still tells Servo the menu was dismissed with no
-    /// selection (see `ContextMenu`'s own `Drop` impl) -- exactly the
-    /// "suppress the real menu, use it only as a data source" posture
-    /// WebKit/WebView2/CEF's own equivalents already have, so a real
-    /// native-looking popup never appears over the page.
+    /// Fires for every native-ish control Servo wants shown. A right-click's context menu is only a data source:
+    /// its link goes to `context_menu_link` and dropping it dismisses it, so no native popup appears over the page.
+    /// `alert`/`confirm`/`prompt` and `<select>` lists become asks, left on `asks` for the loop; every other kind
+    /// (colour and file pickers, IME) is dropped, which answers it as dismissed.
     fn show_embedder_control(&self, _webview: WebView, embedder_control: EmbedderControl) {
-        if let EmbedderControl::ContextMenu(menu) = embedder_control {
-            if let Some(url) = menu.element_info().link_url.clone() {
-                let position = menu.position();
-                *self.context_menu_link.borrow_mut() =
-                    Some((position.min.x as f64, position.min.y as f64, url.to_string()));
+        let id = embedder_control.id();
+        match embedder_control {
+            EmbedderControl::ContextMenu(menu) => {
+                if let Some(url) = menu.element_info().link_url.clone() {
+                    let position = menu.position();
+                    *self.context_menu_link.borrow_mut() =
+                        Some((position.min.x as f64, position.min.y as f64, url.to_string()));
+                }
             }
+            EmbedderControl::SimpleDialog(dialog) => {
+                let ask = ask::dialog_ask(&dialog);
+                self.asks.borrow_mut().push_back(Event::New(Box::new(ServoAsk::Dialog(id, dialog)), ask));
+            }
+            EmbedderControl::SelectElement(select) => {
+                let (handle, ask) = ask::select_ask(select);
+                self.asks.borrow_mut().push_back(Event::New(Box::new(handle), ask));
+            }
+            _ => {}
         }
+    }
+
+    /// A guarded page's `beforeunload` (Servo asks only when the page's handler asks to stop the unload).
+    fn request_unload(&self, _webview: WebView, request: AllowOrDenyRequest) {
+        self.asks.borrow_mut().push_back(Event::New(Box::new(ServoAsk::Unload(request)), ask::unload_ask()));
+    }
+
+    fn hide_embedder_control(&self, _webview: WebView, id: EmbedderControlId) {
+        self.asks.borrow_mut().push_back(Event::Hide(id));
     }
 
     fn notify_url_changed(&self, _webview: WebView, url: Url) {
@@ -350,6 +380,7 @@ impl WebViewDelegate for Delegate {
     /// The request is left to drop, which allows it.
     fn request_navigation(&self, _webview: WebView, _request: NavigationRequest) {
         self.load.borrow_mut().load_sent();
+        self.asks.borrow_mut().push_back(Event::Navigating);
     }
 
     /// A document fetch the page started without asking: its own Back or Forward to an entry Servo discarded, which
