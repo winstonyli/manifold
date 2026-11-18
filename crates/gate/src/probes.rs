@@ -155,6 +155,33 @@ pub(crate) fn cursor_page() -> String {
     )
 }
 
+/// The `asks` stage's buttons, each `(id, top)`: 120 x 30 CSS px at left 10, which `asks::button` clicks the middle of.
+pub(crate) const ASKS_BUTTONS: [(&str, u32); 4] = [("alert", 10), ("confirm", 50), ("prompt", 90), ("later", 130)];
+
+/// The page of the `asks` stage: one button per script dialog, each beaconing what the dialog returned to `/m` (`alert
+/// done`, `confirm false`, `prompt probe`); `later` fires its alert 1.5 s after the click (`later start`, then `later
+/// done`), so the tab can be left first. `guard` installs a `beforeunload` guard, and the page beacons `load` with its
+/// query. Zoomed by `1 / devicePixelRatio` as the cursor page is, so a CSS pixel is a window pixel on every engine.
+pub(crate) fn asks_page(query: &str, guard: bool) -> String {
+    let buttons: String =
+        ASKS_BUTTONS.iter().map(|(id, top)| format!("<div id={id} class=b style=\"top:{top}px\">{id}</div>")).collect();
+    let guard =
+        if guard { "onbeforeunload = e => { e.preventDefault(); e.returnValue = 'x'; return 'x'; };" } else { "" };
+    format!(
+        "<!doctype html><title>asks</title><style>html,body{{margin:0;overflow:hidden}}\
+         .b{{position:absolute;left:10px;width:120px;height:30px;border:1px solid #888;font:12px monospace}}</style>\
+         <script>document.documentElement.style.zoom = 1 / devicePixelRatio;</script>{buttons}<script>\
+         const m = (t, c) => fetch('/m?t=' + t + '&c=' + encodeURIComponent(c));\
+         m('load', '{query}'); {guard}\
+         const on = (id, f) => document.getElementById(id).addEventListener('click', f);\
+         on('alert', () => {{ alert('hello'); m('alert', 'done'); }});\
+         on('confirm', () => m('confirm', confirm('sure?')));\
+         on('prompt', () => m('prompt', prompt('name?', 'dflt')));\
+         on('later', () => setTimeout(() => {{ m('later', 'start'); alert('later'); m('later', 'done'); }}, 1500));\
+         </script>"
+    )
+}
+
 /// The second page of the cursor stage's navigation cell: `wait` all over, so it shows at the point the link was.
 pub(crate) const CURSOR_NEXT_PAGE: &str = "<!doctype html><title>cursor-next</title><body style=\"margin:0\">\
 <div style=\"position:fixed;top:0;left:0;width:100%;height:100%;cursor:wait\"></div><script>\
@@ -229,6 +256,12 @@ impl Site {
                     response("204 No Content", &[], "text/plain", b"")
                 }
                 "/cursor" => response("200 OK", &[], "text/html", cursor_page().as_bytes()),
+                "/asks" => response(
+                    "200 OK",
+                    &[],
+                    "text/html",
+                    asks_page(&query, !matches!(query.as_str(), "2" | "plain")).as_bytes(),
+                ),
                 "/cursor-next" => response("200 OK", &[], "text/html", CURSOR_NEXT_PAGE.as_bytes()),
                 "/data.json" => response("200 OK", &[], "application/json", br#"{"probe": [1, 2, 3]}"#),
                 "/pixel.png" => response("200 OK", &[], "image/png", &png),

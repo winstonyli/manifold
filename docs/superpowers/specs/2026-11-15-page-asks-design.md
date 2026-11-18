@@ -370,6 +370,10 @@ Decided 2026-11-18 (from d2):
   navigation starts on Chromium; checked on both). Servo's `request_unload` fires only for a default-prevented
   `beforeunload`, and whether `Views::load` swaps in a new view while the old one's unload is pending is unchecked
   (`views.rs`); an ask from a view not yet promoted gets its default and is never shown (my call).
+  WebView2 settled 2026-11-18 (run `t9-asks-green2`, `gate asks`): the app's `Navigate` on a clicked, guarded page raises a
+  `Leave` that stays open (`NavigationStarting` does not fire first); Stay never requests the new page (the probe
+  server sees no request) and the tab's url, set optimistically by the app, returns to the page's own within the
+  poll; the next navigation asks again and Leave loads the new page.
 - P7: the `leave_guard` probe on each engine: the initialised event dispatched on `window` reaches `onbeforeunload`,
   `<body onbeforeunload>` and listeners, and `returnValue`/`defaultPrevented` read back; Servo's support for
   `BeforeUnloadEvent` and `navigator.userActivation` (where the latter is missing, every guarded page asks, and the

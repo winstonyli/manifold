@@ -11,6 +11,8 @@ mod ab;
 #[cfg(windows)]
 mod all;
 #[cfg(windows)]
+mod asks;
+#[cfg(windows)]
 mod cef_pin;
 mod check;
 #[cfg(windows)]
@@ -166,6 +168,7 @@ mod windows_main {
         Stage::work("failed-spawn", crate::probes::failed_spawn),
         Stage::work("wheel", crate::probes::wheel),
         Stage::work("cursor", crate::cursor::cursor),
+        Stage::work("asks", crate::asks::asks),
         Stage::work("key", crate::probes::key),
         Stage::work("page-kind", crate::probes::page_kind),
         Stage::work("download", crate::download::download),

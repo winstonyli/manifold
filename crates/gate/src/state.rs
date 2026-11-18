@@ -361,6 +361,11 @@ impl State {
         self.0["page_cursor"].as_str()
     }
 
+    /// The shown page ask (`page_ask`: `{tab, kind, message}`, a list's `items` and `row`), `None` when none is shown.
+    pub fn page_ask(&self) -> Option<&Value> {
+        self.0.get("page_ask").filter(|a| !a.is_null())
+    }
+
     /// Whether a tab's trail has its cursor on the focused url: a Back or Forward has arrived, not only been sent (the
     /// tab's url changes when a plain move is sent).
     pub fn trail_at_focus(&self) -> bool {

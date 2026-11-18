@@ -249,3 +249,14 @@ fn page_cursor_reads_the_export() {
     assert_eq!(none.page_cursor(), None);
     assert_eq!(State(serde_json::json!({})).page_cursor(), None);
 }
+
+/// The shown page ask as the app exports it (a dialog's `kind` and `message`, a list's `items` and `row`), `null` or no
+/// key when none is shown.
+#[test]
+fn page_ask_reads_the_export() {
+    let ask = serde_json::json!({"tab": "t1", "kind": "alert", "message": "hi"});
+    let shown = State(serde_json::json!({"page_ask": ask}));
+    assert_eq!(shown.page_ask().map(|a| a["kind"].as_str()), Some(Some("alert")));
+    assert_eq!(State(serde_json::json!({"page_ask": null})).page_ask(), None);
+    assert_eq!(State(serde_json::json!({})).page_ask(), None);
+}

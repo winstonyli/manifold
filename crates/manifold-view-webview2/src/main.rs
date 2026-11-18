@@ -10,6 +10,7 @@
 //! `docs/superpowers/specs/2026-09-20-composition-hosting-migration-design.md`
 //! for why.
 
+mod ask;
 mod audio;
 mod capture;
 mod composition;
@@ -222,6 +223,15 @@ fn main() {
             .expect("disable WebView2's own native context menu");
     }
 
+    // Page dialogs go to the app as asks (`ask.rs`) instead of WebView2's own windows, which would land at the host's
+    // off-screen position. Applies from the next top-level navigation, so before the first `Navigate` below.
+    unsafe {
+        webview
+            .Settings()
+            .and_then(|settings| settings.SetAreDefaultScriptDialogsEnabled(false))
+            .expect("disable WebView2's own script dialogs");
+    }
+
     // Keeps pages from starting a drag, in every frame and before `initial_url` is navigated to below: see
     // `DRAG_GUARD_SCRIPT`. Hard-failed like the context-menu call above.
     unsafe {
@@ -260,6 +270,7 @@ fn main() {
         pending_redirect_content_type.clone(),
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
+    let asks = ask::register(&webview);
     // Best-effort -- an `ICoreWebView2_28`/`ICoreWebView2Environment15`-less
     // WebView2 Runtime just means this tab's find bar never reports results.
     let find_state = find::register(&environment, &webview).ok();
@@ -304,6 +315,7 @@ fn main() {
         while let Some(msg) = first_message.take().or_else(|| rx.try_recv().ok()) {
             match msg {
                 HostToView::Navigate { url, .. } => unsafe {
+                    ask::withdraw_all(&asks);
                     nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
                     let _ = webview.Navigate(&HSTRING::from(&url));
                     requested = url;
@@ -312,6 +324,7 @@ fn main() {
                 // main frame's, but lets it commit over a step that is only an iframe's (runtime tested 2026-11-10).
                 // Only while loading: `Stop` also aborts the page's own fetches (`gate loads` case `spa-back`).
                 HostToView::GoBack => unsafe {
+                    ask::withdraw_all(&asks);
                     let mut can_go = BOOL(0);
                     let _ = webview.CanGoBack(&mut can_go);
                     if can_go.as_bool() {
@@ -326,6 +339,7 @@ fn main() {
                 // race with the first navigation, runtime tested 2026-11-10): the page the tab asked for is loaded
                 // again instead.
                 HostToView::Reload => unsafe {
+                    ask::withdraw_all(&asks);
                     if committed.get() {
                         let _ = webview.Reload();
                     } else {
@@ -334,6 +348,7 @@ fn main() {
                     }
                 },
                 HostToView::GoForward => unsafe {
+                    ask::withdraw_all(&asks);
                     let mut can_go = BOOL(0);
                     let _ = webview.CanGoForward(&mut can_go);
                     if can_go.as_bool() {
@@ -446,8 +461,7 @@ fn main() {
                         webview.ExecuteScript(&HSTRING::from(manifold_view_protocol::PAGE_TEXT_SCRIPT), &handler)
                     };
                 }
-                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
-                HostToView::Answer { .. } => {}
+                HostToView::Answer { id, answer } => ask::answer(&asks, id, answer),
                 HostToView::RestoreScroll { x, y } => {
                     let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                     let script = manifold_view_protocol::restore_scroll_script(x, y);
@@ -484,6 +498,8 @@ fn main() {
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
                 HostToView::Shutdown => {
+                    // Each open dialog gets its default, so the engine is not left waiting on a deferral.
+                    ask::withdraw_all(&asks);
                     unsafe {
                         let _ = controller.Close();
                     }
@@ -521,6 +537,12 @@ fn main() {
 
         for (url, user_gesture) in pending_popup.borrow_mut().drain(..) {
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
+        }
+
+        // The table's borrow ends before the sends: a send blocks, and an engine callback may come back to the table.
+        let queued = asks.borrow_mut().outbox();
+        for m in queued {
+            let _ = control.send(&m);
         }
 
         if let Some(find) = &find_state {

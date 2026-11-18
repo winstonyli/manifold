@@ -145,12 +145,12 @@ fn hits(url: &str) -> u32 {
 }
 
 /// How many times the page has logged exactly `line`.
-fn count(site: &Site, line: &str) -> usize {
+pub(crate) fn count(site: &Site, line: &str) -> usize {
     site.lines().iter().filter(|l| *l == line).count()
 }
 
 /// Whether the page has logged `line` at least `n` times within `secs`.
-fn wait_line(site: &Site, line: &str, n: usize, secs: u64) -> bool {
+pub(crate) fn wait_line(site: &Site, line: &str, n: usize, secs: u64) -> bool {
     poll(line, Duration::from_secs(secs), || count(site, line) >= n).is_ok()
 }
 

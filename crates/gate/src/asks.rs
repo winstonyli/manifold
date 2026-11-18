@@ -1,0 +1,358 @@
+//! `gate asks`: a page's script dialogs and its `beforeunload` guard, end to end (spec
+//! docs/superpowers/specs/2026-11-15-page-asks-design.md, "Gate"). The tabs open `/asks` on the local site
+//! (`probes::asks_page`: a button per dialog that beacons what it returned to `/m`, and a `beforeunload` guard); the
+//! stage drives each dialog with the keys and the button the app draws, reading the shown ask from `EXPORTSTATE`'s
+//! `page_ask`. Four instances per engine: `dialogs` (the three dialogs, a click on a dialog's button, the app navigating
+//! away from a guarded page, a close with an alert showing), `close` (a guarded page that was clicked), `unclicked`
+//! (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard). The rows that
+//! differ by engine are in `EXPECT`. The `<select>` rows are the `select` stage's. `VIEWS=<engine>` picks the engine.
+//! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
+
+use std::io;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::check::{check, Section};
+use crate::cursor::wait_line;
+use crate::instance::Instance;
+use crate::probes::{guarded, quit, seed, tab_node, views, Site, ASKS_BUTTONS};
+use crate::state::{State, CHROME_HEIGHT, H, TAB, W};
+use crate::windows_main::Ctx;
+
+/// The engines, in `EXPECT`'s column order.
+const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
+
+/// What differs by engine, per row (`ENGINES`); `true` is "it asks".
+/// - `activation`: a guarded page never clicked asks when its tab is closed. `navigator.userActivation.hasBeenActive` is
+///   true at load on WebView2 and WebKit and false on CEF and Servo, and the close probe declines where it is false
+///   (spec Risks P7, runs `asks-p7-*`).
+/// - `nav-leave`: the app navigating a clicked, guarded page away raises the page's `beforeunload` as a `Leave` ask
+///   (spec Risks P6; WebView2 settled in this stage's first run, the others by their tasks).
+const EXPECT: &[(&str, [bool; 4])] =
+    &[("activation", [true, false, false, true]), ("nav-leave", [true, true, true, true])];
+
+fn expects(row: &str, view: &str) -> bool {
+    let column = ENGINES.iter().position(|e| *e == view).unwrap_or_else(|| panic!("no engine column for {view}"));
+    EXPECT.iter().find(|(id, _)| *id == row).unwrap_or_else(|| panic!("no EXPECT row {row}")).1[column]
+}
+
+/// The window point of the middle of button `id` (the page is zoomed so a CSS pixel is a window pixel).
+fn button(id: &str) -> (f64, f64) {
+    let top = ASKS_BUTTONS.iter().find(|(b, _)| *b == id).unwrap_or_else(|| panic!("no button {id}")).1;
+    (70.0, CHROME_HEIGHT + f64::from(top) + 15.0)
+}
+
+/// A point on the page no button covers.
+const BLANK: (f64, f64) = (400.0, CHROME_HEIGHT + 300.0);
+
+fn click(inst: &mut Instance, at: (f64, f64)) -> io::Result<()> {
+    inst.send(&format!("CLICK {:.0} {:.0}", at.0, at.1))
+}
+
+/// Exports until the shown ask is a `kind`; the last export either way.
+fn shown(inst: &mut Instance, name: &str, kind: &str) -> io::Result<State> {
+    inst.export_until(name, |s| s.page_ask().is_some_and(|a| a["kind"] == kind))
+}
+
+/// Exports until no ask is shown.
+fn cleared(inst: &mut Instance, name: &str) -> io::Result<State> {
+    inst.export_until(name, |s| s.page_ask().is_none())
+}
+
+fn kind_of(s: &State) -> &str {
+    s.page_ask().and_then(|a| a["kind"].as_str()).unwrap_or("none")
+}
+
+/// Cycles the focus until the focused tab's url ends with `suffix`; its id.
+fn focus(inst: &mut Instance, name: &str, suffix: &str) -> io::Result<String> {
+    for _ in 0..4 {
+        let s = inst.export_state(name)?;
+        if s.focused_url().ends_with(suffix) {
+            return Ok(s.focused_id().to_owned());
+        }
+        inst.send("NEXTTAB")?;
+        inst.send("WAITIDLE")?;
+    }
+    Err(io::Error::other(format!("no tab ending {suffix} took the focus")))
+}
+
+struct Run<'a> {
+    exe: &'a Path,
+    work: &'a Path,
+    view: &'a str,
+}
+
+impl Run<'_> {
+    /// A fresh site and an instance on it with a tab per path, in Tab view at the stage's window size, the opened tab's
+    /// page loaded (the others load when they are first shown).
+    fn start(&self, name: &str, paths: &[&str]) -> io::Result<(Instance, Site)> {
+        let (view, site) = (self.view, Site::start()?);
+        let nodes: Vec<Value> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let mut node = tab_node(Some(&site.url(path)), view);
+                node["id"] = format!("t{}", i + 1).into();
+                node["pos"] = serde_json::json!([i as f64 * 300.0, 0.0]);
+                node
+            })
+            .collect();
+        let profile = self.work.join(format!("appdata-asks-{name}-{view}"));
+        seed(self.exe, &profile, view, &nodes)?;
+        let mut inst = Instance::launch(self.exe, &profile, self.work, &format!("asks-{name}-{view}.log"))?;
+        inst.settle()?;
+        inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the pages to load", || paths.iter().any(|p| site.hits(p) > 0))?;
+        inst.export_until(&format!("tabview-{name}"), State::tab_view)?;
+        inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
+        inst.send("WAITIDLE")?;
+        let window = inst.export_until(&format!("window-{name}"), |s| s.window() == Some([W, H]))?.window();
+        if window != Some([W, H]) {
+            return Err(io::Error::other(format!("the window is {window:?}, not {W} x {H} after RESIZE")));
+        }
+        Ok((inst, site))
+    }
+
+    /// Types `path` into the focused tab's address bar and goes there.
+    fn go(&self, inst: &mut Instance, site: &Site, path: &str) -> io::Result<()> {
+        inst.send(&format!("ADDRESSBAR {}", site.url(path)))?;
+        inst.send("WAITIDLE")?;
+        inst.send("ENTER")
+    }
+
+    /// The three dialogs, a click on a dialog's button, the app navigating a guarded page away (Stay, then Leave), and a
+    /// close while an alert shows.
+    fn dialogs(&self) -> io::Result<()> {
+        let (v, (mut inst, site)) = (self.view, self.start("dialogs", &["/asks"])?);
+        let inst = &mut inst;
+
+        click(inst, button("alert"))?;
+        let s = shown(inst, "alert", "alert")?;
+        check(
+            &format!("asks {v}: an alert shows its message (got {:?})", s.page_ask()),
+            s.page_ask().is_some_and(|a| a["kind"] == "alert" && a["message"] == "hello"),
+        );
+        inst.send("ENTER")?;
+        check(
+            &format!("asks {v}: Enter answers the alert and the page goes on"),
+            wait_line(&site, "alert done", 1, 10),
+        );
+        check(&format!("asks {v}: and the ask is gone"), kind_of(&cleared(inst, "alert-gone")?) == "none");
+
+        click(inst, button("confirm"))?;
+        let s = shown(inst, "confirm", "confirm")?;
+        check(&format!("asks {v}: a confirm shows (got {})", kind_of(&s)), kind_of(&s) == "confirm");
+        inst.send("ESCAPE")?;
+        check(&format!("asks {v}: Escape answers a confirm false"), wait_line(&site, "confirm false", 1, 10));
+        cleared(inst, "confirm-gone")?;
+
+        click(inst, button("prompt"))?;
+        let s = shown(inst, "prompt", "prompt")?;
+        check(&format!("asks {v}: a prompt shows (got {})", kind_of(&s)), kind_of(&s) == "prompt");
+        // The field takes the text on the first frame the dialog is drawn.
+        inst.send("WAITIDLE")?;
+        inst.send("EGUITEXT probe")?;
+        inst.send("ENTER")?;
+        check(&format!("asks {v}: a prompt answers its typed text"), wait_line(&site, "prompt probe", 1, 10));
+        cleared(inst, "prompt-gone")?;
+
+        click(inst, button("alert"))?;
+        shown(inst, "alert-again", "alert")?;
+        inst.click_control("OK")?;
+        check(&format!("asks {v}: a click on the dialog's OK answers it"), wait_line(&site, "alert done", 2, 10));
+        cleared(inst, "ok-gone")?;
+
+        // The page was clicked, so its guard may ask (Chromium and WebKit decline for a page nobody touched).
+        let at = |s: &State| s.focused_url().to_owned();
+        self.go(inst, &site, "/asks?2")?;
+        if expects("nav-leave", v) {
+            let s = shown(inst, "nav-leave", "leave")?;
+            check(
+                &format!("asks {v}: an app navigation away from a guarded page asks (got {})", kind_of(&s)),
+                kind_of(&s) == "leave",
+            );
+            inst.send("ESCAPE")?;
+            let s = cleared(inst, "nav-stay")?;
+            check(&format!("asks {v}: Stay never loads the new page (at {})", at(&s)), site.hits("/asks?2") == 0);
+            let s = inst.export_until("nav-stay-url", |s| s.focused_url().ends_with("/asks"))?;
+            check(&format!("asks {v}: and shows its own url again (at {})", at(&s)), at(&s).ends_with("/asks"));
+            self.go(inst, &site, "/asks?2")?;
+            let s = shown(inst, "nav-leave2", "leave")?;
+            check(&format!("asks {v}: the next navigation asks again (got {})", kind_of(&s)), kind_of(&s) == "leave");
+            inst.send("ENTER")?;
+        }
+        let s = inst.export_until("nav-left", |s| s.focused_url().ends_with("/asks?2"))?;
+        check(&format!("asks {v}: Leave goes on to the new page (at {})", at(&s)), at(&s).ends_with("/asks?2"));
+        check(&format!("asks {v}: which loads"), wait_line(&site, "load 2", 1, 10));
+
+        // Back on the guarded page (the one it left has no guard), a close with an alert showing closes at once.
+        self.go(inst, &site, "/asks")?;
+        inst.export_until("back-on-guard", |s| s.focused_url().ends_with("/asks"))?;
+        inst.send("WAITIDLE")?;
+        click(inst, button("alert"))?;
+        let id = shown(inst, "alert-close", "alert")?.focused_id().to_owned();
+        inst.send("CLOSETAB")?;
+        let s = inst.export_until("closed-with-alert", |s| s.card(&id).is_none() || kind_of(s) == "leave")?;
+        check(
+            &format!("asks {v}: a tab showing an alert closes at once (ask {}, card {})", kind_of(&s), s.label(&id)),
+            s.card(&id).is_none() && kind_of(&s) == "none",
+        );
+        quit(inst, &format!("asks {v} dialogs"));
+        Ok(())
+    }
+
+    /// A guarded page that was clicked: Stay keeps the tab and its page, the next close and Leave closes it.
+    fn close(&self) -> io::Result<()> {
+        let (v, (mut inst, _site)) = (self.view, self.start("close", &["/asks"])?);
+        let inst = &mut inst;
+        click(inst, BLANK)?;
+        inst.send("WAITIDLE")?;
+        let id = inst.export_state("close-id")?.focused_id().to_owned();
+        let live = format!("{TAB};loaded");
+
+        inst.send("CLOSETAB")?;
+        let s = shown(inst, "close-ask", "leave")?;
+        check(&format!("asks {v}: closing a clicked, guarded tab asks (got {})", kind_of(&s)), kind_of(&s) == "leave");
+        inst.send("ESCAPE")?;
+        inst.send("WAITIDLE")?;
+        let s = cleared(inst, "close-stay")?;
+        check(
+            &format!(
+                "asks {v}: Stay keeps the tab, loaded, on its page (card {}, at {})",
+                s.label(&id),
+                s.focused_url()
+            ),
+            s.label(&id) == live && s.focused_url().ends_with("/asks"),
+        );
+
+        inst.send("CLOSETAB")?;
+        let s = shown(inst, "close-ask2", "leave")?;
+        check(&format!("asks {v}: closing again asks again (got {})", kind_of(&s)), kind_of(&s) == "leave");
+        inst.send("ENTER")?;
+        let s = inst.export_until("close-leave", |s| s.card(&id).is_none())?;
+        check(&format!("asks {v}: Leave closes the tab (card {})", s.label(&id)), s.card(&id).is_none());
+        quit(inst, &format!("asks {v} close"));
+        Ok(())
+    }
+
+    /// The same page never clicked: it asks where the engine's activation says it has been touched, else closes at once.
+    fn unclicked(&self) -> io::Result<()> {
+        let (v, (mut inst, _site)) = (self.view, self.start("unclicked", &["/asks"])?);
+        let inst = &mut inst;
+        let id = inst.export_state("unclicked-id")?.focused_id().to_owned();
+        inst.send("CLOSETAB")?;
+        let s = inst.export_until("unclicked-close", |s| s.card(&id).is_none() || kind_of(s) == "leave")?;
+        if expects("activation", v) {
+            check(&format!("asks {v}: a page never clicked still asks (got {})", kind_of(&s)), kind_of(&s) == "leave");
+            inst.send("ENTER")?;
+            let s = inst.export_until("unclicked-leave", |s| s.card(&id).is_none())?;
+            check(&format!("asks {v}: and Leave closes it (card {})", s.label(&id)), s.card(&id).is_none());
+        } else {
+            check(
+                &format!("asks {v}: a page never clicked closes at once (ask {}, card {})", kind_of(&s), s.label(&id)),
+                s.card(&id).is_none() && kind_of(&s) == "none",
+            );
+        }
+        quit(inst, &format!("asks {v} unclicked"));
+        Ok(())
+    }
+
+    /// Two tabs, the guarded one clicked: its alert fired while it is hidden waits for it, idle sleep leaves it awake,
+    /// and it shows when the tab does; closing it by id from the other tab opens it to ask; the unguarded tab closes at
+    /// once.
+    fn hidden(&self) -> io::Result<()> {
+        let (v, (mut inst, site)) = (self.view, self.start("hidden", &["/asks", "/asks?plain"])?);
+        let inst = &mut inst;
+        let live = format!("{TAB};loaded");
+        let guarded_id = focus(inst, "hidden-guarded", "/asks")?;
+        crate::instance::poll("the guarded page to load", crate::instance::STEP_TIMEOUT, || site.hits("/asks") > 0)?;
+        inst.send("WAITIDLE")?;
+
+        click(inst, button("later"))?;
+        inst.send("NEXTTAB")?;
+        inst.send("WAITIDLE")?;
+        check(&format!("asks {v}: the hidden tab's alert fires"), wait_line(&site, "later start", 1, 15));
+        // The 3 s is the app's own idle clock (the first sweep starts it, the threshold is 2 s); the last wait is the
+        // time a sleeping tab needs to show it did sleep (sleep.rs).
+        for line in ["IDLESWEEP 9999", "SLEEP 3", "IDLESWEEP 2", "SLEEP 4"] {
+            inst.send(line)?;
+        }
+        let s = inst.export_state("hidden-sweep")?;
+        check(
+            &format!("asks {v}: idle sleep leaves the tab with an alert awake (card {})", s.label(&guarded_id)),
+            s.label(&guarded_id) == live,
+        );
+        inst.send("PREVTAB")?;
+        let s = shown(inst, "hidden-alert", "alert")?;
+        check(
+            &format!("asks {v}: the alert shows when its tab is shown (got {:?})", s.page_ask()),
+            s.page_ask().is_some_and(|a| a["message"] == "later" && a["tab"] == guarded_id.as_str()),
+        );
+        inst.send("ENTER")?;
+        check(&format!("asks {v}: and answering it lets the page go on"), wait_line(&site, "later done", 1, 10));
+        cleared(inst, "hidden-alert-gone")?;
+
+        // The guarded page is clicked and hidden behind the other tab: closing it by id opens it to ask.
+        inst.send("NEXTTAB")?;
+        inst.send("WAITIDLE")?;
+        inst.send(&format!("CLOSENODE {guarded_id}"))?;
+        let s = shown(inst, "hidden-close", "leave")?;
+        check(
+            &format!(
+                "asks {v}: closing a hidden tab opens it to ask (got {}, focused {})",
+                kind_of(&s),
+                s.focused_id()
+            ),
+            kind_of(&s) == "leave" && s.focused_id() == guarded_id,
+        );
+        inst.send("ESCAPE")?;
+        let s = cleared(inst, "hidden-stay")?;
+        check(&format!("asks {v}: Stay keeps it (card {})", s.label(&guarded_id)), s.label(&guarded_id) == live);
+
+        let plain_id = focus(inst, "hidden-plain", "/asks?plain")?;
+        inst.send("CLOSETAB")?;
+        let s = inst.export_until("plain-close", |s| s.card(&plain_id).is_none() || kind_of(s) == "leave")?;
+        check(
+            &format!("asks {v}: a tab with no guard closes at once (ask {}, card {})", kind_of(&s), s.label(&plain_id)),
+            s.card(&plain_id).is_none() && kind_of(&s) == "none",
+        );
+        quit(inst, &format!("asks {v} hidden"));
+        Ok(())
+    }
+}
+
+pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
+    let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
+    for view in views() {
+        let _t = Section::start(&format!("asks-{view}"));
+        let run = Run { exe, work, view: &view };
+        guarded(&format!("{view} asks dialogs"), || run.dialogs());
+        guarded(&format!("{view} asks close"), || run.close());
+        guarded(&format!("{view} asks unclicked"), || run.unclicked());
+        guarded(&format!("{view} asks hidden"), || run.hidden());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every row has a column per engine, and each button's point is inside its box (left 10, 120 x 30, below the chrome).
+    #[test]
+    fn expect_has_a_column_per_engine_and_the_buttons_are_where_the_page_puts_them() {
+        for view in ENGINES {
+            for (row, _) in EXPECT {
+                expects(row, view);
+            }
+        }
+        assert!(expects("activation", "webview2") && !expects("activation", "cef"));
+        for (id, top) in ASKS_BUTTONS {
+            let (x, y) = button(id);
+            assert!(
+                (10.0..130.0).contains(&x)
+                    && (CHROME_HEIGHT + f64::from(top)..CHROME_HEIGHT + f64::from(top) + 30.0).contains(&y)
+            );
+        }
+    }
+}
