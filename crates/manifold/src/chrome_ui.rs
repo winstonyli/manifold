@@ -215,6 +215,7 @@ impl App {
         }
         self.build_omni_popup(ui);
         self.build_confirm_popup(ui);
+        self.build_page_dialogs(ui);
     }
 
     /// The "Keyboard Shortcuts (F1)" half of `render_universal_chip`.

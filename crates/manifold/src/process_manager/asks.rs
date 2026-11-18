@@ -2,7 +2,7 @@
 //! queuing one. The front one is the one shown (`App::tab_shows_ask`); `page_asks` decides which waiting `Select`s go.
 
 use super::ViewTab;
-use manifold_view_protocol::{Answer, Ask, HostToView};
+use manifold_view_protocol::{Answer, Ask, DialogKind, HostToView};
 
 /// How many asks wait in one tab's queue; the next one is answered with its default at once.
 pub(crate) const MAX_WAITING_ASKS: usize = 16;
@@ -19,6 +19,8 @@ pub(crate) enum AskOrigin {
 pub(crate) struct PendingAsk {
     pub(crate) origin: AskOrigin,
     pub(crate) ask: Ask,
+    /// A prompt's field, which starts as its `default` and which the user edits while the dialog is up.
+    pub(crate) text: String,
 }
 
 /// Whether a list has nothing the user could pick.
@@ -32,7 +34,11 @@ impl ViewTab {
     pub(crate) fn receive_ask(&mut self, id: u32, ask: Ask) {
         let default = ask.default_answer();
         let refuse = self.asks.len() >= MAX_WAITING_ASKS || nothing_pickable(&ask);
-        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask });
+        let text = match &ask {
+            Ask::Dialog { kind: DialogKind::Prompt { default }, .. } => default.clone(),
+            _ => String::new(),
+        };
+        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, text });
         if refuse {
             self.answer_at(self.asks.len() - 1, default);
         }

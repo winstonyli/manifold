@@ -18,6 +18,7 @@
 //! The file is replaced atomically (`store::atomic::replace`), so a test may read it as soon as it exists.
 
 use crate::*;
+use manifold_view_protocol::{Ask, DialogKind};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -71,7 +72,27 @@ impl App {
             "focused": self.focused,
             "focused_url": focused_url,
             "page_cursor": page_cursor,
+            "page_ask": self.page_ask_state(),
         })
+    }
+
+    /// `export_state`'s `page_ask`: the focused tab's shown dialog as `{tab, kind, message}`, else null. Its buttons
+    /// are in `controls` by name.
+    fn page_ask_state(&self) -> Value {
+        let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
+        let ask = self.nodes.get(&id).and_then(|n| n.as_tab()).and_then(|t| t.tab.asks.front());
+        match ask.map(|a| &a.ask) {
+            Some(Ask::Dialog { message, kind }) => {
+                let kind = match kind {
+                    DialogKind::Alert => "alert",
+                    DialogKind::Confirm => "confirm",
+                    DialogKind::Prompt { .. } => "prompt",
+                    DialogKind::Leave => "leave",
+                };
+                json!({"tab": id, "kind": kind, "message": message})
+            }
+            _ => Value::Null,
+        }
     }
 
     /// `export_state`'s omnibar keys, and the Graph level it filters.

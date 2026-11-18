@@ -2,46 +2,85 @@
 
 use super::*;
 
-/// A centred confirm dialog: `title`, then `detail` (the first line is the explanation, any later line a warning, as
-/// `download_detail` writes), then `button` (filled: rust when `destructive`, else gold and focused, so Enter confirms) and Cancel. `Some(true)` on
-/// the button, `Some(false)` on Cancel or Escape, `None` while it waits.
-fn confirm_dialog(
-    ui: &mut egui::Ui,
-    area_id: &str,
-    title: String,
-    detail: &str,
-    button: &str,
-    destructive: bool,
-) -> Option<bool> {
+/// What `confirm_dialog` draws and how it behaves.
+pub(crate) struct DialogOptions<'a> {
+    /// Names the area and, with it, the dialog's own state (focus on open): a second dialog under another id opens afresh.
+    pub(crate) area_id: &'a str,
+    pub(crate) title: String,
+    /// The first line is the explanation, any later line a warning, as `download_detail` writes.
+    pub(crate) detail: &'a str,
+    /// The main button: filled rust when `destructive`, else gold.
+    pub(crate) ok: &'a str,
+    /// The second button; `None` for a dialog with one answer, where Escape is OK.
+    pub(crate) cancel: Option<&'a str>,
+    pub(crate) destructive: bool,
+    /// A text field under the detail, pre-filled, opening focused with its text selected; the caller owns the value.
+    pub(crate) text: Option<&'a mut String>,
+    /// The rect to centre in (a page dialog's pane); `None` is the window.
+    pub(crate) centre: Option<egui::Rect>,
+    /// Whether it owns the keyboard: consumes Enter (OK, unless destructive) and Escape (Cancel, or OK without a
+    /// Cancel) and takes focus on open. A second dialog on screen leaves it to the first.
+    pub(crate) keys: bool,
+}
+
+/// A confirm dialog, centred in `centre` or the window. `Some(true)` on the main button (or Enter), `Some(false)`
+/// on Cancel (or Escape), `None` while it waits. A safe action opens with its button focused; a destructive one with
+/// nothing focused, so Enter does nothing and Tab reaches the buttons.
+pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<bool> {
+    let DialogOptions { area_id, title, detail, ok, cancel, destructive, text, centre, keys } = opts;
     let (mut yes, mut no) = (false, false);
-    egui::Area::new(egui::Id::new(area_id))
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .order(egui::Order::Foreground)
-        .show(ui.ctx(), |ui| {
-            dialog_frame(ui).show(ui, |ui| {
-                ui.set_min_width(240.0);
-                ui.label(heading_text(ui.visuals(), title));
-                ui.add_space(4.0);
-                for (i, line) in detail.lines().enumerate() {
-                    let text = egui::RichText::new(line).small();
-                    let text = if i == 0 { text.weak() } else { text.color(crate::theme::accent(ui.visuals())) };
-                    ui.add(egui::Label::new(text).wrap());
+    let area = egui::Area::new(egui::Id::new(area_id)).order(egui::Order::Foreground);
+    let area = match centre {
+        Some(rect) => area.fixed_pos(rect.center()).pivot(egui::Align2::CENTER_CENTER),
+        None => area.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO),
+    };
+    area.show(ui.ctx(), |ui| {
+        dialog_frame(ui).show(ui, |ui| {
+            ui.set_min_width(240.0);
+            ui.label(heading_text(ui.visuals(), title));
+            ui.add_space(4.0);
+            for (i, line) in detail.lines().enumerate() {
+                let text = egui::RichText::new(line).small();
+                let text = if i == 0 { text.weak() } else { text.color(crate::theme::accent(ui.visuals())) };
+                ui.add(egui::Label::new(text).wrap());
+            }
+            let just_opened = popup_just_opened(ui.ctx(), egui::Id::new((area_id, "just_opened")), true) && keys;
+            let has_field = text.is_some();
+            if let Some(value) = text {
+                ui.add_space(6.0);
+                let id = egui::Id::new((area_id, "field"));
+                let mut edit = egui::TextEdit::singleline(value).id(id).desired_width(f32::INFINITY).show(ui);
+                if just_opened {
+                    edit.response.request_focus();
+                    let end = egui::text::CCursor::new(edit.galley.text().chars().count());
+                    edit.state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+                    edit.state.store(ui.ctx(), id);
                 }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let main = if destructive { danger_button(ui, button) } else { primary_button(ui, button) };
-                    // A safe action opens with its button focused, so Enter confirms it. A destructive one opens
-                    // with nothing focused: Enter does nothing, Tab reaches the buttons.
-                    if popup_just_opened(ui.ctx(), egui::Id::new((area_id, "just_opened")), true) && !destructive {
-                        main.request_focus();
-                    }
-                    yes = main.clicked();
-                    no = ui.button("Cancel").clicked();
-                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let main = if destructive { danger_button(ui, ok) } else { primary_button(ui, ok) };
+                if just_opened && !destructive && !has_field {
+                    main.request_focus();
+                }
+                yes = main.clicked();
+                if let Some(label) = cancel {
+                    no = ui.button(label).clicked();
+                }
             });
         });
-    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        no = true;
+    });
+    if keys {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            // Without a Cancel button Escape is the one answer there is.
+            yes |= cancel.is_none();
+            no |= cancel.is_some();
+        }
+        if !destructive && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            yes = true;
+        }
     }
     if yes {
         Some(true)
@@ -177,7 +216,18 @@ Importing replaces every currently open tab.",
             self.confirm = None;
             return;
         };
-        match confirm_dialog(ui, "confirm_popup", title, &detail, button, destructive) {
+        let opts = DialogOptions {
+            area_id: "confirm_popup",
+            title,
+            detail: &detail,
+            ok: button,
+            cancel: Some("Cancel"),
+            destructive,
+            text: None,
+            centre: None,
+            keys: true,
+        };
+        match confirm_dialog(ui, opts) {
             Some(true) => {
                 self.confirm = None;
                 match confirm {
@@ -206,118 +256,4 @@ Importing replaces every currently open tab.",
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_download_confirm_names_the_view_and_its_size() {
-        use crate::process_manager::ViewKind;
-        let size = crate::view_info::megabytes(93_000_000);
-        assert_eq!(super::download_confirm_title("Download", ViewKind::Servo, &size), "Download Servo, 93 MB?");
-    }
-
-    /// The confirm's main button is filled rust when it destroys something and gold when it doesn't, and only the
-    /// gold one opens focused (so Enter confirms it).
-    #[test]
-    fn a_confirm_fills_its_main_button_by_what_it_does() {
-        let fills = |destructive: bool| {
-            let ctx = crate::theme::testutil::ctx(true);
-            let input = |frame: usize| egui::RawInput {
-                time: Some(frame as f64),
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                ..Default::default()
-            };
-            let mut shapes = Vec::new();
-            for frame in 0..4 {
-                let mut out = ctx.run_ui(input(frame), |ui| {
-                    super::confirm_dialog(ui, "t", "Title".into(), "Detail", "Go", destructive);
-                });
-                out.textures_delta.clear();
-                shapes = out.shapes;
-            }
-            let mut colors = Vec::new();
-            for clipped in &shapes {
-                if let egui::Shape::Rect(rect) = &clipped.shape {
-                    colors.push(rect.fill);
-                }
-            }
-            (colors, ctx.memory(|m| m.focused().is_some()))
-        };
-        let ((rust, rust_focused), (gold, gold_focused)) = (fills(true), fills(false));
-        assert!(gold_focused && !rust_focused, "focus: gold {gold_focused}, rust {rust_focused}");
-        let v = crate::theme::testutil::ctx(true).global_style().visuals.clone();
-        let (danger, accent) = (crate::theme::danger(&v), crate::theme::accent(&v));
-        assert!(rust.contains(&danger) && !rust.contains(&accent), "{rust:?}");
-        assert!(gold.contains(&accent) && !gold.contains(&danger), "{gold:?}");
-    }
-
-    #[test]
-    fn download_detail_warns_only_when_libraries_are_missing() {
-        assert!(!super::download_detail(ViewKind::Cef, &[]).contains("Missing"));
-        let d = super::download_detail(ViewKind::Cef, &["libnss3.so", "libnspr4.so"]);
-        assert!(d.contains("Missing system libraries: libnss3.so, libnspr4.so."), "{d}");
-        assert!(d.ends_with("Blink (CEF) will not start."), "{d}");
-    }
-
-    #[test]
-    fn the_webkit_download_says_what_wsl_needs_and_the_others_do_not() {
-        let d = super::download_detail(ViewKind::Webkit, &[]);
-        assert!(
-            d.contains("Ubuntu") && d.contains("xvfb-run") && d.contains("WebKitGTK") && d.contains("Not included")
-        );
-        assert!(!super::download_detail(ViewKind::Servo, &[]).contains("WSL"));
-    }
-
-    /// A confirm opens only while none is up; it never replaces one.
-    #[test]
-    fn a_confirm_opens_only_while_none_is_up() {
-        let mut app = App::default();
-        let jar = crate::jar::defs::JarConfirm::Clear(crate::store::model::NodeId {
-            actor: crate::store::model::ActorId(1),
-            counter: 1,
-        });
-        assert!(app.offer_confirm(Confirm::Jar(jar)));
-        assert!(!app.offer_confirm(Confirm::SessionDelete("work".into())), "another kind is up");
-        assert!(!app.offer_confirm(Confirm::Jar(jar)), "its own kind is up");
-        assert_eq!(app.confirm, Some(Confirm::Jar(jar)));
-        app.confirm = None;
-        assert!(app.offer_confirm(Confirm::SessionDelete("work".into())));
-    }
-
-    /// A staged session import is a confirm like the rest: it owns the keyboard and a second one is refused.
-    #[test]
-    fn a_staged_import_is_a_confirm() {
-        let mut app = App::default();
-        assert!(!app.modal_open());
-        assert!(app.offer_confirm(Confirm::Import(Box::default())));
-        assert!(app.modal_open() && app.confirm_open());
-        assert!(!app.offer_confirm(Confirm::SessionDelete("work".into())));
-        let (title, detail, button, destructive) = app.confirm_text(&Confirm::Import(Box::default())).unwrap();
-        assert_eq!((title.as_str(), button, destructive), ("Import Session?", "Import", true));
-        assert!(detail.contains("Importing: 0 tabs"), "{detail}");
-    }
-
-    /// Escape on any confirm answers the confirm only: Settings stays open behind it.
-    #[test]
-    fn escape_on_a_confirm_keeps_settings_open() {
-        let ctx = crate::theme::testutil::ctx(true);
-        for confirm in [Confirm::SessionDelete("work".into()), Confirm::View(ViewConfirm::Remove(ViewKind::Servo))] {
-            let mut app = App { view_mode: ViewMode::Settings, confirm: Some(confirm), ..App::default() };
-            let key = egui::Key::Escape;
-            let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 1000.0))),
-                events: vec![egui::Event::Key {
-                    key,
-                    physical_key: Some(key),
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-                ..Default::default()
-            };
-            let mut full = ctx.run_ui(raw, |ui| app.build_settings_page(ui));
-            full.textures_delta.clear();
-            assert_eq!(app.view_mode, ViewMode::Settings, "{:?}", app.confirm);
-        }
-    }
-}
+mod tests;

@@ -282,3 +282,20 @@ fn export_state_names_the_focused_tab_by_its_card_id() {
     app.focused = Some(node(1));
     assert_eq!(app.export_state()["focused"], serde_json::json!(CardId::from(node(1))));
 }
+
+/// `page_ask` is the focused shown ask (kind and message), `null` without one.
+#[test]
+fn page_ask_reports_the_focused_shown_ask() {
+    use manifold_view_protocol::{Ask, DialogKind, ViewToHost};
+    let mut app = App::default();
+    let (id, _peer) =
+        crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Servo, "https://a/");
+    app.focused = Some(id);
+    assert!(app.export_state()["page_ask"].is_null(), "no ask");
+    let ask = Ask::Dialog { message: "sure?".into(), kind: DialogKind::Confirm };
+    app.handle_view_message(id, ViewToHost::Ask { id: 1, ask });
+    let shown = app.export_state()["page_ask"].clone();
+    assert_eq!(shown, serde_json::json!({"tab": id, "kind": "confirm", "message": "sure?"}));
+    app.focused = None;
+    assert!(app.export_state()["page_ask"].is_null(), "not shown");
+}

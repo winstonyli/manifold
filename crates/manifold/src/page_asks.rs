@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::store::model::NodeId;
-use manifold_view_protocol::{Answer, Ask};
+use manifold_view_protocol::{Answer, Ask, DialogKind};
 
 impl App {
     /// Whether `id`'s front ask is shown: the tab has one and is the focused view tab, or the split pane's tab in Tab
@@ -14,6 +14,61 @@ impl App {
         let in_tab_view = self.showing_tab_view() && self.transition.is_none();
         let split = self.split_tab == Some(id) && in_tab_view && tab.tab.shown();
         !tab.tab.asks.is_empty() && (self.focused_view_tab() == Some(id) || split)
+    }
+
+    /// The tabs whose front ask is shown, the focused tab first, then the split pane's: the one rule for what draws
+    /// a dialog, holds the page's input and counts as modal.
+    pub(crate) fn shown_asks(&self) -> Vec<NodeId> {
+        let mut ids: Vec<NodeId> = [self.focused_view_tab(), self.split_tab].into_iter().flatten().collect();
+        ids.dedup();
+        ids.retain(|&id| self.tab_shows_ask(id));
+        ids
+    }
+
+    /// Sends the user's `answer` for tab `id`'s front ask and pops it.
+    pub(crate) fn answer_page_ask(&mut self, id: NodeId, answer: Answer) {
+        if let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
+            tab.tab.answer_at(0, answer);
+        }
+    }
+
+    /// Draws each shown dialog over its tab's pane and answers it. With two shown, only the focused tab's takes the
+    /// keyboard.
+    pub(crate) fn build_page_dialogs(&mut self, ui: &mut egui::Ui) {
+        let shown = self.shown_asks();
+        let panes = self.content_panes_points(self.ppp() as f32);
+        for (i, &id) in shown.iter().enumerate() {
+            let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
+            let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
+            let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &tab.url)) else {
+                continue; // a list: drawn elsewhere
+            };
+            let front = tab.tab.asks.front_mut().expect("page_dialog_labels found it");
+            let area_id = format!("page_ask_{id}_{:?}", front.origin);
+            let mut text = std::mem::take(&mut front.text);
+            let is_prompt = matches!(front.ask, Ask::Dialog { kind: DialogKind::Prompt { .. }, .. });
+            let opts = DialogOptions {
+                area_id: &area_id,
+                title: labels.title,
+                detail: &labels.detail,
+                ok: labels.ok,
+                cancel: labels.cancel,
+                destructive: false,
+                text: is_prompt.then_some(&mut text),
+                centre: Some(pane),
+                keys: i == 0,
+            };
+            let result = confirm_dialog(ui, opts);
+            let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
+            if let Some(front) = tab.tab.asks.front_mut() {
+                front.text = text.clone();
+            }
+            match result {
+                Some(true) => self.answer_page_ask(id, if is_prompt { Answer::Text(text) } else { Answer::Ok }),
+                Some(false) => self.answer_page_ask(id, Answer::Cancel),
+                None => {}
+            }
+        }
     }
 
     /// Ends every `Select` that cannot be shown, with `Answer::Cancel`: one anywhere but the front of a shown tab
@@ -41,6 +96,32 @@ impl App {
             }
         }
     }
+}
+
+/// What a page dialog says, from the ask and its tab's url.
+#[derive(Debug, PartialEq)]
+pub(crate) struct DialogLabels {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) ok: &'static str,
+    /// `None` for an alert, which has one answer.
+    pub(crate) cancel: Option<&'static str>,
+}
+
+/// The words of `ask` as a dialog, `None` for a `Select`, which is a list. The title names the tab's host ("This
+/// page" when it has none) so the dialog cannot pass for the app's or another site's; a `Leave` is the app's own
+/// question and says so.
+pub(crate) fn page_dialog_labels(ask: &Ask, url: &str) -> Option<DialogLabels> {
+    let Ask::Dialog { message, kind } = ask else { return None };
+    let host = crate::url_parts::UrlParts::parse(url).host();
+    let says = if host.is_empty() { "This page says".to_string() } else { format!("{host} says") };
+    let (title, detail, ok, cancel) = match kind {
+        DialogKind::Alert => (says, message.clone(), "OK", None),
+        DialogKind::Confirm => (says, message.clone(), "OK", Some("Cancel")),
+        DialogKind::Prompt { .. } => (says, message.clone(), "OK", Some("Cancel")),
+        DialogKind::Leave => ("Leave site?".into(), "Changes you made may not be saved.".into(), "Leave", Some("Stay")),
+    };
+    Some(DialogLabels { title, detail, ok, cancel })
 }
 
 #[cfg(test)]

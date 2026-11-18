@@ -129,3 +129,112 @@ fn a_split_tabs_ask_shows_and_a_hidden_tabs_waits() {
     assert_eq!(queued(&app, b), 1, "the list was cancelled, the dialog stays");
     assert_eq!(answers(&mut pb), [(3, Answer::Cancel)]);
 }
+
+fn prompt() -> Ask {
+    Ask::Dialog { message: "name?".into(), kind: DialogKind::Prompt { default: "bob".into() } }
+}
+
+#[test]
+fn answering_the_front_sends_its_answer_and_pops_it() {
+    let (mut app, a, mut pa, _b, _pb) = rig();
+    raise(&mut app, a, 1, confirm());
+    raise(&mut app, a, 2, confirm());
+    app.answer_page_ask(a, Answer::Ok);
+    assert_eq!(answers(&mut pa), [(1, Answer::Ok)]);
+    assert_eq!(queued(&app, a), 1);
+    app.answer_page_ask(a, Answer::Cancel);
+    assert_eq!(answers(&mut pa), [(2, Answer::Cancel)]);
+    assert_eq!(queued(&app, a), 0);
+    app.answer_page_ask(a, Answer::Ok);
+    assert!(answers(&mut pa).is_empty(), "nothing to answer");
+}
+
+#[test]
+fn a_shown_ask_counts_as_modal() {
+    let (mut app, a, _pa, b, _pb) = rig();
+    assert!(!app.modal_open());
+    raise(&mut app, b, 1, confirm());
+    assert!(!app.modal_open(), "a hidden tab's ask is not shown");
+    raise(&mut app, a, 2, confirm());
+    assert!(app.modal_open(), "a dialog");
+    app.answer_page_ask(a, Answer::Ok);
+    assert!(!app.modal_open());
+    raise(&mut app, a, 3, select());
+    assert!(app.modal_open(), "a list");
+}
+
+#[test]
+fn the_title_names_the_tabs_host() {
+    let dialog = Ask::Dialog { message: "hi".into(), kind: DialogKind::Alert };
+    let title = |url: &str| page_dialog_labels(&dialog, url).unwrap().title;
+    assert_eq!(title("https://example.com/x?y"), "example.com says");
+    assert_eq!(title("about:blank"), "This page says");
+    assert_eq!(page_dialog_labels(&select(), "https://a/"), None, "a list is not a dialog");
+}
+
+#[test]
+fn a_leave_question_uses_leave_and_stay() {
+    let leave = Ask::Dialog { message: String::new(), kind: DialogKind::Leave };
+    let labels = page_dialog_labels(&leave, "https://example.com/").unwrap();
+    assert_eq!(labels.title, "Leave site?");
+    assert_eq!(labels.detail, "Changes you made may not be saved.");
+    assert_eq!((labels.ok, labels.cancel), ("Leave", Some("Stay")));
+    let alert = Ask::Dialog { message: "m".into(), kind: DialogKind::Alert };
+    let labels = page_dialog_labels(&alert, "https://a/").unwrap();
+    assert_eq!((labels.detail.as_str(), labels.ok, labels.cancel), ("m", "OK", None));
+}
+
+#[test]
+fn with_two_shown_asks_only_the_focused_tab_takes_keys() {
+    let (mut app, a, mut pa, b, mut pb) = rig();
+    app.split_tab = Some(b);
+    assert!(app.shown_asks().is_empty());
+    raise(&mut app, b, 1, confirm());
+    assert_eq!(app.shown_asks(), [b]);
+    raise(&mut app, a, 2, confirm());
+    assert_eq!(app.shown_asks(), [a, b], "the focused tab first");
+
+    let ctx = app.egui_ctx.clone();
+    let mut frame = |n: usize, events: Vec<egui::Event>| {
+        let raw = egui::RawInput {
+            time: Some(n as f64),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.build_page_dialogs(ui));
+        out.textures_delta.clear();
+    };
+    for n in 0..4 {
+        frame(n, vec![]);
+    }
+    frame(4, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
+    assert_eq!(answers(&mut pa), [(2, Answer::Ok)], "the focused tab's dialog took Enter");
+    assert!(answers(&mut pb).is_empty(), "the split pane's did not");
+    // With the focused tab's dialog gone, the split pane's takes the keys.
+    frame(5, vec![]);
+    frame(6, vec![crate::theme::testutil::key_event(egui::Key::Escape)]);
+    assert_eq!(answers(&mut pb), [(1, Answer::Cancel)]);
+}
+
+#[test]
+fn a_prompt_opens_with_its_default_and_answers_with_the_field() {
+    let (mut app, a, mut pa, _b, _pb) = rig();
+    raise(&mut app, a, 1, prompt());
+    let ctx = app.egui_ctx.clone();
+    let mut frame = |n: usize, events: Vec<egui::Event>| {
+        let raw = egui::RawInput {
+            time: Some(n as f64),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.build_page_dialogs(ui));
+        out.textures_delta.clear();
+    };
+    for n in 0..4 {
+        frame(n, vec![]);
+    }
+    frame(4, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
+    assert_eq!(answers(&mut pa), [(1, Answer::Text("bob".into()))]);
+}

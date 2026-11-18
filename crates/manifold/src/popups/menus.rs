@@ -183,6 +183,7 @@ impl App {
     pub(crate) fn modal_open(&self) -> bool {
         self.popup_open()
             || self.confirm_open()
+            || !self.shown_asks().is_empty()
             || self.menus.node_menu.open.is_some()
             || self.menus.shortcuts_help_open
     }
