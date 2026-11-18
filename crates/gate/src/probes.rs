@@ -232,11 +232,16 @@ pub(crate) fn select_page(query: &str) -> String {
 }
 
 /// The outer page of the `<select>` row in a cross-origin iframe: `src` (another origin's `/select?frame`) in an
-/// iframe whose content box starts at CSS (35, 45) (30 + 5 border, 40 + 5 border), 420 x 300.
+/// iframe whose content box starts at CSS (35, 45) (30 + 5 border, 40 + 5 border), 420 x 300. The page is the embedder
+/// a hostile site would be: it listens for every `message` and beacons `msg` for each and `leak` for one whose payload
+/// holds an option label of the select (`select_page`'s), which a framed select's list must never reach it as.
 pub(crate) fn select_outer(src: &str) -> String {
     format!(
         "<!doctype html><title>outer</title><body style=\"margin:0\"><iframe src=\"{}\"\
-             style=\"position:absolute;left:30px;top:40px;border:5px solid #c33;padding:0;width:420px;height:300px\"></iframe>",
+             style=\"position:absolute;left:30px;top:40px;border:5px solid #c33;padding:0;width:420px;height:300px\"></iframe>\
+             <script>addEventListener('message', e => {{ let s; try {{ s = JSON.stringify(e.data); }} catch (x) {{ s = String(e.data); }}\
+             const t = /alpha|bravo|charlie|echo|Group/.test(s) ? 'leak' : 'msg';\
+             fetch('/m?t=' + t + '&c=' + encodeURIComponent(s)); }});</script>",
         src.replace('"', "")
     )
 }

@@ -2,7 +2,7 @@
 //! value, and the page's own geometry (its select's `getBoundingClientRect()` times `devicePixelRatio`, logged to `/m`)
 //! says where the list must sit. Three instances per engine: `select` (open, pick, a click outside, a page zoom, a
 //! reload and the page's own navigation each withdraw it), `switch` (a tab switch cancels it) and `frame` (a select in
-//! a cross-origin iframe, which the page script relays up). A window point is a physical pixel here, as in the cursor
+//! a cross-origin iframe, posted by the frame's own script). A window point is a physical pixel here, as in the cursor
 //! stage's pages.
 
 use std::io;
@@ -239,8 +239,9 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// A select in an iframe from another origin (another port): the frame's page script hands it up to the top page's,
-    /// which offsets it by the frame's content box (`FRAME_BOX`) and posts it; the pick travels back down.
+    /// A select in an iframe from another origin (another port): the frame's own script posts it to the host, offset by
+    /// the frame's content box (`FRAME_BOX`) its parent reports; the pick runs in that frame, and the embedding page's
+    /// `message` listener sees no label.
     pub(super) fn frame(&self) -> io::Result<()> {
         let (v, work, exe) = (self.view, self.work, self.exe);
         let (outer, inner) = (Site::start()?, Site::start()?);
@@ -272,6 +273,13 @@ impl Run<'_> {
         inst.send("ENTER")?;
         check(&format!("asks {v}: a pick reaches the iframe's select"), wait_line(&inner, "change b", 1, 10));
         check(&format!("asks {v}: and the list is gone"), kind_of(&cleared(inst, "frame-picked")?) == "none");
+        // The embedding page listened to every `message` through all of it: none held a label.
+        inst.barrier()?;
+        let leaked: Vec<String> = outer.lines().into_iter().filter(|l| l.starts_with("leak ")).collect();
+        check(
+            &format!("asks {v}: the embedding page's message listener saw no option label (saw {leaked:?})"),
+            leaked.is_empty(),
+        );
         quit(inst, &format!("asks {v} frame"));
         Ok(())
     }

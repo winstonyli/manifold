@@ -53,7 +53,7 @@ hook and CEF gives only the popup's pixels.
 - Naming the frame that asked: a dialog names the tab's host, so one from a cross-origin iframe names the top page
   (my call; WebView2, CEF and WebKitGTK know the frame's origin, Servo does not).
 - A `<select>` inside a nested cross-origin iframe chain: P2 showed the script runs in and posts from a one-level
-  cross-origin iframe on WebView2 and CEF; deeper chains were not tried.
+  cross-origin iframe on WebView2 and CEF; deeper chains were not tried (the gate's iframe rows are one level).
 - A `beforeunload` guard inside a cross-origin iframe when a tab is closed: the probe cannot reach it (Risk P7).
 - A `beforeunload` handler that only sets `e.returnValue = ''`: no engine reads it back as a guard (Risk P7).
 
@@ -141,10 +141,13 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   the page hides.
   - WebView2: `AddScriptToExecuteOnDocumentCreated` installs it (as `DRAG_GUARD_SCRIPT` is, `main.rs:226-232`), and
     `chrome.webview.postMessage` + `WebMessageReceived` carry it back.
-    Only the top frame posts: a child frame hands its select up with a tagged `parent.postMessage`, each parent adds
-    the iframe's content-box offset, clamps the rect to that box and forwards under its own token, and the answer is
-    routed back down the tokens each level kept (a relay, chosen over `FrameCreated`/`ICoreWebView2Frame2` handlers;
-    task 10, controller ruling R3). The gate checks one cross-origin level.
+    Every frame posts its own select (user decision r1, superseding controller ruling R3's relay, which let the
+    embedding page's `message` listener read a framed select's labels): the host registers `FrameCreated` (and each
+    frame's child-frame event) and, per frame, `ICoreWebView2Frame2::WebMessageReceived`, `NavigationStarting` and
+    `Destroyed`; an ask holds its frame and the answer runs `ExecuteScript` on it. Only geometry crosses frames: a child
+    asks its parent `where` and gets its content box's origin and clip back (a lie only misplaces the list; no reply in
+    200 ms places it by the child's own viewport). The script binds the host's post and its built-ins at install.
+    The gate checks one cross-origin level and that the embedding page's `message` listener sees no label.
   - CEF has no document-start install today. As each frame's context is created (`on_context_created`, method name
     unverified) the render process binds a native function and evaluates the script; the script calls the function,
     which sends a process message to the browser process, and answers come back as a process message the render
@@ -362,9 +365,11 @@ Decided 2026-11-18 (from d2):
   WebView2 a frame's post arrives only on `ICoreWebView2Frame2::WebMessageReceived` (needs `FrameCreated`); the
   top-level handler sees only the top frame. On CEF a `__mfProbePost` V8 binding sent as a process message reaches the
   browser, so no `Page.addScriptToEvaluateOnNewDocument` fallback is needed. A same-origin frame reads its own offset
-  through `frameElement`; a cross-origin one cannot (`frameElement` null). The top script maps any iframe's rect from
-  the child's `parent.postMessage` handshake (`e.source` is the child's `contentWindow`). Nested cross-origin chains
-  were not tried. Chosen on that result (task 10): the relay in the script bullet above, so no host handles frames.
+  through `frameElement`; a cross-origin one cannot (`frameElement` null). A parent finds a child's
+  iframe from the child's `parent.postMessage` (`e.source` is the child's `contentWindow`). Nested cross-origin chains
+  were not tried. Chosen (user decision r1, 2026-11-18, superseding the relay of task 10 and ruling R3): each frame posts
+  its own select and the host registers the frames (script bullet above); a relay through the parent leaked labels to
+  the embedding page's own `message` listener, which no in-page hardening could stop.
 - P4: settled 2026-11-18: `select()` takes the flat document-order option index, which equals
   `SelectElementOption.id` (`servo-script` 0.8.0 `htmlselectelement.rs` `show_menu` and `handle_embedder_response`);
   pass `option.id`.

@@ -6,31 +6,50 @@
 //! callback only fills the table; the loop sends what the table queued (`main.rs` drains `outbox`).
 //!
 //! A single-choice `<select>` is the page script's (`SELECT_SCRIPT`, installed in every frame): it stops the engine's
-//! popup and posts the options to `WebMessageReceived` (only the top frame posts; child frames relay up through it), and
-//! an answer runs `select_answer_script` in the page. A `Select` entry holds only the script's token.
+//! popup and each frame posts its own options straight to the host, so the embedding page never sees them (spec Risks
+//! P2, user decision r1). The top frame's arrive at the webview's `WebMessageReceived`, a child frame's only at its own
+//! `ICoreWebView2Frame2` one, registered from `FrameCreated` (and each frame's child-frame event, for nested ones). A
+//! `Select` entry holds the script's token and its frame (`None` for the top one); the answer runs
+//! `select_answer_script` in that frame. A frame's own navigation or destruction withdraws only its selects.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use manifold_view_protocol::{select_answer_script, select_message, Answer, Ask, AskTable, DialogKind, SELECT_SCRIPT};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2ScriptDialogOpeningEventArgs, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
+    ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7,
+    ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_4, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM,
 };
 use webview2_com::{
     take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler,
-    NavigationStartingEventHandler, ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler,
+    FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler, FrameDestroyedEventHandler,
+    FrameNavigationStartingEventHandler, FrameWebMessageReceivedEventHandler, NavigationStartingEventHandler,
+    ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::core::{Interface, HSTRING, PWSTR};
 
 /// What answers the engine for an ask.
 pub enum Handle {
     Dialog(ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2Deferral),
-    /// A `<select>` list the page script opened under this token.
+    /// A `<select>` list the page script of `frame` (`None`: the top frame) opened under this token.
     Select {
+        frame: Option<FrameRef>,
         token: u32,
     },
+}
+
+/// A child frame the host registered: a host-side id (the frame's identity for withdrawals; tokens are per frame, so
+/// only the pair names a list) and the frame to run its answer in.
+#[derive(Clone)]
+pub struct FrameRef {
+    id: u32,
+    frame: ICoreWebView2Frame2,
+}
+
+fn frame_id(frame: &Option<FrameRef>) -> u32 {
+    frame.as_ref().map_or(0, |f| f.id)
 }
 
 /// The host's pending asks.
@@ -77,36 +96,109 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
     unsafe {
         let _ = webview.add_NavigationStarting(&handler, &mut token);
     }
-    // The select script's posts. Only the top frame's arrive here (a child frame relays through it); the text is the
-    // page's, so one that does not parse is dropped, and a new `open` replaces the one before it.
+    // The select script's posts from the top frame; a child frame's arrive through `watch_frame`.
     let table = asks.clone();
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let mut text = PWSTR::null();
-        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_err() {
-            return Ok(());
-        }
-        let Some((token, ask)) = select_message(&take_pwstr(text)) else { return Ok(()) };
-        let mut table = table.borrow_mut();
-        table.withdraw_where(|h| match (h, &ask) {
-            (Handle::Select { token: t }, None) => *t == token,
-            (Handle::Select { .. }, Some(_)) => true,
-            _ => false,
-        });
-        if let Some(ask) = ask {
-            table.ask(Handle::Select { token }, ask);
+        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
+            select_posted(&table, None, &take_pwstr(text));
         }
         Ok(())
     }));
     unsafe {
         let _ = webview.add_WebMessageReceived(&handler, &mut token);
         // Hard-failed like the drag guard: without the script a `<select>` opens the engine's own popup, which lands
-        // at the host's off-screen position.
+        // at the host's off-screen position. The host's post is bound here, at install: the page's later script cannot
+        // swap it.
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-        let script = format!("({SELECT_SCRIPT})(m => chrome.webview.postMessage(m))");
+        let script =
+            format!("({SELECT_SCRIPT})(((w, p) => m => p.call(w, m))(chrome.webview, chrome.webview.postMessage))");
         webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &added).expect("install the select script");
     }
+    // Frames: each is registered as it is created, with the ids the host gives them.
+    let (table, ids) = (asks.clone(), Rc::new(Cell::new(1u32)));
+    if let Ok(webview4) = webview.cast::<ICoreWebView2_4>() {
+        let handler = FrameCreatedEventHandler::create(Box::new(move |_sender, args| {
+            if let Some(Ok(frame)) = args.map(|a| unsafe { a.Frame() }) {
+                watch_frame(&table, &ids, frame);
+            }
+            Ok(())
+        }));
+        unsafe {
+            let _ = webview4.add_FrameCreated(&handler, &mut token);
+        }
+    }
     asks
+}
+
+/// Handles a select message text from a frame (`None`: the top one). The text is the page's, so one that does not
+/// parse is dropped; a new `open` replaces any list before it (one list at a time), and a `close` ends that frame's
+/// own list under that token.
+fn select_posted(asks: &Asks, frame: Option<FrameRef>, text: &str) {
+    let Some((token, ask)) = select_message(text) else { return };
+    let id = frame_id(&frame);
+    let mut table = asks.borrow_mut();
+    table.withdraw_where(|h| match (h, &ask) {
+        (Handle::Select { frame, token: t }, None) => *t == token && frame_id(frame) == id,
+        (Handle::Select { .. }, Some(_)) => true,
+        _ => false,
+    });
+    if let Some(ask) = ask {
+        table.ask(Handle::Select { frame, token }, ask);
+    }
+}
+
+/// Registers `frame`'s select posts, its end (its own navigation or destruction withdraws its lists), and its own child
+/// frames. A frame the runtime cannot give `ICoreWebView2Frame2` (an old runtime) is skipped: its select shows nothing.
+fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, frame: ICoreWebView2Frame) {
+    let id = ids.get();
+    ids.set(id + 1);
+    let mut token = Default::default();
+    if let Ok(frame7) = frame.cast::<ICoreWebView2Frame7>() {
+        let (table, ids) = (asks.clone(), ids.clone());
+        let handler = FrameChildFrameCreatedEventHandler::create(Box::new(move |_sender, args| {
+            if let Some(Ok(child)) = args.map(|a| unsafe { a.Frame() }) {
+                watch_frame(&table, &ids, child);
+            }
+            Ok(())
+        }));
+        unsafe {
+            let _ = frame7.add_FrameCreated(&handler, &mut token);
+        }
+    }
+    let Ok(frame2) = frame.cast::<ICoreWebView2Frame2>() else { return };
+    let ends = |asks: &Asks| {
+        let asks = asks.clone();
+        move || {
+            asks.borrow_mut().withdraw_where(|h| matches!(h, Handle::Select { frame: Some(f), .. } if f.id == id));
+        }
+    };
+    let (destroyed, navigating) = (ends(asks), ends(asks));
+    let on_destroyed = FrameDestroyedEventHandler::create(Box::new(move |_sender, _args| {
+        destroyed();
+        Ok(())
+    }));
+    let on_navigation = FrameNavigationStartingEventHandler::create(Box::new(move |_sender, _args| {
+        navigating();
+        Ok(())
+    }));
+    let table = asks.clone();
+    let on_post = FrameWebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(frame), Some(args)) = (sender.and_then(|f| f.cast::<ICoreWebView2Frame2>().ok()), args) else {
+            return Ok(());
+        };
+        let mut text = PWSTR::null();
+        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
+            select_posted(&table, Some(FrameRef { id, frame }), &take_pwstr(text));
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = frame.add_Destroyed(&on_destroyed, &mut token);
+        let _ = frame2.add_NavigationStarting(&on_navigation, &mut token);
+        let _ = frame2.add_WebMessageReceived(&on_post, &mut token);
+    }
 }
 
 /// Ends the engine's dialog with `answer`: text and acceptance, or leaving it unaccepted (cancel).
@@ -126,16 +218,22 @@ fn complete((args, deferral): (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreW
     }
 }
 
-/// The app's answer to ask `id`; one the table no longer holds is ignored. A list's answer runs in the page (even a
+/// The app's answer to ask `id`; one the table no longer holds is ignored. A list's answer runs in its frame (even a
 /// cancel, so the script forgets the token).
 pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
     let taken = asks.borrow_mut().answer(id, answer);
     match taken {
         Some((Handle::Dialog(args, deferral), answer)) => complete((args, deferral), answer),
-        Some((Handle::Select { token }, answer)) => {
+        Some((Handle::Select { frame, token }, answer)) => {
             let pick = if let Answer::Pick(i) = answer { Some(i) } else { None };
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
-            let _ = unsafe { webview.ExecuteScript(&HSTRING::from(select_answer_script(token, pick)), &handler) };
+            let script = HSTRING::from(select_answer_script(token, pick));
+            let _ = unsafe {
+                match frame {
+                    Some(f) => f.frame.ExecuteScript(&script, &handler),
+                    None => webview.ExecuteScript(&script, &handler),
+                }
+            };
         }
         None => {}
     }

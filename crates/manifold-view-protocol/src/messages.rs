@@ -431,25 +431,31 @@ pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preven
 
 /// The page script that takes a single-choice `<select>` from the engine on WebView2 and CEF (spec "Hosts", `<select>`
 /// on WebView2 and CEF). A function expression: a host installs `"(" + SELECT_SCRIPT + ")(" + post + ")"` in every
-/// frame before the page's own script, with `post` sending a string to the host (WebView2: `m =>
-/// chrome.webview.postMessage(m)`). The script stops the opening inputs (a primary `mousedown`, Alt+Down, Alt+Up, F4
-/// and Space), reads the options, and sends `open <token> <x> <y> <w> <h> <selected|-1>` then one line per item
-/// (`g`, `d` or `o`, then the label) or `close <token>` (`select_message` reads them); the rect is in physical pixels
-/// of the top page. Only the top frame posts: a child frame hands its select up with `parent.postMessage` (tagged
-/// `__mfSelect1`), each parent adds the iframe's content-box offset, clamps the rect to that box and forwards, and the
-/// answer (`select_answer_script`) is routed back down by the tokens each level kept (spec Risks P2).
+/// frame before the page's own script, with `post` the host's send function, bound by the host at install (WebView2:
+/// `(w, p) => m => p.call(w, m)` over `chrome.webview` and its `postMessage`). The script stops the opening inputs (a
+/// primary `mousedown`, Alt+Down, Alt+Up, F4 and Space), reads the options, and sends `open <token> <x> <y> <w> <h>
+/// <selected|-1>` then one line per item (`g`, `d` or `o`, then the label) or `close <token>` (`select_message` reads
+/// them); the rect is in physical pixels of the top page. Every frame posts its own list to the host (user decision r1,
+/// spec Risks P2): the embedding page sees no label, selection or answer. Only geometry crosses frames: a child asks
+/// its parent `where` and gets back its content box's origin and clip, which it adds to its rect. Tokens are per frame,
+/// so the host keeps the frame with each ask, and answers by running `select_answer_script` in that frame.
 pub const SELECT_SCRIPT: &str = include_str!("select_script.js");
 
+/// The largest edge or offset of a select's rect `select_message` keeps, in physical pixels: the surface cap
+/// (`crates/manifold/src/gpu.rs`, `frame_is_valid`). A page can post any number, so one outside `0..=RECT_MAX` is
+/// clamped.
+pub const RECT_MAX: f64 = 16384.0;
+
 /// What a select message from `SELECT_SCRIPT` says: its token, and the `Ask::Select` for an `open` (`None` for a
-/// `close`), capped like `AskTable::ask`. A message that does not parse is `None`: a page can post anything, so it is
-/// dropped whole.
+/// `close`), capped like `AskTable::ask`, its rect clamped to `0..=RECT_MAX` and `selected` dropped unless it names an
+/// item. A message that does not parse is `None`: a page can post anything, so it is dropped whole.
 pub fn select_message(text: &str) -> Option<(u32, Option<Ask>)> {
     let mut lines = text.split('\n');
     let head: Vec<&str> = lines.next()?.split(' ').collect();
     match head[..] {
         ["close", token] => Some((token.parse().ok()?, None)),
         ["open", token, x, y, w, h, selected] => {
-            let num = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite());
+            let num = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(0.0, RECT_MAX));
             let rect = Rect { x: num(x)?, y: num(y)?, w: num(w)?, h: num(h)? };
             let selected = match selected.parse::<i64>().ok()? {
                 -1 => None,
@@ -467,14 +473,15 @@ pub fn select_message(text: &str) -> Option<(u32, Option<Ask>)> {
                     items.push(SelectItem { label, group: flag == 'g', enabled: flag != 'd' });
                 }
             }
+            let selected = selected.filter(|&i| (i as usize) < items.len());
             Some((token.parse().ok()?, Some(Ask::Select { rect, items, selected })))
         }
         _ => None,
     }
 }
 
-/// The script a host runs in the top frame to answer select `token`: `pick` is an index into the ask's `items`, `None`
-/// leaves the element as it is.
+/// The script a host runs in the ask's own frame to answer select `token`: `pick` is an index into the ask's
+/// `items`, `None` leaves the element as it is.
 pub fn select_answer_script(token: u32, pick: Option<u32>) -> String {
     let pick = pick.map_or(-1, i64::from);
     format!("window.__mfSelectAnswer&&window.__mfSelectAnswer({token},{pick});")

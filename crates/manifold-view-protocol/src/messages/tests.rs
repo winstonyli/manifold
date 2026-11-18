@@ -663,6 +663,33 @@ mod select_script_tests {
     }
 
     #[test]
+    fn a_select_message_rect_is_clamped_and_selected_must_name_an_item() {
+        let Some((_, Some(Ask::Select { rect, .. }))) = select_message(
+            "open 1 -5 -1 99999 1e300 -1
+o",
+        ) else {
+            panic!("an open")
+        };
+        assert_eq!(rect, Rect { x: 0.0, y: 0.0, w: RECT_MAX, h: RECT_MAX });
+        let Some((_, Some(Ask::Select { selected, .. }))) = select_message(
+            "open 1 0 0 1 1 2
+o
+o",
+        ) else {
+            panic!("an open")
+        };
+        assert_eq!(selected, None, "2 is past two items");
+        let Some((_, Some(Ask::Select { selected, .. }))) = select_message(
+            "open 1 0 0 1 1 1
+o
+o",
+        ) else {
+            panic!("an open")
+        };
+        assert_eq!(selected, Some(1));
+    }
+
+    #[test]
     fn a_malformed_select_message_is_dropped() {
         for text in [
             "",
@@ -714,8 +741,10 @@ mod select_script_tests {
             "el.size > 1",
             "MutationObserver",
             "e.isTrusted",
-            "e.source === window.parent",
+            "src === win.parent",
             "contentWindow",
+            "'where'",
+            "WHERE_MS",
             "postMessage",
         ] {
             assert!(s.contains(needle), "the select script lacks {needle}");
