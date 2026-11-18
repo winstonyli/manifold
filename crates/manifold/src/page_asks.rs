@@ -31,9 +31,18 @@ impl App {
     /// instead (`close_answered`), not to the host.
     pub(crate) fn answer_page_ask(&mut self, id: NodeId, answer: Answer) {
         let leave = answer == Answer::Ok;
+        // Every answer to a host's ask passes here. A Stay on a `Leave` leaves no report from the engine, so the move
+        // our navigation began ends now (`NavHistory::abandon`); a close's `Leave` has no move.
+        let stays = !leave
+            && self.nodes.get(&id).and_then(|n| n.as_tab()).and_then(|t| t.tab.asks.front()).is_some_and(|a| {
+                matches!(a.ask, Ask::Dialog { kind: DialogKind::Leave, .. }) && matches!(a.origin, AskOrigin::Host(_))
+            });
         let origin = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.answer_at(0, answer));
         if origin == Some(AskOrigin::Close) {
             self.close_answered(id, leave);
+        }
+        if stays {
+            self.abandon_trail_move(id);
         }
     }
 

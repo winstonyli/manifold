@@ -6,7 +6,7 @@
 //! away from a guarded page, a close with an alert showing), `close` (a guarded page that was clicked), `unclicked`
 //! (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard); `select` adds
 //! four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves the list open). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
-//! picks the engine.
+//! picks the engine (WebKit also needs `SITE_HOST=<ip>`, README "Engine setup for the gate").
 //! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
 
 mod select;

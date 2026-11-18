@@ -67,16 +67,12 @@ fn complete(handle: WebkitAsk, answer: Answer) {
     }
 }
 
-/// The app's answer to ask `id`; one the table no longer holds is ignored. True when the answer kept the page where
-/// it was (a `Leave` not confirmed): WebKit then reports no change, so the caller reports a load that began and ended
-/// for the app to drop the address it had typed (gate `nav-stay-url`).
-pub(crate) fn answer(asks: &Asks, id: u32, answer: Answer) -> bool {
+/// The app's answer to ask `id`; one the table no longer holds is ignored.
+pub(crate) fn answer(asks: &Asks, id: u32, answer: Answer) {
     let taken = asks.borrow_mut().answer(id, answer);
-    let Some((handle, answer)) = taken else { return false };
-    let stayed = answer != Answer::Ok
-        && matches!(&handle, WebkitAsk::Dialog(d) if d.dialog_type() == ScriptDialogType::BeforeUnloadConfirm);
-    complete(handle, answer);
-    stayed
+    if let Some((handle, answer)) = taken {
+        complete(handle, answer);
+    }
 }
 
 /// Ends every open ask with its default and queues `AskWithdrawn` for each (a top-level navigation, shutdown).
@@ -109,11 +105,11 @@ pub(crate) fn connect(webview: &WebView, asks: &Asks) {
         let n = menu.n_items();
         let mut selected = None;
         let tuples: Vec<(String, bool, bool)> = (0..n)
-            .filter_map(|i| menu.item(i))
-            .enumerate()
-            .map(|(i, mut it)| {
+            .map(|i| {
+                // An item WebKit cannot give stays a disabled blank, so the indices match `activate_item`'s.
+                let Some(mut it) = menu.item(i) else { return (String::new(), false, false) };
                 if selected.is_none() && it.is_selected() {
-                    selected = Some(i as u32);
+                    selected = Some(i);
                 }
                 (it.label().map(|l| l.to_string()).unwrap_or_default(), it.is_group_label(), it.is_enabled())
             })

@@ -658,6 +658,19 @@ impl NavHistory {
     /// the page the tab is still on, which the host shows again in place of the one it sent (`expire_trail_moves`).
     pub(crate) fn expire(&mut self, now: Instant) -> Option<String> {
         let m = self.pending.take_if(|m| now > m.deadline)?;
+        self.ended(&m)
+    }
+
+    /// The user stayed on the page an app navigation was leaving (a `Leave` answered Stay): nothing will report the
+    /// move, so it ends now as at its deadline, holding nothing (a `retire` would hold the origin, which the host's own
+    /// report of it must not meet). A committed move arrived and stays. Returns the cursor's URL, as `expire` does.
+    pub(crate) fn abandon(&mut self) -> Option<String> {
+        let m = self.pending.take_if(|m| !m.committed)?;
+        self.ended(&m)
+    }
+
+    /// What an ended move leaves: the cursor's URL when it never arrived.
+    fn ended(&mut self, m: &Move) -> Option<String> {
         if m.kept && !m.committed {
             // The new engine was loading the target, not the cursor's page: a later report is no redirect of it.
             self.loading = false;

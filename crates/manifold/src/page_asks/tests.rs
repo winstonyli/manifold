@@ -293,3 +293,47 @@ fn a_list_sits_under_its_element_in_its_tabs_pane() {
     let (x, bottom) = (pane.min.x + 40.0 / ppp, pane.min.y + 80.0 / ppp);
     assert!((rect.left() - x).abs() < 1.0 && (rect.top() - bottom).abs() < 1.0, "{rect:?} vs ({x}, {bottom})");
 }
+
+fn leave() -> Ask {
+    Ask::Dialog { message: String::new(), kind: DialogKind::Leave }
+}
+
+fn tab_url(app: &App, id: NodeId) -> String {
+    app.nodes.get(&id).and_then(|n| n.as_tab()).unwrap().url.clone()
+}
+
+/// Whether the tab's trail still waits on a move's arrival (a deadline long past would end it).
+fn waits_on_a_move(app: &mut App, id: NodeId) -> bool {
+    let far = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+    app.scoped.nav_history.get_mut(&id).unwrap().expire(far).is_some()
+}
+
+/// Stay on a `Leave` the app's own navigation raised: nothing will report, so the app takes the page's url back at
+/// once, as at the move's deadline, and the trail waits on nothing.
+#[test]
+fn staying_on_a_navigation_restores_the_url_at_once() {
+    let (mut app, a, _pa, _b, _pb) = rig();
+    app.scoped.nav_history.insert(a, crate::trail::history::NavHistory::visited(&["https://a/"]));
+    app.navigate_tab(a, "https://new/".into());
+    assert_eq!(tab_url(&app, a), "https://new/");
+    raise(&mut app, a, 1, leave());
+    app.answer_page_ask(a, Answer::Cancel);
+    assert_eq!(tab_url(&app, a), "https://a/");
+    assert!(!waits_on_a_move(&mut app, a), "the move is abandoned");
+}
+
+/// Leave on the same ask lets the navigation go on; Stay on a page's own `Leave` (no move of ours) changes nothing.
+#[test]
+fn leaving_or_a_pages_own_leave_keeps_the_trail() {
+    let (mut app, a, _pa, _b, _pb) = rig();
+    app.scoped.nav_history.insert(a, crate::trail::history::NavHistory::visited(&["https://a/"]));
+    raise(&mut app, a, 1, leave());
+    app.answer_page_ask(a, Answer::Cancel);
+    assert_eq!(tab_url(&app, a), "https://a/");
+    assert!(!waits_on_a_move(&mut app, a));
+    app.navigate_tab(a, "https://new/".into());
+    raise(&mut app, a, 2, leave());
+    app.answer_page_ask(a, Answer::Ok);
+    assert_eq!(tab_url(&app, a), "https://new/");
+    assert!(waits_on_a_move(&mut app, a), "Leave: the move goes on");
+}

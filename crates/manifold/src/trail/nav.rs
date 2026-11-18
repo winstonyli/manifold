@@ -66,13 +66,29 @@ impl App {
                 reverted.push((id, url));
             }
         }
-        for (id, url) in &reverted {
+        self.show_urls(&reverted);
+    }
+
+    /// The user stayed on tab `id`'s page when the app's own navigation asked to leave it (a `Leave` answered Stay):
+    /// the move is dropped and the tab shows, and shares, the page it is on, at once. A page's own `Leave` has no move
+    /// of ours to drop.
+    pub(crate) fn abandon_trail_move(&mut self, id: NodeId) {
+        let node_url = self.nodes.get(&id).and_then(|n| n.as_tab()).map(|n| n.url.clone());
+        let url = self.scoped.nav_history.get_mut(&id).and_then(|h| h.abandon());
+        if let Some(url) = url.filter(|url| Some(url) != node_url.as_ref()) {
+            self.show_urls(&[(id, url)]);
+        }
+    }
+
+    /// Puts each tab back on its url, shared, and saves.
+    fn show_urls(&mut self, urls: &[(NodeId, String)]) {
+        for (id, url) in urls {
             if let Some(node) = self.nodes.get_mut(id).and_then(|n| n.as_tab_mut()) {
                 node.url.clone_from(url);
             }
             self.edit_url(*id, url);
         }
-        if !reverted.is_empty() {
+        if !urls.is_empty() {
             self.save_session();
         }
     }

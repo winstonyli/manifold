@@ -383,8 +383,9 @@ Decided 2026-11-18 (from d2):
   The page's own top-level navigation (`LoadStatus::Started`, sent for a top-level document only; a child frame's navigation does not end asks, pinned by the `frame-nav` rows) and a promoted view end open asks.
   WebKitGTK settled 2026-11-18 (run `t13-asks-webkit3`): `load-changed` `Started` is the web view's main frame alone (the
   `frame-nav` rows pass) and does not fire while the app navigation's `beforeunload` is open, so it ends asks without
-  withdrawing that `Leave`; a Stay changes nothing WebKit reports, so the host sends a load that began and ended for the
-  app to drop its typed address (the trail's pending move would otherwise wait out its deadline).
+  withdrawing that `Leave`. A Stay changes nothing any engine reports, so the app restores the url itself: answering a
+  host's `Leave` Cancel abandons the tab's uncommitted trail move at once (`NavHistory::abandon`, from
+  `answer_page_ask`, which every answer passes), as the move's deadline would, instead of each host faking a load.
   WebView2 settled 2026-11-18 (run `t9-asks-green2`, `gate asks`): the app's `Navigate` on a clicked, guarded page raises a
   `Leave` that stays open (`NavigationStarting` does not fire first); Stay never requests the new page (the probe
   server sees no request) and the tab's url, set optimistically by the app, returns to the page's own within the

@@ -529,23 +529,7 @@ fn main() {
                         },
                     );
                 }
-                HostToView::Answer { id, answer } => {
-                    // A Stay changes nothing WebKit reports, and the app keeps the address it sent until a load ends
-                    // (the trail's pending move): report the load that began and ended, as WebView2 does.
-                    if ask::answer(&asks, id, answer) {
-                        for loading in [true, false] {
-                            let (url, title) = (last_nav.0.clone(), last_nav.1.clone());
-                            let _ = to_host.send(&ViewToHost::NavigationStateChanged {
-                                url,
-                                title,
-                                can_go_back: last_nav.2,
-                                can_go_forward: last_nav.3,
-                                loading,
-                                user_started: None,
-                            });
-                        }
-                    }
-                }
+                HostToView::Answer { id, answer } => ask::answer(&asks, id, answer),
                 HostToView::RestoreScroll { x, y } => {
                     webview.run_javascript(
                         &manifold_view_protocol::restore_scroll_script(x, y),
