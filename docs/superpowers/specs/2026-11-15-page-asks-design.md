@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Page asks: dialogs and `<select>` lists the app draws
@@ -54,6 +54,8 @@ hook and CEF gives only the popup's pixels.
   (my call; WebView2, CEF and WebKitGTK know the frame's origin, Servo does not).
 - A `<select>` inside a cross-origin iframe on WebView2 and CEF: covered only if the script reaches that frame (Risks).
 - A `beforeunload` guard inside a cross-origin iframe when a tab is closed: the probe cannot reach it (Risk P7).
+- A `beforeunload` handler that only sets `e.returnValue = ''`: no engine reads it back as a guard (Risk P7).
+- Nested cross-origin iframe chains: the P2 probe covered one level only.
 
 ## Anti-goals
 
@@ -343,10 +345,25 @@ Decided 2026-11-18 (from d2):
 - P1: preventing the opening events keeps Chromium's popup closed on WebView2 and CEF, and a script-set value with
   bubbling `input`/`change` behaves for real pages (the events are untrusted: `isTrusted` is false). Expected from web
   practice; checked on both hosts before the presenter is built. If it fails, c2 is the fallback for CEF and WebView2
-  stays open.
-- P2: whether the script reaches iframes on each Chromium host, and a rect inside an iframe maps to the top page.
-- P4: Servo's `select()` takes an index into `options()` or an option id (`webview_delegate.rs:443-513` documents
-  both); settled before the Servo task.
+  stays open. Settled 2026-11-18 (runs `asks-p1-webview2b`, `asks-p1-cef`): on both hosts Alt+Down, Alt+Up, F4
+  (keydown phase) and a primary mousedown open the popup; the draft guard (`preventDefault` on `keydown` and
+  `mousedown`, capture and bubble) keeps it closed for all four, and also suppresses `keypress`, so the wide guard adds
+  nothing. Enter and plain ArrowDown open nothing. Space opens it on CEF (via `keypress`) and not on WebView2 (the
+  host's Char becomes `Input.insertText`, no `keypress`). The page still gets `mouseup` and `click`. A value set through
+  the `HTMLSelectElement.prototype` setter with bubbling `input` and `change` is seen by a React-style value tracker
+  (`isTrusted` false); an own-property setter is not. Inferred, not tested: a prevented mousedown also stops the select
+  taking focus.
+- P2: settled 2026-11-18 (runs `asks-p2-webview2`, `asks-p2-cef`; same result on both): the script runs in the top
+  frame and in same-origin and cross-origin iframes, including their initial `about:blank`, and can post from each. On
+  WebView2 a frame's post arrives only on `ICoreWebView2Frame2::WebMessageReceived` (needs `FrameCreated`); the
+  top-level handler sees only the top frame. On CEF a `__mfProbePost` V8 binding sent as a process message reaches the
+  browser, so no `Page.addScriptToEvaluateOnNewDocument` fallback is needed. A same-origin frame reads its own offset
+  through `frameElement`; a cross-origin one cannot (`frameElement` null). The top script maps any iframe's rect from
+  the child's `parent.postMessage` handshake (`e.source` is the child's `contentWindow`). Nested cross-origin chains
+  were not tried.
+- P4: settled 2026-11-18: `select()` takes the flat document-order option index, which equals
+  `SelectElementOption.id` (`servo-script` 0.8.0 `htmlselectelement.rs` `show_menu` and `handle_embedder_response`);
+  pass `option.id`.
 - P5: whether WebKitGTK's `show-option-menu` rect already includes zoom.
 - P6: a navigation-raised `Leave` must not be withdrawn by the navigation that raised it: CEF's `on_load_start` and
   WebView2's `NavigationStarting` must not fire while it is open (expected: `beforeunload` runs before the
@@ -356,10 +373,17 @@ Decided 2026-11-18 (from d2):
 - P7: the `leave_guard` probe on each engine: the initialised event dispatched on `window` reaches `onbeforeunload`,
   `<body onbeforeunload>` and listeners, and `returnValue`/`defaultPrevented` read back; Servo's support for
   `BeforeUnloadEvent` and `navigator.userActivation` (where the latter is missing, every guarded page asks, and the
-  gate's per-engine table records it). Cross-origin child frames are out of the script's reach, so a guard there is
+  gate's per-engine table records it). Settled 2026-11-18 (runs `asks-p7-webview2`, `asks-p7-cef`, `asks-p7-servo2`,
+  `asks-p7-webkit`): all four engines have `navigator.userActivation` and `createEvent('BeforeUnloadEvent')`. Per
+  shape, identically on all four: `onbeforeunload` or `<body onbeforeunload>` returning a string reads as a guard
+  (`returnValue` set, `defaultPrevented` true); `preventDefault()` reads as a guard; `returnValue = 'x'` reads as a
+  guard (`defaultPrevented` false); `returnValue = ''` reads as no guard on every engine (moved to Non-goals); no
+  handler is no guard. `userActivation.hasBeenActive` / `isActive` before the first click: WebView2 true/true (inferred:
+  the host's navigate counts as a gesture), CEF false/false, Servo false/false, WebKit true/false; after a click true/true
+  everywhere, still so 500 ms later. So the activation filter does nothing on WebView2 and WebKit at load. Cross-origin child frames are out of the script's reach, so a guard there is
   missed (Non-goals). A handler that only sets `e.returnValue = ''` (an old idiom Chromium and WebKit still honour on
-  a real unload) reads back as no guard; whether any engine exposes it is probed, and if none does it joins the
-  Non-goals. Probed on each before the close task.
+  a real unload) reads back as no guard; no engine exposes it (above), so it joins the
+  Non-goals.
 - Checked, no risk: Servo writes "ALERT: <message>" to stdout for every alert, and a host's stdout goes to its log
   file (`process_manager.rs:1023`), not the protocol pipe.
 
