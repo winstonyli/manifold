@@ -1,0 +1,168 @@
+//! The table every engine host shares to hold its pending page asks (`Ask`) until the app answers or the page goes.
+
+use crate::messages::{Answer, Ask, DialogKind, ViewToHost};
+
+const MESSAGE_CAP: usize = 10_000;
+const ITEMS_CAP: usize = 10_000;
+const LABEL_CAP: usize = 1_000;
+
+/// Pending asks, each with the host's handle for answering the engine. A `Vec`, not a map: Servo's
+/// `EmbedderControlId` is not `Hash`. The table never sends; `outbox` hands out the queued messages.
+pub struct AskTable<H> {
+    next_id: u32,
+    entries: Vec<(u32, Ask, H)>,
+    outbox: Vec<ViewToHost>,
+}
+
+impl<H> Default for AskTable<H> {
+    fn default() -> Self {
+        Self { next_id: 1, entries: Vec::new(), outbox: Vec::new() }
+    }
+}
+
+fn cut(s: &mut String, max_chars: usize) {
+    if let Some((i, _)) = s.char_indices().nth(max_chars) {
+        s.truncate(i);
+    }
+}
+
+impl<H> AskTable<H> {
+    /// Holds `ask` under a new id (from 1) after capping its text, and queues `ViewToHost::Ask`.
+    pub fn ask(&mut self, handle: H, mut ask: Ask) -> u32 {
+        match &mut ask {
+            Ask::Dialog { message, kind } => {
+                cut(message, MESSAGE_CAP);
+                if let DialogKind::Prompt { default } = kind {
+                    cut(default, MESSAGE_CAP);
+                }
+            }
+            Ask::Select { items, selected, .. } => {
+                items.truncate(ITEMS_CAP);
+                items.iter_mut().for_each(|item| cut(&mut item.label, LABEL_CAP));
+                if selected.is_some_and(|i| i as usize >= items.len()) {
+                    *selected = None;
+                }
+            }
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.outbox.push(ViewToHost::Ask { id, ask: ask.clone() });
+        self.entries.push((id, ask, handle));
+        id
+    }
+
+    /// Takes the entry for `id`; an answer its ask does not admit becomes the ask's default. `None` if not held.
+    pub fn answer(&mut self, id: u32, answer: Answer) -> Option<(H, Answer)> {
+        let at = self.entries.iter().position(|(i, ..)| *i == id)?;
+        let (_, ask, handle) = self.entries.remove(at);
+        let answer = if ask.admits(&answer) { answer } else { ask.default_answer() };
+        Some((handle, answer))
+    }
+
+    /// Takes every entry whose handle matches, queues `AskWithdrawn` for each, and returns each handle with its
+    /// ask's default answer.
+    pub fn withdraw_where(&mut self, pred: impl Fn(&H) -> bool) -> Vec<(H, Answer)> {
+        let mut taken = Vec::new();
+        let mut kept = Vec::new();
+        for entry in std::mem::take(&mut self.entries) {
+            if pred(&entry.2) {
+                taken.push(entry)
+            } else {
+                kept.push(entry)
+            }
+        }
+        self.entries = kept;
+        taken
+            .into_iter()
+            .map(|(id, ask, handle)| {
+                self.outbox.push(ViewToHost::AskWithdrawn { id });
+                (handle, ask.default_answer())
+            })
+            .collect()
+    }
+
+    /// The queued messages, in order. Lets a host end its `RefCell` borrow before it sends.
+    pub fn outbox(&mut self) -> Vec<ViewToHost> {
+        std::mem::take(&mut self.outbox)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::messages::{Rect, SelectItem};
+
+    fn dbg(v: Vec<ViewToHost>) -> String {
+        format!("{v:?}")
+    }
+
+    fn alert(message: &str) -> Ask {
+        Ask::Dialog { message: message.into(), kind: DialogKind::Alert }
+    }
+
+    fn item(label: &str) -> SelectItem {
+        SelectItem { label: label.into(), group: false, enabled: true }
+    }
+
+    #[test]
+    fn ids_count_up_from_one_and_asks_queue_in_order() {
+        let mut t = AskTable::default();
+        assert_eq!(t.ask('a', alert("x")), 1);
+        assert_eq!(t.ask('b', alert("y")), 2);
+        assert_eq!(
+            dbg(t.outbox()),
+            dbg(vec![ViewToHost::Ask { id: 1, ask: alert("x") }, ViewToHost::Ask { id: 2, ask: alert("y") }])
+        );
+        assert!(t.outbox().is_empty());
+        assert_eq!(t.ask('c', alert("z")), 3);
+    }
+
+    #[test]
+    fn a_long_message_and_list_are_cut_to_the_caps() {
+        let mut t = AskTable::default();
+        t.ask((), alert(&"é".repeat(10_001)));
+        let rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+        let mut items = vec![item(&"ü".repeat(1_001))];
+        items.resize(10_001, item("i"));
+        t.ask((), Ask::Select { rect, items, selected: Some(10_000) });
+        let out = t.outbox();
+        let ViewToHost::Ask { ask: Ask::Dialog { message, .. }, .. } = &out[0] else { panic!() };
+        assert_eq!(message.chars().count(), 10_000);
+        let ViewToHost::Ask { ask: Ask::Select { items, selected, .. }, .. } = &out[1] else { panic!() };
+        assert_eq!(items.len(), 10_000);
+        assert_eq!(items[0].label.chars().count(), 1_000);
+        assert_eq!(*selected, None);
+    }
+
+    #[test]
+    fn an_answer_takes_its_entry_once() {
+        let mut t = AskTable::default();
+        let id = t.ask('a', alert("x"));
+        t.outbox();
+        assert_eq!(t.answer(id, Answer::Ok), Some(('a', Answer::Ok)));
+        assert_eq!(t.answer(id, Answer::Ok), None);
+        assert!(t.withdraw_where(|_| true).is_empty());
+        assert!(t.outbox().is_empty());
+    }
+
+    #[test]
+    fn an_inadmissible_answer_becomes_the_default() {
+        let mut t = AskTable::default();
+        let id = t.ask('a', alert("x"));
+        assert_eq!(t.answer(id, Answer::Pick(0)), Some(('a', Answer::Ok)));
+    }
+
+    #[test]
+    fn withdrawing_queues_one_message_per_entry_taken() {
+        let mut t = AskTable::default();
+        let confirm = Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm };
+        t.ask(1, alert("x"));
+        t.ask(2, confirm);
+        t.ask(1, alert("y"));
+        t.outbox();
+        assert_eq!(t.withdraw_where(|h| *h == 1), vec![(1, Answer::Ok), (1, Answer::Ok)]);
+        assert_eq!(dbg(t.outbox()), dbg(vec![ViewToHost::AskWithdrawn { id: 1 }, ViewToHost::AskWithdrawn { id: 3 }]));
+        assert_eq!(t.withdraw_where(|_| true), vec![(2, Answer::Cancel)]);
+        assert_eq!(dbg(t.outbox()), dbg(vec![ViewToHost::AskWithdrawn { id: 2 }]));
+    }
+}

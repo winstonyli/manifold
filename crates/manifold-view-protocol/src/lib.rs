@@ -1,3 +1,4 @@
+pub mod ask_table;
 pub mod channel;
 pub mod downloads;
 pub mod frame_buffer;
@@ -15,6 +16,7 @@ pub mod transport;
 pub mod wake;
 pub mod wheel;
 
+pub use ask_table::AskTable;
 pub use channel::MessageChannel;
 pub use frame_buffer::{frame_path, remove_frame_file, sweep_stale_frames_in, SharedFrameBuffer};
 pub use frame_sink::{copy_changed_rows, FrameSink};
