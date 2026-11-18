@@ -59,7 +59,7 @@ impl App {
             self.ask_page_text(id);
         }
         let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return false };
-        tab.tab.send(&HostToView::QueryPageState);
+        tab.tab.send(&HostToView::QueryPageState { leave_guard: false });
         self.scoped.pending_sleeps.insert(id, PendingSleep { why, sent: std::time::Instant::now() });
         true
     }

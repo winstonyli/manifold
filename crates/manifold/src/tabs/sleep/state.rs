@@ -104,7 +104,7 @@ mod tests {
     use manifold_view_protocol::PageState;
 
     fn state(dirty: bool) -> PageState {
-        PageState { scroll_x: 0.0, scroll_y: 10.0, dirty_form: dirty }
+        PageState { scroll_x: 0.0, scroll_y: 10.0, dirty_form: dirty, leave_guard: None }
     }
 
     /// Only a manual sleep discards a dirty form.

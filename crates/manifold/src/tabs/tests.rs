@@ -89,7 +89,7 @@ fn forget_and_reset_clear_what_the_old_sites_cleared() {
 #[test]
 fn finish_sleep_without_a_request_does_nothing() {
     let mut app = App::default();
-    app.finish_sleep(node(1), PageState { scroll_x: 0.0, scroll_y: 10.0, dirty_form: false });
+    app.finish_sleep(node(1), PageState { scroll_x: 0.0, scroll_y: 10.0, dirty_form: false, leave_guard: None });
     assert!(app.scoped.pending_sleeps.is_empty() && app.scoped.saved_scroll.is_empty());
 }
 
@@ -97,7 +97,7 @@ fn finish_sleep_without_a_request_does_nothing() {
 fn a_sleep_reply_after_an_ask_arrived_restarts_the_clock() {
     use crate::session_sync::tests::live_tab;
     use manifold_view_protocol::{Ask, DialogKind, ViewToHost};
-    let reply = || PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false };
+    let reply = || PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None };
     for (why, sleeps) in [(SleepWhy::Idle, false), (SleepWhy::JarSwitch, false), (SleepWhy::Manual, true)] {
         let mut app = App::default();
         let (id, _peer) = live_tab(&mut app, crate::process_manager::ViewKind::Servo, "https://a/");
@@ -273,7 +273,7 @@ mod page_text {
         assert!(app.request_sleep(id, SleepWhy::Manual));
         let sent = peer.sent();
         let text = sent.iter().position(|m| matches!(m, HostToView::QueryPageText));
-        let state = sent.iter().position(|m| matches!(m, HostToView::QueryPageState));
+        let state = sent.iter().position(|m| matches!(m, HostToView::QueryPageState { .. }));
         assert!(text.is_some() && text < state, "{sent:?}");
     }
 

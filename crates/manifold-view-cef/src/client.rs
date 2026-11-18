@@ -39,12 +39,13 @@ pub fn new_shared_audio_playing() -> SharedAudioPlaying {
     Rc::new(RefCell::new(None))
 }
 
-/// The renderer's `page-state-result` reply: the raw script text, which
-/// `main.rs` takes and parses with `manifold_view_protocol::PageState::parse`.
-pub type SharedPageState = Rc<RefCell<Option<String>>>;
+/// The renderer's `page-state-result` replies, oldest first: the raw script texts, which `main.rs` drains in order
+/// and parses with `manifold_view_protocol::PageState::parse`. A queue, so a sleep's reply and a close's in one tick
+/// both go.
+pub type SharedPageState = Rc<RefCell<std::collections::VecDeque<String>>>;
 
 pub fn new_shared_page_state() -> SharedPageState {
-    Rc::new(RefCell::new(None))
+    Rc::new(RefCell::new(Default::default()))
 }
 
 /// The renderer's `page-text-result` reply: the raw script text, which `main.rs` cleans with `page_text_reply`.
@@ -102,7 +103,7 @@ wrap_client! {
             }
             if name == PAGE_STATE_RESULT {
                 if let Some(args) = message.argument_list() {
-                    *self.page_state.borrow_mut() = Some(CefString::from(&args.string(0)).to_string());
+                    self.page_state.borrow_mut().push_back(CefString::from(&args.string(0)).to_string());
                 }
                 return 1;
             }

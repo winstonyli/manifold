@@ -32,7 +32,7 @@ pub const REDIRECT_RESULT: &str = "redirect-content-result";
 pub const CHECK_AUDIO_PLAYING: &str = "check-audio-playing";
 pub const AUDIO_PLAYING_RESULT: &str = "audio-playing-result";
 /// See `manifold_view_protocol::ViewToHost::PageState`: the renderer evals
-/// `manifold_view_protocol::PAGE_STATE_SCRIPT` and replies with its raw text, which
+/// `manifold_view_protocol::page_state_script` (with the message's bool argument as its `leave_guard`) and replies with its raw text, which
 /// `main.rs` parses with `manifold_view_protocol::PageState::parse`.
 pub const CHECK_PAGE_STATE: &str = "check-page-state";
 pub const PAGE_STATE_RESULT: &str = "page-state-result";
@@ -79,9 +79,10 @@ wrap_render_process_handler! {
             }
             if name == CHECK_PAGE_STATE {
                 // Only reply when the eval produced text: silence means "could not tell".
+                let leave_guard = message.argument_list().is_some_and(|args| args.bool(0) != 0);
                 let text = frame.v8_context().and_then(|context| {
                     context.enter();
-                    let text = eval_string(&context, manifold_view_protocol::PAGE_STATE_SCRIPT);
+                    let text = eval_string(&context, &manifold_view_protocol::page_state_script(leave_guard));
                     context.exit();
                     text
                 });

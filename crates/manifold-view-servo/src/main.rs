@@ -89,7 +89,8 @@ fn main() {
     servo.setup_logging();
 
     // Filled by the `QueryPageState` script callback, drained and sent each tick.
-    let pending_page_state: Rc<RefCell<Option<manifold_view_protocol::PageState>>> = Rc::new(RefCell::new(None));
+    let pending_page_state: Rc<RefCell<std::collections::VecDeque<manifold_view_protocol::PageState>>> =
+        Rc::new(RefCell::new(Default::default()));
     // Filled by the `QueryPageText` script callback, drained and sent each tick.
     let pending_page_text: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
@@ -173,15 +174,18 @@ fn main() {
                 }
                 // This engine has no cookie jar to seed or read; stays silent.
                 HostToView::SetCookies(_) | HostToView::GetCookies => {}
-                HostToView::QueryPageState => {
+                HostToView::QueryPageState { leave_guard } => {
                     let pending = pending_page_state.clone();
-                    webview.evaluate_javascript(manifold_view_protocol::PAGE_STATE_SCRIPT, move |result| {
-                        if let Ok(JSValue::String(text)) = result {
-                            if let Some(state) = manifold_view_protocol::PageState::parse(&text) {
-                                *pending.borrow_mut() = Some(state);
+                    webview.evaluate_javascript(
+                        manifold_view_protocol::page_state_script(leave_guard),
+                        move |result| {
+                            if let Ok(JSValue::String(text)) = result {
+                                if let Some(state) = manifold_view_protocol::PageState::parse(&text) {
+                                    pending.borrow_mut().push_back(state);
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                 }
                 HostToView::QueryPageText => {
                     let pending = pending_page_text.clone();
@@ -238,7 +242,8 @@ fn main() {
             let _ = control.send(&m);
         }
 
-        if let Some(state) = pending_page_state.borrow_mut().take() {
+        // A queue, so a sleep's reply and a close's in one tick both go, in order.
+        while let Some(state) = pending_page_state.borrow_mut().pop_front() {
             let _ = control.send(&ViewToHost::PageState(state));
         }
 

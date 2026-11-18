@@ -249,7 +249,8 @@ fn main() {
     let nav_state = new_shared_nav_state(initial_url.clone(), false);
     let pending_json_body = new_shared_json_body();
     let pending_redirect_content_type = new_shared_redirect_content_type();
-    let pending_page_state: Rc<RefCell<Option<manifold_view_protocol::PageState>>> = Rc::new(RefCell::new(None));
+    let pending_page_state: Rc<RefCell<std::collections::VecDeque<manifold_view_protocol::PageState>>> =
+        Rc::new(RefCell::new(Default::default()));
     let pending_page_text: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let pending_cookies: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let committed = nav_state::register_handlers(
@@ -413,19 +414,22 @@ fn main() {
                         };
                     }
                 }
-                HostToView::QueryPageState => {
+                HostToView::QueryPageState { leave_guard } => {
                     let pending = pending_page_state.clone();
                     let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_error, result| {
                         // `ExecuteScript` returns the string JSON-encoded (quoted).
                         if let Ok(Some(text)) = serde_json::from_str::<Option<String>>(&result.to_string()) {
                             if let Some(state) = manifold_view_protocol::PageState::parse(&text) {
-                                *pending.borrow_mut() = Some(state);
+                                pending.borrow_mut().push_back(state);
                             }
                         }
                         Ok(())
                     }));
                     let _ = unsafe {
-                        webview.ExecuteScript(&HSTRING::from(manifold_view_protocol::PAGE_STATE_SCRIPT), &handler)
+                        webview.ExecuteScript(
+                            &HSTRING::from(manifold_view_protocol::page_state_script(leave_guard).as_str()),
+                            &handler,
+                        )
                     };
                 }
                 HostToView::QueryPageText => {
@@ -506,7 +510,8 @@ fn main() {
             let _ = control.send(&ViewToHost::PageText { text });
         }
 
-        if let Some(state) = pending_page_state.borrow_mut().take() {
+        // A queue, so a sleep's reply and a close's in one tick both go, in order.
+        while let Some(state) = pending_page_state.borrow_mut().pop_front() {
             let _ = control.send(&ViewToHost::PageState(state));
         }
 

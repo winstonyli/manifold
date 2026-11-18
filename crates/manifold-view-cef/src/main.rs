@@ -307,9 +307,12 @@ fn main() {
                 }
                 HostToView::SetCookies(json) => may_hold_cookies |= jar_cookies::seed(&json) > 0,
                 HostToView::GetCookies => pull = Some(jar_cookies::start_pull()),
-                HostToView::QueryPageState => {
+                HostToView::QueryPageState { leave_guard } => {
                     if let Some(frame) = browser.main_frame() {
                         if let Some(mut message) = process_message_create(Some(&CHECK_PAGE_STATE.into())) {
+                            if let Some(args) = message.argument_list() {
+                                args.set_bool(0, leave_guard as i32);
+                            }
                             frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
                         }
                     }
@@ -461,7 +464,8 @@ fn main() {
             let _ = control.send(&ViewToHost::RedirectableContent { content_type });
         }
 
-        if let Some(text) = page_state.borrow_mut().take() {
+        // A queue, so a sleep's reply and a close's in one tick both go, in order.
+        while let Some(text) = page_state.borrow_mut().pop_front() {
             if let Some(state) = manifold_view_protocol::PageState::parse(&text) {
                 let _ = control.send(&ViewToHost::PageState(state));
             }

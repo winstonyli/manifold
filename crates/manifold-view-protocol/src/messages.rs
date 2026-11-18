@@ -296,10 +296,11 @@ pub enum HostToView {
     /// An engine swap asks the old engine for `ViewToHost::StateSnapshot` before replacing it.
     GetState,
     /// Asks for the page's scroll position and dirty-form flag
-    /// (`PAGE_STATE_SCRIPT`); the engine answers with `ViewToHost::PageState`.
+    /// (`page_state_script`); the engine answers with `ViewToHost::PageState`.
     /// Sent before a tab sleeps. An engine that cannot answer stays silent
-    /// and the host gives up after a few seconds.
-    QueryPageState,
+    /// and the host gives up after a few seconds. `leave_guard` (set only when a tab is being closed) also asks
+    /// whether the page has a `beforeunload` guard; sleep leaves it off, so no page handler runs.
+    QueryPageState { leave_guard: bool },
     /// Seeds the engine's cookie jar from a JSON array of `jar::Cookie`. Sent once, first, when the app takes in the
     /// connected host, to hosts started with `VIEW_AWAIT_COOKIES=1`, which wait for it before their first navigation.
     ///
@@ -396,13 +397,28 @@ impl PageKindReply {
     }
 }
 
-/// Returns `"<scrollX> <scrollY> <1|0>"`: where the page is scrolled and
-/// whether any form field differs from its default (the dirty-form check
-/// of idle sleep). A text/number input, textarea or select counts when its
-/// value differs from its default; a checkbox or radio when `checked` does;
-/// a `contenteditable` element when it has any text. Button-like inputs are
-/// ignored. Pages that keep state outside form elements are not detected.
-pub const PAGE_STATE_SCRIPT: &str = "(function(){var d=false;var els=document.querySelectorAll('input,textarea,select,[contenteditable]');for(var i=0;i<els.length&&!d;i++){var e=els[i];var t=(e.type||'').toLowerCase();if(e.tagName==='INPUT'){if(t==='button'||t==='submit'||t==='reset'||t==='image'||t==='hidden'||t==='file'){continue;}if(t==='checkbox'||t==='radio'){d=e.checked!==e.defaultChecked;}else{d=e.value!==e.defaultValue;}}else if(e.tagName==='TEXTAREA'){d=e.value!==e.defaultValue;}else if(e.tagName==='SELECT'){for(var j=0;j<e.options.length;j++){if(e.options[j].selected!==e.options[j].defaultSelected){d=true;break;}}}else if(e.isContentEditable){d=(e.textContent||'')!=='';}}return (window.scrollX||0)+' '+(window.scrollY||0)+' '+(d?1:0);})();";
+/// The dirty-form half of `page_state_script`: declares `d`, true when any form field differs from its default (the
+/// dirty-form check of idle sleep). A text/number input, textarea or select counts when its value differs from its
+/// default; a checkbox or radio when `checked` does; a `contenteditable` element when it has any text. Button-like
+/// inputs are ignored. Pages that keep state outside form elements are not detected.
+const PAGE_STATE_DIRTY: &str = "var d=false;var els=document.querySelectorAll('input,textarea,select,[contenteditable]');for(var i=0;i<els.length&&!d;i++){var e=els[i];var t=(e.type||'').toLowerCase();if(e.tagName==='INPUT'){if(t==='button'||t==='submit'||t==='reset'||t==='image'||t==='hidden'||t==='file'){continue;}if(t==='checkbox'||t==='radio'){d=e.checked!==e.defaultChecked;}else{d=e.value!==e.defaultValue;}}else if(e.tagName==='TEXTAREA'){d=e.value!==e.defaultValue;}else if(e.tagName==='SELECT'){for(var j=0;j<e.options.length;j++){if(e.options[j].selected!==e.options[j].defaultSelected){d=true;break;}}}else if(e.isContentEditable){d=(e.textContent||'')!=='';}}";
+
+/// Declares `g`: whether the page would ask before it is left (a `beforeunload` guard), for a tab being closed. A page
+/// the user never activated reports none, as Chromium and WebKit decline the dialog then (where
+/// `navigator.userActivation` is missing it counts as activated). Otherwise an initialised `BeforeUnloadEvent` goes to
+/// `window` in the top frame and each same-origin child frame, and a guard is any event that came back
+/// `defaultPrevented` or with a non-empty string `returnValue`. A throw (a cross-origin frame, say) reports none for
+/// that frame. A handler that only sets `returnValue = ''` reads as no guard on every engine (spec Risk P7).
+const PAGE_STATE_GUARD: &str = "var g=0;try{if(!(navigator.userActivation&&navigator.userActivation.hasBeenActive===false)){var f=function(w,n){try{var e=w.document.createEvent('BeforeUnloadEvent');e.initEvent('beforeunload', false, true);w.dispatchEvent(e);if(e.defaultPrevented||(typeof e.returnValue==='string'&&e.returnValue!=='')){g=1;}for(var k=0;n<8&&k<w.frames.length;k++){f(w.frames[k],n+1);}}catch(x){}};f(window,0);}}catch(x){}";
+
+/// Returns `"<scrollX> <scrollY> <1|0> <1|0|->"`: where the page is scrolled, whether any form field differs from its
+/// default (`PAGE_STATE_DIRTY`), and, when `leave_guard` is set, whether the page would ask before it is left
+/// (`PAGE_STATE_GUARD`). Without the flag the script dispatches no event, so no page handler runs, and the fourth token
+/// is `-`.
+pub fn page_state_script(leave_guard: bool) -> String {
+    let (probe, token) = if leave_guard { (PAGE_STATE_GUARD, "(g?' 1':' 0')") } else { ("", "' -'") };
+    format!("(function(){{{PAGE_STATE_DIRTY}{probe}return (window.scrollX||0)+' '+(window.scrollY||0)+' '+(d?1:0)+{token};}})();")
+}
 
 /// Cancels every drag a page would start (links, images, selected text, `draggable`). Hosts that need it install it
 /// in every frame before the page's own script runs. An engine drag can't finish under manifold's input: on
@@ -500,10 +516,12 @@ pub struct PageState {
     pub scroll_x: f64,
     pub scroll_y: f64,
     pub dirty_form: bool,
+    /// Whether the page has a `beforeunload` guard; `None` when the query did not ask (`leave_guard: false`).
+    pub leave_guard: Option<bool>,
 }
 
 impl PageState {
-    /// Parses `PAGE_STATE_SCRIPT`'s result; `None` for any other text.
+    /// Parses `page_state_script`'s result; `None` for any other text.
     pub fn parse(text: &str) -> Option<PageState> {
         let mut parts = text.split_whitespace();
         let scroll_x: f64 = parts.next()?.parse().ok().filter(|v: &f64| v.is_finite())?;
@@ -513,7 +531,14 @@ impl PageState {
             "0" => false,
             _ => return None,
         };
-        parts.next().is_none().then_some(PageState { scroll_x, scroll_y, dirty_form })
+        // The fourth token is optional: a reply without one reads as no answer, like `-`.
+        let leave_guard = match parts.next() {
+            Some("1") => Some(true),
+            Some("0") => Some(false),
+            Some("-") | None => None,
+            Some(_) => return None,
+        };
+        parts.next().is_none().then_some(PageState { scroll_x, scroll_y, dirty_form, leave_guard })
     }
 }
 

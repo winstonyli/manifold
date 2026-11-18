@@ -20,7 +20,8 @@ fn forget_id_clears_every_id_keyed_table() {
     app.cookies.jar_tabs.insert(t, (default, jar::TabCookies::default()));
     app.cookies.jar_reseed.insert(t);
     // `PageState` is the hold `cancel_held` would act on: forgetting must leave no pending sleep behind.
-    let state = manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false };
+    let state =
+        manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None };
     app.cookies.cookie_holds.insert(t, (now, tabs::Held::PageState(state)));
     app.cookies.jar_pulls.insert(t, now);
     app.cookies.jar_silent.insert(t, 1);
@@ -553,7 +554,12 @@ fn a_pending_pull_blocks_another_until_it_times_out() {
 }
 
 fn sleep_answer() -> tabs::Held {
-    tabs::Held::PageState(manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false })
+    tabs::Held::PageState(manifold_view_protocol::PageState {
+        scroll_x: 0.0,
+        scroll_y: 0.0,
+        dirty_form: false,
+        leave_guard: None,
+    })
 }
 
 fn swap_answer() -> tabs::Held {
@@ -637,7 +643,8 @@ fn a_host_that_never_answers_is_given_up_on_after_three_pulls() {
 #[test]
 fn a_sleep_answer_is_held_for_a_pending_pull_and_released_by_it() {
     let mut app = App::default();
-    let state = || manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false };
+    let state =
+        || manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None };
     assert!(app.hold_for_cookies(node(3), tabs::Held::PageState(state())).is_some(), "no pull pending: act now");
     app.cookies.jar_pulls.insert(node(3), std::time::Instant::now());
     assert!(app.hold_for_cookies(node(3), tabs::Held::PageState(state())).is_none());

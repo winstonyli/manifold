@@ -120,14 +120,43 @@ mod page_state_tests {
     fn page_state_parses_the_scripts_three_numbers() {
         assert_eq!(
             PageState::parse("12.5 340 1"),
-            Some(PageState { scroll_x: 12.5, scroll_y: 340.0, dirty_form: true })
+            Some(PageState { scroll_x: 12.5, scroll_y: 340.0, dirty_form: true, leave_guard: None })
         );
-        assert_eq!(PageState::parse("0 0 0"), Some(PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false }));
+        assert_eq!(
+            PageState::parse("0 0 0"),
+            Some(PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None })
+        );
+    }
+
+    #[test]
+    fn a_fourth_token_reports_the_guard() {
+        let guard = |text| PageState::parse(text).map(|s| s.leave_guard);
+        assert_eq!(guard("1 2 0 1"), Some(Some(true)));
+        assert_eq!(guard("1 2 0 0"), Some(Some(false)));
+        assert_eq!(guard("1 2 0 -"), Some(None));
+    }
+
+    #[test]
+    fn the_guard_script_dispatches_only_when_asked() {
+        let off = page_state_script(false);
+        assert!(!off.contains("beforeunload"), "{off}");
+        assert!(off.contains("' -'"), "{off}");
+        let on = page_state_script(true);
+        for part in [
+            "userActivation.hasBeenActive",
+            "createEvent('BeforeUnloadEvent')",
+            "initEvent('beforeunload', false, true)",
+            "defaultPrevented",
+            "returnValue",
+            "try",
+        ] {
+            assert!(on.contains(part), "{part}: {on}");
+        }
     }
 
     #[test]
     fn page_state_rejects_anything_else() {
-        for bad in ["", "1 2", "a b c", "1 2 3 4", "1 2 2", "NaN 0 0", "inf 0 0"] {
+        for bad in ["", "1 2", "a b c", "1 2 3 4", "1 2 2", "NaN 0 0", "inf 0 0", "1 2 0 2", "1 2 0 1 1"] {
             assert_eq!(PageState::parse(bad), None, "{bad:?}");
         }
     }
@@ -232,7 +261,7 @@ mod wire_shape_tests {
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
     const RECORDED_FOR_VERSION: u32 = 14;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xa609_0b32_9f09_2215;
+    const RECORDED_FINGERPRINT: u64 = 0xdb48_a50f_d18d_35e4;
     const HOST_TO_VIEW_VARIANTS: usize = 23;
     const VIEW_TO_HOST_VARIANTS: usize = 20;
     const INPUT_EVENT_VARIANTS: usize = 9;
@@ -252,7 +281,7 @@ mod wire_shape_tests {
             HostToView::SetZoom { .. } => 6,
             HostToView::SetVisible(_) => 7,
             HostToView::GetState => 8,
-            HostToView::QueryPageState => 9,
+            HostToView::QueryPageState { .. } => 9,
             HostToView::SetCookies(_) => 10,
             HostToView::GetCookies => 11,
             HostToView::RestoreScroll { .. } => 12,
@@ -375,7 +404,7 @@ mod wire_shape_tests {
             HostToView::SetZoom { factor: 1.5 },
             HostToView::SetVisible(true),
             HostToView::GetState,
-            HostToView::QueryPageState,
+            HostToView::QueryPageState { leave_guard: true },
             HostToView::SetCookies("[]".into()),
             HostToView::GetCookies,
             HostToView::RestoreScroll { x: 3.0, y: 4.0 },
@@ -413,7 +442,12 @@ mod wire_shape_tests {
                 user_started: Some(true),
             },
             ViewToHost::StateSnapshot,
-            ViewToHost::PageState(PageState { scroll_x: 1.0, scroll_y: 2.0, dirty_form: true }),
+            ViewToHost::PageState(PageState {
+                scroll_x: 1.0,
+                scroll_y: 2.0,
+                dirty_form: true,
+                leave_guard: Some(true),
+            }),
             ViewToHost::Cookies("[]".into()),
             ViewToHost::Crashed { reason: "gone".into() },
             ViewToHost::OpenTabRequested { url: "https://example.com".into(), user_gesture: true },
@@ -518,6 +552,8 @@ mod wire_shape_tests {
         ));
         let answers = [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(2)];
         bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
+        // `QueryPageState`'s other flag value (`host_samples` carries `true`).
+        bytes.extend(frames(&[HostToView::QueryPageState { leave_guard: false }]));
         bytes.extend(frames(&host));
         bytes.extend(frames(&view_kind));
         let actual = fnv1a(&bytes);
