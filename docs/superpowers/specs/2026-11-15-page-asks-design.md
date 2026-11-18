@@ -327,28 +327,16 @@ Decided 2026-11-15:
 - **e1**: dialogs are tab-modal.
 - **f1**: a split pane's dialog shows over the split pane.
 
-Open (from d2):
+Decided 2026-11-18 (from d2):
 
-- **h (a close question on a hidden tab)**: h1 open the tab in Tab view to ask, as Chrome activates the tab
-  (recommended, the design above); h2 show the dialog where the user is (over graph view, naming the tab), which
-  breaks "drawn over the tab's area".
-- **i (what asks)**: i1 only the user's close (`close_node`) (recommended, the design above); i2 app quit asks too,
-  though the session restores every tab on the next start.
-- **j (how the close asks)**: Searched: new close messages (`TryClose`, `CloseReady`) removed by riding the existing
-  page-state query; a host-side close path removed by having the app make the `Leave` ask itself. j1 a script probe
-  on the page-state query, and the app asks (recommended, the design above: no engine closes or navigates before the
-  answer, one mechanism on four engines, no new messages; the handlers run once, untrusted, so one that checks
-  `isTrusted` never asks); j2 each
-  engine's own close path (CEF `try_close_browser`, WebKitGTK `try_close`, WebView2 and Servo navigating to
-  `about:blank`), which uses trusted events and the engine's own rules but has already blanked or closed every page
-  that said yes when another says Stay.
-- **k (where a close waits per tab)**: Searched: tried sharing sleep's table of unanswered queries to remove the
-  close's own timeout and cleanup; it removed nothing, since the shared cleanup deletes entries without telling the
-  close, so the close would still need owner ids and notifications. Readiness read from state each frame removes those
-  instead. k1 the pending close keeps its own `waiting` map, read each frame, and a `Some` reply is routed to it before
-  sleep's path (recommended, the design above: sleep untouched, no notifications, one rule for every way a tab stops
-  waiting); k2 one table for sleep and close queries with a reason, which needs the close to learn of each removal
-  (node, respawn, cookie cancel) and to own its entries for Stay.
+- **h1**: a close question on a hidden tab opens that tab in Tab view, as Chrome activates the tab. (Weighed: the
+  dialog over graph view, naming the tab, which breaks "drawn over the tab's area".)
+- **i1**: only the user's close asks; app quit does not, since the session restores every tab.
+- **j1**: a script probe on the page-state query, and the app asks: no engine closes or navigates before the answer.
+  (Weighed: each engine's own close path, CEF `try_close_browser`, WebKitGTK `try_close`, `about:blank` on WebView2
+  and Servo, which had blanked or closed the pages that said yes when another said Stay.)
+- **k1**: a pending close keeps its own `waiting` map, read each frame. (Weighed: one table shared with sleep, whose
+  cleanup deletes entries without telling the close.)
 
 ## Risks and what the first task settles
 
