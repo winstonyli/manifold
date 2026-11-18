@@ -171,6 +171,17 @@ fn button_events_are_queued_past_the_cap() {
 }
 
 #[test]
+fn answers_are_never_coalesced() {
+    let mut queue = SendQueue::default();
+    let answer = |id| HostToView::Answer { id, answer: manifold_view_protocol::Answer::Ok };
+    assert!(queue.push(answer(1)) && queue.push(answer(2)));
+    assert!(matches!(
+        drain(&mut queue).as_slice(),
+        [HostToView::Answer { id: 1, .. }, HostToView::Answer { id: 2, .. }]
+    ));
+}
+
+#[test]
 fn shutdown_goes_last_even_when_full() {
     let mut queue = SendQueue { items: VecDeque::new(), cap: 1 };
     assert!(queue.push(resize(1)));

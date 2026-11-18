@@ -7,12 +7,13 @@ use manifold_view_protocol::{Answer, Ask};
 
 impl App {
     /// Whether `id`'s front ask is shown: the tab has one and is the focused view tab, or the split pane's tab in Tab
-    /// view with no transition running. Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the
+    /// view with no transition running (either one also needs its view shown: a minimized window hides every tab). Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the
     /// page stays blocked.
     pub(crate) fn tab_shows_ask(&self, id: NodeId) -> bool {
         let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else { return false };
         let in_tab_view = self.showing_tab_view() && self.transition.is_none();
-        !tab.tab.asks.is_empty() && (self.focused_view_tab() == Some(id) || (self.split_tab == Some(id) && in_tab_view))
+        let split = self.split_tab == Some(id) && in_tab_view && tab.tab.shown();
+        !tab.tab.asks.is_empty() && (self.focused_view_tab() == Some(id) || split)
     }
 
     /// Ends every `Select` that cannot be shown, with `Answer::Cancel`: one anywhere but the front of a shown tab

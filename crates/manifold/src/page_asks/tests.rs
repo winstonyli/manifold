@@ -92,7 +92,7 @@ fn a_select_not_at_the_front_of_a_shown_tab_is_cancelled() {
 
 #[test]
 fn a_split_tabs_ask_shows_and_a_hidden_tabs_waits() {
-    let (mut app, a, _pa, b, _pb) = rig();
+    let (mut app, a, _pa, b, mut pb) = rig();
     assert!(!app.tab_shows_ask(a), "no ask, nothing to show");
     raise(&mut app, a, 1, confirm());
     raise(&mut app, b, 2, confirm());
@@ -116,4 +116,16 @@ fn a_split_tabs_ask_shows_and_a_hidden_tabs_waits() {
     assert!(!app.tab_shows_ask(a), "a hidden tab");
     app.sweep_page_asks();
     assert_eq!(queued(&app, a), 1, "its dialog stays queued");
+
+    // The split pane's tab, hidden (a minimized window): its dialog waits and its list is cancelled.
+    app.nodes.get_mut(&a).and_then(|n| n.as_tab_mut()).unwrap().tab.set_visible(true);
+    let split = app.nodes.get_mut(&b).and_then(|n| n.as_tab_mut()).unwrap();
+    split.tab.set_visible(false);
+    assert!(!app.tab_shows_ask(b), "a hidden split tab");
+    app.sweep_page_asks();
+    assert_eq!(queued(&app, b), 1, "its dialog stays queued");
+    raise(&mut app, b, 3, select());
+    app.sweep_page_asks();
+    assert_eq!(queued(&app, b), 1, "the list was cancelled, the dialog stays");
+    assert_eq!(answers(&mut pb), [(3, Answer::Cancel)]);
 }
