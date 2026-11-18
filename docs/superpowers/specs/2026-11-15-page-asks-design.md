@@ -95,12 +95,12 @@ pub enum Answer { Ok, Cancel, Text(String), Pick(u32) }
 - Answers: `Alert` takes `Ok`; `Confirm` `Ok`/`Cancel`; `Prompt` `Text`/`Cancel`; `Leave` `Ok` (leave) / `Cancel`
   (stay); `Select` `Pick`/`Cancel` (unchanged). A host reads any other answer as the engine's default (`Ok` for an
   alert, `Cancel` otherwise), and a `Pick` out of range or of a group header or disabled item as `Cancel`.
-- `Rect` is `{x, y, w, h}` in the surface pixels `InputEvent` uses, so the app maps it to points as it maps
-  `ContextMenuLink` (`event_loop/view_message.rs:216-232`). Each host converts its engine's space: the script's CSS
+- `Rect` is `{x, y, w, h}` in the surface pixels `InputEvent` uses, so the app maps it to points: over `ppp`,
+  plus its pane's origin (`content_panes_points`), which also places the split pane. Each host converts its engine's space: the script's CSS
   pixels times `devicePixelRatio` (Chromium folds page zoom into it; CEF's device scale is fixed at 1.0,
   `render_handler.rs:66`), Servo's device pixels, WebKitGTK's widget pixels (whether zoom is already in them is
   unverified: Risks P5).
-- The host cuts a message to 10,000 characters and a list to 10,000 items (my call).
+- The host cuts a message to 10,000 characters, a list to 10,000 items and each label to 1,000 (my call).
 - `HostToView::Answer` joins the messages `SendQueue::push` never refuses (`process_manager/view_io.rs`, beside
   `MouseDown`, `MouseUp` and `PointerCancel`) and is never coalesced, with a test.
 - Version 14's history line: "14: page asks (`Ask`, `AskWithdrawn`, `Answer`); `leave_guard` on `QueryPageState` and `PageState`".
@@ -163,7 +163,7 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   presenter's state (the prompt's text, the list's highlighted row), so `App` gains no field; page asks never use
   the app's own confirm slot (`App::confirm`, `offer_confirm`). A new ask cancels any
   `Select` queued before it (the list is the user's, and the page has moved on). More than 16 waiting asks: the newest
-  is answered with the engine's default at once (my call). A queue rather than one slot: whether Servo and WebKitGTK
+  is answered with the engine's default at once (my call), as is a `Select` with nothing to pick. A queue rather than one slot: whether Servo and WebKitGTK
   can raise a second dialog while one is open (a `beforeunload` behind an alert) is unchecked, and the queue needs no
   rule for it.
 - **Showing**: the front ask shows while its tab is the focused tab in Tab view, or the split pane's tab (Decide f).
@@ -271,7 +271,7 @@ once, as in any browser's close, so what a handler does by itself (a save, a bea
   and joins it: the root is added, its tabs not already in the close are probed, and the close's question, if one is up, is shown again (its
   tab opened, as h1). The other roots of the same action go on as their own pending close.
 - **Callers and tests**: `fold_group` (`groups.rs:61`, an emptied group) and any other close of a node with no tab
-  call `close_node_now`, as there is nothing to ask. Unit tests that assert right after a close call `close_node_now`,
+  keep `close_node`, which closes at once when no tab is live. Unit tests that assert right after a close call `close_node_now`,
   or answer the fake host's query. `CLOSETAB` and `CLOSENODE` take the two-step path (the gate's close row needs it);
   with no handler the close ends one round trip later. The gate stages that close a node holding a live tab and then
   act wait until `EXPORTSTATE` no longer lists it: `trail.rs:394` (`CLOSENODE`, then `TOGGLEVIEW` at once),
@@ -285,7 +285,7 @@ once, as in any browser's close, so what a handler does by itself (a save, a bea
 | The user answers | app | `Answer`, pop |
 | The engine takes it back (element removed, CEF reset, Servo hide, WebKit close) | host | `AskWithdrawn` |
 | A top-level navigation, from the app or the page | host | ends each with the default, `AskWithdrawn` |
-| A `Select` not shown (arriving anywhere but the front of a shown tab, or its tab stops being shown) | app | `Answer::Cancel`, pop |
+| A `Select` not shown (arriving anywhere but the front of a shown tab, an ask arriving behind it, or its tab stops being shown) | app | `Answer::Cancel`, pop |
 | An app-made close `Leave`: answered, or its close abandoned | app | pop; nothing goes to the host |
 | Tab close (once ready), crash, respawn, engine swap, manual sleep | app drops, host's end answers | the app drops its copies; the host or the engine's drop default answers the engine |
 | Idle or jar-switch sleep | - | skipped while the tab has asks |
@@ -298,7 +298,7 @@ table), on a test page in `probes.rs` whose buttons call each dialog and log the
 `<select>` that logs `change`:
 
 - alert then `ENTER`; confirm then `ESCAPE` (logs false); prompt, `EGUITEXT` text, `ENTER` (logs the text); a click
-  on a dialog button at the rect `EXPORTSTATE` reports. (`TYPE` and `KEYPAGE` send to the page directly, past
+  on a dialog button found by name in `EXPORTSTATE`'s `controls`. (`TYPE` and `KEYPAGE` send to the page directly, past
   `on_key`, so the key hold is a unit test of `on_key` and `PageInput`, not a gate row.)
 - `<select>`: a click opens the list (`EXPORTSTATE` shows its items), `ARROWDOWN` and `ENTER` pick (logs `change`
   and the value); a click outside leaves it unchanged; one row at a page zoom other than 1 checks the list's place.
@@ -312,8 +312,8 @@ table), on a test page in `probes.rs` whose buttons call each dialog and log the
   user switches tab is cancelled (value unchanged, no list on return).
 - An app navigation, and the page navigating itself, while a list is open each withdraw it.
 
-`EXPORTSTATE` gains `page_ask` for the shown ask (kind, message, item labels, highlighted row, and the rects of its
-buttons or rows in the window points `CLICK` takes), beside `page_cursor`; the gate reads it through `State::page_ask` beside `State::page_cursor`
+`EXPORTSTATE` gains `page_ask` for the shown ask (kind, message, item labels, highlighted row; its buttons and rows
+are in `controls` by name), beside `page_cursor`; the gate reads it through `State::page_ask` beside `State::page_cursor`
 (`crates/gate/src/state.rs`). The stage registers as a `Step` row in `all.rs` (and its ordered-list test) and as a
 `mod` and `Stage::work` entry in `main.rs`.
 
@@ -345,7 +345,6 @@ Decided 2026-11-18 (from d2):
   practice; checked on both hosts before the presenter is built. If it fails, c2 is the fallback for CEF and WebView2
   stays open.
 - P2: whether the script reaches iframes on each Chromium host, and a rect inside an iframe maps to the top page.
-- P3: what CEF and WebView2 do today on `alert` (the baseline, so the gate's rows have a before).
 - P4: Servo's `select()` takes an index into `options()` or an option id (`webview_delegate.rs:443-513` documents
   both); settled before the Servo task.
 - P5: whether WebKitGTK's `show-option-menu` rect already includes zoom.
@@ -353,7 +352,7 @@ Decided 2026-11-18 (from d2):
   WebView2's `NavigationStarting` must not fire while it is open (expected: `beforeunload` runs before the
   navigation starts on Chromium; checked on both). Servo's `request_unload` fires only for a default-prevented
   `beforeunload`, and whether `Views::load` swaps in a new view while the old one's unload is pending is unchecked
-  (`views.rs`).
+  (`views.rs`); an ask from a view not yet promoted gets its default and is never shown (my call).
 - P7: the `leave_guard` probe on each engine: the initialised event dispatched on `window` reaches `onbeforeunload`,
   `<body onbeforeunload>` and listeners, and `returnValue`/`defaultPrevented` read back; Servo's support for
   `BeforeUnloadEvent` and `navigator.userActivation` (where the latter is missing, every guarded page asks, and the
