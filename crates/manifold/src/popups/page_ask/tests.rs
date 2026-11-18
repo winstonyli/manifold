@@ -199,3 +199,20 @@ fn rows_are_labelled_buttons() {
     let names: Vec<String> = update.nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect();
     assert!(names.iter().any(|n| n == "item 1"), "{names:?}");
 }
+
+#[test]
+fn a_release_on_the_element_keeps_the_list_open() {
+    let mut rig = Rig::new(anchor_at(100.0), plain(5), None);
+    let on_element = rig.anchor.center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: on_element,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(on_element)]);
+    rig.frame(vec![button(true)]);
+    rig.open();
+    assert_eq!(rig.frame(vec![button(false)]), None, "the release that follows the opening press");
+    assert_eq!(rig.click(egui::pos2(700.0, 500.0)), Some(None), "a click elsewhere still cancels");
+}

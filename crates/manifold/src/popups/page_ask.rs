@@ -165,7 +165,7 @@ pub(crate) fn page_list(
             }
         });
     });
-    if result.is_none() && clicked_outside_popup(ui, shown.rect, None) {
+    if result.is_none() && clicked_outside_popup(ui, shown.rect, Some(anchor)) {
         result = Some(None);
     }
     result
