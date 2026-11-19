@@ -148,13 +148,13 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
     asks its parent `where` and gets its content box's origin and clip back (a lie only misplaces the list; no reply in
     200 ms places it by the child's own viewport). The script binds the host's post and its built-ins at install.
     The gate checks one and two cross-origin levels (`frame`, `frame-nested`) and that the embedding page's `message` listener sees no label.
-  - CEF has no document-start install today. As each frame's context is created (`on_context_created`, method name
-    unverified) the render process binds a native function and evaluates the script; the script calls the function,
-    which sends a process message to the browser process, and answers come back as a process message the render
-    process evaluates. The existing render-process replies come from the render process's own `eval_string`
-    (`render_process_handler.rs:212`), and `Client`'s message slots (`client.rs:84-114`) hold one value each, so asks
-    get a queue there. The first task proves this or names the fallback (`Page.addScriptToEvaluateOnNewDocument`
-    through `execute_dev_tools_method`).
+  - CEF: `RenderProcessHandler::on_context_created` runs for every frame's new context, before the page's script. The
+    render process binds a native post function (`__manifoldPost`) and evaluates one expression that captures it in a
+    closure, deletes the global, and runs the script with a `post` that calls the captured function directly (a page
+    can neither call nor replace it). The function sends a `select-result` process message, which `Client` hands to
+    the ask table with the sending `Frame`; the answer runs `Frame::execute_java_script` on that frame (the script's
+    `__mfSelectAnswer` is non-writable). A child frame's `on_load_start` or `on_frame_detached` withdraws only its
+    lists. No `Page.addScriptToEvaluateOnNewDocument` fallback was needed.
 - On a top-level navigation, whoever starts it (an app command: url, Back, Forward, Reload; or the page itself, as
   the engine reports it: WebView2 `NavigationStarting`, which the host already handles; CEF `on_load_start`, a new
   method on `ViewLoadHandler` filtered to the main frame), the host ends every open ask with the
@@ -386,6 +386,10 @@ Decided 2026-11-18 (from d2):
   `request_unload`, so the app's navigation raises no `Leave` there (the gate's `nav-leave` is false for Servo) and the
   page leaves at once; `request_unload` came for a close only, and a close's `Leave` and Stay work as on the others.
   The page's own top-level navigation (`LoadStatus::Started`, sent for a top-level document only; a child frame's navigation does not end asks, pinned by the `frame-nav` rows) and a promoted view end open asks.
+  CEF settled 2026-11-18 (run `t11-green`, `gate asks`): `JsdialogHandler::on_before_unload_dialog` is raised for the app's
+  navigation of a clicked, guarded page (the gate's `nav-leave` is true) before the main frame's `on_load_start`, so
+  the `Leave` is not withdrawn by the navigation that raised it; Stay keeps the page, Leave lets it go, and a close's
+  `Leave` works the same. `on_load_start` of a child frame withdraws only that frame's lists (the `frame-nav` row).
   WebKitGTK settled 2026-11-18 (run `t13-asks-webkit3`): `load-changed` `Started` is the web view's main frame alone (the
   `frame-nav` rows pass) and does not fire while the app navigation's `beforeunload` is open, so it ends asks without
   withdrawing that `Leave`. A Stay changes nothing any engine reports, so the app restores the url itself: answering a

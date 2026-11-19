@@ -5,6 +5,8 @@ use cef::{rc::Rc, *};
 use manifold_view_protocol::nav_state::SharedNavState;
 use manifold_view_protocol::PageCursor;
 
+use crate::ask::{frame_id, withdraw_all, withdraw_frame, Asks};
+
 /// The last `HostToView::SetMuted` value requested for this tab -- CEF's
 /// own mute (`main.rs`'s `SetMuted` handler) is a one-shot JS write against
 /// whatever `<video>`/`<audio>` elements exist at that instant, unlike
@@ -174,11 +176,12 @@ impl DisplayHandlerBuilder {
 pub struct ViewLoadHandler {
     state: SharedNavState,
     muted: SharedMuted,
+    asks: Asks,
 }
 
 impl ViewLoadHandler {
-    pub fn new(state: SharedNavState, muted: SharedMuted) -> Self {
-        Self { state, muted }
+    pub fn new(state: SharedNavState, muted: SharedMuted, asks: Asks) -> Self {
+        Self { state, muted, asks }
     }
 }
 
@@ -188,6 +191,23 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        /// A load starts in a frame: a top-level one ends every ask (the page's own navigation; the app's commands
+        /// withdraw theirs in `main.rs`), a child's only that frame's lists. A `beforeunload` ask comes before this
+        /// (the navigation has not committed), so it is not withdrawn by the navigation that raised it (spec P6).
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            let Some(frame) = frame else { return };
+            if frame.is_main() != 0 {
+                withdraw_all(&self.handler.asks);
+            } else {
+                withdraw_frame(&self.handler.asks, &frame_id(frame));
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             browser: Option<&mut Browser>,
@@ -232,6 +252,38 @@ wrap_load_handler! {
 
 impl LoadHandlerBuilder {
     pub fn build(handler: ViewLoadHandler) -> LoadHandler {
+        Self::new(handler)
+    }
+}
+
+/// Ends a destroyed frame's lists (its script cannot close them).
+#[derive(Clone)]
+pub struct ViewFrameHandler {
+    asks: Asks,
+}
+
+impl ViewFrameHandler {
+    pub fn new(asks: Asks) -> Self {
+        Self { asks }
+    }
+}
+
+wrap_frame_handler! {
+    pub struct FrameHandlerBuilder {
+        handler: ViewFrameHandler,
+    }
+
+    impl FrameHandler {
+        fn on_frame_detached(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>) {
+            if let Some(frame) = frame {
+                withdraw_frame(&self.handler.asks, &frame_id(frame));
+            }
+        }
+    }
+}
+
+impl FrameHandlerBuilder {
+    pub fn build(handler: ViewFrameHandler) -> FrameHandler {
         Self::new(handler)
     }
 }

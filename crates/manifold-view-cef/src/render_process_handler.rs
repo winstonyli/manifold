@@ -41,6 +41,12 @@ pub const PAGE_STATE_RESULT: &str = "page-state-result";
 pub const CHECK_PAGE_TEXT: &str = "check-page-text";
 pub const PAGE_TEXT_RESULT: &str = "page-text-result";
 
+/// A frame's select script posts its list texts to the browser process with this message (one string argument);
+/// `client.rs` hands it to `ask::select_posted` with the sending frame.
+pub const SELECT_RESULT: &str = "select-result";
+/// The global the native post function is bound to for the one expression that installs `SELECT_SCRIPT`.
+const POST_GLOBAL: &str = "__manifoldPost";
+
 #[derive(Clone)]
 pub struct ViewRenderProcessHandler {}
 
@@ -56,6 +62,19 @@ wrap_render_process_handler! {
     }
 
     impl RenderProcessHandler {
+        /// Installs `SELECT_SCRIPT` in every frame's new context, before the page's own script runs (spec "Hosts",
+        /// CEF).
+        fn on_context_created(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            context: Option<&mut V8Context>,
+        ) {
+            if let (Some(frame), Some(context)) = (frame, context) {
+                install_select_script(frame, context);
+            }
+        }
+
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
@@ -154,6 +173,57 @@ impl RenderProcessHandlerBuilder {
     pub fn build(handler: ViewRenderProcessHandler) -> RenderProcessHandler {
         Self::new(handler)
     }
+}
+
+wrap_v8_handler! {
+    struct PostHandler {
+        frame: Frame,
+    }
+
+    impl V8Handler {
+        /// `post(text)`: the select script's message, sent to the browser from this handler's frame.
+        fn execute(
+            &self,
+            _name: Option<&CefString>,
+            _object: Option<&mut V8Value>,
+            arguments: Option<&[Option<V8Value>]>,
+            _retval: Option<&mut Option<V8Value>>,
+            _exception: Option<&mut CefString>,
+        ) -> ::std::os::raw::c_int {
+            let Some(Some(text)) = arguments.and_then(|a| a.first()) else { return 0 };
+            if text.is_string() == 0 {
+                return 0;
+            }
+            if let Some(mut message) = process_message_create(Some(&SELECT_RESULT.into())) {
+                if let Some(args) = message.argument_list() {
+                    args.set_string(0, Some(&CefString::from(&text.string_value())));
+                }
+                self.frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
+            }
+            1
+        }
+    }
+}
+
+/// Binds the native post function as a global and evaluates the script with it. The one expression takes the function
+/// into a closure and deletes the global before the page's script can run, so the page can neither call nor replace
+/// the post; the script's `post` is a wrapper that calls the captured function directly (no `Function.prototype.call`
+/// lookup a page could hook).
+fn install_select_script(frame: &Frame, context: &V8Context) {
+    let mut handler = PostHandler::new(frame.clone());
+    let name: CefString = POST_GLOBAL.into();
+    context.enter();
+    if let (Some(global), Some(mut post)) =
+        (context.global(), v8_value_create_function(Some(&name), Some(&mut handler)))
+    {
+        global.set_value_bykey(Some(&name), Some(&mut post), V8Propertyattribute::default());
+        let script = format!(
+            "(function(p){{delete window.{POST_GLOBAL};({})(function(m){{p(m)}})}})(window.{POST_GLOBAL})",
+            manifold_view_protocol::SELECT_SCRIPT
+        );
+        let _ = eval_string(context, &script);
+    }
+    context.exit();
 }
 
 enum PageKind {

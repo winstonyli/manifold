@@ -14,17 +14,19 @@ use std::rc::Rc;
 use cef::{rc::Rc as CefRc, *};
 use manifold_view_protocol::nav_state::{SharedJsonBody, SharedNavState, SharedRedirectContentType};
 
+use crate::ask::{select_posted, Asks};
 use crate::context_menu_handler::{ContextMenuHandlerBuilder, SharedContextMenuLink, ViewContextMenuHandler};
 use crate::download_handler::{DownloadHandlerBuilder, SharedDownloadPath, ViewDownloadHandler};
 use crate::find_handler::{FindHandlerBuilder, SharedFindResult, ViewFindHandler};
+use crate::jsdialog_handler::{JsdialogHandlerBuilder, ViewJsdialogHandler};
 use crate::life_span_handler::{LifeSpanHandlerBuilder, SharedClosed, SharedPendingOpenTab, ViewLifeSpanHandler};
 use crate::nav_handler::{
-    DisplayHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedCursor, SharedMuted, ViewDisplayHandler,
-    ViewLoadHandler, ViewRequestHandler,
+    DisplayHandlerBuilder, FrameHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedCursor, SharedMuted,
+    ViewDisplayHandler, ViewFrameHandler, ViewLoadHandler, ViewRequestHandler,
 };
 use crate::render_handler::{RenderHandlerBuilder, ViewRenderHandler};
 use crate::render_process_handler::{
-    AUDIO_PLAYING_RESULT, JSON_BODY_RESULT, PAGE_STATE_RESULT, PAGE_TEXT_RESULT, REDIRECT_RESULT,
+    AUDIO_PLAYING_RESULT, JSON_BODY_RESULT, PAGE_STATE_RESULT, PAGE_TEXT_RESULT, REDIRECT_RESULT, SELECT_RESULT,
 };
 
 /// The renderer's latest `check-audio-playing` reply -- unlike
@@ -65,6 +67,9 @@ wrap_client! {
         find_handler: FindHandler,
         download_handler: DownloadHandler,
         context_menu_handler: ContextMenuHandler,
+        jsdialog_handler: JsdialogHandler,
+        frame_handler: FrameHandler,
+        asks: Asks,
         json_body: SharedJsonBody,
         redirect_content_type: SharedRedirectContentType,
         audio_playing: SharedAudioPlaying,
@@ -76,7 +81,7 @@ wrap_client! {
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
@@ -110,6 +115,12 @@ wrap_client! {
             if name == PAGE_TEXT_RESULT {
                 if let Some(args) = message.argument_list() {
                     *self.page_text.borrow_mut() = Some(CefString::from(&args.string(0)).to_string());
+                }
+                return 1;
+            }
+            if name == SELECT_RESULT {
+                if let (Some(frame), Some(args)) = (frame, message.argument_list()) {
+                    select_posted(&self.asks, frame.clone(), &CefString::from(&args.string(0)).to_string());
                 }
                 return 1;
             }
@@ -147,6 +158,14 @@ wrap_client! {
         fn context_menu_handler(&self) -> Option<cef::ContextMenuHandler> {
             Some(self.context_menu_handler.clone())
         }
+
+        fn jsdialog_handler(&self) -> Option<cef::JsdialogHandler> {
+            Some(self.jsdialog_handler.clone())
+        }
+
+        fn frame_handler(&self) -> Option<cef::FrameHandler> {
+            Some(self.frame_handler.clone())
+        }
     }
 }
 
@@ -161,6 +180,7 @@ impl ClientBuilder {
         download_path: SharedDownloadPath,
         closed: SharedClosed,
         context_menu_link: SharedContextMenuLink,
+        asks: Asks,
         json_body: SharedJsonBody,
         redirect_content_type: SharedRedirectContentType,
         audio_playing: SharedAudioPlaying,
@@ -170,12 +190,15 @@ impl ClientBuilder {
         Self::new(
             RenderHandlerBuilder::build(render_handler),
             DisplayHandlerBuilder::build(ViewDisplayHandler::new(nav_state.clone(), cursor)),
-            LoadHandlerBuilder::build(ViewLoadHandler::new(nav_state.clone(), muted)),
+            LoadHandlerBuilder::build(ViewLoadHandler::new(nav_state.clone(), muted, asks.clone())),
             RequestHandlerBuilder::build(ViewRequestHandler::new(nav_state)),
             LifeSpanHandlerBuilder::build(ViewLifeSpanHandler::new(pending_open_tab, closed)),
             FindHandlerBuilder::build(ViewFindHandler::new(find_result)),
             DownloadHandlerBuilder::build(ViewDownloadHandler::new(download_path)),
             ContextMenuHandlerBuilder::build(ViewContextMenuHandler::new(context_menu_link)),
+            JsdialogHandlerBuilder::build(ViewJsdialogHandler::new(asks.clone())),
+            FrameHandlerBuilder::build(ViewFrameHandler::new(asks.clone())),
+            asks,
             json_body,
             redirect_content_type,
             audio_playing,

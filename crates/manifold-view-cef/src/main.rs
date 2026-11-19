@@ -1,4 +1,5 @@
 mod app;
+mod ask;
 mod client;
 mod context_menu_handler;
 mod download_handler;
@@ -6,6 +7,7 @@ mod find_handler;
 mod input;
 mod input_gate;
 mod jar_cookies;
+mod jsdialog_handler;
 mod life_span_handler;
 mod nav_handler;
 mod pages;
@@ -187,6 +189,7 @@ fn main() {
     let audio_playing = new_shared_audio_playing();
     let page_state = new_shared_page_state();
     let page_text = new_shared_page_text();
+    let asks = ask::new_asks();
     let mut last_reported_audio_playing = false;
     let mut last_audio_poll = std::time::Instant::now();
     // Remembers the most recent `FindStart`'s term/case-sensitivity —
@@ -221,6 +224,7 @@ fn main() {
             download_path.clone(),
             closed.clone(),
             context_menu_link.clone(),
+            asks.clone(),
             json_body.clone(),
             redirect_content_type.clone(),
             audio_playing.clone(),
@@ -251,6 +255,7 @@ fn main() {
         while let Some(msg) = first_message.take().or_else(|| rx.try_recv().ok()) {
             match msg {
                 HostToView::Navigate { url, .. } => {
+                    ask::withdraw_all(&asks);
                     nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
                     if let Some(frame) = browser.main_frame() {
                         frame.load_url(Some(&url.as_str().into()));
@@ -258,17 +263,20 @@ fn main() {
                 }
                 HostToView::GoBack => {
                     if browser.can_go_back() != 0 {
+                        ask::withdraw_all(&asks);
                         nav_state.borrow_mut().label.host_started = Some((true, std::time::Instant::now()));
                         browser.go_back();
                     }
                 }
                 HostToView::GoForward => {
                     if browser.can_go_forward() != 0 {
+                        ask::withdraw_all(&asks);
                         nav_state.borrow_mut().label.host_started = Some((true, std::time::Instant::now()));
                         browser.go_forward();
                     }
                 }
                 HostToView::Reload => {
+                    ask::withdraw_all(&asks);
                     browser.reload();
                 }
                 HostToView::Resize { width: w, height: h, .. } => {
@@ -324,8 +332,7 @@ fn main() {
                         }
                     }
                 }
-                // No page ask is raised yet (protocol 14); the ask tasks replace this arm.
-                HostToView::Answer { .. } => {}
+                HostToView::Answer { id, answer } => ask::answer(&asks, id, answer),
                 HostToView::RestoreScroll { x, y } => {
                     if let Some(frame) = browser.main_frame() {
                         frame.execute_java_script(
@@ -396,6 +403,9 @@ fn main() {
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
                 HostToView::Shutdown => {
+                    // Each held ask gets its default (a dialog's callback is answered), then the table is dropped
+                    // with the client.
+                    ask::withdraw_all(&asks);
                     // Must call `close_browser` and wait for
                     // `LifeSpanHandler::on_before_close` before
                     // `cef::shutdown()` -- CEF's own documented contract.
@@ -469,6 +479,12 @@ fn main() {
             if let Some(state) = manifold_view_protocol::PageState::parse(&text) {
                 let _ = control.send(&ViewToHost::PageState(state));
             }
+        }
+
+        // The table's borrow ends before the sends: a send blocks, and a CEF callback may come back to the table.
+        let queued = asks.borrow_mut().outbox();
+        for m in queued {
+            let _ = control.send(&m);
         }
 
         if let Some(raw) = page_text.borrow_mut().take() {
