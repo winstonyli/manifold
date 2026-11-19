@@ -55,7 +55,7 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
    - The reader wakes the loop only when the frame slot was empty (process_manager.rs:840-859). on_view_wake drains and uploads, then calls request_redraw unless the mode is Fifo (pacing.rs:133-144). The refresh-rate cap applies only to the loop's own redraws (event_loop.rs:187-197).
    - Code verified by reading. Stamps: upload 0.5 ms, present 1.1 ms (stamps-2). These are CPU call returns, not GPU completion or display times.
 9. **Present.** DX12 (gpu.rs:183-184), Immediate (gpu.rs:6, :365-369), frame latency 1 (gpu.rs:392). wgpu-hal turns that into a FLIP_DISCARD swapchain with 2 buffers and calls `Present(0, ALLOW_TEARING)` (dx12/mod.rs:1501, :1536-1538, :1834-1841). Verified by reading.
-   - PresentMon reported "Composed: Flip, AllowsTearing=0" (devlog.md:592, 2026-10-17). That predates the DX12 default (runs 2026-10-22-ab3-*), so it has not been re-checked on today's swapchain.
+   - PresentMon reported "Composed: Flip, AllowsTearing=0" (devlog.md:592, 2026-10-17). That predated the DX12 default (runs 2026-10-22-ab3-*); re-checked on DX12 on 2026-11-19 with the same result (experiment 1's result below).
 10. **[V, extra] DWM composition C2 picks up the app's flip, and GetPixel sees it.** Detection comes 11.6 ms after the present (stamps-2).
     - 45 of 50 manifold trials land on poll 2 (32.5-37.6 ms) and 5 on poll 3 (48-50 ms). None landed on poll 1 (samples.json, verified by reading).
     - That this is a second composition is inferred.
@@ -95,6 +95,19 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
    - Supports suspect 1: manifold is a composed flip, Edge is the same or an independent flip, and both run on the display's adapter.
    - Supports suspect 2: manifold is cross-adapter or composed while Edge is an independent flip or MPO.
    - This also re-checks the stale 2026-10-17 observation on DX12.
+   - **Result (2026-11-19, run `2026-11-19-n1-presentmon-keylat`, release build at fb7f8f4c, quiet: 10.6% total, CPUs 8
+     and 9 under 4%).** keylat: manifold median 34.7 ms, Edge 17.7 ms (n=50 each), the same gap as before.
+     - manifold on DX12: every one of 2068 presents over two launches is `Composed: Flip`, `AllowsTearing=0`,
+       `SyncInterval` 0, `PresentFlags` 512 (`ALLOW_TEARING`, refused because the window is composed). No independent
+       flip. While typing it presents every 18.6 ms (median, p90 19.2); present to displayed 26.0 ms median, p90
+       33.6; GPU time 2.0 ms.
+     - Edge: PresentMon saw only two `msedge.exe` swapchains with 58 presents each and no displayed time, so the page's
+       frames reach DWM some other way, presumably DirectComposition (inferred, not checked). Edge's present mode stays
+       unobserved, so this run cannot tell suspect 1 from an Edge-side independent flip or MPO.
+     - Not settled: the display's adapter. Two displays were attached, both 60 Hz: 2560x1440 on the RX 9060 XT and
+       2256x1504 on the 780M (`display.txt`), and which one showed the windows is not recorded.
+     - The run's exit 1 is the script's teardown (`--terminate_existing_session` prints a warning to stderr under
+       `$ErrorActionPreference = 'Stop'`), after keylat and the capture had finished.
 2. **Harness instrumentation (script only, about 30-60 min).** Stamp each trial's phase with DwmGetCompositionTimingInfo (qpcVBlank, period, cFrame), log every poll's QPC, and move t0 to a random offset after the c0 read.
    - Yields interval-censored per-trial latency and latency plotted against phase.
    - A clean step of one composition at every phase supports suspect 1. A gap that varies with phase shrinks it toward an artifact.
