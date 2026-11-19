@@ -50,8 +50,6 @@ hook and CEF gives only the popup's pixels.
   switch's respawn, sleep, a crash): the session keeps those tabs, so they do not ask (Decide i).
 - `<select multiple>` and `size > 1` lists: engines draw them inline in the page, with no popup.
 - A "stop this page from showing dialogs" option, and a badge on a card whose hidden tab is waiting on a dialog.
-- Naming the frame that asked: a dialog names the tab's host, so one from a cross-origin iframe names the top page
-  (my call; WebView2, CEF and WebKitGTK know the frame's origin, Servo does not).
 - A `<select>` inside a nested cross-origin iframe chain: P2 showed the script runs in and posts from a one-level
   cross-origin iframe on WebView2 and CEF; deeper chains were not tried by P2 (the gate's `frame-nested` row runs two levels).
 - A `beforeunload` guard inside a cross-origin iframe when a tab is closed: the probe cannot reach it (Risk P7).
@@ -81,7 +79,7 @@ Answer { id: u32, answer: Answer },
 // and QueryPageState gains `leave_guard: bool`, its reply PageState `leave_guard: Option<bool>` (Closing a tab)
 
 pub enum Ask {
-    Dialog { message: String, kind: DialogKind },
+    Dialog { message: String, kind: DialogKind, origin: Option<String> }, // origin: the calling frame's, see Dialog
     Select { rect: Rect, items: Vec<SelectItem>, selected: Option<u32> }, // rect: the element, surface pixels
 }
 pub enum DialogKind { Alert, Confirm, Prompt { default: String }, Leave } // Leave: beforeunload, message empty
@@ -106,6 +104,7 @@ pub enum Answer { Ok, Cancel, Text(String), Pick(u32) }
 - `HostToView::Answer` joins the messages `SendQueue::push` never refuses (`process_manager/view_io.rs`, beside
   `MouseDown`, `MouseUp` and `PointerCancel`) and is never coalesced, with a test.
 - Version 14's history line: "14: page asks (`Ask`, `AskWithdrawn`, `Answer`); `leave_guard` on `QueryPageState` and `PageState`".
+- Version 15 (user decision b1, 2026-11-18) adds `origin` to `Ask::Dialog` and is capped like a label (1,000); see Dialog.
 
 ### Hosts
 
@@ -193,7 +192,13 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   instead of growing positional parameters: both button labels, whether Cancel shows, what Escape means, an optional
   text field (pre-filled, selected, focused), and the rect to centre in (a page dialog centres in its tab's pane, by
   `fixed_pos` and a pivot, rather than the window); it returns OK, Cancel or the field's text. Title "<host> says"
-  (the tab's url host; "This page says" when it has none), the message as detail; `Leave` titles "Leave site?" with
+  (the tab's url host; "This page says" when it has none), the message as detail. A dialog from a frame of another
+  origin (scheme, host or port, as Chrome decides) is titled "An embedded page at <the frame's host> says"
+  (`page_dialog_labels` is the one home of the rule): the host fills `Ask::Dialog::origin` with the calling document's
+  address (WebView2 `ScriptDialogOpeningEventArgs::Uri`, CEF `on_jsdialog`'s `origin_url`; the gate's `frame-dialog` row
+  checks both), and a missing or malformed one names the tab. Servo (`SimpleDialog` has the message alone) and WebKitGTK
+  (its `script-dialog` signal gives `ScriptDialog` no frame: type, message, prompt text) send none, so a frame's dialog
+  there still names the tab; this corrects the earlier claim that WebKitGTK knows the frame. A `Leave` carries none; `Leave` titles "Leave site?" with
   "Changes you made may not be saved." and the buttons Leave/Stay. Enter presses the focused button, else the main
   one unless destructive (a page dialog never is; it opens with its main button focused, or with the field focused
   for a prompt), and Escape is Cancel (OK for an alert). A shown ask counts in `modal_open`
@@ -332,7 +337,7 @@ table), on a test page in `probes.rs` whose buttons call each dialog and log the
   user switches tab is cancelled (value unchanged, no list on return).
 - An app navigation, and the page navigating itself, while a list is open each withdraw it.
 
-`EXPORTSTATE` gains `page_ask` for the shown ask (kind, message, item labels, highlighted row; its buttons and rows
+`EXPORTSTATE` gains `page_ask` for the shown ask (kind, message and title, or item labels, highlighted row; its buttons and rows
 are in `controls` by name), beside `page_cursor`; the gate reads it through `State::page_ask` beside `State::page_cursor`
 (`crates/gate/src/state.rs`). The stage registers as a `Step` row in `all.rs` (and its ordered-list test) and as a
 `mod` and `Stage::work` entry in `main.rs`.
@@ -436,7 +441,7 @@ Decided 2026-11-18 (from d2):
 | Two-step close: `close_nodes(roots)`, pending closes, finish when none waits | `closed.rs` (`close_nodes` asks, `close_node_now` is today's body) | the immediate close; Close Selected's ordering and filtering (moved in); the shutdown-first calls in `graph_ui.rs` and `node_ops.rs` | - |
 | Pending closes, readiness each frame, `Some` replies routed | `closed.rs` (222 lines), `event_loop/view_message.rs` (the `PageState` arm), `event_loop/fetchers.rs` (`drain_tab_events`) | - | - |
 | `leave_guard` | `page_state_script(leave_guard)`, each host's page-state reply queue (was one slot), `QueryPageState`, `PageState` and `PageState::parse` (`messages.rs`, its tests, the `PageState` literals in tests), the four hosts' query arms, CEF's `CHECK_PAGE_STATE` argument and `render_process_handler.rs`, the `lib.rs` export | the constant `PAGE_STATE_SCRIPT` | - |
-| `Ask`, `DialogKind`, `SelectItem`, `Answer`, three messages, version 14 | `manifold-view-protocol/src/messages.rs`, `lib.rs` | - | - |
+| `Ask`, `DialogKind`, `SelectItem`, `Answer`, three messages, version 14 (15: `origin`) | `manifold-view-protocol/src/messages.rs`, `lib.rs` | - | - |
 | `AskTable<H>`, `SELECT_SCRIPT` | `manifold-view-protocol` | - | - |
 | A host's engine glue | `ask.rs` in each host crate; CEF's script path in `render_process_handler.rs` | WebView2's default dialogs, Servo's drop of `SimpleDialog`/`SelectElement` | the Servo doc comment saying they are dropped (`views.rs:284-293`) |
 | `Answer` never refused | `process_manager/view_io.rs` | - | - |
