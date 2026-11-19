@@ -12,7 +12,7 @@ Measured: median 34.1 ms in manifold against 15.5 ms in Edge, a gap of 18.6 ms (
 - **C1:** Chromium's frame is composed into the WGC capture of the off-screen host window. This is the pass in which Edge's change reaches the screen.
 - **C2:** the app's present of that capture is composed one pass later.
 
-No host or app step adds a timed or vblank-aligned wait. This agrees with PARKED.md:203 and :228. Confirmed 2026-11-19 against DWM's vblank times in all 56 trials (experiment 3's result).
+No host or app step adds a timed or vblank-aligned wait. This agrees with PARKED.md:203 and :228. Confirmed 2026-11-19 against DWM's vblank times in all 56 trials (experiment 3's result), and in the same trials against the host's own window, which matches Edge (experiment 4's result).
 
 **How far this reaches.** The surveys:
 - read scripts/keylat.ps1 in full and opened the raw folders of runs 2026-11-18-keylat-edge-e439 and 2026-11-11-keylat-capture-split;
@@ -148,15 +148,26 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
 4. **Same-trial two-pixel test (throwaway host change plus keylat variant, about 1-2 h; takes the foreground about 40 s per launch).**
    - Move the host window on screen and poll one pixel in it and one in manifold.
    - Expected under suspect 1: host about 16 ms (like Edge), manifold about 34 ms, exactly one composition apart in the same trial, with no launch or phase confound.
-   - **Result (2026-11-19, spike reverted to 2f1fbe19): no reading; the host window shows nothing.** With the
-     host window moved on screen (1700,60) and on top at the probe, its client area stayed plain white through
-     every key, also with `CreateDesktopWindowTarget(hwnd, true)` (topmost): the WebView2 visual is captured
-     (`CreateFromVisual`) but never drawn into the window (screenshot in run 2026-11-19-p2-host-diag4). Why is not
-     known; a native-hosting design has to make it show first. Two harness lessons: polling a second pixel doubles
-     the poll interval (one GDI GetPixel waits about one composition: 17 ms became 33 ms, manifold's median read
-     50 ms), so a two-pixel test needs one read per poll (a BitBlt of a strip spanning both points); and the first
-     run was void, the machine at 97-100% CPU from another session's sweep (runs 2026-11-19-p2-host-onscreen,
-     -diag2, -diag3). Experiment 3 already settled the mechanism, so this one was only a confirmation.
+   - **Result (2026-11-19, throwaway reverted): confirmed, one frame apart in 49 of 50 trials.** keylat lifted the
+     host window that shows the page (no host change: it composes its own visual like any window) beside manifold's,
+     probe rows aligned, and read both pixels with one BitBlt of a one-row strip per poll (poll 17.0 ms, as with one
+     GetPixel). Run 2026-11-19-p2b-host-vs-app, 2 launches x 25 trials, client 800x600, quiet machine (15% CPU):
+
+     | | median | mean | p90 |
+     |---|---|---|---|
+     | host window (the page, uncaptured) | 17.1 ms | 18.1 ms | 19.2 ms |
+     | manifold (same trials) | 33.9 ms | 35.4 ms | 36.7 ms |
+     | manifold minus host, per trial | 16.7 ms | 17.2 ms | 17.9 ms |
+
+     The host's own window matches Edge (16.8 ms in experiment 6), so the WebView2 runtime and the input path cost
+     nothing (suspect 7 is dead; experiment 5 is moot) and native hosting would win the whole frame.
+   - A first attempt read "the host window shows only white" (runs 2026-11-19-p2-host-diag2 to -diag4). That was the
+     wrong window: a keylat launch has four `manifold-webview2-host` windows (one per WebView2 host process, all with
+     that title), and only the shown tab's has the page; the probe matched by title and got a hidden one. Its
+     1008x729 client was the DPI rescale on moving from -32000 to the monitor, not a missing resize. A red sprite and
+     a magenta class brush showed every host's visual composed into its window (run 2026-11-19-q1-host-lift). Also
+     learned: one screen GetPixel waits about one composition, so two of them per poll doubled the interval to 33 ms
+     (run 2026-11-19-p2-host-onscreen, which is also void for load: 97-100% CPU from another session).
 5. **Plain WebView2 control arm (a few hours).** A minimal windowed WebView2 host as a third `-Build` arm, run Edge, plain WebView2, manifold in A B C C B A order, recording the runtime version.
    - Plain WebView2 equal to Edge points to capture and re-composition. Equal to manifold points to the runtime or input path (suspect 7).
 6. **Window size control (about 30 min).** Fix the same client size for both arms (Edge `--window-size`, manifold via settings), log GetClientRect, and repeat A B B A at a small size and at 1080p.
