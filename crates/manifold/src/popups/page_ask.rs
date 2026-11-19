@@ -59,10 +59,9 @@ fn placement(bounds: egui::Rect, anchor: egui::Rect, rows: usize) -> (egui::Pos2
 }
 
 /// A page's `<select>` list under `anchor` (the element's rect in points), as popup `area_id`, kept inside `bounds`
-/// (the page's pane). `row` is the highlight
-/// (the selected item on open): keys (when `keys`) and the pointer move it. `Some(Some(i))` is item `i` picked,
-/// `Some(None)` is a cancel (Escape, a click outside), `None` is still open. Group headers and disabled items are
-/// drawn but never picked or highlighted.
+/// (the page's pane). `row` is the highlight (the selected item on open): keys (when `keys`) and the pointer move
+/// it. `Some(Some(i))` is item `i` picked, `Some(None)` is a cancel (Escape, a click outside), `None` is still
+/// open. Group headers and disabled items are drawn but never picked or highlighted.
 pub(crate) fn page_list(
     ui: &mut egui::Ui,
     area_id: &str,

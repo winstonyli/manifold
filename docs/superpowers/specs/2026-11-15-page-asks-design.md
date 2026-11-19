@@ -7,9 +7,9 @@ status: done
 ## Intent
 
 v0.12 "Web tabs feel native" is done when, among other things, `alert`, `confirm`, `prompt` and `<select>` work on
-WebView2 and CEF (`ROADMAP.md`). Today none of them works on any engine (`PARKED.md` "UI the engine owns has no path
-into the app"). Every engine renders off-screen and the app shows a captured frame, so UI an engine draws in its own
-window is never seen, and an unanswered dialog can freeze the page.
+WebView2 and CEF (`ROADMAP.md`). When this spec was written none of them worked on any engine (`PARKED.md` "UI the
+engine owns has no path into the app"); they now do on all four. Every engine renders off-screen and the app shows a
+captured frame, so UI an engine draws in its own window is never seen, and an unanswered dialog can freeze the page.
 
 This spec adds one mechanism: an engine's request for an answer from the user (a **page ask**) travels from the host
 to the app, the app draws it, and the user's answer travels back. Dialogs and `<select>` lists are its first kinds.
@@ -194,9 +194,10 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   text field (pre-filled, selected, focused), and the rect to centre in (a page dialog centres in its tab's pane, by
   `fixed_pos` and a pivot, rather than the window); it returns OK, Cancel or the field's text. Title "<host> says"
   (the tab's url host; "This page says" when it has none), the message as detail; `Leave` titles "Leave site?" with
-  "Changes you made may not be saved." and the buttons Leave/Stay. Enter presses the focused button, else the main one (a dialog opens with its main button focused, or with the
-  field focused for a prompt), and Escape is Cancel (OK for an alert). A shown ask counts in `modal_open` (`popups/menus.rs:183`), so Escape answers it and does not also
-  leave Tab view (`tab_view.rs:391-393`).
+  "Changes you made may not be saved." and the buttons Leave/Stay. Enter presses the focused button, else the main
+  one unless destructive (a page dialog never is; it opens with its main button focused, or with the field focused
+  for a prompt), and Escape is Cancel (OK for an alert). A shown ask counts in `modal_open`
+  (`popups/menus.rs:183`), so Escape answers it and does not also leave Tab view (`tab_view.rs:391-393`).
 - **List**: a new `popups/page_ask.rs` on `popup_frame.rs`: under the element's rect, flipped above when it does not
   fit, at least as wide as the element, at most 20 rows tall with a scrollbar. The selected item is highlighted on
   open. Up/Down/Home/End/PageUp/PageDown move, Enter picks, Escape cancels; a click picks; a click outside cancels and
@@ -444,7 +445,7 @@ Decided 2026-11-18 (from d2):
 | Dialog | `popups/confirm.rs` (`confirm_dialog` takes an options struct) | its positional parameters; a second dialog widget is never written | - |
 | List | `popups/page_ask.rs` | - | - |
 | Gate stage `asks`, `page_ask` export | `crates/gate/src/asks.rs`, `all.rs`, `main.rs`, `state.rs`; `crates/manifold/src/debug/export.rs`; the wait after a close in `trail.rs`, `smoke.rs` (and `shots/session.rs` if it closes a live tab) | - | - |
-| Docs | `PARKED.md` "UI the engine owns" narrowed to the kinds still open, its Evidence line re-cited (`on_paint` at `render_handler.rs:72`, the scale at `:66`); the frame-origin non-goal; ROADMAP unchanged until done | - | - |
+| Docs | `PARKED.md` "UI the engine owns" narrowed to the kinds still open, its Evidence line re-cited (done 2026-11-18: the `on_paint` cite was dropped, since CEF's `<select>` is now the page script); the frame-origin non-goal; ROADMAP unchanged until done | - | - |
 
 ## Left to the builder
 
