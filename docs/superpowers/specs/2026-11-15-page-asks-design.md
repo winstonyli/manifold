@@ -135,7 +135,8 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   `ActivateDocument` before parsing) on two channels in no set order, so an inline `alert` can come first and the app
   would title it with the page left behind (gate `nav-dialog`, run `2026-11-19-j1-servo-red`). The host sends the url
   before the asks each turn, and `ask::drain` holds a dialog while a load is pending with no history change since
-  (`LoadState::url_pending`), at most `URL_WAIT` (1 s, for a load that never commits) from its arrival.
+  (`LoadState::url_pending`), at most `URL_WAIT` (1 s, for a load that never commits) from its arrival; a dialog the
+  cap lets go with the url still pending is logged on the host's stderr (`[asks]`).
 - **WebKitGTK**: `script-dialog` and `show-option-menu` keep a ref and return true; the option menu's `close` signal
   withdraws; the answer calls `confirm_set_confirmed`/`prompt_set_text` + `close`, or `activate_item`. Its new page's
   url reaches the app before that page's inline `alert`, with no hold (gate `nav-dialog`, run

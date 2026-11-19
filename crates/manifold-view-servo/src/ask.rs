@@ -134,15 +134,19 @@ pub(crate) fn held_until(url_pending: bool, at: Instant, now: Instant) -> Option
 /// Moves a shown view's queued events into the table, in order. While `url_pending` (`LoadState::url_pending`) a
 /// dialog, and everything after it, waits (`held_until`): the app titles a dialog with the tab's url when it arrives
 /// and the loop sends the url first, so a new page's inline dialog does not name the page it left. Returns when the
-/// held dialog stops waiting, `None` when nothing is held.
+/// held dialog stops waiting, `None` when nothing is held. A dialog let go by the cap, the url still pending, is logged.
 pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks, url_pending: bool) -> Option<Instant> {
     while let Some(event) = queue.pop_front() {
         match event {
             Event::New(handle, ask, at) => {
-                let held = matches!(*handle, ServoAsk::Dialog(..)).then(|| held_until(url_pending, at, Instant::now()));
-                if let Some(until) = held.flatten() {
-                    queue.push_front(Event::New(handle, ask, at));
-                    return Some(until);
+                if matches!(*handle, ServoAsk::Dialog(..)) {
+                    if let Some(until) = held_until(url_pending, at, Instant::now()) {
+                        queue.push_front(Event::New(handle, ask, at));
+                        return Some(until);
+                    }
+                    if url_pending {
+                        eprintln!("[asks] a dialog waited {URL_WAIT:?} for its page's url and goes without it");
+                    }
                 }
                 asks.ask(*handle, ask);
             }
