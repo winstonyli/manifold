@@ -313,11 +313,11 @@ impl GpuState {
 
     pub fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
-        // `backends` is `PRIMARY` (Vulkan/Metal/DX12), not `Backends::all()`: the default also loads `GL` (ANGLE on
-        // Windows), and `Instance::new()` then took ~640 ms, over 40% of time-to-first-frame.
-        // On Windows DX12 is the default: frames were 15-30% shorter than on Vulkan in every repeat at 400 cards
-        // (runs `2026-10-22-ab3-*` in `docs/runs.md`). Elsewhere `PRIMARY` is the platform's own (Metal,
-        // Vulkan). `WGPU_BACKEND` (`vulkan`, `dx12`) overrides it.
+        // `DEFAULT_BACKENDS` is never `Backends::all()`: that also loads `GL` (ANGLE on Windows), and
+        // `Instance::new()` then took ~640 ms, over 40% of time-to-first-frame. On Windows it is DX12: frames were
+        // 15-30% shorter than on Vulkan in every repeat at 400 cards (runs `2026-10-22-ab3-*` in `docs/runs.md`).
+        // Elsewhere it is `PRIMARY`, the platform's own (Metal, Vulkan). `WGPU_BACKEND` (`vulkan`, `dx12`) overrides
+        // it.
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::from_env().unwrap_or(DEFAULT_BACKENDS),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
