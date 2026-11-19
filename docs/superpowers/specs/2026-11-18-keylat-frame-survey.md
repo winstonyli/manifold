@@ -12,7 +12,7 @@ Measured: median 34.1 ms in manifold against 15.5 ms in Edge, a gap of 18.6 ms (
 - **C1:** Chromium's frame is composed into the WGC capture of the off-screen host window. This is the pass in which Edge's change reaches the screen.
 - **C2:** the app's present of that capture is composed one pass later.
 
-No host or app step adds a timed or vblank-aligned wait. This agrees with PARKED.md:203 and :228. Nobody has watched it happen with a DWM frame counter.
+No host or app step adds a timed or vblank-aligned wait. This agrees with PARKED.md:203 and :228. Confirmed 2026-11-19 against DWM's vblank times in all 56 trials (experiment 3's result).
 
 **How far this reaches.** The surveys:
 - read scripts/keylat.ps1 in full and opened the raw folders of runs 2026-11-18-keylat-edge-e439 and 2026-11-11-keylat-capture-split;
@@ -115,6 +115,29 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
 3. **DWM frame-counter stamp build (throwaway, about 20 lines plus about 1 min of keylat, untimed).**
    - The app logs DwmGetCompositionTimingInfo cFrame and the swapchain's frame statistics at each present. The host logs each capture's SystemRelativeTime and arrival, which also re-measures today's stage split for the event-driven host.
    - Confirms suspect 1 if the present is displayed at the capture's frame + 1 in nearly every trial. Kills it if they land in the same frame.
+   - **Result (2026-11-19, run `2026-11-19-o1-keylat-dwm-stamps`, release build at f224de19 plus throwaway stamps,
+     reverted; CPU 13-21%; 56 trials over two launches).** keylat median 35.2 ms. Each process stamped QPC and
+     `DwmGetCompositionTimingInfo` (`qpcVBlank`, the next vblank; its `cFrame` counted calls, not frames, so the
+     vblank times stand in for frame numbers); the host also stamped each capture's `SystemRelativeTime`, keylat each
+     trial's key and detection. QPC is 10 MHz, the period 16.67 ms. Medians from the key:
+     | step | ms |
+     |---|---|
+     | capture arrives in the host | 18.0 |
+     | host sends FrameReady | 19.1 |
+     | app presents | 20.1 |
+     | the vblank the capture is stamped for (S) | 29.2 |
+     | GDI sees the change | 35.2 |
+     - The capture's `SystemRelativeTime` is exactly the next vblank (S), and it arrives 11.5 ms before S: it is the
+       output of the composition DWM has just made for S (C1).
+     - In all 56 trials the app presents before S (9.5 ms before, median), so the next vblank after the present is S
+       itself; but C1 is already composed, so the present waits for the composition after S (C2). PresentMon's 26 ms
+       present-to-displayed (experiment 1) is that 9.5 ms plus one period.
+     - GDI saw the change 0.22-0.48 frames after S in every trial, never before it: once C2 is composed. Edge's 17.7 ms
+       lands about 0.7 frames before S, at C1.
+     - So suspect 1 holds, in every trial and with no slack: the frame is structural. Anything drawn from a capture of
+       composition N can show at N+1 at the earliest, and the host and app steps (2.1 ms from arrival to present) are
+       not what costs it. Making them faster cannot help; only not capturing (PARKED "Native hosting of the focused
+       tab") removes the frame.
 4. **Same-trial two-pixel test (throwaway host change plus keylat variant, about 1-2 h; takes the foreground about 40 s per launch).**
    - Move the host window on screen and poll one pixel in it and one in manifold.
    - Expected under suspect 1: host about 16 ms (like Edge), manifold about 34 ms, exactly one composition apart in the same trial, with no launch or phase confound.
