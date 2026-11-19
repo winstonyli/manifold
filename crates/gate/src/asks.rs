@@ -7,7 +7,8 @@
 //! `unclicked` (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard);
 //! `select` adds four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves
 //! the list open); `frame-dialog` has a cross-origin iframe call `alert` and reads the title (`EXPECT`'s
-//! `frame-title`). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
+//! `frame-title`); `nav-dialog` has the page send itself to another site whose inline script alerts as it loads, and
+//! reads which page the dialog names. The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
 //! picks the engine (WebKit also needs `SITE_HOST=<ip>`, README "Engine setup for the gate").
 //! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
 
@@ -392,6 +393,38 @@ impl Run<'_> {
         quit(inst, &format!("asks {v} frame-dialog"));
         Ok(())
     }
+
+    /// The page sends itself to another site (another port) whose inline script alerts as it loads: the dialog names
+    /// the page it came from, the new one (`page_ask`'s `page`, what the title is made from), on every engine. A host
+    /// that reports the new page's dialog before its commit would name the page left behind (Servo, whose host holds
+    /// the dialog until the commit is in: `ask::drain`).
+    fn nav_dialog(&self) -> io::Result<()> {
+        let (v, work, exe) = (self.view, self.work, self.exe);
+        let (from, to) = (Site::start()?, Site::start()?);
+        let target = to.url("/arrive");
+        let url = format!("{}?to={target}", from.url("/jump"));
+        let profile = work.join(format!("appdata-asks-nav-dialog-{v}"));
+        seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
+        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-nav-dialog-{v}.log"))?;
+        let inst = &mut inst;
+        // No `settle` or `step`: their `WAITIDLE` would wait out the load the alert holds open.
+        inst.send("WAITTABS")?;
+        inst.send("GRAPHDOWN")?;
+        inst.send("GRAPHOPEN")?;
+        let s = shown(inst, "nav-dialog", "alert")?;
+        let page = s.page_ask().and_then(|a| a["page"].as_str()).unwrap_or_default().to_owned();
+        check(
+            &format!("asks {v} nav-dialog: the new page's alert names it, {target:?} (got {page:?})"),
+            page == target,
+        );
+        inst.send("ENTER")?;
+        check(
+            &format!("asks {v} nav-dialog: and answering it lets the page go on"),
+            wait_line(&to, "arrive done", 1, 10),
+        );
+        quit(inst, &format!("asks {v} nav-dialog"));
+        Ok(())
+    }
 }
 
 pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
@@ -409,6 +442,7 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         guarded(&format!("{view} asks frame"), || run.frame());
         guarded(&format!("{view} asks frame-nested"), || run.frame_nested());
         guarded(&format!("{view} asks frame-dialog"), || run.frame_dialog());
+        guarded(&format!("{view} asks nav-dialog"), || run.nav_dialog());
     }
     Ok(())
 }

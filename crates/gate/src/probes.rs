@@ -182,6 +182,17 @@ pub(crate) fn asks_page(query: &str, guard: bool) -> String {
     )
 }
 
+/// The `asks` stage's `nav-dialog` row: `jump_page(to)` sends itself on to `to` once loaded (a navigation the page
+/// starts, as a link or `location` does), and `ARRIVE` alerts from inline script as it loads, then beacons `arrive
+/// done`.
+pub(crate) fn jump_page(to: &str) -> String {
+    let to = to.replace(['\'', '"', '<', '\\'], "");
+    format!("<!doctype html><title>jump</title><script>onload = () => setTimeout(() => {{ location.href = '{to}'; }}, 300);</script>")
+}
+
+const ARRIVE: &str =
+    "<!doctype html><title>arrive</title><script>alert('arrived'); fetch('/m?t=arrive&c=done');</script>";
+
 /// The outer page of the `asks` stage's `frame-nav` row: `select_page`'s select and an iframe on `src` (another origin's
 /// `/frgo`), which keeps navigating itself.
 pub(crate) fn asks_frame_outer(src: &str) -> String {
@@ -336,6 +347,8 @@ impl Site {
                 ),
                 "/select" => response("200 OK", &[], "text/html", select_page(&query).as_bytes()),
                 "/askframe" => response("200 OK", &[], "text/html", asks_frame_outer(&param("src")).as_bytes()),
+                "/jump" => response("200 OK", &[], "text/html", jump_page(&param("to")).as_bytes()),
+                "/arrive" => response("200 OK", &[], "text/html", ARRIVE.as_bytes()),
                 "/frgo" => response("200 OK", &[], "text/html", frame_go(&query).as_bytes()),
                 "/selouter" => response("200 OK", &[], "text/html", select_outer(&param("src")).as_bytes()),
                 "/cursor-next" => response("200 OK", &[], "text/html", CURSOR_NEXT_PAGE.as_bytes()),
