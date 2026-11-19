@@ -18,7 +18,7 @@ pub(crate) struct DialogOptions<'a> {
     pub(crate) destructive: bool,
     /// A text field under the detail, pre-filled, opening focused with its text selected; the caller owns the value.
     pub(crate) text: Option<&'a mut String>,
-    /// The rect to centre in (a page dialog's pane); `None` is the window.
+    /// The rect to centre in and stay inside (a page dialog's pane); `None` is the window.
     pub(crate) centre: Option<egui::Rect>,
     /// Whether it owns the keyboard: consumes Enter (the focused button, else the main one unless destructive) and
     /// Escape (Cancel, or OK without a Cancel) and takes focus on open.
@@ -26,27 +26,43 @@ pub(crate) struct DialogOptions<'a> {
     pub(crate) keys: bool,
 }
 
+/// The widest a dialog is (a pane narrower than this, less `DIALOG_MARGIN`, makes it narrower).
+const DIALOG_WIDTH: f32 = 420.0;
+/// Room left between a dialog and its bounds' edges.
+const DIALOG_MARGIN: f32 = 16.0;
+/// What a dialog needs besides its detail, at most: the frame, title, a text field, the buttons and the gaps.
+const DIALOG_CHROME: f32 = 190.0;
+
 /// A confirm dialog, centred in `centre` or the window. `Some(true)` on the main button (or Enter), `Some(false)`
 /// on Cancel (or Escape), `None` while it waits. A safe action opens with its button focused; a destructive one with
-/// nothing focused, so Enter does nothing and Tab reaches the buttons.
+/// nothing focused, so Enter does nothing and Tab reaches the buttons. Whatever the detail's size, the dialog stays
+/// inside `centre` (the window without one): it is no wider than `DIALOG_WIDTH` and its detail scrolls.
 pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<bool> {
     let DialogOptions { area_id, title, detail, ok, cancel, destructive, text, centre, keys } = opts;
     let (mut yes, mut no, mut button_focused) = (false, false, false);
-    let area = egui::Area::new(egui::Id::new(area_id)).order(egui::Order::Foreground);
+    let bounds = centre.unwrap_or_else(|| ui.ctx().content_rect());
+    let area = egui::Area::new(egui::Id::new(area_id)).order(egui::Order::Foreground).constrain_to(bounds);
     let area = match centre {
         Some(rect) => area.fixed_pos(rect.center()).pivot(egui::Align2::CENTER_CENTER),
         None => area.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO),
     };
+    let width = (bounds.width() - DIALOG_MARGIN).clamp(0.0, DIALOG_WIDTH);
+    let detail_height = (bounds.height() - DIALOG_MARGIN - DIALOG_CHROME).max(40.0);
     area.show(ui.ctx(), |ui| {
         dialog_frame(ui).show(ui, |ui| {
-            ui.set_min_width(240.0);
+            // The frame's margins and stroke come out of the width.
+            let inner = (width - 30.0).max(40.0);
+            ui.set_max_width(inner);
+            ui.set_min_width(240.0_f32.min(inner));
             ui.label(heading_text(ui.visuals(), title));
             ui.add_space(4.0);
-            for (i, line) in detail.lines().enumerate() {
-                let text = egui::RichText::new(line).small();
-                let text = if i == 0 { text.weak() } else { text.color(crate::theme::accent(ui.visuals())) };
-                ui.add(egui::Label::new(text).wrap());
-            }
+            egui::ScrollArea::vertical().max_height(detail_height).auto_shrink(true).show(ui, |ui| {
+                for (i, line) in detail.lines().enumerate() {
+                    let text = egui::RichText::new(line).small();
+                    let text = if i == 0 { text.weak() } else { text.color(crate::theme::accent(ui.visuals())) };
+                    ui.add(egui::Label::new(text).wrap());
+                }
+            });
             // Fires on the first frame the dialog has the keyboard, so a waiting prompt focuses when its turn comes.
             let just_opened = popup_just_opened(ui.ctx(), egui::Id::new((area_id, "just_opened")), keys);
             let has_field = text.is_some();

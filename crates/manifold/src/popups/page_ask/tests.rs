@@ -3,6 +3,10 @@ use crate::theme::testutil::key_event as key;
 
 const SCREEN: egui::Vec2 = egui::vec2(800.0, 600.0);
 
+fn screen() -> egui::Rect {
+    egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)
+}
+
 fn item(label: &str, group: bool, enabled: bool) -> SelectItem {
     SelectItem { label: label.into(), group, enabled }
 }
@@ -32,7 +36,8 @@ impl Rig {
         };
         let mut answer = None;
         let (anchor, items, row) = (self.anchor, &self.items, &mut self.row);
-        let mut output = self.ctx.run_ui(input, |ui| answer = page_list(ui, "list", anchor, items, row, true));
+        let mut output =
+            self.ctx.run_ui(input, |ui| answer = page_list(ui, "list", anchor, screen(), items, row, true));
         output.textures_delta.clear();
         answer
     }
@@ -192,7 +197,7 @@ fn rows_are_labelled_buttons() {
         egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)), ..Default::default() };
     let (anchor, items, row) = (rig.anchor, &rig.items, &mut rig.row);
     let mut output = rig.ctx.run_ui(input, |ui| {
-        page_list(ui, "list", anchor, items, row, true);
+        page_list(ui, "list", anchor, screen(), items, row, true);
     });
     output.textures_delta.clear();
     let update = output.platform_output.accesskit_update.expect("accesskit is on");

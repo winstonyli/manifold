@@ -337,3 +337,43 @@ fn leaving_or_a_pages_own_leave_keeps_the_trail() {
     assert_eq!(tab_url(&app, a), "https://new/");
     assert!(waits_on_a_move(&mut app, a), "Leave: the move goes on");
 }
+
+/// A page-chosen message of any size leaves the dialog inside its tab's pane, buttons included.
+#[test]
+fn a_huge_dialog_stays_inside_its_pane() {
+    let (mut app, a, _pa, _b, _pb) = rig();
+    let message = (0..500).map(|i| format!("line {i} {}", "x".repeat(8))).collect::<Vec<_>>().join("\n");
+    assert!(message.chars().count() <= 10_000);
+    raise(&mut app, a, 1, Ask::Dialog { message, kind: DialogKind::Confirm });
+    draw(&mut app, 0, 4, vec![]);
+    let pane = app.content_panes_points(app.ppp() as f32)[0].0;
+    let rect = app.egui_ctx.memory(|m| m.area_rect(egui::Id::new(format!("page_ask_{a}_Host(1)")))).unwrap();
+    assert!(pane.contains_rect(rect), "dialog {rect:?} not inside pane {pane:?}");
+    assert!(rect.width() <= 420.0 + 1.0, "{rect:?}");
+}
+
+/// A list whose element lies wholly outside the pane (a forged open) is cancelled and drawn nowhere; one partly
+/// outside is drawn inside the pane.
+#[test]
+fn a_list_is_confined_to_its_pane() {
+    let (mut app, a, mut pa, _b, _pb) = rig();
+    let ppp = app.ppp() as f32;
+    let pane = app.content_panes_points(ppp)[0].0;
+    let at = |x: f32, y: f32| {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let items = ["a", "b"].map(|l| SelectItem { label: l.into(), group: false, enabled: true }).to_vec();
+        Ask::Select { rect: Rect { x, y, w: 100.0, h: 20.0 }, items, selected: None }
+    };
+    let list_id = |n: u32| egui::Id::new(format!("page_ask_{a}_Host({n})"));
+    // Right of the pane (over the other split pane, or off the window).
+    raise(&mut app, a, 1, at((pane.width() + 50.0) * ppp, 10.0));
+    draw(&mut app, 0, 2, vec![]);
+    assert_eq!(answers(&mut pa), [(1, Answer::Cancel)]);
+    assert!(app.egui_ctx.memory(|m| m.area_rect(list_id(1))).is_none());
+    // Partly outside, past the pane's right edge.
+    raise(&mut app, a, 2, at((pane.width() - 5.0) * ppp, 10.0));
+    draw(&mut app, 2, 4, vec![]);
+    assert!(answers(&mut pa).is_empty());
+    let rect = app.egui_ctx.memory(|m| m.area_rect(list_id(2))).expect("drawn");
+    assert!(pane.contains_rect(rect), "list {rect:?} not inside pane {pane:?}");
+}

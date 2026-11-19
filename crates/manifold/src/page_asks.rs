@@ -96,8 +96,15 @@ impl App {
         // The element's rect is in the page's physical pixels: points, from the pane's corner.
         let origin = pane.min + egui::vec2(rect.x as f32, rect.y as f32) / ppp;
         let anchor = egui::Rect::from_min_size(origin, egui::vec2(rect.w as f32, rect.h as f32) / ppp);
+        // Every list stays in its tab's pane, whatever the page posted (on WebView2 a page can post its own open). An
+        // element wholly outside the pane has no list to show: it is cancelled.
+        let anchor = anchor.intersect(pane);
+        if anchor.width() <= 0.0 || anchor.height() <= 0.0 {
+            self.answer_page_ask(id, Answer::Cancel);
+            return;
+        }
         let area_id = format!("page_ask_{id}_{:?}", front.origin);
-        let result = page_list(ui, &area_id, anchor, items, &mut front.row, keys);
+        let result = page_list(ui, &area_id, anchor, pane, items, &mut front.row, keys);
         match result {
             Some(Some(pick)) => self.answer_page_ask(id, Answer::Pick(pick)),
             Some(None) => self.answer_page_ask(id, Answer::Cancel),

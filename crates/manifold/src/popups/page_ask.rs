@@ -45,10 +45,9 @@ fn step_row(items: &[SelectItem], row: Option<u32>, step: Step) -> Option<u32> {
     Some(rows[to])
 }
 
-/// The list's anchor point and pivot: below `anchor` when the visible rows fit there, else above it when that has
-/// more room.
-fn placement(ctx: &egui::Context, anchor: egui::Rect, rows: usize) -> (egui::Pos2, egui::Align2) {
-    let bounds = ctx.content_rect();
+/// The list's anchor point and pivot: below `anchor` when the visible rows fit there in `bounds`, else above it when
+/// that has more room.
+fn placement(bounds: egui::Rect, anchor: egui::Rect, rows: usize) -> (egui::Pos2, egui::Align2) {
     let need = rows.min(MAX_ROWS) as f32 * ROW_HEIGHT + FRAME_HEIGHT;
     let below = bounds.bottom() - anchor.bottom();
     let above = anchor.top() - bounds.top();
@@ -59,7 +58,8 @@ fn placement(ctx: &egui::Context, anchor: egui::Rect, rows: usize) -> (egui::Pos
     }
 }
 
-/// A page's `<select>` list under `anchor` (the element's rect in points), as popup `area_id`. `row` is the highlight
+/// A page's `<select>` list under `anchor` (the element's rect in points), as popup `area_id`, kept inside `bounds`
+/// (the page's pane). `row` is the highlight
 /// (the selected item on open): keys (when `keys`) and the pointer move it. `Some(Some(i))` is item `i` picked,
 /// `Some(None)` is a cancel (Escape, a click outside), `None` is still open. Group headers and disabled items are
 /// drawn but never picked or highlighted.
@@ -67,6 +67,7 @@ pub(crate) fn page_list(
     ui: &mut egui::Ui,
     area_id: &str,
     anchor: egui::Rect,
+    bounds: egui::Rect,
     items: &[SelectItem],
     row: &mut Option<u32>,
     keys: bool,
@@ -116,8 +117,8 @@ pub(crate) fn page_list(
         .map(|item| ui.painter().layout_no_wrap(item.label.clone(), font.clone(), egui::Color32::WHITE).size().x)
         .fold(0.0, f32::max);
     let width = (widest + 28.0).min(MAX_WIDTH).max(anchor.width());
-    let (pos, pivot) = placement(ui.ctx(), anchor, items.len());
-    let area = egui::Area::new(egui::Id::new(area_id)).fixed_pos(pos).pivot(pivot);
+    let (pos, pivot) = placement(bounds, anchor, items.len());
+    let area = egui::Area::new(egui::Id::new(area_id)).fixed_pos(pos).pivot(pivot).constrain_to(bounds);
     let shown = menu_popup(ui.ctx(), area, 1.0, |ui| {
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         ui.set_width(width);
