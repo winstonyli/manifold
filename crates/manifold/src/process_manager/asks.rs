@@ -37,8 +37,8 @@ fn nothing_pickable(ask: &Ask) -> bool {
 }
 
 impl ViewTab {
-    /// Queues the host's ask `id`, raised by the page at `page` (the tab's url now). Past `MAX_WAITING_ASKS`, or a list with nothing to pick, it is answered with its
-    /// default at once and never queued.
+    /// Queues the host's ask `id`, raised by the page at `page` (the tab's url now). Past `MAX_WAITING_ASKS`, or a list
+    /// with nothing to pick, it is answered with its default at once and never queued.
     pub(crate) fn receive_ask(&mut self, id: u32, ask: Ask, page: &str) {
         let default = ask.default_answer();
         let refuse = self.asks.len() >= MAX_WAITING_ASKS || nothing_pickable(&ask);
