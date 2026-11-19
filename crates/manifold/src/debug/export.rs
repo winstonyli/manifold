@@ -76,27 +76,28 @@ impl App {
         })
     }
 
-    /// `export_state`'s `page_ask`: the focused tab's shown ask, else null: a dialog as `{tab, kind, message, title}`,
+    /// `export_state`'s `page_ask`: the focused tab's shown ask, else null: a dialog as `{tab, kind, message, title,
+    /// page}` (`page`: the url its title names),
     /// a list as `{tab, kind: "select", items (the labels), row (the highlighted index, or null)}`. Its buttons and
     /// rows are in `controls` by name.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());
         let ask = tab.and_then(|t| t.tab.asks.front());
-        match ask.map(|a| (&a.ask, a.row)) {
-            Some((Ask::Select { items, .. }, row)) => {
+        match ask.map(|a| (&a.ask, a.row, &a.page)) {
+            Some((Ask::Select { items, .. }, row, _)) => {
                 let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
                 json!({"tab": id, "kind": "select", "items": labels, "row": row})
             }
-            Some((dialog @ Ask::Dialog { message, kind, .. }, _)) => {
+            Some((dialog @ Ask::Dialog { message, kind, .. }, _, page)) => {
                 let kind = match kind {
                     DialogKind::Alert => "alert",
                     DialogKind::Confirm => "confirm",
                     DialogKind::Prompt { .. } => "prompt",
                     DialogKind::Leave => "leave",
                 };
-                let title = tab.and_then(|t| crate::page_asks::page_dialog_labels(dialog, &t.url)).map(|l| l.title);
-                json!({"tab": id, "kind": kind, "message": message, "title": title})
+                let title = crate::page_asks::page_dialog_labels(dialog, page).map(|l| l.title);
+                json!({"tab": id, "kind": kind, "message": message, "title": title, "page": page})
             }
             _ => Value::Null,
         }

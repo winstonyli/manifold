@@ -85,7 +85,7 @@ fn a_tab_holding_an_engine_dialog_is_ready_at_once() {
     let mut app = app("close-dialog");
     let (a, mut pa) = tab(&mut app, "https://a/");
     let alert = Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin: None };
-    app.nodes.get_mut(&a).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(1, alert);
+    app.nodes.get_mut(&a).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(1, alert, "");
     app.close_node(a);
     assert_eq!(probes(&mut pa), 0, "no query sent");
     assert_eq!(closed_ids(&app), [a]);
@@ -216,7 +216,7 @@ fn a_dialog_that_arrives_while_waiting_makes_the_tab_ready() {
     advance(&mut app);
     assert!(asks_close(&app, first));
     let alert = Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin: None };
-    app.nodes.get_mut(&first).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(9, alert);
+    app.nodes.get_mut(&first).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(9, alert, "");
     advance(&mut app);
     assert!(!asks_close(&app, first), "its question went");
     assert!(asks_close(&app, second), "the next one is asked");

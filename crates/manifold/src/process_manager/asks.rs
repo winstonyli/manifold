@@ -21,6 +21,10 @@ pub(crate) enum AskOrigin {
 pub(crate) struct PendingAsk {
     pub(crate) origin: AskOrigin,
     pub(crate) ask: Ask,
+    /// The tab's url when the ask arrived: the page its dialog names, fixed while it shows (the tab's url can move
+    /// first: an address-bar load, a synced edit, a host reporting a commit after the new page's dialog). Empty for a
+    /// close's `Leave`, which names no page.
+    pub(crate) page: String,
     /// A prompt's field, which starts as its `default` and which the user edits while the dialog is up.
     pub(crate) text: String,
     /// A list's highlighted row: its `selected` item on arrival, then wherever the keys and pointer move it.
@@ -33,9 +37,9 @@ fn nothing_pickable(ask: &Ask) -> bool {
 }
 
 impl ViewTab {
-    /// Queues the host's ask `id`. Past `MAX_WAITING_ASKS`, or a list with nothing to pick, it is answered with its
+    /// Queues the host's ask `id`, raised by the page at `page` (the tab's url now). Past `MAX_WAITING_ASKS`, or a list with nothing to pick, it is answered with its
     /// default at once and never queued.
-    pub(crate) fn receive_ask(&mut self, id: u32, ask: Ask) {
+    pub(crate) fn receive_ask(&mut self, id: u32, ask: Ask, page: &str) {
         let default = ask.default_answer();
         let refuse = self.asks.len() >= MAX_WAITING_ASKS || nothing_pickable(&ask);
         let text = match &ask {
@@ -46,7 +50,7 @@ impl ViewTab {
             Ask::Select { selected, .. } => *selected,
             _ => None,
         };
-        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, text, row });
+        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, page: page.to_owned(), text, row });
         if refuse {
             self.answer_at(self.asks.len() - 1, default);
         }
@@ -85,7 +89,13 @@ impl ViewTab {
     /// Puts a pending close's `Leave` question at the front of the queue, so it shows first.
     pub(crate) fn ask_close_question(&mut self) {
         let ask = Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None };
-        self.asks.push_front(PendingAsk { origin: AskOrigin::Close, ask, text: String::new(), row: None });
+        self.asks.push_front(PendingAsk {
+            origin: AskOrigin::Close,
+            ask,
+            page: String::new(),
+            text: String::new(),
+            row: None,
+        });
     }
 
     /// Drops every close `Leave` queued here, with no answer (its close is over).

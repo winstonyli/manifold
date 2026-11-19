@@ -192,7 +192,9 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   instead of growing positional parameters: both button labels, whether Cancel shows, what Escape means, an optional
   text field (pre-filled, selected, focused), and the rect to centre in (a page dialog centres in its tab's pane, by
   `fixed_pos` and a pivot, rather than the window); it returns OK, Cancel or the field's text. Title "<host> says"
-  (the tab's url host; "This page says" when it has none), the message as detail. A dialog from a frame of another
+  (the host of the tab's url when the ask arrived, `PendingAsk::page`, fixed while it shows: an address-bar load, a
+  synced edit or a host reporting the commit after the new page's dialog moves the tab's url first; "This page says"
+  when it has none), the message as detail. A dialog from a frame of another
   origin (scheme, host or port, a default port being none; as Chrome decides) is titled "An embedded page at <the frame's host> says"
   (`page_dialog_labels` is the one home of the rule): the host fills `Ask::Dialog::origin` with the calling document's
   address (WebView2 `ScriptDialogOpeningEventArgs::Uri`, CEF `on_jsdialog`'s `origin_url`; the gate's `frame-dialog` row
@@ -337,7 +339,7 @@ table), on a test page in `probes.rs` whose buttons call each dialog and log the
   user switches tab is cancelled (value unchanged, no list on return).
 - An app navigation, and the page navigating itself, while a list is open each withdraw it.
 
-`EXPORTSTATE` gains `page_ask` for the shown ask (kind, message and title, or item labels, highlighted row; its buttons and rows
+`EXPORTSTATE` gains `page_ask` for the shown ask (kind, message, title and the `page` it names, or item labels, highlighted row; its buttons and rows
 are in `controls` by name), beside `page_cursor`; the gate reads it through `State::page_ask` beside `State::page_cursor`
 (`crates/gate/src/state.rs`). The stage registers as a `Step` row in `all.rs` (and its ordered-list test) and as a
 `mod` and `Stage::work` entry in `main.rs`.

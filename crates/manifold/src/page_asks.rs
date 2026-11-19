@@ -54,7 +54,7 @@ impl App {
         for (i, &id) in shown.iter().enumerate() {
             let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
-            let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &tab.url)) else {
+            let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &a.page)) else {
                 self.build_page_list(ui, id, pane, i == 0);
                 continue;
             };
@@ -139,7 +139,7 @@ impl App {
     }
 }
 
-/// What a page dialog says, from the ask and its tab's url.
+/// What a page dialog says, from the ask and the url of the page that raised it (`PendingAsk::page`).
 #[derive(Debug, PartialEq)]
 pub(crate) struct DialogLabels {
     pub(crate) title: String,
@@ -149,10 +149,10 @@ pub(crate) struct DialogLabels {
     pub(crate) cancel: Option<&'static str>,
 }
 
-/// The words of `ask` as a dialog, `None` for a `Select`, which is a list. The title names the tab's host ("This
+/// The words of `ask` as a dialog, `None` for a `Select`, which is a list. The title names the page's host ("This
 /// page" when it has none) so the dialog cannot pass for the app's or another site's, except that a dialog from a
 /// frame of another origin (scheme, host or port; `Ask::Dialog::origin`, as Chrome does) says "An embedded page at
-/// <its host>". A missing or malformed origin names the tab. A `Leave` is the app's own question and says so.
+/// <its host>". A missing or malformed origin names the page. A `Leave` is the app's own question and says so.
 pub(crate) fn page_dialog_labels(ask: &Ask, url: &str) -> Option<DialogLabels> {
     let Ask::Dialog { message, kind, origin } = ask else { return None };
     let tab = crate::url_parts::UrlParts::parse(url);

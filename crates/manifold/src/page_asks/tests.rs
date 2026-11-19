@@ -212,6 +212,17 @@ fn a_leave_question_uses_leave_and_stay() {
     assert_eq!((labels.detail.as_str(), labels.ok, labels.cancel), ("m", "OK", None));
 }
 
+/// The title names the page the dialog came from, the tab's url when it arrived: a url that moves while it shows (an
+/// address-bar load, a synced edit, a late report) does not rename it.
+#[test]
+fn a_dialogs_title_is_fixed_when_it_arrives() {
+    let (mut app, a, _pa, _b, _pb) = rig();
+    raise(&mut app, a, 1, Ask::Dialog { message: "hi".into(), kind: DialogKind::Alert, origin: None });
+    app.nodes.get_mut(&a).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b/".into();
+    let shown = app.export_state()["page_ask"].clone();
+    assert_eq!((&shown["title"], &shown["page"]), (&"a says".into(), &"https://a/".into()));
+}
+
 #[test]
 fn with_two_shown_asks_only_the_focused_tab_takes_keys() {
     let (mut app, a, mut pa, b, mut pb) = rig();

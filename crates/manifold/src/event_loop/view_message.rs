@@ -178,7 +178,7 @@ impl App {
             }
             ViewToHost::Ask { id, ask } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
-                    tab.tab.receive_ask(id, ask);
+                    tab.tab.receive_ask(id, ask, &tab.url);
                 }
             }
             ViewToHost::AskWithdrawn { id } => {

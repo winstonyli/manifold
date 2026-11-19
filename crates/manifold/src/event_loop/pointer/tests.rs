@@ -700,7 +700,7 @@ fn ask(app: &mut App, id: NodeId) {
         kind: manifold_view_protocol::DialogKind::Confirm,
         origin: None,
     };
-    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(1, confirm);
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(1, confirm, "");
 }
 
 fn key(app: &mut App, code: winit::keyboard::KeyCode, state: winit::event::ElementState, to_page: bool, text: &str) {
