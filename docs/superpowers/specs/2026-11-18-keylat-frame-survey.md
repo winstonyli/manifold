@@ -148,10 +148,31 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
 4. **Same-trial two-pixel test (throwaway host change plus keylat variant, about 1-2 h; takes the foreground about 40 s per launch).**
    - Move the host window on screen and poll one pixel in it and one in manifold.
    - Expected under suspect 1: host about 16 ms (like Edge), manifold about 34 ms, exactly one composition apart in the same trial, with no launch or phase confound.
+   - **Result (2026-11-19, spike reverted to 2f1fbe19): no reading; the host window shows nothing.** With the
+     host window moved on screen (1700,60) and on top at the probe, its client area stayed plain white through
+     every key, also with `CreateDesktopWindowTarget(hwnd, true)` (topmost): the WebView2 visual is captured
+     (`CreateFromVisual`) but never drawn into the window (screenshot in run 2026-11-19-p2-host-diag4). Why is not
+     known; a native-hosting design has to make it show first. Two harness lessons: polling a second pixel doubles
+     the poll interval (one GDI GetPixel waits about one composition: 17 ms became 33 ms, manifold's median read
+     50 ms), so a two-pixel test needs one read per poll (a BitBlt of a strip spanning both points); and the first
+     run was void, the machine at 97-100% CPU from another session's sweep (runs 2026-11-19-p2-host-onscreen,
+     -diag2, -diag3). Experiment 3 already settled the mechanism, so this one was only a confirmation.
 5. **Plain WebView2 control arm (a few hours).** A minimal windowed WebView2 host as a third `-Build` arm, run Edge, plain WebView2, manifold in A B C C B A order, recording the runtime version.
    - Plain WebView2 equal to Edge points to capture and re-composition. Equal to manifold points to the runtime or input path (suspect 7).
 6. **Window size control (about 30 min).** Fix the same client size for both arms (Edge `--window-size`, manifold via settings), log GetClientRect, and repeat A B B A at a small size and at 1080p.
    - A tail that moves with size supports suspect 4. Unchanged kills it.
+   - **Result (2026-11-19): size moves nothing; suspect 4 is dead for both median and tail.** keylat.ps1
+     `-ClientSize WxH` sets both windows to the same client size. A B B A, 25 trials per launch, quiet machine
+     (runs 2026-11-19-p3-keylat-size-800x600 and -1240x1300):
+
+     | client size | manifold median / mean / p90 | Edge median / mean / p90 | gap (median) |
+     |---|---|---|---|
+     | 800x600 | 35.5 / 37.6 / 47.1 ms | 16.8 / 18.9 / 32.9 ms | 18.7 ms |
+     | 1240x1300 | 34.6 / 36.8 / 48.7 ms | 16.7 / 17.4 / 18.4 ms | 17.9 ms |
+
+     A window 3.4 times the area costs manifold nothing measurable, so the per-key whole-frame scan and upload sit
+     inside the frame. Edge's p90 at 800x600 is a few late trials in one run, not a size effect (its 1240x1300 tail
+     is tight).
 7. **Native-hosting spike: composition hosting or a DWM thumbnail (half a day, throwaway worktree).** A median of about 16 ms confirms suspect 1 and previews the remedy.
    - Not known: whether a DesktopWindowTarget visual on an off-monitor window shows up in a DWM thumbnail.
 8. **CEF arm (needs the CEF runtime and a way to open a CEF tab; keylat.ps1:20-24 has no engine switch).**
@@ -165,7 +186,7 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
 - When does a GDI GetPixel on the screen DC update: at composition or at scanout? Does WGC's SystemRelativeTime mark the target vblank of the pass that produced the frame? The whole "C1 then C2" reading depends on both.
 - What causes the 27% of late captures? Does the window parked at -32000,-32000 affect Chromium's vsync or occlusion handling? Do they explain manifold's poll-3 trials?
 - How does today's 34.1 ms split across stages with the event-driven host? No stamp run has been made since 2026-11-11.
-- What are the window sizes, the WebView2 runtime version and the display configuration in the keylat runs? None are recorded.
+- What are the window sizes, the WebView2 runtime version and the display configuration in the keylat runs? Sizes, monitor and adapter are logged per launch since 2f1fbe19 (experiments 1 and 6); the runtime version still is not.
 - Is the Edge 157.0.4341.46 to .60 change between baselines material? Inferred not, since the medians held.
 - Doc issues found in passing, all fixed in the commit that added this file: PARKED's host-loop entry called the
   8.5 ms figure WebView2's "stage-and-diff" (the frame-path plan measured it as the app's upload; the host's copy is
