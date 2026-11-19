@@ -150,6 +150,11 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
     asks its parent `where` and gets its content box's origin and clip back (a lie only misplaces the list; no reply in
     200 ms places it by the child's own viewport). The script binds the host's post and its built-ins at install.
     The gate checks one and two cross-origin levels (`frame`, `frame-nested`) and that the embedding page's `message` listener sees no label.
+    Forged opens: the `isTrusted` gate is inside the script, but `chrome.webview.postMessage` is page-callable, so on
+    WebView2 a page can post its own open (no gesture, any rect and labels within the caps). The app confines every
+    list to its tab's pane (an element wholly outside it is cancelled, `build_page_list`), so a forged list stays in
+    the page's own area. A per-document nonce would close it; parked ("Page-ask leftovers"). CEF's post is not
+    page-callable (the next bullet); the gate checks that the global is gone.
   - CEF: `RenderProcessHandler::on_context_created` runs for every frame's new context, before the page's script. The
     render process binds a native post function (`__manifoldPost`) and evaluates one expression that captures it in a
     closure, deletes the global, and runs the script with a `post` that calls the captured function directly (a page

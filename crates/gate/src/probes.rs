@@ -205,7 +205,8 @@ pub(crate) fn frame_go(query: &str) -> String {
 /// The page of the `asks` stage's `<select>` rows: one single-choice select at CSS (10, 20), 200 x 30, holding a group
 /// `Group` over `alpha` (selected), `bravo`, `charlie` and a disabled `echo`. It beacons `geom <x> <y> <w> <h>` (the
 /// select's `getBoundingClientRect()` times `devicePixelRatio`: its place in physical pixels in this page's viewport) at
-/// load and on `resize`, and again as `rect` on a mousedown on the select, then `input` and `change` with the value. Not
+/// load and on `resize` (and `post <typeof __manifoldPost>` and `answer kept|replaced`, whether `__mfSelectAnswer`
+/// survived an assignment: the script's bindings must be out of the page's reach), and again as `rect` on a mousedown on the select, then `input` and `change` with the value. Not
 /// zoomed: the stage reads the geometry from the page, so a page zoom shows. `go` navigates the page itself to
 /// `/select?2` 1.5 s after the select is pressed; `frame` is the copy a cross-origin iframe shows (`select_outer`).
 pub(crate) fn select_page(query: &str) -> String {
@@ -223,7 +224,7 @@ pub(crate) fn select_page(query: &str) -> String {
              const s = document.getElementById('s');\
              const geom = () => {{ const r = s.getBoundingClientRect(), d = devicePixelRatio;\
              return [r.left, r.top, r.width, r.height].map(v => Math.round(v * d)).join(' '); }};\
-             m('load', '{query}'); m('dpr', devicePixelRatio); m('geom', geom());\
+             m('load', '{query}'); m('dpr', devicePixelRatio); m('geom', geom());             m('post', typeof __manifoldPost);             const f = window.__mfSelectAnswer; try {{ window.__mfSelectAnswer = () => 1; }} catch (x) {{}}             m('answer', window.__mfSelectAnswer === f ? 'kept' : 'replaced');\
              addEventListener('resize', () => m('geom', geom()));\
              s.addEventListener('mousedown', () => m('rect', geom()));\
              s.addEventListener('input', () => m('input', s.value));\

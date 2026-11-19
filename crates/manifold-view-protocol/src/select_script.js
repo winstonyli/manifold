@@ -150,7 +150,8 @@ function(post) {
     return el;
   };
 
-  // Stops the engine's own popup and opens ours. Only a real input counts (`isTrusted`): a page cannot open a list.
+  // Stops the engine's own popup and opens ours. Only a real input counts (`isTrusted`), but on WebView2 a page
+  // can still post its own open (spec "Forged opens"); the app confines every list to its tab's pane.
   var opening = function(e) {
     var el = e.isTrusted && target(e);
     if (!el) return;

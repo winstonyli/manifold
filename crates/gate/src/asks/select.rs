@@ -93,6 +93,12 @@ impl Run<'_> {
         let inst = &mut inst;
         let at = self.select_at(&site)?;
         let geom = logged(&site, "geom").1;
+        // The script's bindings are out of the page's reach: CEF deletes its native post global (WebView2's
+        // `chrome.webview` is the page's own, so the app confines the lists instead), and the answer hook holds.
+        check(&format!("asks {v}: the page sees no __manifoldPost"), wait_line(&site, "post undefined", 1, 10));
+        if expects("page-script", v) {
+            check(&format!("asks {v}: and cannot replace __mfSelectAnswer"), wait_line(&site, "answer kept", 1, 10));
+        }
 
         click(inst, at)?;
         let s = shown(inst, "sel-open", "select")?;
