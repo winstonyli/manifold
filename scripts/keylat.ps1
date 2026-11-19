@@ -1,6 +1,9 @@
 # Key-to-screen latency, A/B between builds of the host (Windows only; real window, takes the foreground).
 #
-#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon]
+#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH]
+#
+# -ClientSize sets every window's client area to WxH physical pixels at its monitor's work-area corner before the
+# trials, so builds whose windows open at different sizes compare at one size (the run fails if a window refuses it).
 #
 # -PresentMon records every present of the builds' processes with PresentMon (scoop `presentmon`, run as the current
 # user) into `presentmon.csv` in $RUN_DIR (else the work folder), for PresentMode,
@@ -26,9 +29,14 @@ param(
     [Parameter(Mandatory)][string[]]$Build,
     [string[]]$Order,
     [int]$Trials = 25,
-    [switch]$PresentMon
+    [switch]$PresentMon,
+    [string]$ClientSize
 )
 $ErrorActionPreference = 'Stop'
+if ($ClientSize) {
+    if ($ClientSize -notmatch '^(\d+)x(\d+)$') { throw "-ClientSize wants WxH, got '$ClientSize'" }
+    $cw = [int]$Matches[1]; $ch = [int]$Matches[2]
+}
 $Build = @($Build -split ',')
 $exes = [ordered]@{}
 foreach ($b in $Build) {
@@ -109,6 +117,18 @@ public static class K {
     for (uint i = 0; EnumDisplayDevices(null, i, ref dd, 0); i++) { if (dd.DeviceName == mi.szDevice) { adapter = dd.DeviceString; break; } dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)); }
     RECT c; GetClientRect(h, out c);
     return string.Format("{0} on {1}, {2}x{3}, client {4}x{5}", mi.szDevice, adapter, mi.rcMonitor.R - mi.rcMonitor.L, mi.rcMonitor.B - mi.rcMonitor.T, c.R, c.B);
+  }
+  // Restores the window and sets its client area to w x hh at its monitor's work-area corner; false if it ends up
+  // another size (the app clamped it).
+  public static bool Resize(IntPtr h, int w, int hh) {
+    ShowWindow(h, 9);
+    var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf(typeof(MONITORINFOEX)) };
+    GetMonitorInfo(MonitorFromWindow(h, 2), ref mi);
+    RECT wr, cr; GetWindowRect(h, out wr); GetClientRect(h, out cr);
+    int dx = (wr.R - wr.L) - cr.R, dy = (wr.B - wr.T) - cr.B;
+    SetWindowPos(h, IntPtr.Zero, mi.rcWork.L, mi.rcWork.T, w + dx, hh + dy, 0x14); // no z-order change, not activated
+    GetClientRect(h, out cr);
+    return cr.R == w && cr.B == hh;
   }
   public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
@@ -201,7 +221,17 @@ try {
                 if ($px -eq $st.prev) { if (-not $st.since) { $st.since = Get-Date }; ((Get-Date) - $st.since).TotalSeconds -ge 1.5 }
                 else { $st.since = $null; $st.prev = $px; $false }
             } 90 "page load (window title '$($st.title)')"
-            $h = $st.h; $pt = [K]::Probe($h)
+            $h = $st.h
+            if ($ClientSize) {
+                if (-not [K]::Resize($h, $cw, $ch)) { throw "-ClientSize: the window is $([K]::Where($h)), not ${cw}x$ch" }
+                $st.since = $null; $st.prev = -1
+                Wait-Until { # the page re-laid out: the probe pixel holds still for 1 s
+                    $px = [K]::Pixel([K]::Probe($h))
+                    if ($px -eq $st.prev) { if (-not $st.since) { $st.since = Get-Date }; ((Get-Date) - $st.since).TotalSeconds -ge 1 }
+                    else { $st.since = $null; $st.prev = $px; $false }
+                } 20 'page after resize'
+            }
+            $pt = [K]::Probe($h)
             Wait-Until { [K]::Foreground($h) } 10 'foreground'
             [K]::Click($pt) # focuses the page's full-size input
             $polls = New-Object double[] 1
