@@ -21,7 +21,8 @@ pub(crate) struct DialogOptions<'a> {
     /// The rect to centre in (a page dialog's pane); `None` is the window.
     pub(crate) centre: Option<egui::Rect>,
     /// Whether it owns the keyboard: consumes Enter (the focused button, else the main one unless destructive) and
-    /// Escape (Cancel, or OK without a Cancel) and takes focus on open. A second dialog on screen leaves it to the first.
+    /// Escape (Cancel, or OK without a Cancel) and takes focus on open.
+    /// A second dialog on screen leaves it to the first.
     pub(crate) keys: bool,
 }
 

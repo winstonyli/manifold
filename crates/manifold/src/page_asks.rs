@@ -1,6 +1,6 @@
 //! The engine's open asks (`ViewToHost::Ask`) on the `App` side: which tab shows its front ask, the dialogs and lists
-//! drawn for them, and the per-frame sweep that ends the `Select`s that cannot be shown. The queue itself is `ViewTab::asks`
-//! (`process_manager::asks`).
+//! drawn for them, and the per-frame sweep that ends the `Select`s that cannot be shown. The queue itself is
+//! `ViewTab::asks` (`process_manager::asks`).
 
 use super::*;
 use crate::process_manager::AskOrigin;
