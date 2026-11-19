@@ -182,7 +182,7 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
 
 ## 4. Open questions
 
-- Is manifold's DX12 present still a composed flip, and which adapter drives the monitor? Which present mode does Edge get?
+- Is manifold's DX12 present still a composed flip, and which adapter drives the monitor (answered 2026-11-19: the 780M; the monitor is cabled to the laptop, PARKED "Capture runs on the iGPU")? Which present mode does Edge get?
 - When does a GDI GetPixel on the screen DC update: at composition or at scanout? Does WGC's SystemRelativeTime mark the target vblank of the pass that produced the frame? The whole "C1 then C2" reading depends on both.
 - What causes the 27% of late captures? Does the window parked at -32000,-32000 affect Chromium's vsync or occlusion handling? Do they explain manifold's poll-3 trials?
 - How does today's 34.1 ms split across stages with the event-driven host? No stamp run has been made since 2026-11-11.
