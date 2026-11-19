@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 
 # Page asks: dialogs and `<select>` lists the app draws
@@ -110,10 +110,12 @@ pub enum Answer { Ok, Cancel, Text(String), Pick(u32) }
 ### Hosts
 
 The table every host keeps is one shared type, `AskTable<H>` in `manifold-view-protocol` (beside the messages it
-serves; the host crates depend on it, not on `manifold-hosts`): the id counter, `id -> handle`, the caps, `take(id)`
-for an answer, `drain()` for navigation. A late `Answer` for an id it no longer holds is ignored. The host is the one
-side that ends asks while it lives: whenever it ends one without an answer (the engine took it back, or a navigation)
-it sends `AskWithdrawn`, only when `take(id)` removed something, so an ask is answered or withdrawn once. The app
+serves; the host crates depend on it, not on `manifold-hosts`): the id counter, `id -> handle`, the caps,
+`ask(handle, ask)` to add one, `answer(id, answer)` to take it for an answer, `withdraw_where(pred)` to end the matching
+ones (a navigation, the engine taking one back), and `outbox()` for the messages it queued. A late `Answer` for an id it
+no longer holds is ignored. The host is the one side that ends asks while it lives: whenever it ends one without an
+answer (the engine took it back, or a navigation) it sends `AskWithdrawn`, only when the table held it, so an ask is
+answered or withdrawn once. The app
 removes an ask by id (not the front) on its own answer, a withdraw, or the host going (App, Ending), and ignores an
 id it does not hold (a withdraw that crossed the user's answer), with a unit test. Messages on a pipe keep their order, so
 an `Ask` always reaches the app before its `AskWithdrawn`. Each
@@ -156,14 +158,16 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
     `__mfSelectAnswer` is non-writable). A child frame's `on_load_start` or `on_frame_detached` withdraws only its
     lists. No `Page.addScriptToEvaluateOnNewDocument` fallback was needed.
 - On a top-level navigation, whoever starts it (an app command: url, Back, Forward, Reload; or the page itself, as
-  the engine reports it: WebView2 `NavigationStarting`, which the host already handles; CEF `on_load_start`, a new
-  method on `ViewLoadHandler` filtered to the main frame), the host ends every open ask with the
-  engine's default and withdraws it (the engines withdraw their own dialogs anyway; this also covers the script's
-  lists). A same-document change (a hash, `pushState`) leaves a list open where the engine does not report it as a
+  the engine reports it, per host: WebView2 the top-level `NavigationStarting`; CEF the main frame's `on_load_start`;
+  Servo `notify_load_status_changed(LoadStatus::Started)`, sent for a top-level document only; WebKitGTK `load-changed`
+  `Started`, the web view's main frame alone), the host ends every open ask with the engine's default and withdraws it
+  (the engines withdraw their own dialogs anyway; this also covers the script's lists). A child frame's own navigation
+  withdraws only that frame's lists on WebView2 and CEF, and nothing on Servo and WebKitGTK (the gate's `frame-nav` and
+  `frame-nested` rows). A same-document change (a hash, `pushState`) leaves a list open where the engine does not report it as a
   navigation, and withdraws it where it does; either is fine. A `beforeunload` the navigation raises is a new ask. A
   `Leave` open when the app sends another navigation ends as its default, stay, and that navigation's own
-  `beforeunload` asks again. On shutdown a host drops its table; the engine's drop
-  default ends each ask.
+  `beforeunload` asks again. On shutdown a host completes each held ask with its default, then drops
+  the table (ruling R4).
 
 ### App
 
@@ -185,8 +189,8 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   text field (pre-filled, selected, focused), and the rect to centre in (a page dialog centres in its tab's pane, by
   `fixed_pos` and a pivot, rather than the window); it returns OK, Cancel or the field's text. Title "<host> says"
   (the tab's url host; "This page says" when it has none), the message as detail; `Leave` titles "Leave site?" with
-  "Changes you made may not be saved." and the buttons Leave/Stay. Enter is the primary button, Escape is Cancel (OK
-  for an alert). A shown ask counts in `modal_open` (`popups/menus.rs:183`), so Escape answers it and does not also
+  "Changes you made may not be saved." and the buttons Leave/Stay. Enter presses the focused button, else the main one (a dialog opens with its main button focused, or with the
+  field focused for a prompt), and Escape is Cancel (OK for an alert). A shown ask counts in `modal_open` (`popups/menus.rs:183`), so Escape answers it and does not also
   leave Tab view (`tab_view.rs:391-393`).
 - **List**: a new `popups/page_ask.rs` on `popup_frame.rs`: under the element's rect, flipped above when it does not
   fit, at least as wide as the element, at most 20 rows tall with a scrollbar. The selected item is highlighted on
@@ -194,7 +198,7 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   does not reach the page. Group headers and disabled items are drawn but cannot be picked. Whether an existing list
   helper in `popups/dropdowns.rs` or `menus.rs` can carry the scrolling and keys is the builder's to check.
 - **Input**: one predicate, `tab_shows_ask(id)`, holds the page's input. While it is true for the focused tab,
-  `point_owner` stops returning that tab (no pointer or wheel) and `on_key` sends it no presses and no `Char`. When
+  `point_owner` stops returning that tab (no pointer or wheel) and `page_key` sends it no presses and no `Char`. When
   the ask becomes shown (not when it arrives: a hidden tab's ask must not touch the focused tab's press), a press in
   progress ends through `cancel_press` (which clears hover). Releases follow one rule: `PageInput` keeps the set of
   keys the page saw go down, and a release reaches the page only for a key in it, so a key held when the ask shows is
@@ -224,9 +228,10 @@ once, as in any browser's close, so what a handler does by itself (a save, a bea
   Servo and WebKitGTK run it from their query arm; CEF's browser process passes the flag as a bool argument of its
   `CHECK_PAGE_STATE` process message, and the render process (`render_process_handler.rs`) runs the script with it.
   Only a close sets the flag, so sleep's queries run no page handler and sleep is unchanged. With it set, the script
-  first checks `navigator.userActivation.hasBeenActive`: false reports no guard and dispatches nothing, as Chromium and
-  WebKit decline the dialog then, so a tab never clicked (a freshly woken one too) closes without asking and runs no
-  handler; where the API is missing it counts as activated (Risk P7). Otherwise it does `e = document.createEvent('BeforeUnloadEvent'); e.initEvent('beforeunload', false, true);
+  first checks `navigator.userActivation.hasBeenActive`: false reports no guard and dispatches nothing, as Chromium
+  declines the dialog for a page nobody touched, so a tab never clicked (a freshly woken one too) closes without asking
+  and runs no handler; where the API is missing it counts as activated (Risk P7, which records where it is true at
+  load: WebView2 and WebKit, so there the filter does nothing and an unclicked guarded page asks). Otherwise it does `e = document.createEvent('BeforeUnloadEvent'); e.initEvent('beforeunload', false, true);
   window.dispatchEvent(e)` in the top frame and each same-origin child frame it can reach, and reports a guard when
   any event came back `defaultPrevented` or with a non-empty `returnValue`. The dispatch sits in a `try`, so a throw
   still returns the other fields and reports no guard.
@@ -293,7 +298,7 @@ once, as in any browser's close, so what a handler does by itself (a save, a bea
 |---|---|---|
 | The user answers | app | `Answer`, pop |
 | The engine takes it back (element removed, CEF reset, Servo hide, WebKit close) | host | `AskWithdrawn` |
-| A top-level navigation, from the app or the page | host | ends each with the default, `AskWithdrawn` |
+| A top-level navigation, from the app or the page (the signal per host: Hosts) | host | ends each with the default, `AskWithdrawn` |
 | A `Select` not shown (arriving anywhere but the front of a shown tab, an ask arriving behind it, or its tab stops being shown) | app | `Answer::Cancel`, pop |
 | An app-made close `Leave`: answered, or its close abandoned | app | pop; nothing goes to the host |
 | Tab close (once ready), crash, respawn, engine swap, manual sleep | app drops, host's end answers | the app drops its copies; the host or the engine's drop default answers the engine |
@@ -308,7 +313,7 @@ table), on a test page in `probes.rs` whose buttons call each dialog and log the
 
 - alert then `ENTER`; confirm then `ESCAPE` (logs false); prompt, `EGUITEXT` text, `ENTER` (logs the text); a click
   on a dialog button found by name in `EXPORTSTATE`'s `controls`. (`TYPE` and `KEYPAGE` send to the page directly, past
-  `on_key`, so the key hold is a unit test of `on_key` and `PageInput`, not a gate row.)
+  `page_key`, so the key hold is a unit test of `page_key` and `PageInput`, not a gate row.)
 - `<select>`: a click opens the list (`EXPORTSTATE` shows its items), `ARROWDOWN` and `ENTER` pick (logs `change`
   and the value); a click outside leaves it unchanged; one row at a page zoom other than 1 checks the list's place.
 - `beforeunload` after a click in the page: the app navigates, `ESCAPE` stays (url unchanged), the next navigation
@@ -386,7 +391,8 @@ Decided 2026-11-18 (from d2):
   `request_unload`, so the app's navigation raises no `Leave` there (the gate's `nav-leave` is false for Servo) and the
   page leaves at once; `request_unload` came for a close only, and a close's `Leave` and Stay work as on the others.
   The page's own top-level navigation (`LoadStatus::Started`, sent for a top-level document only; a child frame's navigation does not end asks, pinned by the `frame-nav` rows) and a promoted view end open asks.
-  CEF settled 2026-11-18 (run `t11-green`, `gate asks`): `JsdialogHandler::on_before_unload_dialog` is raised for the app's
+  CEF settled 2026-11-18 (run `t11-green2`, `gate asks`; checked for the app's navigation and close, not a page-initiated
+  link navigation): `JsdialogHandler::on_before_unload_dialog` is raised for the app's
   navigation of a clicked, guarded page (the gate's `nav-leave` is true) before the main frame's `on_load_start`, so
   the `Leave` is not withdrawn by the navigation that raised it; Stay keeps the page, Leave lets it go, and a close's
   `Leave` works the same. `on_load_start` of a child frame withdraws only that frame's lists (the `frame-nav` row).
@@ -397,8 +403,9 @@ Decided 2026-11-18 (from d2):
   `answer_page_ask`, which every answer passes), as the move's deadline would, instead of each host faking a load.
   WebView2 settled 2026-11-18 (run `t9-asks-green2`, `gate asks`): the app's `Navigate` on a clicked, guarded page raises a
   `Leave` that stays open (`NavigationStarting` does not fire first); Stay never requests the new page (the probe
-  server sees no request) and the tab's url, set optimistically by the app, returns to the page's own within the
-  poll; the next navigation asks again and Leave loads the new page.
+  server sees no request) and the app restores the tab's url at once on the Stay (`NavHistory::abandon`, above), and the next navigation asks again
+  and Leave loads the new page. While the `Leave` is open the tab already shows the new url (the app sets it when it
+  sends the navigation; the gate reads the url only after Stay).
 - P7: the `leave_guard` probe on each engine: the initialised event dispatched on `window` reaches `onbeforeunload`,
   `<body onbeforeunload>` and listeners, and `returnValue`/`defaultPrevented` read back; Servo's support for
   `BeforeUnloadEvent` and `navigator.userActivation` (where the latter is missing, every guarded page asks, and the

@@ -2,10 +2,11 @@
 //! docs/superpowers/specs/2026-11-15-page-asks-design.md, "Gate"). The tabs open `/asks` on the local site
 //! (`probes::asks_page`: a button per dialog that beacons what it returned to `/m`, and a `beforeunload` guard); the
 //! stage drives each dialog with the keys and the button the app draws, reading the shown ask from `EXPORTSTATE`'s
-//! `page_ask`. Four instances per engine: `dialogs` (the three dialogs, a click on a dialog's button, the app navigating
-//! away from a guarded page, a close with an alert showing), `close` (a guarded page that was clicked), `unclicked`
-//! (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard); `select` adds
-//! four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves the list open). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
+//! `page_ask`. Four instances per engine: `dialogs` (the three dialogs, a click on a dialog's button, the app
+//! navigating away from a guarded page, a close with an alert showing), `close` (a guarded page that was clicked),
+//! `unclicked` (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard);
+//! `select` adds four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves
+//! the list open). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
 //! picks the engine (WebKit also needs `SITE_HOST=<ip>`, README "Engine setup for the gate").
 //! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
 
@@ -27,18 +28,18 @@ use crate::windows_main::Ctx;
 const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 
 /// What differs by engine, per row (`ENGINES`); `true` is "it asks".
-/// - `activation`: a guarded page never clicked asks when its tab is closed. `navigator.userActivation.hasBeenActive` is
-///   true at load on WebView2 and WebKit and false on CEF and Servo, and the close probe declines where it is false
+/// - `activation`: a guarded page never clicked asks when its tab is closed. `navigator.userActivation.hasBeenActive`
+///   is true at load on WebView2 and WebKit and false on CEF and Servo, and the close probe declines where it is false
 ///   (spec Risks P7, runs `asks-p7-*`).
 /// - `nav-leave`: the app navigating a clicked, guarded page away raises the page's `beforeunload` as a `Leave` ask
-///   (spec Risks P6; WebView2 settled in this stage's first run, the others by their tasks). Servo's `webview.load`
-///   never asks its page to unload (`request_unload` came only for a close: run `t12-asks-servo1`), so there it loads
-///   the new page at once.
+///   (spec Risks P6). False on Servo only: `webview.load` never calls `request_unload` (it came for a close alone: run
+///   `t12-asks-servo1`), so the new page loads at once.
 /// - `frame-offset`: a list over a cross-origin iframe's `<select>` sits under the element in the window. Servo's
 ///   `SelectElement::position` is the element's place in its own frame, so the frame's offset is missing there
 ///   (`PARKED.md`, "Servo select in an iframe").
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
-///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their engines.
+///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
+///   engines.
 const EXPECT: &[(&str, [bool; 4])] = &[
     ("activation", [true, false, false, true]),
     ("nav-leave", [true, true, false, true]),
@@ -134,8 +135,8 @@ impl Run<'_> {
         inst.send("ENTER")
     }
 
-    /// The three dialogs, a click on a dialog's button, the app navigating a guarded page away (Stay, then Leave), and a
-    /// close while an alert shows.
+    /// The three dialogs, a click on a dialog's button, the app navigating a guarded page away (Stay, then Leave), and
+    /// a close while an alert shows.
     fn dialogs(&self) -> io::Result<()> {
         let (v, (mut inst, site)) = (self.view, self.start("dialogs", &["/asks"])?);
         let inst = &mut inst;
@@ -249,7 +250,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The same page never clicked: it asks where the engine's activation says it has been touched, else closes at once.
+    /// The same page never clicked: it asks where the engine's activation says it was touched, else closes at once.
     fn unclicked(&self) -> io::Result<()> {
         let (v, (mut inst, _site)) = (self.view, self.start("unclicked", &["/asks"])?);
         let inst = &mut inst;
@@ -357,7 +358,8 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// Every row has a column per engine, and each button's point is inside its box (left 10, 120 x 30, below the chrome).
+    /// Every row has a column per engine, and each button's point is inside its box (left 10, 120 x 30, below the
+    /// chrome).
     #[test]
     fn expect_has_a_column_per_engine_and_the_buttons_are_where_the_page_puts_them() {
         for view in ENGINES {

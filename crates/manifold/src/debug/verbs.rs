@@ -943,7 +943,8 @@ impl App {
         true
     }
 
-    /// `CLOSENODE`: `close_node` on node `id`. `false` when there is no such node.
+    /// `CLOSENODE`: `close_node` on node `id`, a two-step close: a live tab's close ends after its `beforeunload`
+    /// probe (and a Leave answer), so the node can outlive the verb. `false` when there is no such node.
     pub(super) fn debug_close_node(&mut self, id: NodeId) -> bool {
         if !self.nodes.contains_key(&id) {
             return false;

@@ -1,10 +1,12 @@
-//! The confirm dialogs: what each asks, the dialog itself, and the one slot that holds the open confirm (`App::confirm`).
+//! The confirm dialogs: what each asks, the dialog itself, and the one slot that holds the open confirm
+//! (`App::confirm`).
 
 use super::*;
 
 /// What `confirm_dialog` draws and how it behaves.
 pub(crate) struct DialogOptions<'a> {
-    /// Names the area and, with it, the dialog's own state (focus on open): a second dialog under another id opens afresh.
+    /// Names the area and, with it, the dialog's own state (focus on open): a second dialog under another id opens
+    /// afresh.
     pub(crate) area_id: &'a str,
     pub(crate) title: String,
     /// The first line is the explanation, any later line a warning, as `download_detail` writes.
@@ -18,8 +20,8 @@ pub(crate) struct DialogOptions<'a> {
     pub(crate) text: Option<&'a mut String>,
     /// The rect to centre in (a page dialog's pane); `None` is the window.
     pub(crate) centre: Option<egui::Rect>,
-    /// Whether it owns the keyboard: consumes Enter (OK, unless destructive) and Escape (Cancel, or OK without a
-    /// Cancel) and takes focus on open. A second dialog on screen leaves it to the first.
+    /// Whether it owns the keyboard: consumes Enter (the focused button, else the main one unless destructive) and
+    /// Escape (Cancel, or OK without a Cancel) and takes focus on open. A second dialog on screen leaves it to the first.
     pub(crate) keys: bool,
 }
 

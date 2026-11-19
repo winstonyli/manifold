@@ -1,5 +1,5 @@
-//! The engine's open asks (`ViewToHost::Ask`) on the `App` side: which tab shows its front ask, the dialogs and lists drawn
-//! for them, and the per-frame sweep that ends the `Select`s that cannot be shown. The queue itself is `ViewTab::asks`
+//! The engine's open asks (`ViewToHost::Ask`) on the `App` side: which tab shows its front ask, the dialogs and lists
+//! drawn for them, and the per-frame sweep that ends the `Select`s that cannot be shown. The queue itself is `ViewTab::asks`
 //! (`process_manager::asks`).
 
 use super::*;
@@ -9,8 +9,8 @@ use manifold_view_protocol::{Answer, Ask, DialogKind};
 
 impl App {
     /// Whether `id`'s front ask is shown: the tab has one and is the focused view tab, or the split pane's tab in Tab
-    /// view with no transition running (either one also needs its view shown: a minimized window hides every tab). Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the
-    /// page stays blocked.
+    /// view with no transition running (either one also needs its view shown: a minimized window hides every tab).
+    /// Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the page stays blocked.
     pub(crate) fn tab_shows_ask(&self, id: NodeId) -> bool {
         let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else { return false };
         let in_tab_view = self.showing_tab_view() && self.transition.is_none();

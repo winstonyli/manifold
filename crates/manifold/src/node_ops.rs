@@ -136,9 +136,9 @@ impl App {
     /// leaving groups and their members untouched; inside a group: every
     /// tab member: the tabs that group's own "Close Group and Contents"
     /// context-menu entry would close, though that entry also closes the
-    /// group and its other members). Each closes through the
-    /// normal `close_node` path, same "just that action run once per tab"
-    /// shape `close_all_except` already has.
+    /// group and its other members). They close as one set through
+    /// `close_nodes`, which first asks any tab whose page guards its unload (Leave or Stay), as
+    /// `close_all_except` does.
     pub(crate) fn close_all_at_current_level(&mut self) {
         let ids = self.tabs_at_current_level();
         self.close_nodes(ids);
@@ -226,9 +226,8 @@ impl App {
     }
 
     /// Tab view's "Close Others" button: closes every open tab except
-    /// `keep_id` through the normal `close_node` path (teardown, reparenting,
-    /// Recently Closed all still apply -- this is just that same
-    /// action run once per other tab, not a bulk shortcut around it).
+    /// `keep_id`, as one set through `close_nodes` (teardown, reparenting, Recently
+    /// Closed all still apply; a tab whose page guards its unload asks Leave or Stay first, and Stay keeps them all).
     pub(crate) fn close_all_except(&mut self, keep_id: NodeId) {
         let other_ids: Vec<NodeId> = self
             .node_order

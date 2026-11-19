@@ -6,6 +6,7 @@
 //! stage's pages.
 
 use std::io;
+use std::time::Duration;
 
 use crate::check::check;
 use crate::cursor::wait_line;
@@ -276,13 +277,20 @@ impl Run<'_> {
         let d = logged(inner, "dpr").1.first().copied().unwrap_or(1.0);
         let n = depth as f64;
         let offset = (FRAME_BOX.0 * d * n, FRAME_BOX.1 * d * n);
-        click(inst, middle(&logged(inner, "geom").1, offset))?;
+        // A deep cross-origin frame is not always hit-testable the moment it has logged (CEF missed once, `t14`), and a
+        // click that misses it reaches no `mousedown`: click again until the page's own `rect` beacon says one landed,
+        // as the cursor stage re-sends its move until the cursor reports.
+        let at = middle(&logged(inner, "geom").1, offset);
+        let landed = (0..5).any(|_| {
+            click(inst, at).is_ok()
+                && poll("the select's mousedown", Duration::from_secs(2), || logged(inner, "rect").0 >= 1).is_ok()
+        });
+        check(&format!("asks {v} {name}: the click reached the select's mousedown"), landed);
         let s = shown(inst, &format!("{name}-open"), "select")?;
         check(
             &format!("asks {v} {name}: a select in a cross-origin iframe opens a list (got {:?})", s.page_ask()),
             items(&s) == ITEMS,
         );
-        wait_logged(inner, "rect", 1)?;
         // Where the engine reports the element in its own frame, the list is checked against that.
         let listed = if expects("frame-offset", v) { offset } else { (0.0, 0.0) };
         self.under(&s, inner, listed, &format!("the list over a select {depth} iframe(s) down"));
