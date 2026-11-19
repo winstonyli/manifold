@@ -1,6 +1,11 @@
 # Key-to-screen latency, A/B between builds of the host (Windows only; real window, takes the foreground).
 #
-#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25]
+#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon]
+#
+# -PresentMon records every present of the builds' processes with PresentMon (scoop `presentmon`, run as the current
+# user) into `presentmon.csv` in $RUN_DIR (else the work folder), for PresentMode,
+# AllowsTearing and present-to-displayed times. Each launch line names the monitor and adapter the window is on and its
+# client size.
 #
 # A build whose exe is msedge.exe or chrome.exe is run as a browser app window on the same page, for a native baseline.
 #
@@ -20,7 +25,8 @@
 param(
     [Parameter(Mandatory)][string[]]$Build,
     [string[]]$Order,
-    [int]$Trials = 25
+    [int]$Trials = 25,
+    [switch]$PresentMon
 )
 $ErrorActionPreference = 'Stop'
 $Build = @($Build -split ',')
@@ -89,6 +95,21 @@ public static class K {
     if (att) AttachThreadInput(me, them, false);
     return GetForegroundWindow() == h;
   }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct MONITORINFOEX { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct DISPLAY_DEVICE { public int cb; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString; public uint StateFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID, DeviceKey; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFOEX mi);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string dev, uint i, ref DISPLAY_DEVICE dd, uint flags);
+  // "<monitor device> on <adapter>, <monitor w>x<h>, client <w>x<h>" for the window's monitor (the nearest one).
+  public static string Where(IntPtr h) {
+    var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf(typeof(MONITORINFOEX)) };
+    GetMonitorInfo(MonitorFromWindow(h, 2), ref mi);
+    string adapter = "?";
+    var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
+    for (uint i = 0; EnumDisplayDevices(null, i, ref dd, 0); i++) { if (dd.DeviceName == mi.szDevice) { adapter = dd.DeviceString; break; } dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)); }
+    RECT c; GetClientRect(h, out c);
+    return string.Format("{0} on {1}, {2}x{3}, client {4}x{5}", mi.szDevice, adapter, mi.rcMonitor.R - mi.rcMonitor.L, mi.rcMonitor.B - mi.rcMonitor.T, c.R, c.B);
+  }
   public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
   public static void Click(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
@@ -141,7 +162,17 @@ New-Item -ItemType File -Force "$work\empty.txt" | Out-Null
 $srv = Start-Process -FilePath python -ArgumentList "-P -m http.server 8123 --bind 127.0.0.1 -d `"$work`"" -WindowStyle Hidden -PassThru `
     -RedirectStandardInput "$work\empty.txt" -RedirectStandardOutput "$work\srv.out" -RedirectStandardError "$work\srv.err"
 $results = @{}; $pollMs = @()
+$pmExe = "$env:USERPROFILE\scoop\apps\presentmon\current\PresentMon.exe"; $pm = $null
 try {
+    if ($PresentMon) {
+        $out = if ($env:RUN_DIR) { $env:RUN_DIR } else { $work }
+        $pmArgs = @($exes.Values | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique | ForEach-Object { '--process_name', $_ })
+        # A relative output file and a working directory: no path with a space goes through -ArgumentList.
+        $pm = Start-Process -FilePath $pmExe -WorkingDirectory $out -WindowStyle Hidden -PassThru -ArgumentList ($pmArgs + @(
+                '--output_file', 'presentmon.csv', '--no_console_stats', '--qpc_time_ms', '--stop_existing_session'))
+        Wait-Until { if ($pm.HasExited) { throw "PresentMon exited early with $($pm.ExitCode)" }; logman query PresentMon -ets *> $null; $LASTEXITCODE -eq 0 } 15 'PresentMon session'
+        "presentmon: recording to $out\presentmon.csv"
+    }
     $cpu = [int](Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 2 -MaxSamples 2).CounterSamples[-1].CookedValue
     "machine cpu before: $cpu%"
     foreach ($name in $Order) {
@@ -181,7 +212,7 @@ try {
             $results[$name] += $r
             $pollMs += $polls[0]
             $ok = @($r | Where-Object { -not [double]::IsNaN($_) })
-            '{0} launch: n={1} ok={2} median {3:N1} ms, mean poll {4:N2} ms' -f $name, $r.Count, $ok.Count, (Median $ok), $polls[0]
+            '{0} launch: n={1} ok={2} median {3:N1} ms, mean poll {4:N2} ms; {5}' -f $name, $r.Count, $ok.Count, (Median $ok), $polls[0], [K]::Where($h)
         } finally {
             & taskkill /PID $p.Id /T /F | Out-Null
         }
@@ -204,4 +235,9 @@ try {
     if ($env:RUN_DIR) { $results | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUN_DIR\samples.json" }
 } finally {
     if ($srv -and -not $srv.HasExited) { Stop-Process -Id $srv.Id -Force }
+    if ($pm) {
+        # Through Start-Process: PresentMon warns on stderr as it stops, which `&` turns into an error under 'Stop'.
+        Start-Process -FilePath $pmExe -ArgumentList '--terminate_existing_session' -WindowStyle Hidden -Wait
+        if (-not $pm.WaitForExit(30000)) { Stop-Process -Id $pm.Id -Force }
+    }
 }

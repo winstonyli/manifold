@@ -104,10 +104,17 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
      - Edge: PresentMon saw only two `msedge.exe` swapchains with 58 presents each and no displayed time, so the page's
        frames reach DWM some other way, presumably DirectComposition (inferred, not checked). Edge's present mode stays
        unobserved, so this run cannot tell suspect 1 from an Edge-side independent flip or MPO.
-     - Not settled: the display's adapter. Two displays were attached, both 60 Hz: 2560x1440 on the RX 9060 XT and
-       2256x1504 on the 780M (`display.txt`), and which one showed the windows is not recorded.
-     - The run's exit 1 is the script's teardown (`--terminate_existing_session` prints a warning to stderr under
-       `$ErrorActionPreference = 'Stop'`), after keylat and the capture had finished.
+     - The display's adapter (2026-11-19, run `2026-11-19-o2-o3-keylat-check`, `keylat.ps1` now logs it per launch):
+       both windows sat on `\\.\DISPLAY24`, 2560x1440, which GDI (`EnumDisplayDevices`) and DXGI (`EnumOutputs`)
+       both put on the 780M; DXGI lists no output on the RX 9060 XT. WMI's `Win32_VideoController` had shown
+       2560x1440 on the RX 9060 XT (`display.txt`), which DXGI contradicts. So the app renders on the eGPU (gpu.rs
+       picks it) and presents to a display the iGPU scans out: a cross-adapter present (suspect 2's case). It
+       does not change experiment 3's result, which counts in vblanks.
+     - Window sizes differ between the arms: manifold's client area was 800x600, Edge's 1249x1364 (same run), so
+       experiment 6 has its first data point.
+     - The run's exit 1 was the script's teardown (`--terminate_existing_session` printing a warning to stderr under
+       `$ErrorActionPreference = 'Stop'`), after keylat and the capture had finished; `keylat.ps1 -PresentMon` now
+       stops PresentMon without it (exit 0, same run).
 2. **Harness instrumentation (script only, about 30-60 min).** Stamp each trial's phase with DwmGetCompositionTimingInfo (qpcVBlank, period, cFrame), log every poll's QPC, and move t0 to a random offset after the c0 read.
    - Yields interval-censored per-trial latency and latency plotted against phase.
    - A clean step of one composition at every phase supports suspect 1. A gap that varies with phase shrinks it toward an artifact.
