@@ -500,7 +500,8 @@ pub struct Rect {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
     /// `origin` is the address (an origin, or a url on it) of the document that called the dialog, which a frame's is
-    /// not the tab's; `None` when the engine cannot say, and for a `Leave`, which the app words itself. Page-controlled.
+    /// not the tab's; `None` when the engine cannot say, and for a `Leave`, which the app words itself.
+    /// Page-controlled.
     Dialog { message: String, kind: DialogKind, origin: Option<String> },
     /// `rect` is the element's; `items` one flat list in page order; `selected` indexes `items`.
     Select { rect: Rect, items: Vec<SelectItem>, selected: Option<u32> },

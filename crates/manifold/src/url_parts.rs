@@ -39,10 +39,18 @@ impl<'a> UrlParts<'a> {
         Self { address, query, fragment, scheme, host, tail }
     }
 
-    /// `scheme://host[:port]`, lowercased and without userinfo; `None` without a scheme or a host.
+    /// `scheme://host[:port]`, lowercased, without userinfo or the scheme's default port; `None` without a scheme or a
+    /// host.
     pub(crate) fn origin(&self) -> Option<String> {
-        let scheme = self.scheme?;
-        (!self.host.is_empty()).then(|| format!("{scheme}://{}", self.host).to_ascii_lowercase())
+        let scheme = self.scheme?.to_ascii_lowercase();
+        let authority = self.host.to_ascii_lowercase();
+        let default_port = match scheme.as_str() {
+            "http" | "ws" => ":80",
+            "https" | "wss" => ":443",
+            _ => "",
+        };
+        let host = authority.strip_suffix(default_port).unwrap_or(&authority);
+        (!host.is_empty()).then(|| format!("{scheme}://{host}"))
     }
 
     /// The host's first letter or digit without a leading `www.`, upper-cased: what a page with no favicon is known by.
@@ -51,10 +59,14 @@ impl<'a> UrlParts<'a> {
         host.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().next().unwrap_or(c))
     }
 
-    /// The host without port, `www.` or case: what two addresses on one site share.
+    /// The host without port, `www.` or case: what two addresses on one site share. An IPv6 address keeps its brackets.
     pub(crate) fn host(&self) -> String {
         let host = self.host.strip_prefix("www.").unwrap_or(self.host);
-        host.split(':').next().unwrap_or(host).to_ascii_lowercase()
+        let end = match host.starts_with('[') {
+            true => host.find(']').map_or(host.len(), |i| i + 1),
+            false => host.find(':').unwrap_or(host.len()),
+        };
+        host[..end].to_ascii_lowercase()
     }
 
     /// The path, without query, fragment or trailing slash; empty for the root.
@@ -88,6 +100,25 @@ mod tests {
         assert_eq!(origin("https://user:pass@Example.COM/x?y"), Some("https://example.com".into()));
         assert_eq!(origin("HTTP://a@b@Host:8080#f"), Some("http://host:8080".into()));
         assert_eq!(origin("https://example.com?q"), Some("https://example.com".into()));
+    }
+
+    #[test]
+    fn an_origin_drops_its_schemes_default_port_only() {
+        assert_eq!(origin("https://a.test:443/x"), Some("https://a.test".into()));
+        assert_eq!(origin("HTTP://A.test:80"), Some("http://a.test".into()));
+        assert_eq!(origin("wss://a.test:443"), Some("wss://a.test".into()));
+        assert_eq!(origin("http://a.test:443"), Some("http://a.test:443".into()));
+        assert_eq!(origin("https://a.test:1443"), Some("https://a.test:1443".into()));
+        assert_eq!(origin("http://[::1]:80/"), Some("http://[::1]".into()));
+        assert_eq!(origin("https://:443/"), None);
+    }
+
+    #[test]
+    fn a_host_keeps_an_ipv6_address_whole() {
+        let host = |url| UrlParts::parse(url).host();
+        assert_eq!(host("http://[::1]:8080/x"), "[::1]");
+        assert_eq!(host("http://[FE80::1]/"), "[fe80::1]");
+        assert_eq!(host("https://www.Example.com:81/"), "example.com");
     }
 
     #[test]

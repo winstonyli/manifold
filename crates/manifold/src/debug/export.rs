@@ -76,9 +76,9 @@ impl App {
         })
     }
 
-    /// `export_state`'s `page_ask`: the focused tab's shown ask, else null: a dialog as `{tab, kind, message, title}`, a list
-    /// as `{tab, kind: "select", items (the labels), row (the highlighted index, or null)}`. Its buttons and rows are
-    /// in `controls` by name.
+    /// `export_state`'s `page_ask`: the focused tab's shown ask, else null: a dialog as `{tab, kind, message, title}`,
+    /// a list as `{tab, kind: "select", items (the labels), row (the highlighted index, or null)}`. Its buttons and
+    /// rows are in `controls` by name.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());

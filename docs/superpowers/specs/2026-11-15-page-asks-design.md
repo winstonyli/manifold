@@ -57,8 +57,8 @@ hook and CEF gives only the popup's pixels.
 
 ## Anti-goals
 
-- A dialog that can be mistaken for app UI or another site's: it is drawn over the tab's area, names the tab's host,
-  and shows page text as plain text.
+- A dialog that can be mistaken for app UI or another site's: it is drawn over the tab's area, names the tab's host
+  (or says it is embedded and names the frame's, see Dialog), and shows page text as plain text.
 - A per-engine presenter: the app draws one dialog and one list whatever the engine.
 - App-modal dialogs: a dialog holds only its own tab; the rest of the app stays usable, so a page that loops `alert`
   can still be closed.
@@ -193,13 +193,13 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   text field (pre-filled, selected, focused), and the rect to centre in (a page dialog centres in its tab's pane, by
   `fixed_pos` and a pivot, rather than the window); it returns OK, Cancel or the field's text. Title "<host> says"
   (the tab's url host; "This page says" when it has none), the message as detail. A dialog from a frame of another
-  origin (scheme, host or port, as Chrome decides) is titled "An embedded page at <the frame's host> says"
+  origin (scheme, host or port, a default port being none; as Chrome decides) is titled "An embedded page at <the frame's host> says"
   (`page_dialog_labels` is the one home of the rule): the host fills `Ask::Dialog::origin` with the calling document's
   address (WebView2 `ScriptDialogOpeningEventArgs::Uri`, CEF `on_jsdialog`'s `origin_url`; the gate's `frame-dialog` row
   checks both), and a missing or malformed one names the tab. Servo (`SimpleDialog` has the message alone) and WebKitGTK
   (its `script-dialog` signal gives `ScriptDialog` no frame: type, message, prompt text) send none, so a frame's dialog
-  there still names the tab; this corrects the earlier claim that WebKitGTK knows the frame. A `Leave` carries none; `Leave` titles "Leave site?" with
-  "Changes you made may not be saved." and the buttons Leave/Stay. Enter presses the focused button, else the main
+  there still names the tab; this corrects the earlier claim that WebKitGTK knows the frame. A `Leave` carries
+  none; `Leave` titles "Leave site?" with "Changes you made may not be saved." and the buttons Leave/Stay. Enter presses the focused button, else the main
   one unless destructive (a page dialog never is; it opens with its main button focused, or with the field focused
   for a prompt), and Escape is Cancel (OK for an alert). A shown ask counts in `modal_open`
   (`popups/menus.rs:183`), so Escape answers it and does not also leave Tab view (`tab_view.rs:391-393`).
@@ -450,7 +450,7 @@ Decided 2026-11-18 (from d2):
 | Dialog | `popups/confirm.rs` (`confirm_dialog` takes an options struct) | its positional parameters; a second dialog widget is never written | - |
 | List | `popups/page_ask.rs` | - | - |
 | Gate stage `asks`, `page_ask` export | `crates/gate/src/asks.rs`, `all.rs`, `main.rs`, `state.rs`; `crates/manifold/src/debug/export.rs`; the wait after a close in `trail.rs`, `smoke.rs` (and `shots/session.rs` if it closes a live tab) | - | - |
-| Docs | `PARKED.md` "UI the engine owns" narrowed to the kinds still open, its Evidence line re-cited (done 2026-11-18: the `on_paint` cite was dropped, since CEF's `<select>` is now the page script); the frame-origin non-goal; ROADMAP unchanged until done | - | - |
+| Docs | `PARKED.md` "UI the engine owns" narrowed to the kinds still open, its Evidence line re-cited (done 2026-11-18: the `on_paint` cite was dropped, since CEF's `<select>` is now the page script); the frame-origin non-goal (done 2026-11-18: it is the Dialog rule above); ROADMAP unchanged until done | - | - |
 
 ## Left to the builder
 

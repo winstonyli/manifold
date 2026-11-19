@@ -283,7 +283,7 @@ fn export_state_names_the_focused_tab_by_its_card_id() {
     assert_eq!(app.export_state()["focused"], serde_json::json!(CardId::from(node(1))));
 }
 
-/// `page_ask` is the focused shown ask (a dialog's kind, message and title, a list's items and row), `null` without one.
+/// `page_ask` is the focused shown ask (a dialog's kind, message and title, a list's items and row), else `null`.
 #[test]
 fn page_ask_reports_the_focused_shown_ask() {
     use manifold_view_protocol::{Ask, DialogKind, ViewToHost};

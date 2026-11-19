@@ -187,9 +187,14 @@ fn a_cross_origin_frame_is_named_not_the_tab() {
     assert_eq!(title(Some("https://example.com:8443")), "example.com says", "same origin");
     assert_eq!(title(Some("HTTPS://Example.com:8443")), "example.com says", "case is not a difference");
     assert_eq!(title(None), "example.com says", "no origin");
-    for malformed in ["", "ads.test", "null", "https://", "about:blank"] {
+    for malformed in
+        ["", "ads.test", "null", "https://", "about:blank", "data:text/html,x", "blob:null/1", "file:///c/x"]
+    {
         assert_eq!(title(Some(malformed)), "example.com says", "{malformed:?}");
     }
+    let on = |tab: &str, origin: &str| page_dialog_labels(&from(Some(origin)), tab).unwrap().title;
+    assert_eq!(on("https://a.test/x", "https://a.test:443"), "a.test says", "a default port is no difference");
+    assert_eq!(on("http://[::1]:8080/", "http://[::2]:8080"), "An embedded page at [::2] says", "IPv6 host");
     let leave =
         Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: Some("https://ads.test".into()) };
     assert_eq!(page_dialog_labels(&leave, "https://example.com/").unwrap().title, "Leave site?");

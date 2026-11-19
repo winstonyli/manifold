@@ -39,9 +39,8 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   `SelectElement::position` is the element's place in its own frame, so the frame's offset is missing there
 ///   (`PARKED.md`, "Servo select in an iframe").
 /// - `frame-title`: a dialog from a cross-origin iframe is titled "An embedded page at <its host> says" (the host sends
-///   the calling frame's origin). False on Servo, whose `SimpleDialog` has no origin, and on WebKitGTK, whose
-///   `script-dialog` signal gives the dialog no frame (webkit2gtk 2.0.2 `ScriptDialog`: type, message, prompt text):
-///   both send none and the tab's host is named.
+///   the calling frame's origin). False on Servo and WebKitGTK, whose hosts send none (spec "Dialog" says why), so
+///   the tab's host is named.
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
 ///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
 ///   engines.
