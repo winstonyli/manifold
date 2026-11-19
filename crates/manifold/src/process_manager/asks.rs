@@ -84,7 +84,7 @@ impl ViewTab {
 
     /// Puts a pending close's `Leave` question at the front of the queue, so it shows first.
     pub(crate) fn ask_close_question(&mut self) {
-        let ask = Ask::Dialog { message: String::new(), kind: DialogKind::Leave };
+        let ask = Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None };
         self.asks.push_front(PendingAsk { origin: AskOrigin::Close, ask, text: String::new(), row: None });
     }
 

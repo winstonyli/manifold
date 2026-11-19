@@ -49,7 +49,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 12: `ViewToHost::Cursor` and `InputEvent::PointerCancel` (page cursor).
 /// 13: `InputEvent::ReenterMove`, the first idle move after a clearer.
 /// 14: page asks (`Ask`, `AskWithdrawn`, `Answer`); `leave_guard` on `QueryPageState` and `PageState`.
-pub const PROTOCOL_VERSION: u32 = 14;
+/// 15: `Ask::Dialog` carries `origin`, the calling frame's.
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

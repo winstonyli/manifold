@@ -189,7 +189,7 @@ mod ask_tests {
     }
 
     fn dialog(kind: DialogKind) -> Ask {
-        Ask::Dialog { message: "hi".into(), kind }
+        Ask::Dialog { message: "hi".into(), kind, origin: Some("https://a.test:8080".into()) }
     }
 
     fn all_dialogs() -> Vec<Ask> {
@@ -198,6 +198,7 @@ mod ask_tests {
             dialog(DialogKind::Confirm),
             dialog(DialogKind::Prompt { default: "d".into() }),
             dialog(DialogKind::Leave),
+            Ask::Dialog { message: "hi".into(), kind: DialogKind::Alert, origin: None },
         ]
     }
 
@@ -259,9 +260,9 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 14;
+    const RECORDED_FOR_VERSION: u32 = 15;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xdb48_a50f_d18d_35e4;
+    const RECORDED_FINGERPRINT: u64 = 0xb6cd_22f7_419a_5b70;
     const HOST_TO_VIEW_VARIANTS: usize = 23;
     const VIEW_TO_HOST_VARIANTS: usize = 20;
     const INPUT_EVENT_VARIANTS: usize = 9;
@@ -547,9 +548,10 @@ mod wire_shape_tests {
         // Every `DialogKind`, as `Ask::Dialog` carries it, and every `Answer`, as `Answer` carries it.
         let dialogs =
             [DialogKind::Alert, DialogKind::Confirm, DialogKind::Prompt { default: "d".into() }, DialogKind::Leave];
-        bytes.extend(frames(
-            &dialogs.map(|kind| ViewToHost::Ask { id: 1, ask: Ask::Dialog { message: "m".into(), kind } }),
-        ));
+        bytes.extend(frames(&dialogs.map(|kind| ViewToHost::Ask {
+            id: 1,
+            ask: Ask::Dialog { message: "m".into(), kind, origin: Some("https://a.test".into()) },
+        })));
         let answers = [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(2)];
         bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).

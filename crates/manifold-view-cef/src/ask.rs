@@ -34,7 +34,8 @@ pub fn new_asks() -> Asks {
 }
 
 /// The ask a dialog of type `t` is, `None` for a type this host does not know (CEF then keeps its own default).
-fn dialog_ask(t: JsdialogType, message: String, default: String) -> Option<Ask> {
+/// `origin_url` is `on_jsdialog`'s: the address of the frame that called it.
+fn dialog_ask(t: JsdialogType, message: String, default: String, origin_url: String) -> Option<Ask> {
     let kind = if t == JsdialogType::ALERT {
         DialogKind::Alert
     } else if t == JsdialogType::CONFIRM {
@@ -44,7 +45,7 @@ fn dialog_ask(t: JsdialogType, message: String, default: String) -> Option<Ask> 
     } else {
         return None;
     };
-    Some(Ask::Dialog { message, kind })
+    Some(Ask::Dialog { message, kind, origin: Some(origin_url).filter(|u| !u.is_empty()) })
 }
 
 /// `JsdialogCallback::cont`'s arguments for an answer: acceptance, and the text of a prompt.
@@ -69,15 +70,17 @@ pub fn dialog_posted(
     t: JsdialogType,
     message: String,
     default: String,
+    origin_url: String,
 ) -> bool {
-    let Some(ask) = dialog_ask(t, message, default) else { return false };
+    let Some(ask) = dialog_ask(t, message, default, origin_url) else { return false };
     asks.borrow_mut().ask(CefAsk::Dialog(callback), ask);
     true
 }
 
 /// Holds a `beforeunload` guard as a `Leave` with an empty message.
 pub fn leave_posted(asks: &Asks, callback: JsdialogCallback) {
-    asks.borrow_mut().ask(CefAsk::Dialog(callback), Ask::Dialog { message: String::new(), kind: DialogKind::Leave });
+    asks.borrow_mut()
+        .ask(CefAsk::Dialog(callback), Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None });
 }
 
 pub fn frame_id(frame: &Frame) -> String {
@@ -149,12 +152,15 @@ mod tests {
 
     #[test]
     fn dialog_types_map_to_kinds() {
-        let kind = |t| dialog_ask(t, "m".into(), "d".into());
-        let ask = |kind| Some(Ask::Dialog { message: "m".into(), kind });
+        let kind = |t| dialog_ask(t, "m".into(), "d".into(), "https://a.test/x".into());
+        let ask = |kind| Some(Ask::Dialog { message: "m".into(), kind, origin: Some("https://a.test/x".into()) });
         assert_eq!(kind(JsdialogType::ALERT), ask(DialogKind::Alert));
         assert_eq!(kind(JsdialogType::CONFIRM), ask(DialogKind::Confirm));
         assert_eq!(kind(JsdialogType::PROMPT), ask(DialogKind::Prompt { default: "d".into() }));
         assert_eq!(kind(JsdialogType::NUM_VALUES), None);
+        assert_eq!(dialog_ask(JsdialogType::ALERT, "m".into(), String::new(), String::new()).unwrap(), {
+            Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin: None }
+        });
     }
 
     #[test]

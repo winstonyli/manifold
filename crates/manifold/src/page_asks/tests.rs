@@ -5,7 +5,7 @@ use crate::view_modes::{Transition, TransitionKind, ViewMode};
 use manifold_view_protocol::{DialogKind, HostToView, Rect, SelectItem, ViewToHost};
 
 fn confirm() -> Ask {
-    Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm }
+    Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm, origin: None }
 }
 
 fn select() -> Ask {
@@ -131,7 +131,7 @@ fn a_split_tabs_ask_shows_and_a_hidden_tabs_waits() {
 }
 
 fn prompt() -> Ask {
-    Ask::Dialog { message: "name?".into(), kind: DialogKind::Prompt { default: "bob".into() } }
+    Ask::Dialog { message: "name?".into(), kind: DialogKind::Prompt { default: "bob".into() }, origin: None }
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn a_shown_ask_counts_as_modal() {
 
 #[test]
 fn the_title_names_the_tabs_host() {
-    let dialog = Ask::Dialog { message: "hi".into(), kind: DialogKind::Alert };
+    let dialog = Ask::Dialog { message: "hi".into(), kind: DialogKind::Alert, origin: None };
     let title = |url: &str| page_dialog_labels(&dialog, url).unwrap().title;
     assert_eq!(title("https://example.com/x?y"), "example.com says");
     assert_eq!(title("about:blank"), "This page says");
@@ -173,13 +173,36 @@ fn the_title_names_the_tabs_host() {
 }
 
 #[test]
+fn a_cross_origin_frame_is_named_not_the_tab() {
+    let from = |origin: Option<&str>| Ask::Dialog {
+        message: "hi".into(),
+        kind: DialogKind::Confirm,
+        origin: origin.map(str::to_owned),
+    };
+    let title = |origin: Option<&str>| page_dialog_labels(&from(origin), "https://example.com:8443/x").unwrap().title;
+    assert_eq!(title(Some("https://ads.test")), "An embedded page at ads.test says");
+    assert_eq!(title(Some("https://www.Ads.test:9000")), "An embedded page at ads.test says", "host only");
+    assert_eq!(title(Some("http://example.com:8443")), "An embedded page at example.com says", "scheme differs");
+    assert_eq!(title(Some("https://example.com")), "An embedded page at example.com says", "port differs");
+    assert_eq!(title(Some("https://example.com:8443")), "example.com says", "same origin");
+    assert_eq!(title(Some("HTTPS://Example.com:8443")), "example.com says", "case is not a difference");
+    assert_eq!(title(None), "example.com says", "no origin");
+    for malformed in ["", "ads.test", "null", "https://", "about:blank"] {
+        assert_eq!(title(Some(malformed)), "example.com says", "{malformed:?}");
+    }
+    let leave =
+        Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: Some("https://ads.test".into()) };
+    assert_eq!(page_dialog_labels(&leave, "https://example.com/").unwrap().title, "Leave site?");
+}
+
+#[test]
 fn a_leave_question_uses_leave_and_stay() {
-    let leave = Ask::Dialog { message: String::new(), kind: DialogKind::Leave };
+    let leave = Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None };
     let labels = page_dialog_labels(&leave, "https://example.com/").unwrap();
     assert_eq!(labels.title, "Leave site?");
     assert_eq!(labels.detail, "Changes you made may not be saved.");
     assert_eq!((labels.ok, labels.cancel), ("Leave", Some("Stay")));
-    let alert = Ask::Dialog { message: "m".into(), kind: DialogKind::Alert };
+    let alert = Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin: None };
     let labels = page_dialog_labels(&alert, "https://a/").unwrap();
     assert_eq!((labels.detail.as_str(), labels.ok, labels.cancel), ("m", "OK", None));
 }
@@ -295,7 +318,7 @@ fn a_list_sits_under_its_element_in_its_tabs_pane() {
 }
 
 fn leave() -> Ask {
-    Ask::Dialog { message: String::new(), kind: DialogKind::Leave }
+    Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None }
 }
 
 fn tab_url(app: &App, id: NodeId) -> String {
@@ -344,7 +367,7 @@ fn a_huge_dialog_stays_inside_its_pane() {
     let (mut app, a, _pa, _b, _pb) = rig();
     let message = (0..500).map(|i| format!("line {i} {}", "x".repeat(8))).collect::<Vec<_>>().join("\n");
     assert!(message.chars().count() <= 10_000);
-    raise(&mut app, a, 1, Ask::Dialog { message, kind: DialogKind::Confirm });
+    raise(&mut app, a, 1, Ask::Dialog { message, kind: DialogKind::Confirm, origin: None });
     draw(&mut app, 0, 4, vec![]);
     let pane = app.content_panes_points(app.ppp() as f32)[0].0;
     let rect = app.egui_ctx.memory(|m| m.area_rect(egui::Id::new(format!("page_ask_{a}_Host(1)")))).unwrap();

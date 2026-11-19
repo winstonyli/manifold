@@ -35,7 +35,8 @@ pub(crate) enum Event {
 
 pub(crate) type Queue = VecDeque<Event>;
 
-/// The ask a dialog is.
+/// The ask a dialog is. No origin: `SimpleDialog` carries the message alone, so a frame's dialog is titled with the
+/// tab's host.
 pub(crate) fn dialog_ask(dialog: &SimpleDialog) -> Ask {
     let message = dialog.message().to_owned();
     let kind = match dialog {
@@ -43,12 +44,12 @@ pub(crate) fn dialog_ask(dialog: &SimpleDialog) -> Ask {
         SimpleDialog::Confirm(_) => DialogKind::Confirm,
         SimpleDialog::Prompt(prompt) => DialogKind::Prompt { default: prompt.current_value().to_owned() },
     };
-    Ask::Dialog { message, kind }
+    Ask::Dialog { message, kind, origin: None }
 }
 
 /// `beforeunload` is a `Leave` with an empty message.
 pub(crate) fn unload_ask() -> Ask {
-    Ask::Dialog { message: String::new(), kind: DialogKind::Leave }
+    Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None }
 }
 
 /// A select's option tree as one flat list in page order (a group label is an item with `group: true`), and the

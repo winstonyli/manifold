@@ -55,15 +55,17 @@ fn frame_id(frame: &Option<FrameRef>) -> u32 {
 /// The host's pending asks.
 pub type Asks = Rc<RefCell<AskTable<Handle>>>;
 
-/// The ask a dialog of `kind` with this text is: `beforeunload` is a `Leave` with an empty message.
-fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: String) -> Ask {
-    let (message, kind) = match kind {
-        k if k == COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT => (message, DialogKind::Alert),
-        k if k == COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => (message, DialogKind::Confirm),
-        k if k == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => (String::new(), DialogKind::Leave),
-        _ => (message, DialogKind::Prompt { default }),
+/// The ask a dialog of `kind` with this text is: `beforeunload` is a `Leave` with an empty message. `uri` is the
+/// calling document's (`ScriptDialogOpeningEventArgs::Uri`, a frame's own for a frame's dialog).
+fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: String, uri: String) -> Ask {
+    let origin = Some(uri).filter(|u| !u.is_empty());
+    let (message, kind, origin) = match kind {
+        k if k == COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT => (message, DialogKind::Alert, origin),
+        k if k == COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => (message, DialogKind::Confirm, origin),
+        k if k == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => (String::new(), DialogKind::Leave, None),
+        _ => (message, DialogKind::Prompt { default }, origin),
     };
-    Ask::Dialog { message, kind }
+    Ask::Dialog { message, kind, origin }
 }
 
 /// Registers the dialog handler, the select script and its messages, and the page-navigation withdrawal on `webview`.
@@ -73,13 +75,18 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
     let table = asks.clone();
     let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
-        let (mut message, mut default) = (PWSTR::null(), PWSTR::null());
+        let (mut message, mut default, mut uri) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
         let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT;
-        let read = unsafe { args.Kind(&mut kind).and(args.Message(&mut message)).and(args.DefaultText(&mut default)) };
-        let (message, default) = (take_pwstr(message), take_pwstr(default));
+        let read = unsafe {
+            args.Kind(&mut kind)
+                .and(args.Message(&mut message))
+                .and(args.DefaultText(&mut default))
+                .and(args.Uri(&mut uri))
+        };
+        let (message, default, uri) = (take_pwstr(message), take_pwstr(default), take_pwstr(uri));
         // Without a deferral the dialog cannot be held: the engine's own default (dismiss) applies.
         if let (Ok(()), Ok(deferral)) = (read, unsafe { args.GetDeferral() }) {
-            table.borrow_mut().ask(Handle::Dialog(args, deferral), dialog_ask(kind, message, default));
+            table.borrow_mut().ask(Handle::Dialog(args, deferral), dialog_ask(kind, message, default, uri));
         }
         Ok(())
     }));

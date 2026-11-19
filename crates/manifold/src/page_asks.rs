@@ -150,12 +150,22 @@ pub(crate) struct DialogLabels {
 }
 
 /// The words of `ask` as a dialog, `None` for a `Select`, which is a list. The title names the tab's host ("This
-/// page" when it has none) so the dialog cannot pass for the app's or another site's; a `Leave` is the app's own
-/// question and says so.
+/// page" when it has none) so the dialog cannot pass for the app's or another site's, except that a dialog from a
+/// frame of another origin (scheme, host or port; `Ask::Dialog::origin`, as Chrome does) says "An embedded page at
+/// <its host>". A missing or malformed origin names the tab. A `Leave` is the app's own question and says so.
 pub(crate) fn page_dialog_labels(ask: &Ask, url: &str) -> Option<DialogLabels> {
-    let Ask::Dialog { message, kind } = ask else { return None };
-    let host = crate::url_parts::UrlParts::parse(url).host();
-    let says = if host.is_empty() { "This page says".to_string() } else { format!("{host} says") };
+    let Ask::Dialog { message, kind, origin } = ask else { return None };
+    let tab = crate::url_parts::UrlParts::parse(url);
+    let frame = origin.as_deref().map(crate::url_parts::UrlParts::parse).filter(|f| f.origin().is_some());
+    let (host, embedded) = match frame {
+        Some(frame) if frame.origin() != tab.origin() => (frame.host(), true),
+        _ => (tab.host(), false),
+    };
+    let says = match (host.is_empty(), embedded) {
+        (true, _) => "This page says".to_string(),
+        (false, true) => format!("An embedded page at {host} says"),
+        (false, false) => format!("{host} says"),
+    };
     let (title, detail, ok, cancel) = match kind {
         DialogKind::Alert => (says, message.clone(), "OK", None),
         DialogKind::Confirm => (says, message.clone(), "OK", Some("Cancel")),

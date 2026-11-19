@@ -105,7 +105,10 @@ fn a_sleep_reply_after_an_ask_arrived_restarts_the_clock() {
         app.scoped.pending_sleeps.insert(id, PendingSleep { why, sent: std::time::Instant::now() });
         app.handle_view_message(
             id,
-            ViewToHost::Ask { id: 1, ask: Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm } },
+            ViewToHost::Ask {
+                id: 1,
+                ask: Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm, origin: None },
+            },
         );
         app.finish_sleep(id, reply());
         let live = app.nodes.get(&id).and_then(|n| n.as_tab()).is_some();

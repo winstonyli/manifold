@@ -3,7 +3,7 @@ use crate::process_manager::ViewKind;
 use manifold_view_protocol::{DialogKind, Rect, SelectItem};
 
 fn confirm(text: &str) -> Ask {
-    Ask::Dialog { message: text.into(), kind: DialogKind::Confirm }
+    Ask::Dialog { message: text.into(), kind: DialogKind::Confirm, origin: None }
 }
 
 fn list(items: &[(bool, bool)]) -> Ask {
@@ -66,7 +66,7 @@ fn an_alert_past_the_cap_is_answered_ok() {
     for id in 1..=16 {
         tab.receive_ask(id, confirm("m"));
     }
-    tab.receive_ask(17, Ask::Dialog { message: "m".into(), kind: DialogKind::Alert });
+    tab.receive_ask(17, Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin: None });
     assert!(matches!(peer.sent().as_slice(), [HostToView::Answer { id: 17, answer: Answer::Ok }]));
 }
 

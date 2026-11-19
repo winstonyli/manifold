@@ -26,7 +26,7 @@ wrap_jsdialog_handler! {
         fn on_jsdialog(
             &self,
             _browser: Option<&mut Browser>,
-            _origin_url: Option<&CefString>,
+            origin_url: Option<&CefString>,
             dialog_type: JsdialogType,
             message_text: Option<&CefString>,
             default_prompt_text: Option<&CefString>,
@@ -41,6 +41,7 @@ wrap_jsdialog_handler! {
                 dialog_type,
                 text(message_text),
                 text(default_prompt_text),
+                text(origin_url),
             );
             held as _
         }

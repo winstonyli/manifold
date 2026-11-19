@@ -695,8 +695,11 @@ fn a_background_panel_inside_content_is_not_covered_but_a_foreground_area_is() {
 
 /// The host raises a dialog on tab `id`; `frame` then shows it (or not, on a hidden tab).
 fn ask(app: &mut App, id: NodeId) {
-    let confirm =
-        manifold_view_protocol::Ask::Dialog { message: "m".into(), kind: manifold_view_protocol::DialogKind::Confirm };
+    let confirm = manifold_view_protocol::Ask::Dialog {
+        message: "m".into(),
+        kind: manifold_view_protocol::DialogKind::Confirm,
+        origin: None,
+    };
     app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.receive_ask(1, confirm);
 }
 

@@ -30,8 +30,9 @@ impl<H> AskTable<H> {
     /// Holds `ask` under a new id (from 1) after capping its text, and queues `ViewToHost::Ask`.
     pub fn ask(&mut self, handle: H, mut ask: Ask) -> u32 {
         match &mut ask {
-            Ask::Dialog { message, kind } => {
+            Ask::Dialog { message, kind, origin } => {
                 cut(message, MESSAGE_CAP);
+                origin.iter_mut().for_each(|o| cut(o, LABEL_CAP));
                 if let DialogKind::Prompt { default } = kind {
                     cut(default, MESSAGE_CAP);
                 }
@@ -97,7 +98,7 @@ mod tests {
     }
 
     fn alert(message: &str) -> Ask {
-        Ask::Dialog { message: message.into(), kind: DialogKind::Alert }
+        Ask::Dialog { message: message.into(), kind: DialogKind::Alert, origin: None }
     }
 
     fn item(label: &str) -> SelectItem {
@@ -135,6 +136,16 @@ mod tests {
     }
 
     #[test]
+    fn a_long_origin_is_cut_to_the_label_cap() {
+        let mut t = AskTable::default();
+        let origin = Some(format!("https://{}", "ü".repeat(1_001)));
+        t.ask((), Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin });
+        let out = t.outbox();
+        let ViewToHost::Ask { ask: Ask::Dialog { origin: Some(origin), .. }, .. } = &out[0] else { panic!() };
+        assert_eq!(origin.chars().count(), 1_000);
+    }
+
+    #[test]
     fn an_answer_takes_its_entry_once() {
         let mut t = AskTable::default();
         let id = t.ask('a', alert("x"));
@@ -155,7 +166,7 @@ mod tests {
     #[test]
     fn withdrawing_queues_one_message_per_entry_taken() {
         let mut t = AskTable::default();
-        let confirm = Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm };
+        let confirm = Ask::Dialog { message: "m".into(), kind: DialogKind::Confirm, origin: None };
         t.ask(1, alert("x"));
         t.ask(2, confirm);
         t.ask(1, alert("y"));

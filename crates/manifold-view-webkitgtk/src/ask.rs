@@ -96,7 +96,9 @@ pub(crate) fn connect(webview: &WebView, asks: &Asks) {
         let default = || dialog.prompt_get_default_text().map(|t| t.to_string()).unwrap_or_default();
         let Some(kind) = dialog_kind(dialog.dialog_type(), default) else { return false };
         let message = dialog.message().map(|m| m.to_string()).unwrap_or_default();
-        table.borrow_mut().ask(WebkitAsk::Dialog(dialog.clone()), Ask::Dialog { message, kind });
+        // No origin: the `script-dialog` signal gives the dialog no frame (`ScriptDialog` has type, message and prompt
+        // text only), so a frame's dialog is titled with the tab's host.
+        table.borrow_mut().ask(WebkitAsk::Dialog(dialog.clone()), Ask::Dialog { message, kind, origin: None });
         true
     });
 
