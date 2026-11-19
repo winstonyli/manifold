@@ -137,7 +137,9 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
   before the asks each turn, and `ask::drain` holds a dialog while a load is pending with no history change since
   (`LoadState::url_pending`), at most `URL_WAIT` (1 s, for a load that never commits) from its arrival.
 - **WebKitGTK**: `script-dialog` and `show-option-menu` keep a ref and return true; the option menu's `close` signal
-  withdraws; the answer calls `confirm_set_confirmed`/`prompt_set_text` + `close`, or `activate_item`.
+  withdraws; the answer calls `confirm_set_confirmed`/`prompt_set_text` + `close`, or `activate_item`. Its new page's
+  url reaches the app before that page's inline `alert`, with no hold (gate `nav-dialog`, run
+  `2026-11-19-l1-asks-webkit`; WebView2 and CEF likewise, run `2026-11-19-k1-nav-dialog-wv2-cef-3`).
 - **`<select>` on WebView2 and CEF: a page script.** One script, `SELECT_SCRIPT` in `manifold-view-protocol` (the
   constant lives beside `DRAG_GUARD_SCRIPT`). It stops the opening of a single-choice `<select>` (a primary
   `mousedown`, and the opening keys Alt+Down, Alt+Up, F4 and Space on every event phase that opens it, which the first
