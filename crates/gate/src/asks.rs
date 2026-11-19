@@ -6,7 +6,8 @@
 //! navigating away from a guarded page, a close with an alert showing), `close` (a guarded page that was clicked),
 //! `unclicked` (the same page never clicked) and `hidden` (a hidden tab's alert, its close, a page with no guard);
 //! `select` adds four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves
-//! the list open). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
+//! the list open); `frame-dialog` has a cross-origin iframe call `alert` and reads the title (`EXPECT`'s
+//! `frame-title`). The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
 //! picks the engine (WebKit also needs `SITE_HOST=<ip>`, README "Engine setup for the gate").
 //! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
 
@@ -37,6 +38,10 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 /// - `frame-offset`: a list over a cross-origin iframe's `<select>` sits under the element in the window. Servo's
 ///   `SelectElement::position` is the element's place in its own frame, so the frame's offset is missing there
 ///   (`PARKED.md`, "Servo select in an iframe").
+/// - `frame-title`: a dialog from a cross-origin iframe is titled "An embedded page at <its host> says" (the host sends
+///   the calling frame's origin). False on Servo, whose `SimpleDialog` has no origin, and on WebKitGTK, whose
+///   `script-dialog` signal gives the dialog no frame (webkit2gtk 2.0.2 `ScriptDialog`: type, message, prompt text):
+///   both send none and the tab's host is named.
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
 ///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
 ///   engines.
@@ -45,11 +50,18 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("nav-leave", [true, true, false, true]),
     ("frame-offset", [true, true, false, true]),
     ("page-script", [true, true, false, false]),
+    ("frame-title", [true, true, false, false]),
 ];
 
 fn expects(row: &str, view: &str) -> bool {
     let column = ENGINES.iter().position(|e| *e == view).unwrap_or_else(|| panic!("no engine column for {view}"));
     EXPECT.iter().find(|(id, _)| *id == row).unwrap_or_else(|| panic!("no EXPECT row {row}")).1[column]
+}
+
+/// The host of `url` (`http://127.0.0.1:5000/x` is `127.0.0.1`).
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', ':', '?']).next().unwrap_or(rest)
 }
 
 /// The window point of the middle of button `id` (the page is zoomed so a CSS pixel is a window pixel).
@@ -146,6 +158,11 @@ impl Run<'_> {
         check(
             &format!("asks {v}: an alert shows its message (got {:?})", s.page_ask()),
             s.page_ask().is_some_and(|a| a["kind"] == "alert" && a["message"] == "hello"),
+        );
+        let title = s.page_ask().and_then(|a| a["title"].as_str()).unwrap_or_default().to_owned();
+        check(
+            &format!("asks {v}: the page's own alert is titled with its host (got {title:?})"),
+            title == format!("{} says", host_of(&site.url(""))),
         );
         inst.send("ENTER")?;
         check(
@@ -336,6 +353,48 @@ impl Run<'_> {
     }
 }
 
+impl Run<'_> {
+    /// A cross-origin iframe (another site, so another port) shows `/asks?plain` and its alert button is clicked: the
+    /// title the app draws names the frame's host where the engine tells it (`EXPECT`'s `frame-title`), else the tab's.
+    fn frame_dialog(&self) -> io::Result<()> {
+        let (v, work, exe) = (self.view, self.work, self.exe);
+        let (outer, inner) = (Site::start()?, Site::start()?);
+        let url = format!("{}?src={}", outer.url("/outer"), inner.url("/asks?plain"));
+        let profile = work.join(format!("appdata-asks-frame-dialog-{v}"));
+        seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
+        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-frame-dialog-{v}.log"))?;
+        let inst = &mut inst;
+        inst.settle()?;
+        inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the frame to load", || inner.hits("/asks?plain") > 0)?;
+        inst.export_until("frame-dialog-tabview", State::tab_view)?;
+        inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
+        inst.send("WAITIDLE")?;
+        // The frame is not always hit-testable the moment it has loaded: click again until the alert shows.
+        let mut s = inst.export_state("frame-dialog-idle")?;
+        for _ in 0..3 {
+            click(inst, button("alert"))?;
+            s = shown(inst, "frame-dialog", "alert")?;
+            if kind_of(&s) == "alert" {
+                break;
+            }
+        }
+        let title = s.page_ask().and_then(|a| a["title"].as_str()).unwrap_or_default().to_owned();
+        let want = if expects("frame-title", v) {
+            format!("An embedded page at {} says", host_of(&inner.url("")))
+        } else {
+            format!("{} says", host_of(&outer.url("")))
+        };
+        check(&format!("asks {v} frame-dialog: the frame's alert is titled {want:?} (got {title:?})"), title == want);
+        inst.send("ENTER")?;
+        check(
+            &format!("asks {v} frame-dialog: and answering it lets the frame go on"),
+            wait_line(&inner, "alert done", 1, 10),
+        );
+        quit(inst, &format!("asks {v} frame-dialog"));
+        Ok(())
+    }
+}
+
 pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
     let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
     for view in views() {
@@ -350,6 +409,7 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         guarded(&format!("{view} asks switch"), || run.switch());
         guarded(&format!("{view} asks frame"), || run.frame());
         guarded(&format!("{view} asks frame-nested"), || run.frame_nested());
+        guarded(&format!("{view} asks frame-dialog"), || run.frame_dialog());
     }
     Ok(())
 }
