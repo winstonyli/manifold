@@ -6,6 +6,7 @@
 //! `promote`) gets each ask's default at once and shows none (spec Risks P6).
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use manifold_view_protocol::{Answer, Ask, AskTable, DialogKind, Rect, SelectItem};
 use servo::{
@@ -26,7 +27,8 @@ pub(crate) type Asks = AskTable<ServoAsk>;
 
 /// What a delegate callback leaves for the loop, in arrival order.
 pub(crate) enum Event {
-    New(Box<ServoAsk>, Ask),
+    /// An ask, and when it came.
+    New(Box<ServoAsk>, Ask, Instant),
     /// Servo took the control back (`hide_embedder_control`).
     Hide(EmbedderControlId),
     /// The top level started a new document (`LoadStatus::Started`): its open asks end.
@@ -118,11 +120,30 @@ pub(crate) fn withdraw_all(asks: &mut Asks) {
     }
 }
 
-/// Moves a shown view's queued events into the table, in order.
-pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks) {
+/// How long a dialog waits for a pending url (`drain`). Servo reports a new page's url on the constellation's channel
+/// and its dialog on the page's script thread's, in no set order (the script thread sends `ActivateDocument` before
+/// parsing, so an inline `alert` can come first), and a load that never commits (a download, a 204) reports none.
+pub(crate) const URL_WAIT: Duration = Duration::from_secs(1);
+
+/// Until when a dialog that came `at` waits, at `now`: while `url_pending`, up to `URL_WAIT` after it came.
+pub(crate) fn held_until(url_pending: bool, at: Instant, now: Instant) -> Option<Instant> {
+    let until = at + URL_WAIT;
+    (url_pending && now < until).then_some(until)
+}
+
+/// Moves a shown view's queued events into the table, in order. While `url_pending` (`LoadState::url_pending`) a
+/// dialog, and everything after it, waits (`held_until`): the app titles a dialog with the tab's url when it arrives
+/// and the loop sends the url first, so a new page's inline dialog does not name the page it left. Returns when the
+/// held dialog stops waiting, `None` when nothing is held.
+pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks, url_pending: bool) -> Option<Instant> {
     while let Some(event) = queue.pop_front() {
         match event {
-            Event::New(handle, ask) => {
+            Event::New(handle, ask, at) => {
+                let held = matches!(*handle, ServoAsk::Dialog(..)).then(|| held_until(url_pending, at, Instant::now()));
+                if let Some(until) = held.flatten() {
+                    queue.push_front(Event::New(handle, ask, at));
+                    return Some(until);
+                }
                 asks.ask(*handle, ask);
             }
             Event::Navigating => withdraw_all(asks),
@@ -135,18 +156,19 @@ pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks) {
             }
         }
     }
+    None
 }
 
-/// Takes the shown view's queued events into the table, then ends every open ask with its default.
+/// Takes the shown view's queued events into the table, holding none, then ends every open ask with its default.
 pub(crate) fn end_all(queue: &mut Queue, asks: &mut Asks) {
-    drain(queue, asks);
+    drain(queue, asks, false);
     withdraw_all(asks);
 }
 
 /// A view that is not shown: each queued ask gets its default and is never shown (spec Risks P6).
 pub(crate) fn default_all(queue: &mut Queue) {
     while let Some(event) = queue.pop_front() {
-        if let Event::New(handle, ask) = event {
+        if let Event::New(handle, ask, _) = event {
             complete(*handle, ask.default_answer());
         }
     }

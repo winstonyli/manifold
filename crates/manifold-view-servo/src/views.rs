@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::ask::{self, Event, Queue, ServoAsk};
 use dpi::PhysicalSize;
@@ -74,6 +75,11 @@ impl LoadState {
     /// A traversal sent now is not overridden by a pending load.
     pub(crate) fn history_in_place(&self) -> bool {
         self.maybe_pending.is_none()
+    }
+
+    /// A load may be under way whose url Servo has not reported: no history change since it was sent.
+    pub(crate) fn url_pending(&self) -> bool {
+        self.maybe_pending.is_some_and(|a| !a.history_changed)
     }
 }
 
@@ -311,11 +317,15 @@ impl WebViewDelegate for Delegate {
             }
             EmbedderControl::SimpleDialog(dialog) => {
                 let ask = ask::dialog_ask(&dialog);
-                self.asks.borrow_mut().push_back(Event::New(Box::new(ServoAsk::Dialog(id, dialog)), ask));
+                self.asks.borrow_mut().push_back(Event::New(
+                    Box::new(ServoAsk::Dialog(id, dialog)),
+                    ask,
+                    Instant::now(),
+                ));
             }
             EmbedderControl::SelectElement(select) => {
                 let (handle, ask) = ask::select_ask(select);
-                self.asks.borrow_mut().push_back(Event::New(Box::new(handle), ask));
+                self.asks.borrow_mut().push_back(Event::New(Box::new(handle), ask, Instant::now()));
             }
             _ => {}
         }
@@ -323,7 +333,11 @@ impl WebViewDelegate for Delegate {
 
     /// A guarded page's `beforeunload` (Servo asks only when the page's handler asks to stop the unload).
     fn request_unload(&self, _webview: WebView, request: AllowOrDenyRequest) {
-        self.asks.borrow_mut().push_back(Event::New(Box::new(ServoAsk::Unload(request)), ask::unload_ask()));
+        self.asks.borrow_mut().push_back(Event::New(
+            Box::new(ServoAsk::Unload(request)),
+            ask::unload_ask(),
+            Instant::now(),
+        ));
     }
 
     fn hide_embedder_control(&self, _webview: WebView, id: EmbedderControlId) {

@@ -130,7 +130,12 @@ host's `ask.rs` holds only the engine glue. Every engine callback only fills the
 - **Servo**: `show_embedder_control` keeps `SimpleDialog` and `SelectElement` values instead of dropping them;
   `request_unload` keeps its `AllowOrDenyRequest`; `hide_embedder_control` withdraws. The select's tree flattens into
   `items`, and the host keeps the option ids parallel to it (groups hold none); an answer calls `confirm` / `dismiss` /
-  `set_current_value`, or `select` + `submit` with the picked option (index or id: Risks P4).
+  `set_current_value`, or `select` + `submit` with the picked option (index or id: Risks P4). Servo reports a new
+  page's url (`HistoryChanged`, from the constellation) and that page's dialog (from its script thread, which sends
+  `ActivateDocument` before parsing) on two channels in no set order, so an inline `alert` can come first and the app
+  would title it with the page left behind (gate `nav-dialog`, run `2026-11-19-j1-servo-red`). The host sends the url
+  before the asks each turn, and `ask::drain` holds a dialog while a load is pending with no history change since
+  (`LoadState::url_pending`), at most `URL_WAIT` (1 s, for a load that never commits) from its arrival.
 - **WebKitGTK**: `script-dialog` and `show-option-menu` keep a ref and return true; the option menu's `close` signal
   withdraws; the answer calls `confirm_set_confirmed`/`prompt_set_text` + `close`, or `activate_item`.
 - **`<select>` on WebView2 and CEF: a page script.** One script, `SELECT_SCRIPT` in `manifold-view-protocol` (the

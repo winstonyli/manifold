@@ -236,14 +236,16 @@ fn main() {
         }
 
         let views::View { webview, delegate } = views.shown();
-        ask::drain(&mut delegate.asks.borrow_mut(), &mut asks);
-        views.default_pending_asks();
-        for m in asks.outbox() {
-            let _ = control.send(&m);
-        }
+        // The url before the asks, so a new page's dialog follows its url (`ask::drain` holds it until the url is in).
         // Servo's `NavigationRequest` carries only the url, so after the host's own first navigation
         // (`NavState::new`) `nav.label` stays at its default and every message says `user_started: None`.
         if let Some(m) = delegate.nav.borrow_mut().take_message() {
+            let _ = control.send(&m);
+        }
+        let url_pending = delegate.load.borrow().url_pending();
+        let held = ask::drain(&mut delegate.asks.borrow_mut(), &mut asks, url_pending);
+        views.default_pending_asks();
+        for m in asks.outbox() {
             let _ = control.send(&m);
         }
 
@@ -288,9 +290,9 @@ fn main() {
             let _ = control.send(&msg);
         }
 
-        // Nothing in this loop is due on a clock: it waits for Servo or a message, and the wait's backstop bounds a
-        // missed wake.
-        wake.wait(Instant::now() + Duration::from_secs(60));
+        // Nothing in this loop is due on a clock but a held dialog: it waits for Servo or a message, and the wait's
+        // backstop bounds a missed wake.
+        wake.wait(held.unwrap_or_else(|| Instant::now() + Duration::from_secs(60)));
     }
 }
 

@@ -1,6 +1,33 @@
 use super::LoadState;
-use crate::ask::flatten;
+use crate::ask::{flatten, held_until, URL_WAIT};
 use servo::{SelectElementOption, SelectElementOptionOrOptgroup};
+use std::time::{Duration, Instant};
+
+/// A load's url is pending from the load until the history changes; a parsed head alone is not the url.
+#[test]
+fn a_loads_url_is_pending_until_the_history_changes() {
+    let mut s = LoadState::default();
+    assert!(!s.url_pending(), "no load");
+    s.load_sent();
+    assert!(s.url_pending());
+    s.head_parsed();
+    assert!(s.url_pending(), "a parsed head is not the url");
+    s.history_changed();
+    assert!(!s.url_pending());
+    s.load_sent();
+    s.history_changed();
+    assert!(!s.url_pending(), "the url came before the head");
+}
+
+/// A dialog waits for a pending url at most `URL_WAIT` from its arrival, and not at all when no url is pending.
+#[test]
+fn a_dialog_waits_for_a_pending_url_at_most_url_wait() {
+    let at = Instant::now();
+    assert_eq!(held_until(true, at, at), Some(at + URL_WAIT));
+    assert_eq!(held_until(true, at, at + URL_WAIT - Duration::from_millis(1)), Some(at + URL_WAIT));
+    assert_eq!(held_until(true, at, at + URL_WAIT), None, "the wait is over");
+    assert_eq!(held_until(false, at, at), None, "no url pending");
+}
 
 #[test]
 fn a_sent_load_is_not_in_place() {
