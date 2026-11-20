@@ -207,10 +207,14 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
    - **Focus in the host (run `2026-11-20-t1-lift-accel2`): no keys reach the page.** After the click the host is
      the foreground window, but its thread's focus is the host's own top-level window (`ManifoldWebView2Host`):
      typing and all 10 chords tried (Ctrl+K/L/T/Tab/Shift+Tab/=/0/F, Esc, Alt+Left) were dropped and
-     AcceleratorKeyPressed never fired. Inference, untested: the composition controller only takes keys once
-     `MoveFocus` runs while its parent window has Win32 focus, which the host does only at startup; calling it on
-     `WM_SETFOCUS`, or windowed hosting (`CreateCoreWebView2Controller`), would be the fix. Keeping the app
-     foreground (keys through CDP, as in the timed run) needs neither.
+     AcceleratorKeyPressed never fired.
+   - **MoveFocus on `WM_SETFOCUS` fixes it (run `2026-11-20-t3-liftf-accel`, untimed, CPU 5%).** With the host
+     calling `controller.MoveFocus(PROGRAMMATIC)` whenever its window gets Win32 focus, focus lands in WebView2's
+     `Chrome_WidgetWin_0` and native typing shows the key in 18.0 ms median (p90 19.9, 25 of 25), level with the
+     lifted CDP path. AcceleratorKeyPressed reports every chord, and `SetHandled` keeps one (Ctrl+K) from the page,
+     so app shortcuts can be taken there. Ctrl+L/T/Tab/Shift+Tab/=/0 and Alt+Left reached the page; Ctrl+F opened
+     WebView2's own find window, which took the foreground and the following Esc, so the app's chords (find among
+     them) must be handled there.
 8. **CEF arm (needs the CEF runtime and a way to open a CEF tab; keylat.ps1:20-24 has no engine switch).**
    - CEF uses software OnPaint (cef main.rs:203, :206) with no DWM pass in between. A median between Edge's and WebView2's would support suspect 1.
 9. **Acquire span during a fast typing burst (untimed span comparison).** Compare the `acquire` tracing span (gpu.rs:1119) at frame latency 1 against 2. Tests suspect 6, tail only.
