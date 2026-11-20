@@ -198,9 +198,19 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
      20.7). Lifting wins 16 ms, the whole frame, and removes the capture tail; async moves change nothing at rest.
      A click on the lifted page makes the host window the foreground window (run `2026-11-19-t1-lift-smoke`), so a
      design must choose between real focus in the host and keeping the app foreground. PresentMon in the same run:
-     manifold, the host and msedgewebview2 are all "Composed: Flip" in both modes. Drag lag, minimize and restore,
-     z-order under another window, and typing with focus in the host itself (with AcceleratorKeyPressed for app
-     chords) are still to measure; the thumbnail question above is moot for this design.
+     manifold, the host and msedgewebview2 are all "Composed: Flip" in both modes. The thumbnail question above is
+     moot for this design.
+   - **Window behavior (2026-11-20, run `2026-11-20-t1-lift-behave3`, untimed): fine.** Moving the app 40 px at a
+     time, the page reached its new place in the same screen read as the title bar in 24 of 24 steps (with and
+     without `SWP_ASYNCWINDOWPOS`); the owned host hides on minimize and the page is back 37-44 ms after restore;
+     another window covers it, and activating the app puts it back on top.
+   - **Focus in the host (run `2026-11-20-t1-lift-accel2`): no keys reach the page.** After the click the host is
+     the foreground window, but its thread's focus is the host's own top-level window (`ManifoldWebView2Host`):
+     typing and all 10 chords tried (Ctrl+K/L/T/Tab/Shift+Tab/=/0/F, Esc, Alt+Left) were dropped and
+     AcceleratorKeyPressed never fired. Inference, untested: the composition controller only takes keys once
+     `MoveFocus` runs while its parent window has Win32 focus, which the host does only at startup; calling it on
+     `WM_SETFOCUS`, or windowed hosting (`CreateCoreWebView2Controller`), would be the fix. Keeping the app
+     foreground (keys through CDP, as in the timed run) needs neither.
 8. **CEF arm (needs the CEF runtime and a way to open a CEF tab; keylat.ps1:20-24 has no engine switch).**
    - CEF uses software OnPaint (cef main.rs:203, :206) with no DWM pass in between. A median between Edge's and WebView2's would support suspect 1.
 9. **Acquire span during a fast typing burst (untimed span comparison).** Compare the `acquire` tracing span (gpu.rs:1119) at frame latency 1 against 2. Tests suspect 6, tail only.
