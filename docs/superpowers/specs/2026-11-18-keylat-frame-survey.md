@@ -161,6 +161,9 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
 
      The host's own window matches Edge (16.8 ms in experiment 6), so the WebView2 runtime and the input path cost
      nothing (suspect 7 is dead; experiment 5 is moot) and native hosting would win the whole frame.
+   - The variant is now `keylat.ps1 -HostPixel` (2026-11-19; every poll is one strip read, with one probe or two),
+     so a native-hosting prototype can be measured the same way. Check run 2026-11-19-hostpixel-check-2 (n=10):
+     host 17.8 ms, manifold 34.9, per-trial difference 16.8, poll 17.2.
    - A first attempt read "the host window shows only white" (runs 2026-11-19-p2-host-diag2 to -diag4). That was the
      wrong window: a keylat launch has four `manifold-webview2-host` windows (one per WebView2 host process, all with
      that title), and only the shown tab's has the page; the probe matched by title and got a hidden one. Its

@@ -1,6 +1,13 @@
 # Key-to-screen latency, A/B between builds of the host (Windows only; real window, takes the foreground).
 #
-#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH]
+#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH] [-HostPixel]
+#
+# -HostPixel also times the page in the WebView2 host's own window, in the same trials: it moves the host window that
+# shows the page (a launch has one `manifold-webview2-host` window per host process, and only the shown tab's has the
+# page, so it takes the one whose probe pixel is black) beside the app's window, topmost, with its probe on the app
+# probe's row, and reads both pixels with one screen read per poll, so the poll stays one composition. It prints the
+# host's numbers and the per-trial app minus host. One -Build is enough with it; browser builds have no host window.
+# Use -ClientSize with it so the host window fits beside the app's on the monitor (the run fails if it does not).
 #
 # -ClientSize sets every window's client area to WxH physical pixels at its monitor's work-area corner before the
 # trials, so builds whose windows open at different sizes compare at one size (the run fails if a window refuses it).
@@ -30,7 +37,8 @@ param(
     [string[]]$Order,
     [int]$Trials = 25,
     [switch]$PresentMon,
-    [string]$ClientSize
+    [string]$ClientSize,
+    [switch]$HostPixel
 )
 $ErrorActionPreference = 'Stop'
 if ($ClientSize) {
@@ -45,8 +53,8 @@ foreach ($b in $Build) {
     $exes[$name] = (Resolve-Path $exe).Path
 }
 $names = @($exes.Keys)
-if ($names.Count -lt 2) { throw 'need two builds to compare' }
-$Order = if ($Order) { @($Order -split ',') } else { @($names[0], $names[1], $names[1], $names[0]) }
+if ($names.Count -lt 2 -and -not $HostPixel) { throw 'need two builds to compare (or -HostPixel)' }
+$Order = if ($Order) { @($Order -split ',') } else { @($names[0], $names[-1], $names[-1], $names[0]) }
 foreach ($o in $Order) { if (-not $exes.Contains($o)) { throw "-Order names '$o', which is not a -Build" } }
 
 Add-Type -TypeDefinition @'
@@ -130,29 +138,55 @@ public static class K {
     GetClientRect(h, out cr);
     return cr.R == w && cr.B == hh;
   }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+  [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, uint op);
+  // The top-level windows titled `title` that belong to one of `pids`.
+  public static IntPtr[] WindowsOf(int[] pids, string title) {
+    var l = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, x) => { uint wp; GetWindowThreadProcessId(h, out wp); if (Array.IndexOf(pids, (int)wp) >= 0 && Title(h) == title) l.Add(h); return true; }, IntPtr.Zero);
+    return l.ToArray();
+  }
+  public static RECT Bounds(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
+  // Moves the window's corner to x, y, topmost or not, without resizing or activating it.
+  public static void Move(IntPtr h, int x, int y, bool topmost) { SetWindowPos(h, new IntPtr(topmost ? -1 : -2), x, y, 0, 0, 0x11); }
+  public static bool OnScreen(POINT p) { return MonitorFromPoint(p, 0) != IntPtr.Zero; }
   public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
   public static void Click(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
-  // Milliseconds from a key press to the probe pixel changing, per trial (NaN: no change within 1 s); polls[0] gets
-  // the mean interval between readings.
-  public static double[] Trials(IntPtr h, POINT p, int n, double[] polls) {
-    long f; QueryPerformanceFrequency(out f); var rnd = new Random(); var res = new double[n];
-    IntPtr dc = GetDC(IntPtr.Zero); long pollCount = 0, pollTicks = 0;
+  // Milliseconds from a key press to each probe pixel changing, per probe and trial (NaN: no change within 1 s). The
+  // probes share one screen row, and each poll reads the strip spanning them with one BitBlt: a screen read waits
+  // about one composition, so reading the pixels one by one would multiply the poll interval. polls[0] gets the mean
+  // interval between reads.
+  public static double[][] Trials(IntPtr h, POINT[] pts, int n, double[] polls) {
+    int x0 = int.MaxValue, x1 = int.MinValue;
+    foreach (var q in pts) { if (q.Y != pts[0].Y) throw new Exception("probes must share a screen row"); x0 = Math.Min(x0, q.X); x1 = Math.Max(x1, q.X); }
+    int w = x1 - x0 + 1, m = pts.Length;
+    long f; QueryPerformanceFrequency(out f); var rnd = new Random(); var res = new double[m][];
+    for (int k = 0; k < m; k++) res[k] = new double[n];
+    IntPtr dc = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(dc), bmp = CreateCompatibleBitmap(dc, w, 1), old = SelectObject(mem, bmp);
+    long pollCount = 0, pollTicks = 0; var c0 = new uint[m];
     Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
-    for (int i = 0; i < n; i++) {
-      Thread.Sleep(300 + rnd.Next(400)); // a random phase against the display's frames
-      if (GetForegroundWindow() != h) throw new Exception("lost the foreground");
-      uint c0 = GetPixel(dc, p.X, p.Y);
-      long t0 = Q(); keybd_event(0x41, 0x1E, 0, UIntPtr.Zero); keybd_event(0x41, 0x1E, 2, UIntPtr.Zero);
-      double ms = double.NaN; long last = t0;
-      while (true) {
-        uint c = GetPixel(dc, p.X, p.Y); long t = Q(); pollCount++; pollTicks += t - last; last = t;
-        if (c != c0) { ms = (t - t0) * 1000.0 / f; break; }
-        if ((t - t0) * 1000.0 / f > 1000) break;
+    try {
+      for (int i = 0; i < n; i++) {
+        Thread.Sleep(300 + rnd.Next(400)); // a random phase against the display's frames
+        if (GetForegroundWindow() != h) throw new Exception("lost the foreground");
+        BitBlt(mem, 0, 0, w, 1, dc, x0, pts[0].Y, 0x00CC0020); // SRCCOPY
+        for (int k = 0; k < m; k++) { c0[k] = GetPixel(mem, pts[k].X - x0, 0); res[k][i] = double.NaN; }
+        long t0 = Q(); keybd_event(0x41, 0x1E, 0, UIntPtr.Zero); keybd_event(0x41, 0x1E, 2, UIntPtr.Zero);
+        long last = t0; int left = m;
+        while (left > 0) {
+          BitBlt(mem, 0, 0, w, 1, dc, x0, pts[0].Y, 0x00CC0020); long t = Q(); pollCount++; pollTicks += t - last; last = t;
+          double ms = (t - t0) * 1000.0 / f;
+          for (int k = 0; k < m; k++) if (double.IsNaN(res[k][i]) && GetPixel(mem, pts[k].X - x0, 0) != c0[k]) { res[k][i] = ms; left--; }
+          if (ms > 1000) break;
+        }
       }
-      res[i] = ms;
-    }
-    ReleaseDC(IntPtr.Zero, dc);
+    } finally { SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, dc); }
     polls[0] = pollCount == 0 ? 0 : pollTicks * 1000.0 / f / pollCount;
     return res;
   }
@@ -177,11 +211,30 @@ function Wait-Until([scriptblock]$cond, [int]$sec, [string]$what) {
     while (-not (& $cond)) { if ((Get-Date) -gt $end) { throw "timed out: $what" }; Start-Sleep -Milliseconds 100 }
 }
 function Median($v) { $s = @($v | Sort-Object); if ($s.Count) { $s[[int](($s.Count - 1) / 2)] } }
+# Waits until $read returns the same value for $hold seconds in a row; returns that value. (Not $sec: the condition
+# runs inside Wait-Until, whose own $sec would shadow it.)
+function Wait-Still([scriptblock]$read, [double]$hold, [int]$timeout, [string]$what) {
+    $st = @{ prev = $null; since = $null }
+    Wait-Until {
+        $v = & $read
+        if ($null -ne $st.since -and $v -eq $st.prev) { ((Get-Date) - $st.since).TotalSeconds -ge $hold }
+        else { $st.since = Get-Date; $st.prev = $v; $false }
+    } $timeout $what
+    $st.prev
+}
+function Stats([string]$label, $all) {
+    $v = @($all | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
+    [pscustomobject]@{
+        build = $label; n = $v.Count; timeouts = @($all).Count - $v.Count
+        median = [math]::Round((Median $v), 1); mean = [math]::Round(($v | Measure-Object -Average).Average, 1)
+        p90 = [math]::Round($v[[int](($v.Count - 1) * 0.9)], 1)
+    }
+}
 
 New-Item -ItemType File -Force "$work\empty.txt" | Out-Null
 $srv = Start-Process -FilePath python -ArgumentList "-P -m http.server 8123 --bind 127.0.0.1 -d `"$work`"" -WindowStyle Hidden -PassThru `
     -RedirectStandardInput "$work\empty.txt" -RedirectStandardOutput "$work\srv.out" -RedirectStandardError "$work\srv.err"
-$results = @{}; $pollMs = @()
+$results = @{}; $hostResults = @{}; $pollMs = @()
 $pmExe = "$env:USERPROFILE\scoop\apps\presentmon\current\PresentMon.exe"; $pm = $null
 try {
     if ($PresentMon) {
@@ -224,44 +277,64 @@ try {
             $h = $st.h
             if ($ClientSize) {
                 if (-not [K]::Resize($h, $cw, $ch)) { throw "-ClientSize: the window is $([K]::Where($h)), not ${cw}x$ch" }
-                $st.since = $null; $st.prev = -1
-                Wait-Until { # the page re-laid out: the probe pixel holds still for 1 s
-                    $px = [K]::Pixel([K]::Probe($h))
-                    if ($px -eq $st.prev) { if (-not $st.since) { $st.since = Get-Date }; ((Get-Date) - $st.since).TotalSeconds -ge 1 }
-                    else { $st.since = $null; $st.prev = $px; $false }
-                } 20 'page after resize'
+                # the page re-laid out: the probe pixel holds still for 1 s
+                [void](Wait-Still { [K]::Pixel([K]::Probe($h)) } 1 20 'page after resize')
             }
             $pt = [K]::Probe($h)
+            $pts = @($pt)
+            if ($HostPixel -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
+                $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
+                $ar = [K]::Bounds($h); $hw = [IntPtr]::Zero
+                foreach ($w in [K]::WindowsOf($kids, 'manifold-webview2-host')) {
+                    $was = [K]::Bounds($w)
+                    [K]::Move($w, ($ar.R + 50), $ar.T, $true) # on screen it rescales to the monitor's DPI before it settles
+                    $seen = Wait-Still { $q = [K]::Probe($w); "$($q.X),$($q.Y),$([K]::Pixel($q))" } 0.5 10 'host window on screen'
+                    if ($hw -eq [IntPtr]::Zero -and $seen.EndsWith(',0')) { $hw = $w } else { [K]::Move($w, $was.L, $was.T, $false) }
+                }
+                if ($hw -eq [IntPtr]::Zero) { throw '-HostPixel: no host window shows the page (none is black at its probe)' }
+                $hb = [K]::Bounds($hw); $hp = [K]::Probe($hw)
+                [K]::Move($hw, $hb.L, ($hb.T + $pt.Y - $hp.Y), $true) # the host probe on the app probe's row
+                [void](Wait-Still { $q = [K]::Probe($hw); "$($q.X),$($q.Y),$([K]::Pixel($q))" } 0.5 10 'host window aligned')
+                $hp = [K]::Probe($hw)
+                if ($hp.Y -ne $pt.Y -or -not [K]::OnScreen($hp)) { throw "-HostPixel: the host probe is at $($hp.X),$($hp.Y), not on screen beside the app's at $($pt.X),$($pt.Y) (use -ClientSize)" }
+                $pts += $hp
+                "host window: probe $($hp.X),$($hp.Y); $([K]::Where($hw))"
+            }
             Wait-Until { [K]::Foreground($h) } 10 'foreground'
             [K]::Click($pt) # focuses the page's full-size input
             $polls = New-Object double[] 1
-            $warm = [K]::Trials($h, $pt, 3, $polls)
-            if (@($warm | Where-Object { -not [double]::IsNaN($_) }).Count -eq 0) { throw 'warm-up keys changed nothing on screen' }
-            $r = [K]::Trials($h, $pt, $Trials, $polls)
+            $warm = [K]::Trials($h, $pts, 3, $polls)
+            foreach ($k in 0..($pts.Count - 1)) {
+                if (@($warm[$k] | Where-Object { -not [double]::IsNaN($_) }).Count -eq 0) { throw "warm-up keys changed nothing at the $(@('app', 'host')[$k]) probe" }
+            }
+            $r = [K]::Trials($h, $pts, $Trials, $polls)
             if (-not $results.ContainsKey($name)) { $results[$name] = @() }
-            $results[$name] += $r
+            $results[$name] += $r[0]
+            if ($pts.Count -gt 1) {
+                if (-not $hostResults.ContainsKey($name)) { $hostResults[$name] = @() }
+                $hostResults[$name] += $r[1]
+            }
             $pollMs += $polls[0]
-            $ok = @($r | Where-Object { -not [double]::IsNaN($_) })
-            '{0} launch: n={1} ok={2} median {3:N1} ms, mean poll {4:N2} ms; {5}' -f $name, $r.Count, $ok.Count, (Median $ok), $polls[0], [K]::Where($h)
+            $ok = @($r[0] | Where-Object { -not [double]::IsNaN($_) })
+            '{0} launch: n={1} ok={2} median {3:N1} ms, mean poll {4:N2} ms; {5}' -f $name, $r[0].Count, $ok.Count, (Median $ok), $polls[0], [K]::Where($h)
         } finally {
             & taskkill /PID $p.Id /T /F | Out-Null
         }
     }
     $cpu2 = [int](Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2).CounterSamples[-1].CookedValue
-    $summary = foreach ($name in $names) {
-        if (-not $results.ContainsKey($name)) { continue }
-        $v = @($results[$name] | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
-        [pscustomobject]@{
-            build = $name; n = $v.Count; timeouts = $results[$name].Count - $v.Count
-            median = [math]::Round((Median $v), 1); mean = [math]::Round(($v | Measure-Object -Average).Average, 1)
-            p90 = [math]::Round($v[[int](($v.Count - 1) * 0.9)], 1)
-        }
-    }
-    $summary | Format-Table | Out-String | Write-Output
+    $summary = @(foreach ($name in $names) { if ($results.ContainsKey($name)) { Stats $name $results[$name] } })
+    $hostRows = @(foreach ($name in $names) {
+            if (-not $hostResults.ContainsKey($name)) { continue }
+            Stats "$name host" $hostResults[$name]
+            $a = $results[$name]; $b = $hostResults[$name]
+            Stats "$name minus host" @(foreach ($i in 0..($a.Count - 1)) { $a[$i] - $b[$i] }) # NaN where either timed out
+        })
+    $summary + $hostRows | Format-Table | Out-String | Write-Output
     'mean poll interval {0:N2} ms; machine cpu before/after {1}%/{2}%' -f (($pollMs | Measure-Object -Average).Average), $cpu, $cpu2
     if ($summary.Count -ge 2) {
         '{0} minus {1}: median {2:N1} ms, mean {3:N1} ms' -f $summary[1].build, $summary[0].build, ($summary[1].median - $summary[0].median), ($summary[1].mean - $summary[0].mean)
     }
+    foreach ($name in @($hostResults.Keys)) { $results["$name host"] = $hostResults[$name] }
     if ($env:RUN_DIR) { $results | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUN_DIR\samples.json" }
 } finally {
     if ($srv -and -not $srv.HasExited) { Stop-Process -Id $srv.Id -Force }
