@@ -189,6 +189,18 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
      is tight).
 7. **Native-hosting spike: composition hosting or a DWM thumbnail (half a day, throwaway worktree).** A median of about 16 ms confirms suspect 1 and previews the remedy.
    - Not known: whether a DesktopWindowTarget visual on an off-monitor window shows up in a DWM thumbnail.
+   - **Result (2026-11-19, throwaway on f8663e2d, to be reverted): confirmed by lifting, not thumbnailing.** The
+     focused tab's existing host window was made owned by the app window (`GWLP_HWNDPARENT`), stripped of its frame
+     and moved over the pane on every frame and every app move, falling back to -32000 (and so to the captured quad,
+     still drawn underneath) whenever a transition, split, non-tab view or any egui layer covers the pane. Keys still
+     went to the app and on through CDP. Run `2026-11-19-t1-lift-ab` (timed, quiet, 26 trials per arm, alternating
+     launches): capture 35.3 ms median (p90 50.3), lift 19.1 (p90 19.8), lift with `SWP_ASYNCWINDOWPOS` 18.7 (p90
+     20.7). Lifting wins 16 ms, the whole frame, and removes the capture tail; async moves change nothing at rest.
+     A click on the lifted page makes the host window the foreground window (run `2026-11-19-t1-lift-smoke`), so a
+     design must choose between real focus in the host and keeping the app foreground. PresentMon in the same run:
+     manifold, the host and msedgewebview2 are all "Composed: Flip" in both modes. Drag lag, minimize and restore,
+     z-order under another window, and typing with focus in the host itself (with AcceleratorKeyPressed for app
+     chords) are still to measure; the thumbnail question above is moot for this design.
 8. **CEF arm (needs the CEF runtime and a way to open a CEF tab; keylat.ps1:20-24 has no engine switch).**
    - CEF uses software OnPaint (cef main.rs:203, :206) with no DWM pass in between. A median between Edge's and WebView2's would support suspect 1.
 9. **Acquire span during a fast typing burst (untimed span comparison).** Compare the `acquire` tracing span (gpu.rs:1119) at frame latency 1 against 2. Tests suspect 6, tail only.
