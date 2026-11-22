@@ -12,13 +12,13 @@ synthesis. Read-only; nothing was run. Raw per-agent results: the workflow journ
 
 | Option | How it works | Overlay latency | Typing in page | New concepts | Deletes | Top risk |
 |---|---|---|---|---|---|---|
-| s1 hybrid | The host is shown only while nothing covers the pane; otherwise the quad is drawn. | About 1.5 frames, via an ack and a delayed leave (INFERENCE). | 18-19 ms when native; 35 ms during any overlay. | Handoff state machine, cover predicate, focus handback. | Nothing. | Toast or tooltip flap; capture liveness unmeasured. |
+| s1 hybrid | The host is shown only while nothing covers the pane; otherwise the quad is drawn. | About 1.5 frames, via an ack and a delayed leave (INFERENCE). | 18-19 ms when native; 35 ms during any overlay. | Handoff state machine, cover predicate, focus handback. | Nothing. | Toast or tooltip flap. |
 | s2 classic | Un-owned page window behind a transparent app window (DxgiFromVisual, `NOREDIRECTIONBITMAP`, region or layered holes). | Zero handoff. | Unmeasured when DWM blends over the page. | Alpha swapchain, hole input routing. | Nothing. | An owned window is always above its owner, so "behind" needs un-owned stacking and risks foreground ping-pong; occlusion may pause the page. |
 | s2b owner inversion | The app is owned by the host. | Zero handoff. | Same as s2. | Owner re-pointing per tab. | Nothing. | The app window dies with a host. Rejected. |
 | (d) overlay window | A second alpha window above the lifted host holds the overlays. | Zero handoff (INFERENCE). | 19 ms. | Layer split of egui output, owner chain. | Nothing. | Re-owning is undocumented (refuted as "routine"). |
 | s3 in-process | WebView2 and egui share one DComp tree. | Zero handoff. | Native. | DComp swapchain app-wide, STA on the winit thread. | The focus, z-order and drag problems of a lifted window. | A second code path beside the host protocol; the capture path stays for cards, splits and transitions. |
 | s4 popup windows | One popup window per overlay. | Per-window schedule. | 19 ms. | Multi-window renderer, per-window DPI. | Nothing. | Still needs s1 for transitions and split view; DeferWindowPos is probably per-thread, so moves cannot be atomic (INFERENCE). |
-| s5 holes (new) | `SetWindowRgn` on the lifted host removes the covered rects; the quad and egui show through. | About 1 frame if hole and overlay land in the same DWM frame. | 19 ms outside the holes. | Rect list over the protocol, a region applied in the host. | The all-or-nothing cover test; s1 becomes the case where the hole is the whole pane. | Unspiked on a composition-hosted, cross-process, owned window. |
+| s5 holes (new) | `SetWindowRgn` on the lifted host removes the covered rects; the quad and egui show through. | About 1 frame if hole and overlay land in the same DWM frame. | 19 ms outside the holes. | Rect list over the protocol, a region applied in the host. | The all-or-nothing cover test; s1 becomes the case where the hole is the whole pane. | Spiked 2026-11-21 (z4, below): clips, hit-tests and follows the popup. |
 
 The earlier rejections were re-tested against the new facts:
 - s2: the ownership rule blocks it; the real-focus decision (x1) conflicts with a NOACTIVATE host.
@@ -35,9 +35,22 @@ The earlier rejections were re-tested against the new facts:
 
 The detector must evaluate before layout, since a one-frame-late handoff paints the host over a new overlay. The existing `popups_state` signal (`debug/export.rs:446-465`) is available only after egui runs. It also misses `layer_painter` drawing and the Background layer (divider, spinner).
 
+**Measured 2026-11-21 (z4 spike, run `2026-11-21-z4-gate3`, untimed counts, spike reverted)**
+The lifted host stays owned by the app, which keeps focus, and the region is set from the app process. Counts are over 2 s on a page that animates a corner square every frame.
+
+| State | Capture frames | Page frames |
+|---|---|---|
+| Lifted, app active | 96 | 121 |
+| Not lifted (today) | 96 | 120 |
+| Lifted, fully covered by another window | 84 | 120 |
+| App minimized (host hidden with it) | 2 | 0 |
+
+- **Capture stays live while the host is shown or covered.** Chromium did not throttle the covered page, which stayed `visible`. Minimized, the page stops drawing.
+- **A hole works.** `SetWindowRgn` (pane minus the area rects of every visible non-Background egui layer that meets the pane) succeeded when called from the app process on the host's window. At the Ctrl+K popup's centre, `WindowFromPoint` gave the app window and the pixel was the popup. Outside the hole it gave the host, showing the page. Esc removed the hole. The screenshot (`gate-hole.png` in the run folder) shows the popup over the live page. The hole followed the popup when it moved on its second frame.
+- **Restore glitch:** on restore from minimize, the host shows at its final place while the app window is still animating up from the taskbar (`gate-no-hole.png`).
+- **Not tested:** whether the hole and the overlay land in the same DWM frame, a popup's shadow outside its area rect (the page covers it), and hover tooltips.
+
 **Unknown, and the cheapest falsifier**
-- **Capture liveness while the host is shown.** It gates s1, s4 and s5, and nothing has measured it. Probe: log `FrameArrived` count and `SystemRelativeTime` age with the host shown, covered and minimized. This needs a visible window, so it needs the user's ask.
-- **s5 itself.** Apply a fixed `SetWindowRgn` hole in the host and check whether the page clips and hit-tests, then make the hole follow a toast. This also needs the user's ask (it takes the foreground).
 - **Pointer events.** With the host on top, the app sees no hover or click over the pane, so click-outside (`popup_frame.rs:12-17`) needs host-to-app pointer notifications.
 - **The stale quad inside a hole** next to live page pixels.
 - **The lifted host's foreground behaviour.** The host has `WS_EX_NOACTIVATE` (`window.rs:52-62,78`) yet became foreground on click (survey spec lines 199-200).
