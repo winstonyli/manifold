@@ -221,11 +221,15 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
      and off-screen while still owned. A click posted to the app's queue had the same effect, though it is not real
      input and so gives the app no foreground right. The press is enough; the release changes nothing. A click on
      the app's own window took the foreground back in 0.2-1.2 ms. Unowned hosts in earlier runs left the app in
-     the foreground (`2026-11-19` baselines), so ownership is what allows it. Inference, not yet traced: WebView2
-     activates its window when it gets the forwarded press, and Windows allows that because the window's owner is
-     in the foreground. Consequences: the app loses focus on every page click (`on_window_focus(false)`), and focus
-     reaches the host with no handover code. Not tested: whether this also happens while the app is in the
-     background.
+     the foreground (`2026-11-19` baselines), so ownership is what allows it. Consequences: the app loses focus on
+     every page click (`on_window_focus(false)`), and focus reaches the host with no handover code.
+     **Traced** (g3, run `2026-11-22-g2g3-place-steal-2`, the host logging activation with stacks): on a forwarded
+     press the host got `WM_ACTIVATE` and `WM_SETFOCUS` inside `SendMouseInput`, from
+     `EmbeddedBrowserWebView.dll`, so WebView2 activates its own window. With another window in the foreground,
+     three clicks posted to the app activated the host only locally: the other window kept the foreground all
+     three times, so a background app's host does not steal it (the 2026-10-07 game incident needs another cause).
+     A real page click on a lifted host without click-through goes to the host itself (`WM_MOUSEACTIVATE`, then
+     click-activate from its own message loop).
 8. **CEF arm (needs the CEF runtime and a way to open a CEF tab; keylat.ps1:20-24 has no engine switch).**
    - CEF uses software OnPaint (cef main.rs:203, :206) with no DWM pass in between. A median between Edge's and WebView2's would support suspect 1.
 9. **Acquire span during a fast typing burst (untimed span comparison).** Compare the `acquire` tracing span (gpu.rs:1119) at frame latency 1 against 2. Tests suspect 6, tail only.
