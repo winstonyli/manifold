@@ -215,6 +215,17 @@ Times are measured from t0, the key. The marks mean: [V] waits for a vblank or a
      so app shortcuts can be taken there. Ctrl+L/T/Tab/Shift+Tab/=/0 and Alt+Left reached the page; Ctrl+F opened
      WebView2's own find window, which took the foreground and the following Esc, so the app's chords (find among
      them) must be handled there.
+   - **An owned host takes the foreground on any page press, lifted or not (run `2026-11-22-f2-focus-after-click`,
+     untimed, CPU 12-17%).** With the app in the foreground, the host became the foreground window 0.3-2.4 ms after
+     every page press. That held lifted, lifted and click-through (the click went to the app, which forwarded it),
+     and off-screen while still owned. A click posted to the app's queue had the same effect, though it is not real
+     input and so gives the app no foreground right. The press is enough; the release changes nothing. A click on
+     the app's own window took the foreground back in 0.2-1.2 ms. Unowned hosts in earlier runs left the app in
+     the foreground (`2026-11-19` baselines), so ownership is what allows it. Inference, not yet traced: WebView2
+     activates its window when it gets the forwarded press, and Windows allows that because the window's owner is
+     in the foreground. Consequences: the app loses focus on every page click (`on_window_focus(false)`), and focus
+     reaches the host with no handover code. Not tested: whether this also happens while the app is in the
+     background.
 8. **CEF arm (needs the CEF runtime and a way to open a CEF tab; keylat.ps1:20-24 has no engine switch).**
    - CEF uses software OnPaint (cef main.rs:203, :206) with no DWM pass in between. A median between Edge's and WebView2's would support suspect 1.
 9. **Acquire span during a fast typing burst (untimed span comparison).** Compare the `acquire` tracing span (gpu.rs:1119) at frame latency 1 against 2. Tests suspect 6, tail only.
