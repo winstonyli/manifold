@@ -1,0 +1,276 @@
+---
+status: draft
+---
+# Native hosting of the focused WebView2 tab: design (2026-11-22)
+
+Brainstorm r1 for PARKED "Native hosting of the focused tab". Evidence: `2026-11-18-keylat-frame-survey.md`
+(experiment 7) and `2026-11-20-overlay-survey.md` (both "Measured" sections). Code map: workflow `wf_146d8678-c84`.
+
+## Intent
+
+Typing into a WebView2 tab should reach the screen in 18-19 ms, close to Edge's 15.5-17.4, against 35 ms today. The lost
+frame is the second DWM composition: the host draws, WGC captures, and the app presents the capture one composition
+later. No speed-up on either side wins it back (run `2026-11-19-o1-keylat-dwm-stamps`); letting DWM compose the page
+directly does: 19.1 ms against 35.3 (run `2026-11-19-t1-lift-ab`), 18.0 ms with native typing
+(run `2026-11-20-t3-liftf-accel`).
+
+## Goals, non-goals, anti-goals
+
+- **Goals**
+  - The focused WebView2 tab, alone in the pane, is composed by DWM from its own host window.
+  - Typing, clicks, scrolling and app shortcuts behave as today, apart from lower latency and what real focus brings
+    for free (IME, key repeat; PARKED "Input fidelity gaps").
+  - egui overlays (menus, Ctrl+K, find bar, toasts, page asks) still draw over the page.
+- **Non-goals**
+  - Other engines and the PDF view: CEF, Servo, WebKitGTK and PDFium render off-screen and have no host window.
+  - Split view, transitions, graph cards, image view: they keep the captured quad.
+  - Removing capture. It stays for all of the above, as the underlay of holes, and for headless gates, with its costs
+    (PARKED "Capture runs on the iGPU", "Frames cross the CPU twice").
+  - WebView2's own popup windows (PARKED "UI the engine owns has no path into the app").
+- **Anti-goals.** Each is a failure even if typing gets faster:
+  - a manifold window takes the foreground from another application (the 2026-10-07 incident);
+  - the app's own calls into a host window wait on it;
+  - an egui overlay is hidden behind the page for more than one frame;
+  - headless gates change behaviour or pop windows.
+
+## Approaches
+
+Settled in the brainstorm and its spikes.
+
+| Question | Picked | Rejected, and why |
+|---|---|---|
+| How the page reaches the screen | **Lift**: the existing host window, owned by the app, placed over the pane (keylat survey exp. 7). | In-process WebView2 in one DComp tree (overlay survey s3: a second code path beside the host protocol; the fallback if a go/no-go spike fails). Un-owned window behind a transparent app window (s2: owned windows always sit above their owner; foreground ping-pong). |
+| Keyboard (x1) | **Real Win32 focus in the host.** `MoveFocus` on `WM_SETFOCUS`; app chords caught in `AcceleratorKeyPressed`. | Keep the app foreground and forward keys over CDP: a page click makes the host foreground anyway (run `2026-11-22-f2-focus-after-click`). |
+| Overlays (z1) | **Holes**: `SetWindowRgn` removes covered rects; the captured quad and egui show through (s5). | Show the host only when nothing covers the pane (s1, the full-hole case of s5). A second overlay window (d), or one per overlay (s4). |
+| Pointer (b1) | **Click-through host** (`WS_EX_LAYERED \| WS_EX_TRANSPARENT`, alpha 255). Pointer input stays with the app, which forwards it as today (d2). Typing is 16.9 ms with and without the flag (run `2026-11-22-e1-ct-latency`). | Native mouse in the host (b2): a second input path and a new message for click-outside. |
+| Who places the host and cuts holes (c1) | **The app**, calling the window APIs on the host's HWND. | The host, from a message (c2): drag lag median 14.5 ms against 0, popup p90 48.5 ms against 36 (run `2026-11-22-g2g3-place-steal-2`). |
+
+## Design
+
+**Searched:** removed runtime style changes, a chord reply mode, a capability tag, a second chord table, a host
+writer thread (the unbounded channel cuts the same cycle), a "not minimized" condition and a 0x0 write (`app_active`
+covers both), and winit `Focused` as the Windows focus-loss trigger. Kept against later cut proposals: the window-call thread, the chord hold, `ForegroundToApp` and `Window` as messages.
+
+### 1. The host window
+
+`crates/manifold-view-webview2/src/window.rs` creates the window in its final form:
+- owner: the app's one window, passed at spawn when the app is not headless. Tabs spawn after the app window exists
+  (`event_loop.rs` `resumed`).
+- `WS_POPUP`, so outer and inner sizes are equal.
+- `WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT` for the window's life, with
+  `SetLayeredWindowAttributes(255, LWA_ALPHA)` before `ShowWindow` (a layered window draws nothing until then).
+  `WS_EX_NOACTIVATE` stays as `window.rs` has it, though it does not stop activation on a forwarded press (§3).
+- position -32000, -32000 ("parked").
+
+Every WebView2 host gets this window, focused or not and headless or not, so nothing is re-owned when focus moves
+between tabs; only the owner is skipped when headless.
+
+**Scale.** WebView2 takes its page scale from the monitor its window is on, so far the one nearest the parked position.
+Lifted onto another monitor, that would shift layout and input mapping under the fixed-pixel `Resize`. So the host sets
+`ShouldDetectMonitorScaleChanges(false)` and `RasterizationScale` from `Resize`'s `dpi_scale`, which it ignores today,
+and answers `WM_DPICHANGED` without applying its rect. Both processes are per-monitor-v2 aware (host `main.rs:121`,
+winit's default), so positions and regions are
+physical pixels. No new message. This changes every WebView2 tab, lifted or not, on a mixed-DPI setup; a tab gets
+its `Resize` on focus (`focus_tab`), so a parked tab is current when lifted.
+
+The wndproc (`wndproc` in `window.rs`, `DefWindowProcW` today) gains, through a pointer in `GWLP_USERDATA`:
+`WM_SETFOCUS` → `controller.MoveFocus(PROGRAMMATIC)`; `WM_DPICHANGED` → 0; `WM_CLOSE` and `WM_SYSCOMMAND` → posted to the owner, so no key or menu can
+destroy the host window. The startup `MoveFocus` (`main.rs:255`) goes, as `WM_SETFOCUS` covers it and
+`window.rs` names it a suspect in the 2026-10-07 steal.
+
+The host sends a new `ViewToHost::Window { hwnd: u64 }` once its loop runs; no existing message carries a ready
+signal.
+
+**No deadlock through the owner.** Once the host is owned, minimizing or destroying the app makes Windows send to
+the host synchronously from the UI thread. The code map's cycle: (1) the UI thread waits on the host; (2) the host's
+main thread is in a blocking pipe write; (3) the app's reader thread is blocked on the full 256-slot events channel
+(`EVENTS_CAP`, `view_io.rs`; frames bypass it); (4) only the UI thread drains it. Two changes cut this cycle; spike 6 checks the rest:
+- the events channel becomes unbounded, so the reader never blocks and a host's pipe write always finishes; this
+  gives up `EVENTS_CAP`'s back-pressure (survey E3) for every engine, accepted because `drain_tab_events` empties it
+  each frame and it grows only while the UI thread is stalled;
+- `retry_while_busy`'s `thread::sleep` (up to 60 s at startup, after the window exists) becomes a pumping wait on
+  `wake.wait` with a deadline.
+
+### 2. Placement and holes (app)
+
+New module `crates/manifold/src/native_host.rs` (`cfg(windows)`, a no-op elsewhere). Its state goes in an existing
+App field group (App is at `APP_FIELDS_MAX`); the per-tab HWND lives in `ViewTab`.
+
+`lift(&App) -> Option<Lift { hwnd, origin_screen_px, holes_px }>` is pure and returns `Some` exactly when:
+- `focused_view_tab()` holds, no split is open, and the pane is not `pane_waits_for_frame`;
+- `app_active` holds (§3): a background or minimized app parks its host, so the host is off-screen exactly as today
+  whenever another application is in front;
+- the app is not headless (`--debug-commands` lifts when it holds a real foreground, as keylat's visible runs do);
+- the tab's host has reported its HWND (only the WebView2 host does).
+
+Every disturbance (tab switch, crash, split, transition, minimize) parks the window, with no per-case code.
+
+The origin comes from `content_panes_points` (the source `render_frame` uses for the quad), rounded once and converted
+with `ClientToScreen`. The size has one owner, the host, through `HostToView::Resize` (`content_size_px`,
+`viewport.rs`); the same rounding rule gives both. During a live resize the window can show the old size for about a
+frame; the stale quad fills the gap.
+
+**Window-call thread.** The UI thread never calls into a host's window. It writes the desired state (the latest
+`Option<Lift>` and the keyboard owner, §3) to a one-slot mailbox; a window-call thread reconciles the newest value,
+only on change:
+- a move: `SetWindowPos(SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)`;
+- a region: `SetWindowRgn(pane minus holes)`, null when there are no holes;
+- a foreground hand-over from the app (§3).
+
+A stalled lifted host stalls this thread, freezing placement and hand-overs until it recovers or spike 6's watchdog
+ends it; the UI thread never waits. The app writes the state at the start of `render_frame` (egui's `Memory`
+from this frame's `run_egui_frame`), on each `app_active` edge (frames stop while minimized), and in the `Moved`
+(outside its `!self.headless` block), `ScaleFactorChanged` and `Resized` arms. Placing on every frame and move lagged the title bar by over 5 ms in 0 of 12 steps (run `2026-11-20-t1-lift-behave3`, async arm).
+
+**Holes.** The area rect of every visible egui layer whose order is not `Background` and which meets the pane, grown by
+the popup shadow margin (its value, and the owner's place on the spawn command line, are the builder's), in window pixels. A hole lands one composition after the app's frame (a3), so a popup can
+appear a frame late with the page in its place; that one frame is accepted. `Background` painting inside the pane
+cannot get a hole; `!pane_waits_for_frame` rules out the loading spinner and a shown view the crash card. A page's HTML fullscreen fills the pane, as
+today. Native
+windows (rfd dialogs, IME candidates, drag images) are top-level and sit above the host.
+
+### 3. Foreground and keyboard
+
+**Invariant.** The foreground moves only between the app and its own hosts, and only from whichever holds it. The
+2026-10-07 steal is unproven: `window.rs` blames an in-host activation, which `WS_EX_NOACTIVATE` does not stop on a
+forwarded press (f2), and g3's posted clicks did not reproduce it; acceptance covers it (§6).
+
+**Signal.** `app_active`: the foreground window is the app or a host whose `Window` this app received, kept by an out-of-context
+`SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` on the UI thread, installed before one `GetForegroundWindow` read at startup and checked against it each frame, so a
+missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with no frame needed.
+- `on_window_focus(false)` runs on the true-to-false edge of `app_active`, not on winit `Focused(false)`. A page click,
+  which makes the host foreground 0.3-2.4 ms later, cancels nothing; leaving for another application still does. The
+  hook runs headless too; the gate's `focus-loss` stage gives its window the foreground and steals it, so it sees the
+  same edge. Off
+  Windows, `app_active` is winit's `Focused`.
+- Every click lands on the app (the host is click-through) and activates it natively; only a press forwarded to the
+  page then moves the foreground to the host (f2). A click on an egui text field leaves the app foreground, so the
+  field takes the next key.
+- egui's `raw_input.focused` becomes `forced || app_active`, keeping the headless and `--debug-commands` forcing
+  (`frame.rs:55-65`), so the app's text fields take keys the frame the foreground comes back. egui's own
+  `Focused(false)` handling clears only held keys (egui 0.36 `input_state`), so widget focus stays.
+
+**Rule**, evaluated each frame in `native_host`:
+
+`owner = host if lift is Some and !app_wants_keyboard, else app`, where
+`app_wants_keyboard = ctx.egui_wants_keyboard_input() || modal_open()` (`modal_open` already counts asks;
+`egui_wants_keyboard_input` covers Ctrl+K, the address bar, find bar and rename fields).
+
+While `app_active` holds, no mouse button is down and no size/move loop runs (`WM_ENTERSIZEMOVE`), an owner that
+differs from the foreground window gets it:
+- **app → host:** the window-call thread calls `SetForegroundWindow(host)`;
+- **host → app:** the host calls `SetForegroundWindow(app)`. It does so on `HostToView::ForegroundToApp` from the
+  app, and on its own on a chord (below), after sending the chord's AppKey. A move from one host to another
+  (Ctrl+Tab) goes through the app and takes a frame.
+
+A foreground edge from a host to the app that the app did not ask for holds the owner at the app until that host's
+next AppKey has been replayed and its frame has run, or 250 ms, so the rule cannot hand the foreground back before
+the chord acts.
+
+The hand-over is proactive: switching to a lifted tab gives its host the keyboard without a click. Before handing to a
+host, the app releases its `keys_down` to the page over CDP, as `on_window_focus(false)` does, since the host's native
+key-ups cannot match them. The other way, the host also handles and forwards a chord's key-up, and on losing the
+foreground releases to the page any modifier it saw go down natively (spike 3 checks whether Chromium already does). WebView2 activates its host on a forwarded press
+(f2); when the owner is the app, the rule returns the foreground to it the next frame. While the host holds the foreground the app sees no key
+events, so forwarded pointer events take their modifiers from `GetAsyncKeyState` (Ctrl+wheel, Shift+click). Cursor
+shape and drag-and-drop stay with the app window, as today, since the host is click-through.
+
+**Chords.** A new `AcceleratorKeyPressed` handler in the host (new `crates/manifold-view-webview2/src/accel.rs`):
+- a chord: `SetHandled(true)`, forwarded, and the foreground goes to the app;
+- Escape: forwarded and not handled, so the page and the app both get it, as today;
+- anything else: left to the page.
+
+A forwarded key is `ViewToHost::AppKey { key, modifiers, pressed, repeat }`. The app replays it into the next frame's egui
+input as `egui::Event::Key`, so `handle_global_shortcuts` and the Escape chain run unchanged. Because a chord returns
+the foreground to the app, keys typed right after Ctrl+K arrive at the app natively, with their text, and reach the
+palette; after a chord that opens no text field (Ctrl+R), the rule hands the foreground back to the host next frame,
+and keys typed in between reach the page through `page_key`, as today. In any hand-over a key goes to whichever
+window holds the foreground, so none is lost.
+
+AppKey is a message rather than a posted `WM_KEYDOWN`: winit reads modifiers and text from its thread's keyboard
+state, which a post does not carry.
+
+The chord set is today's `claims_chord` set, with the same page-versus-app priority. Its matching moves to
+`manifold-view-protocol` as `app_claims_chord(key, modifiers) -> bool` over an `APP_CHORDS` table, the one home of
+the chords' keys: each entry holds the protocol `KeyCode`s and a `u8` modifier mask, matched with today's rule that an
+extra Shift is ignored when Ctrl or Alt is required. The app's `Chord` rows in `shortcuts.rs` shrink to an entry of
+`APP_CHORDS` plus the action, and the app derives the egui key from the `KeyCode` by a total function (`Numpad0` and `Digit0` both give `Num0`),
+with a unit test that replaying each `APP_CHORDS` entry fires its action. Both sides match physical keys, as
+`claims_chord` does today: the app converts winit's physical code to `KeyCode`, and `accel.rs` converts the event's
+scan code (`PhysicalKeyStatus`), not its layout-dependent virtual key. `KeyCode` gains F1, F2, F5, F12, `=`, `-`, and
+numpad `+`, `-`, `0`, with `produces_text` handling and the WebKit and Servo key tables checked, as the `KeyCode` docs
+require.
+
+The host sets `AreBrowserAcceleratorKeysEnabled(false)`: WebView2's own windows (Ctrl+S, O, U, N, H, J) cannot open,
+and F5, F12 and zoom act only through the app, as today. The CDP key path (`page_key`) is unchanged.
+
+The app's frame must keep looking active while its host is foreground: the app subclasses its window and answers
+`WM_NCACTIVATE(FALSE)` as active while `app_active` holds (spike 3).
+
+### 4. Protocol
+
+`PROTOCOL_VERSION` 15 → 16, with a version-log line, `RECORDED_FOR_VERSION` and a new `RECORDED_FINGERPRINT`:
+`ViewToHost::Window`, `ViewToHost::AppKey`, `HostToView::ForegroundToApp` and the new `KeyCode` variants. All five view hosts (with PDFium) rebuild; only WebView2 uses the new messages.
+
+### 5. Minimize and restore (h2)
+
+On restore, Windows shows the owned host at its final place while the app window is still animating up from the
+taskbar. **No transitions** hides it: `DWMWA_TRANSITIONS_FORCEDISABLED` on the app window, so the app and the host
+appear and vanish together, with no constant, no timed state in `lift` and no race. manifold loses the OS minimize and
+restore animation. If spike 4 shows the host still appears early, the fallback is to hold `lift` at `None` for a
+measured settle time after `app_active` returns, so the captured quad shows through the animation.
+
+
+### 6. Tests and checks
+
+- A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, keyboard_owner }`.
+- **Gate stage `native`**, non-headless on the gate's private desktop (spike 5 decides whether foreground and
+  `WindowFromPoint` work there; if not, it runs on the real desktop behind the foreground-run ask): a page click makes
+  the host foreground and the page receives it; Ctrl+K cuts a hole at the popup, hands the foreground to the app, and
+  characters typed right after it reach the palette and not the page;
+  minimize and restore show no host outside the pane; killing the host leaves nothing placed and the
+  foreground on the app.
+- **Guard.** `layer_painter` and `Painter::new` on a non-`Background` layer draw outside any Area, so a lifted host
+  would hide them. A limits-style check in `crates/gate` fails on a new call site; its allowlist holds today's
+  graph-only and transition sites and only shrinks.
+- **Acceptance**, each on request since it takes the foreground: keylat lifted median at most 19 ms, p90 recorded (`-HostPixel`
+  adapted, since it moves the host itself); g2 drag lag 0; a3 popup median about 34 ms, with p90 and max recorded;
+  `foreground-watch.ps1 -Visible -Permissive` no steal, run with the app in the background behind a fullscreen window
+  while its pages load and play; a mixed-DPI move across monitors; IME candidates at the caret; Ctrl+wheel and Ctrl+click on a
+  lifted page; the full gate. A steal blocks the merge; there is no runtime switch.
+
+## End-state fit
+
+| Change | Location | Replaces | Deletes |
+|---|---|---|---|
+| Final window form, wndproc cases, owner at spawn | `manifold-view-webview2/src/window.rs`, `main.rs` | Off-screen `WS_OVERLAPPEDWINDOW` window | `hide_from_taskbar` and its call (`window.rs:115`, `main.rs:309`) unless spike 1 finds a taskbar button; the startup `MoveFocus` and "never foreground" comments (`main.rs:245-247`, `window.rs:52-59`); "off-screen" and `WS_OVERLAPPEDWINDOW` wording, re-grepped (`window.rs:1-18,42-49`, `main.rs:184,209,227`, `ask.rs:119`, `download.rs:3`, `popup.rs:6`); `create_hidden_window` renamed |
+| No deadlock through the owner | `process_manager.rs`, host `main.rs` | The bounded events channel; the sleep in `retry_while_busy` | `EVENTS_CAP`, its back-pressure comments (`view_io.rs:26-28`, `process_manager.rs:807`); `fake_fed`'s `SyncSender` |
+| `app_claims_chord` and `APP_CHORDS` | `manifold-view-protocol` | `claims_chord`'s matching in `shortcuts.rs` | The `mods`, `key` and `codes` columns of `Chord` |
+| `app_active` | `native_host`, `event_loop/frame.rs` | winit `Focused` as the Windows focus-loss trigger | The `Focused` arm's `on_window_focus` call on Windows |
+| Docs | PARKED "Native hosting" (status line points here), "Input fidelity gaps" (F-keys, repeat and real-focus parts; its `shortcuts.rs` `CHORDS` evidence), `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, the `Focused` trigger described in `crates/gate/src/focus.rs`'s header, `on_window_focus`'s doc comment and `2026-10-07-link-gestures-design.md` | Stale lines | Stale lines |
+
+## Spikes before building
+
+The plan's first phase is these spikes, in order, ending in a recorded go/no-go; build tasks cover only the go path; the unbounded channel and the chord
+table stand alone and may land first. Items marked **stop** are go/no-go: if one fails, work stops and the design comes
+back for the in-process DComp fallback (s3). The rest pick a branch stated above.
+1. **stop:** a host created owned, `WS_POPUP` and layered still captures (frame rate within 10% of today's, correct pixels,
+   parked and lifted) and draws natively (the old capture rejected these styles,
+   `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`), and so does the unowned headless form; parked hosts
+   of other tabs leave Alt+Tab and minimize alone; after restore the first frame arrives within two frames. Branch: a
+   taskbar button keeps `hide_from_taskbar`.
+2. **stop:** `SetForegroundWindow` works on a `WS_EX_NOACTIVATE` window from the window-call thread, and from the host
+   to the app after keyboard-only input. Branches: with browser accelerators off, `AcceleratorKeyPressed` still fires
+   for every `APP_CHORDS` entry, Escape and an Alt chord (else accelerators stay on and the handler marks WebView2's
+   window-opening ones handled); `MoveFocus` runs on every host foreground edge (else `WM_ACTIVATE`); what activates
+   the host on a forwarded press (f2); the foreground hook reports the host; Alt+F4 and Alt+Space reach the owner
+   through the wndproc; the app retakes the foreground when its foreground host dies.
+3. The app's caption while its host is foreground (else the `WM_NCACTIVATE` answer); no key stays held in the page or
+   in winit across a hand-over either way (Ctrl held across the hand-back, then a click).
+4. Restore under no transitions shows no host before the app (§5); the foreground hook fires before Windows hides
+   the host on minimize.
+5. Foreground, `WindowFromPoint` and the foreground hook on the gate desktop (else headless keeps winit `Focused`).
+6. A suspended host does not freeze the app's minimize or exit (Windows sends to owned windows synchronously); else a
+   watchdog kills a host that stops pumping.
+
+Spikes 2 and 6 pass on 20 of 20 trials; a hang over 2 s fails.
