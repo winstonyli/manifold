@@ -23,10 +23,6 @@ pub(crate) const REFUSED_BLOCKED_AFTER: Duration = Duration::from_millis(50);
 /// How long closing a tab waits for its queue and `Shutdown` to go out, counted from the first `Writer::shutdown`.
 pub(crate) const SHUTDOWN_FLUSH: Duration = Duration::from_millis(200);
 
-/// Engine messages, frames aside, waiting for the app (`process_manager::spawn_reader_thread`). Full, the reader
-/// waits and the engine backs up on its own pipe; no message is dropped (survey E3).
-pub(crate) const EVENTS_CAP: usize = 256;
-
 /// The newest frame an engine reported. Only the newest is ever drawn, so a slow app holds one per tab, never a
 /// queue of them (survey E3).
 pub(crate) struct Frame {

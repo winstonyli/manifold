@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 # Native hosting of the focused WebView2 tab: implementation plan
 

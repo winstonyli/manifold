@@ -330,12 +330,12 @@ impl ViewTab {
     /// reads what the app sends it (`HostToView`), timing out after 200 ms when nothing more comes; the sender
     /// feeds the tab's events as its reader would.
     #[cfg(test)]
-    pub(crate) fn fake_fed(kind: ViewKind) -> (ViewTab, FakePeer, mpsc::SyncSender<ViewToHost>) {
+    pub(crate) fn fake_fed(kind: ViewKind) -> (ViewTab, FakePeer, mpsc::Sender<ViewToHost>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback");
         let host = std::net::TcpStream::connect(listener.local_addr().expect("local addr")).expect("connect");
         let (peer, _) = listener.accept().expect("accept");
         peer.set_read_timeout(Some(Duration::from_millis(200))).expect("read timeout");
-        let (feed, events_rx) = mpsc::sync_channel(view_io::EVENTS_CAP);
+        let (feed, events_rx) = mpsc::channel();
         let tab = ViewTab {
             kind,
             socket_id: String::new(),
@@ -804,8 +804,8 @@ fn is_spawn_header(line: &str) -> bool {
 /// side to rebuild (`tabs::after_crash`). The app refuses such a host before spawning it when it can read its stamp
 /// (`OnDisk::skew`); this is the backstop for one it cannot.
 ///
-/// Frames go to `frame` (newest wins); everything else goes through a channel of `view_io::EVENTS_CAP`, whose
-/// `send` waits while the app is that far behind (survey E3).
+/// Frames go to `frame` (newest wins); everything else goes through an unbounded channel, so the reader never waits
+/// and an engine's pipe write always finishes (native hosting §1).
 ///
 /// A WSL host's download paths are put in the app's terms here (`in_app_terms`), before anything stores, shows or
 /// reveals them.
@@ -815,7 +815,7 @@ fn spawn_reader_thread<S: std::io::Read + std::io::Write + Send + 'static>(
     runtime: HostRuntime,
     wake: view_io::Wake,
 ) -> mpsc::Receiver<ViewToHost> {
-    let (tx, rx) = mpsc::sync_channel(view_io::EVENTS_CAP);
+    let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let lost = || ViewToHost::Crashed { reason: "view-host connection lost".to_string() };
         let skew = match from_view.recv_version() {

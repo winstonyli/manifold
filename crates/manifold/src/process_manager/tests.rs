@@ -139,7 +139,7 @@ fn frame(n: u32) -> ViewToHost {
     ViewToHost::FrameReady { generation: 1, width: n, height: 1, damage: None, pixels: None }
 }
 
-/// Frames never wait in the events channel (survey E3): a burst of them ahead of a message leaves the message first.
+/// Frames never wait in the events channel (they take the newest-wins `frame` slot instead): a burst of them ahead of a message leaves the message first.
 #[test]
 fn frames_never_queue_on_the_events_channel() {
     let (rx, frame, wakes) = reader_fed(HostRuntime::Native, |stream| {
@@ -248,26 +248,10 @@ fn piled_up_frames_union_their_rows() {
     }
 }
 
-/// `counter` once it has not moved for `quiet`, or at `deadline`. The `quiet` sleep proves an absence: nothing more
-/// got through.
-fn still_at(counter: &AtomicUsize, quiet: Duration, deadline: Duration) -> usize {
-    let end = std::time::Instant::now() + deadline;
-    let mut last = counter.load(Ordering::SeqCst);
-    while std::time::Instant::now() < end {
-        std::thread::sleep(quiet);
-        let now = counter.load(Ordering::SeqCst);
-        if now == last {
-            return now;
-        }
-        last = now;
-    }
-    last
-}
-
-/// The events channel is bounded (survey E3): an app that stops draining it stops the reader, which stops the engine
-/// on its pipe, and no message is lost.
+/// The events channel is unbounded (native hosting §1): an app that stops draining never stops the reader or the
+/// engine, and no message is lost.
 #[test]
-fn an_app_that_stops_draining_stops_the_reader_and_loses_nothing() {
+fn an_app_that_stops_draining_never_stops_the_engine() {
     const N: usize = 1000;
     let written = Arc::new(AtomicUsize::new(0));
     let progress = Arc::clone(&written);
@@ -281,8 +265,12 @@ fn an_app_that_stops_draining_stops_the_reader_and_loses_nothing() {
             progress.store(i + 1, Ordering::SeqCst);
         }
     });
-    let stalled_at = still_at(&written, Duration::from_millis(300), Duration::from_secs(20));
-    assert!(stalled_at < N, "the engine wrote all {N} while the app read none: the channel is unbounded");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while written.load(Ordering::SeqCst) < N && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let wrote = written.load(Ordering::SeqCst);
+    assert_eq!(wrote, N, "the engine stalled after {wrote} of {N} while the app read none: the channel is bounded");
     for i in 0..N {
         match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
             ViewToHost::Cookies(s) => assert_eq!(s.trim_start_matches('0').parse::<usize>().unwrap_or(0), i),
