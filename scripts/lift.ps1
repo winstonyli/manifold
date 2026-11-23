@@ -617,7 +617,10 @@ function Check-s1 {
         $sw = $as.sw
     } finally { [K]::Press(0x1B, $true); [K]::Press(0x1B, $false); [K]::Press(0x12, $false) }
     "  alt+tab: $($sw.Count) items; host among them: $(@($sw -like '*webview2-host*').Count); items: $($sw -join ' | ')"
-    $sw.Count -gt 0 -and @($sw -like '*webview2-host*').Count -eq 0
+    # Neither UIA client (managed, or native COM: scratch probe 2026-11-22) usually sees below the switcher's XAML island
+    # (InputSite); it read 16 items in 1 launch of 6. An unreadable list asserts nothing; the listing rule and the
+    # taskbar scan above carry the verdict.
+    if ($sw.Count) { @($sw -like '*webview2-host*').Count -eq 0 } else { '  alt+tab: list unreadable, not asserted' }
     Wait-Until { [K]::Foreground($h) } 10 'app foreground after alt+tab'
     [K]::Show($h, 6)
     Wait-Until { -not [K]::Visible($hw) } 5 'host hidden on minimize'
