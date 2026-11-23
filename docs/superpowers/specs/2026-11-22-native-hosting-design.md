@@ -162,7 +162,7 @@ missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with
 `app_wants_keyboard = shortcuts::text_field_has_keys(ctx) || modal_open()` (`modal_open` already counts asks;
 `text_field_has_keys` covers Ctrl+K, the address bar, find bar and rename fields). egui's
 `egui_wants_keyboard_input` is not used: it is true for any focused widget (egui `context.rs:2986`), so a clicked
-button would hold the keyboard. *(Pending the user's Decide m.)*
+button would hold the keyboard. *(Decided m1, 2026-11-22.)*
 
 While `app_active` holds, no mouse button is down and no size/move loop runs (`GUI_INMOVESIZE`), an owner that
 differs from the foreground window gets it:
@@ -207,7 +207,7 @@ extra Shift is ignored when Ctrl or Alt is required. The app's `Chord` rows in `
 with a unit test that replaying each `APP_CHORDS` entry fires its action. Both sides match physical keys, as
 `claims_chord` does today: the app converts winit's physical code to `KeyCode`, and `accel.rs` converts the event's
 scan code (`PhysicalKeyStatus`), not its layout-dependent virtual key. `KeyCode` gains F1, F2, F5, F12, `=`, `-`, and
-numpad `+`, `-`, `0`, with `produces_text` handling (they type text, so they count as text keys; *pending the user's Decide o*) and the WebKit and Servo key tables checked, as the `KeyCode` docs
+numpad `+`, `-`, `0`, with `produces_text` handling (they type text, so they count as text keys; decided o1, 2026-11-22) and the WebKit and Servo key tables checked, as the `KeyCode` docs
 require.
 
 The host sets `AreBrowserAcceleratorKeysEnabled(false)`: WebView2's own windows (Ctrl+S, O, U, N, H, J) cannot open,

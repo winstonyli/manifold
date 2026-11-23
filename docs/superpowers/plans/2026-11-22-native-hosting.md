@@ -11,7 +11,7 @@ status: draft
 
 **Tech Stack:** Rust; winit 0.30, egui 0.36.2; `windows-sys` 0.59 (app, gate), `windows` 0.62 and `webview2-com` 0.39.1 (host); PowerShell probe harness.
 
-**Spec:** `docs/superpowers/specs/2026-11-22-native-hosting-design.md` (approved 2026-11-22, l1; i1 window-call thread, j1 unbounded events channel, No transitions for §5). Tasks 5 and 9 assume the recommended answers to the open Decides o (`produces_text`) and m (`app_wants_keyboard`); the user's answers go into the spec, replacing its "pending" marks, before Task 5 starts.
+**Spec:** `docs/superpowers/specs/2026-11-22-native-hosting-design.md` (approved 2026-11-22, l1; i1 window-call thread, j1 unbounded events channel, No transitions for §5). Decided 2026-11-22: m1 (`app_wants_keyboard` is a text field or modal), o1 (keep `produces_text`), p1 (AppKey queues in `NativeHost.app_keys`).
 
 ## Global Constraints
 
@@ -267,7 +267,7 @@ Rules (spec §3):
 - Produces: `fn keyboard_owner(lift: Option<&Lift>, app_wants_keyboard: bool, held: bool) -> Owner` (the desired owner); `fn handover(owner: Owner, foreground: u64, app: u64, app_active: bool, button_down: bool, in_size_move: bool) -> Option<Owner>` (the window the foreground must move to); `App::apply_handover(&mut self, to: Owner)`; `App::page_modifiers(&self) -> u8`; `NativeHost.hold: Option<Instant>`, `NativeHost.requested_app: bool`; `const CHORD_HOLD: Duration = Duration::from_millis(250)`.
 
 Rules (spec §3):
-- `app_wants_keyboard = shortcuts::text_field_has_keys(ctx) || self.modal_open()` (Decide m).
+- `app_wants_keyboard = shortcuts::text_field_has_keys(ctx) || self.modal_open()` (m1).
 - `in_size_move` is `GetGUIThreadInfo(0)`'s `flags & GUI_INMOVESIZE` (false off Windows), read in `place_native`: no window subclass, and the frames the drag draws re-run the rule after it.
 - `button_down` is `ctx.input(|i| i.pointer.any_down()) || physical_buttons_down()` (`GetAsyncKeyState` of VK_LBUTTON, VK_RBUTTON, VK_MBUTTON; false off Windows): the hook's edge for a click arrives before winit delivers that click.
 - `place_native` writes `owner = keyboard_owner(..)`, then calls `apply_handover(to)` with `to = handover(owner, foreground, ..)` when `Some`. `handover` returns `App` whenever a host is foreground and the owner is not that host (so Ctrl+Tab from `a` to `b` goes through the app), and `Host(h)` when the app is foreground and the owner is `Host(h)`. `apply_handover(App)`: unless `requested_app`, set it and queue `HostToView::ForegroundToApp` to `tab_of_hwnd(foreground)` (once; it clears on the host→app edge or when `to` stops being `App`); post `host_foreground: None`. `apply_handover(Host(h))`: `release_page_keys()` and clear `page_input.key_modifiers` (both idempotent: a second call finds nothing held); post `host_foreground: Some(h)`.
