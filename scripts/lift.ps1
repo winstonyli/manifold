@@ -58,7 +58,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -200,6 +200,8 @@ public static class K {
   public static bool OnScreen(POINT p) { return MonitorFromPoint(p, 0) != IntPtr.Zero; }
   public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
+  // A 1 px cursor move and back: input for the window under the cursor, so an idle egui app draws a frame.
+  public static void Nudge(POINT p) { SetCursorPos(p.X + 1, p.Y); Thread.Sleep(30); SetCursorPos(p.X, p.Y); }
   public static void Click(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
   // --- f2: who takes the foreground on a page click ---
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -221,6 +223,15 @@ public static class K {
   // --- t1 behaviour / t3 accelerator checks ---
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
   public static IntPtr AtHwnd(POINT p) { return GetAncestor(WindowFromPoint(p), 2); }
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  public static IntPtr Owner(IntPtr h) { return GetWindow(h, 4); }
+  public static long ExStyle(IntPtr h) { return GetWindowLongPtr(h, -20).ToInt64(); }
+  public static bool Iconic(IntPtr h) { return IsIconic(h); }
+  // Visible and its window rect holds p: WindowFromPoint skips a click-through (layered, transparent) window.
+  public static void Press(byte vk, bool down) { keybd_event(vk, 0, down ? 0u : 2u, UIntPtr.Zero); }
+  public static IntPtr FgHwnd() { return GetForegroundWindow(); }
+  public static bool Holds(IntPtr h, POINT p) { RECT r; GetWindowRect(h, out r); return IsWindowVisible(h) && p.X >= r.L && p.X < r.R && p.Y >= r.T && p.Y < r.B; }
   public static bool Visible(IntPtr h) { return IsWindowVisible(h); }
   public static void Show(IntPtr h, int cmd) { ShowWindow(h, cmd); }
   public static void NoTopmost(IntPtr h) { SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, 0x13); }
@@ -358,7 +369,7 @@ Set-Content -Encoding ascii "$work\latc.html" @'
 <script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()
 let d=0;addEventListener('mousedown',()=>{document.title='down '+(++d)},true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm' }[$Check] + '.html'
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
@@ -525,6 +536,119 @@ function Check-gate {
     "  after Esc: hole closed $closed; hole centre window $([K]::At($c)), pixel $('{0:X6}' -f [K]::Pixel($c))"
     'lift log (this launch):'
     Get-Content $llog -EA 0 | Select-Object -Last 12 | ForEach-Object { "  $_" }
+}
+# S1 (native hosting plan): the host window is created owned by the app, WS_POPUP, layered and click-through; the app
+# moves it over the pane and parks it at -32000 while an egui area meets the pane or %TEMP%\manifold-lift.off exists.
+# Click-through hides it from WindowFromPoint, so the host is found by owner and rect. Per state it counts capture
+# frames and page frames over 2 s; then times the first capture frame after a restore, and (enumwin) dumps every host
+# window's owner, ex-style, visibility and iconic state, the Alt+Tab switcher's items and the taskbar's buttons.
+# Emits a bool per pass condition, for -Verdict.
+function Check-s1 {
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
+    $hosts = @([K]::WindowsOf($kids, 'manifold-webview2-host'))
+    $hw = @($hosts | Where-Object { [K]::Holds($_, $pt) })[0]
+    if (-not $hw) { throw "s1: no host window holds the probe ($($hosts.Count) hosts: $(($hosts | ForEach-Object { [K]::Rect($_) }) -join '; '))" }
+    $hpid = [K]::Pid($hw); $flog = Join-Path $env:TEMP 'manifold-frames.log'; $off = Join-Path $env:TEMP 'manifold-lift.off'
+    $llog = Join-Path $env:TEMP 'manifold-lift.log'
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+    $frames = { @(Get-Content $flog -EA 0 | Where-Object { $_ -like "$hpid *" }).Count }
+    $count = { param($t) if ($t -match '(visible|hidden) (\d+)') { @($Matches[1], [int]$Matches[2]) } else { @('?', 0) } }
+    $phase = {
+        param($label)
+        $f0 = & $frames; $a = & $count ([K]::Title($h)); Start-Sleep -Seconds 2; $f1 = & $frames; $b = & $count ([K]::Title($h))
+        '  {0,-24} capture frames {1,4}; page frames {2,4} ({3} -> {4}); host {5} probe pixel {6:X6}' -f $label, ($f1 - $f0), ($b[1] - $a[1]), $a[0], $b[0], [K]::Rect($hw), [K]::Pixel($pt)
+        ($f1 - $f0) -gt 0
+    }
+    # This process is system-DPI-aware, so -32000 near a monitor of another DPI reads scaled (-26051, 125% over 100%):
+    # parked means the host's rect meets no screen, in this process's coordinates.
+    $parked = { $r = [K]::Bounds($hw); $wr = New-Object System.Drawing.Rectangle($r.L, $r.T, ($r.R - $r.L), ($r.B - $r.T)); -not @([System.Windows.Forms.Screen]::AllScreens | Where-Object { $_.Bounds.IntersectsWith($wr) }) }
+    $dump = {
+        param($label)
+        "  enumwin, $label (app iconic $([K]::Iconic($h))):"
+        foreach ($w in @([K]::WindowsOf($kids, 'manifold-webview2-host'))) {
+            $x = [K]::ExStyle($w)
+            # Alt+Tab and the taskbar list a visible window that is unowned or WS_EX_APPWINDOW, and not WS_EX_TOOLWINDOW
+            # or WS_EX_NOACTIVATE without WS_EX_APPWINDOW.
+            $listed = [K]::Visible($w) -and -not ($x -band 0x80) -and (([K]::Owner($w) -eq [IntPtr]::Zero -and -not ($x -band 0x08000000)) -or ($x -band 0x40000))
+            '    pid {0} hwnd {1}: owner {2} exstyle {3:X8} visible {4} iconic {5} rect {6}; listed by the rule {7}' -f [K]::Pid($w), $w, [K]::Owner($w), $x, [K]::Visible($w), [K]::Iconic($w), [K]::Rect($w), $listed
+            [K]::Owner($w) -eq $h
+            -not $listed
+            -not [K]::Iconic($w)
+        }
+        $tray = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')))
+        $names = if ($tray) { @($tray.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) } else { @() }
+        "    taskbar: $($names.Count) named elements; host among them: $(@($names -like '*webview2-host*').Count); manifold: $(@($names -like '*manifold*') -join ' | ')"
+        $tray -and @($names -like '*webview2-host*').Count -eq 0
+    }
+    "s1: host pid $hpid, hwnd $hw, $($hosts.Count) hosts"
+    Wait-Until { [K]::Foreground($h) } 10 'app foreground'
+    & $phase 'lifted, app active'
+    # The off file is no app event, so a nudge gives the idle app the frame that reads it.
+    try {
+        New-Item -ItemType File -Force $off | Out-Null; [K]::Nudge($pt)
+        $pk = Try-Until { & $parked } 5
+        "  off file: host parked $pk; host $([K]::Rect($hw)) visible $([K]::Visible($hw)) iconic $([K]::Iconic($hw))"
+        $pk
+        & $phase 'parked (off file)'
+    } finally { Remove-Item $off -EA 0 }
+    [K]::Nudge($pt)
+    Wait-Until { [K]::Holds($hw, $pt) } 5 'host lifted again'
+    $form = New-Object System.Windows.Forms.Form
+    $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.ShowInTaskbar = $false
+    $form.BackColor = [System.Drawing.Color]::Magenta; $form.TopMost = $true; $wr = [K]::Bounds($h); [K]::NoTopmost($h)
+    $form.Location = New-Object System.Drawing.Point(($wr.L - 20), ($wr.T - 20)); $form.Size = New-Object System.Drawing.Size(($wr.R - $wr.L + 40), ($wr.B - $wr.T + 40))
+    try {
+        $form.Show(); [System.Windows.Forms.Application]::DoEvents(); [void][K]::Foreground($form.Handle)
+        Wait-Until { [System.Windows.Forms.Application]::DoEvents(); [K]::Pixel($pt) -eq 0xFF00FF } 5 'form over the app'
+        & $phase 'lifted, fully covered'
+    } finally { $form.Close(); $form.Dispose() }
+    Wait-Until { [K]::Foreground($h) } 10 'app foreground after cover'
+    [K]::NoTopmost($h)
+    & $dump 'app shown'
+    # Alt+Tab held open: the switcher's items by name.
+    $sw = @()
+    try {
+        [K]::Press(0x12, $true); [K]::Press(0x09, $true); [K]::Press(0x09, $false)
+        $li = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        # The Windows 11 switcher is a top-level XamlExplorerHostIslandWindow; it need not be the foreground window.
+        $isl = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'XamlExplorerHostIslandWindow')
+        $as = @{ sw = @() }
+        [void](Try-Until { $as.sw = @([System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $isl) | ForEach-Object { $_.FindAll('Descendants', $li) } | ForEach-Object { $_.Current.Name }); $as.sw.Count -gt 0 } 3)
+        $sw = $as.sw
+    } finally { [K]::Press(0x1B, $true); [K]::Press(0x1B, $false); [K]::Press(0x12, $false) }
+    "  alt+tab: $($sw.Count) items; host among them: $(@($sw -like '*webview2-host*').Count); items: $($sw -join ' | ')"
+    $sw.Count -gt 0 -and @($sw -like '*webview2-host*').Count -eq 0
+    Wait-Until { [K]::Foreground($h) } 10 'app foreground after alt+tab'
+    [K]::Show($h, 6)
+    Wait-Until { -not [K]::Visible($hw) } 5 'host hidden on minimize'
+    [void](& $phase 'app minimized') # the hidden host may draw nothing; the dump below checks it stays non-iconic
+    & $dump 'app minimized'
+    $f0 = & $frames; $tR = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    [K]::Show($h, 9)
+    Wait-Until { [K]::Foreground($h) } 10 'foreground after restore'
+    # A hashtable carries the time out of the scriptblock (a plain assignment there is local to the call).
+    $rs = @{ tV = $null }; [void](Try-Until { if (-not $rs.tV -and [K]::Holds($hw, $pt)) { $rs.tV = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }; [bool]$rs.tV } 5)
+    $tV = $rs.tV
+    if (-not $tV) { "  restore: host not back after 5 s: rect $([K]::Rect($hw)) visible $([K]::Visible($hw)) iconic $([K]::Iconic($hw)); app $([K]::Rect($h)) iconic $([K]::Iconic($h))" }
+    Start-Sleep -Milliseconds 500
+    $ts = @(Get-Content $flog -EA 0 | Where-Object { $_ -like "$hpid *" } | ForEach-Object { [long]($_ -split ' ')[1] })
+    $after = @($ts | Where-Object { $_ -ge $tR }); $gaps = @(for ($i = 1; $i -lt $ts.Count; $i++) { $ts[$i] - $ts[$i - 1] }) | Where-Object { $_ -gt 0 }
+    $frameMs = [math]::Max(16.7, [double](Median $gaps))
+    $first = if ($after.Count) { $after[0] - $tR } else { -1 }
+    '  restore: first capture frame {0} ms after ShowWindow (frame {1:N1} ms); host back over the pane after {2} ms' -f $first, $frameMs, $(if ($tV) { $tV - $tR } else { 'never' })
+    $first -ge 0 -and $first -le 2 * $frameMs
+    [bool]$tV
+    $n0 = @(Get-Content $llog -EA 0).Count
+    [K]::Chord([byte[]]@(0x11), [byte]0x4B)   # Ctrl+K: the omnibar popup meets the pane
+    $pk = Try-Until { & $parked } 3
+    "  ctrl+k: host parked $pk; probe pixel $('{0:X6}' -f [K]::Pixel($pt))"
+    $pk
+    [K]::Chord([byte[]]@(), [byte]0x1B)
+    $back = Try-Until { [K]::Holds($hw, $pt) } 3
+    "  esc: host lifted again $back"
+    $back
+    'lift log (this launch):'
+    Get-Content $llog -EA 0 | Select-Object -Skip ([math]::Max(0, $n0 - 12)) | ForEach-Object { "  $_" }
 }
 # a3: does a hole land in the same composed frame as the popup it uncovers? One launch alternates (A B B A) the host
 # lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and
