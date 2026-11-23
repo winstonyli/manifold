@@ -1,6 +1,6 @@
 <#
 .PARAMETER Verdict
-<passes>/<trials>, for example 20/20. With -Check, counts a launch as a passing trial when its check returns $true,
+<passes>/<trials>, for example 20/20. With -Check, sets the launch count (-Order cycles) and counts a launch as passing when its check emits a $true and no $false,
 then prints `VERDICT pass k/n` and exits 1 when k is below <passes> (or fewer than <trials> trials ran).
 #>
 # Probe harness for the native hosting spikes (docs/superpowers native hosting plan): a fork of keylat.ps1, grown through
@@ -13,8 +13,9 @@ then prints `VERDICT pass k/n` and exits 1 when k is below <passes> (or fewer th
 #            [-Check <name>] [-Verdict <passes>/<trials>]
 #
 # -Check runs one named check per launch (the ValidateSet below; each is a Check-<name> function, in this file or in
-# g2checks.ps1, whose page is mapped in $page). With -Verdict each launch is one trial: it passes when its check
-# returns $true (and does not throw; a throw, such as a Wait-Until timeout, prints and fails the trial). After all
+# g2checks.ps1, whose page is mapped in $page). With -Verdict each launch is one trial, and <trials> sets the number of
+# launches (-Order is cycled to that length). A check's [bool] outputs are its assertions: the trial passes when it
+# emitted at least one and none is $false (a throw, such as a Wait-Until timeout, also fails it). Void any other bool. After all
 # trials the script prints `VERDICT pass k/n` and exits 1 when k is below <passes>. Without -Verdict a check's
 # result is ignored. A check that prints only measurements returns nothing, so it never passes a -Verdict.
 #
@@ -60,7 +61,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Verdict) {
-    if ($Check -eq 'trials') { throw '-Verdict needs a -Check (a trial passes when its check returns $true)' }
+    if ($Check -eq 'trials') { throw '-Verdict needs a -Check (a trial passes when its check emits a $true and no $false)' }
     $vPasses = [int]($Verdict -split '/')[0]; $vWant = [int]($Verdict -split '/')[1]
     $vOk = 0; $vRun = 0
 }
@@ -79,6 +80,7 @@ $names = @($exes.Keys)
 if ($false) { throw 'need two builds to compare (or -HostPixel)' }
 $Order = if ($Order) { @($Order -split ',') } else { @($names[0], $names[-1], $names[-1], $names[0]) }
 foreach ($o in $Order) { if (-not $exes.Contains($o)) { throw "-Order names '$o', which is not a -Build" } }
+if ($Verdict -and $Order.Count -lt $vWant) { $Order = @(1..$vWant | ForEach-Object { $Order[($_ - 1) % $Order.Count] }) } # -Verdict n sets the launch count
 
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text; using System.Threading;
@@ -770,9 +772,10 @@ try {
             Start-Sleep -Milliseconds 300; "foreground after click: $([K]::Fg())"
             if ($Check -ne 'trials') {
                 if (-not $Verdict) { & "Check-$Check"; continue }
-                $vRun++; $vLast = $null
-                try { & "Check-$Check" | ForEach-Object { if ($_ -is [bool]) { $vLast = $_ } else { $_ } } }
-                catch { "trial $vRun threw: $($_.Exception.Message)"; $vLast = $false }
+                $vRun++; $vBools = @()
+                try { & "Check-$Check" | ForEach-Object { if ($_ -is [bool]) { $vBools += $_ } else { $_ } } }
+                catch { "trial $vRun threw: $($_.Exception.Message)"; $vBools = @($false) }
+                $vLast = ($vBools.Count -gt 0 -and $vBools -notcontains $false)
                 if ($vLast -eq $true) { $vOk++ }
                 "trial $vRun`: $(if ($vLast -eq $true) { 'pass' } else { 'FAIL' })"
                 continue
