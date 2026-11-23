@@ -3,6 +3,7 @@
 <passes>/<trials>, for example 20/20. With -Check, sets the launch count (-Order cycles) and counts a launch as passing when its check emits a $true and no $false,
 then prints `VERDICT pass k/n` and exits 1 when k is below <passes> (or fewer than <trials> trials ran).
 #>
+
 # Probe harness for the native hosting spikes (docs/superpowers native hosting plan): a fork of keylat.ps1, grown through
 # the overlay and keylat surveys. Every mode launches a real manifold window and takes the foreground, so ask before
 # each run and launch it through ~/.claude/runs/run.ps1 (-Kind probe -Priority Normal). Always needs -Build name=exe.
@@ -17,7 +18,8 @@ then prints `VERDICT pass k/n` and exits 1 when k is below <passes> (or fewer th
 # launches (-Order is cycled to that length). A check's [bool] outputs are its assertions: the trial passes when it
 # emitted at least one and none is $false (a throw, such as a Wait-Until timeout, also fails it). Void any other bool. After all
 # trials the script prints `VERDICT pass k/n` and exits 1 when k is below <passes>. Without -Verdict a check's
-# result is ignored. A check that prints only measurements returns nothing, so it never passes a -Verdict.
+# result is ignored. A check that prints only measurements returns nothing, so it never passes a -Verdict. A throw
+# before the first check (page load, foreground, -ClientSize) stops the run with no VERDICT line, exit non-zero.
 #
 # -HostPixel also times the page in the WebView2 host's own window, in the same trials: it moves the host window that
 # shows the page (a launch has one `manifold-webview2-host` window per host process, and only the shown tab's has the
@@ -777,7 +779,7 @@ try {
                 catch { "trial $vRun threw: $($_.Exception.Message)"; $vBools = @($false) }
                 $vLast = ($vBools.Count -gt 0 -and $vBools -notcontains $false)
                 if ($vLast -eq $true) { $vOk++ }
-                "trial $vRun`: $(if ($vLast -eq $true) { 'pass' } else { 'FAIL' })"
+                "trial ${vRun}: $(if ($vLast -eq $true) { 'pass' } else { 'FAIL' })"
                 continue
             }
             Wait-Until { [K]::Foreground($h) } 10 'foreground again'
