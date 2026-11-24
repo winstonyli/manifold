@@ -58,7 +58,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -233,6 +233,7 @@ public static class K {
   [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
   public static IntPtr Owner(IntPtr h) { return GetWindow(h, 4); }
   public static long ExStyle(IntPtr h) { return GetWindowLongPtr(h, -20).ToInt64(); }
+  public static long Style(IntPtr h) { return GetWindowLongPtr(h, -16).ToInt64(); }
   public static bool Iconic(IntPtr h) { return IsIconic(h); }
   // Visible and its window rect holds p: WindowFromPoint skips a click-through (layered, transparent) window.
   public static void Press(byte vk, bool down) { keybd_event(vk, 0, down ? 0u : 2u, UIntPtr.Zero); }
@@ -375,7 +376,7 @@ Set-Content -Encoding ascii "$work\latc.html" @'
 <script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()
 let d=0;addEventListener('mousedown',()=>{document.title='down '+(++d)},true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3' }[$Check] + '.html'
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
@@ -658,6 +659,18 @@ function Check-s1 {
     $back
     'lift log (this launch):'
     Get-Content $llog -EA 0 | Select-Object -Skip ([math]::Max(0, $n0 - 12)) | ForEach-Object { "  $_" }
+}
+# S2 baseline: does Alt+Space open a window menu on today's app (run with a build not named lift*, so no host is
+# lifted)? Prints the app window's caption and sysmenu styles and whether a #32768 menu appeared; no bool.
+function Check-altspace {
+    # The launch click leaves the foreground on the host window even unlifted (f2), so give it to the app first.
+    if (-not (Try-Until { [void][K]::Foreground($h); [K]::IsForeground($h) } 3)) { "altspace: app not foreground ($([K]::Fg())), not sent"; return }
+    $s = [K]::Style($h)
+    "altspace: app style 0x$('{0:x8}' -f $s) caption $(($s -band 0xC00000) -eq 0xC00000) sysmenu $(($s -band 0x80000) -ne 0); foreground $([K]::Fg())"
+    [K]::Chord([byte[]]@(0x12), [byte]0x20)
+    $m = Try-Until { [K]::MenuOf($p.Id) -ne [IntPtr]::Zero } 1
+    "altspace: menu $([bool]$m) ($([K]::MenuOf($p.Id))); foreground $([K]::Fg())"
+    [K]::Chord([byte[]]@(), [byte]0x1B)
 }
 # S2 (native hosting plan): foreground hand-over and the host's keyboard. After the launch click the lifted host is the
 # foreground window; each of the 26 chord keys of shortcuts.rs (then Escape) is typed at it. The host's
