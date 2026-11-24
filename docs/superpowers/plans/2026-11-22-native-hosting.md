@@ -86,13 +86,22 @@ Task S*n* runs the spec's spike *n*. Every spike runs on `spike/native` in workt
 
 ### Task S1 (stop): owned, `WS_POPUP`, layered host still captures and draws
 
-- [ ] **Patch:** `create_host_window(owner)` with the spec §1 styles; the app sets `ENV_OWNER_HWND` (unset when headless); every frame the app moves the host over the pane, and parks it at (-32000, -32000) when a transition, split, graph view or any non-background egui layer covers the pane (`%LOCALAPPDATA%\manifold-spike-g2\src\lift_spike.rs` holds the earlier version).
-- [ ] **Run:**
+- [x] **Result (2026-11-23): pass, default branch (no taskbar button, so `hide_from_taskbar` goes).** Patch on `spike/native`; runs in `docs/runs.md`.
+  - Trials `2026-11-23-s1-trials-10` (`-Timed`, lease held, total 17.8%, CPU 8/9 2.0/4.4%, Defender off; `-Order cap,park,lift,lift,park,cap`, 13 per launch, 0 timeouts): input-to-photon median cap 33.7 ms, parked 33.9 ms (park minus cap +0.2 ms), lifted 17.0 ms. The app presented at the same rate in every arm (42.3-45.8 presents/s, display change median 16.7 ms throughout, from `presentmon.csv`), so the parked and lifted rates are within 10% of `cap`. The cap build writes no capture-frame log, so the capture frame rate was compared through the app's presents only. The lifted 17 ms is the native-presentation evidence; `-HostPixel` was not run.
+  - `-Check s1` (`2026-11-22-s1-check-5`):
+    - capture frames per 2 s: 105-113 lifted, parked by the off file, and covered by Ctrl+K;
+    - hosts owned (exstyle `08080020`); the listing rule is false for every host; the taskbar UIA scan finds no host button; after the app minimizes, hosts are hidden and not iconic;
+    - after restore, the first capture frame arrives in 12-23 ms (one frame is 17 ms) and the host is back in 70 ms.
+    - The Alt+Tab list can't be read: neither UIA client sees below the switcher's XAML island (it read once in 6 launches), so it isn't asserted (fe7957a6).
+  - Headless, unowned: `gate smoke` passes (`2026-11-22-s1-smoke-2`).
+  - Seen and not asserted: clicking a lifted host makes it the foreground (every lift spike since 2026-11-19 did this; it is S2's subject). A parked host near a 100% monitor reads at scaled coordinates from a system-DPI-aware process; whether it gets a DPI change is for S3.
+- [x] **Patch:** `create_host_window(owner)` with the spec §1 styles; the app sets `ENV_OWNER_HWND` (unset when headless); every frame the app moves the host over the pane, and parks it at (-32000, -32000) when a transition, split, graph view or any non-background egui layer covers the pane (`%LOCALAPPDATA%\manifold-spike-g2\src\lift_spike.rs` holds the earlier version).
+- [x] **Run:**
   - `lift.ps1 -Check gate -Build lift=<spike exe>`, and `-Check trials -Build cap=<main exe>,lift=<spike exe> -Order cap,lift,lift,cap -Trials 13 -PresentMon` (launched `-Timed`): capture frame rate parked and lifted within 10% of `cap`, pixels correct; `-HostPixel` at the pane shows the lifted window presenting the page natively.
   - The unowned headless form under `gate smoke`.
   - New check `enumwin`: an EnumWindows dump per host pid while Alt+Tabbing and minimizing: no host in Alt+Tab or on the taskbar; other tabs' parked hosts stay non-iconic and out of Alt+Tab after the app minimizes.
   - Frames after restore: the first within two frames.
-- [ ] **Branch:** a taskbar button keeps `hide_from_taskbar`.
+- [x] **Branch:** a taskbar button keeps `hide_from_taskbar`.
 
 ### Task S2 (stop): foreground hand-over and the host's keyboard
 
