@@ -270,7 +270,7 @@ public static class K {
     int ca; bool ok2 = SpiInt(0x1042, 0, out ca, 0);
     return string.Format("minimize-animation {0}, client-area-animation {1}", ok ? ai.min.ToString() : "?", ok2 ? ca.ToString() : "?");
   }
-  public class Sample { public double t; public uint chrome, pane; public bool hostVisible, appIconic, appAbove; }
+  public class Sample { public double t; public uint chrome, pane; public bool hostVisible, appIconic, appAbove; public IntPtr fg; }
   public static double T0; // the time the last Watch started (the action is taken right after it)
   // True when `below` is not above `app` in the z-order: a walk up from app (GW_HWNDPREV), which sends no messages,
   // unlike WindowFromPoint's WM_NCHITTEST, so a busy app cannot stall the sampler.
@@ -279,7 +279,7 @@ public static class K {
     return true;
   }
   // One screen column holds both points (same x): per composition, one BitBlt of the column plus the host's visibility,
-  // the app's iconic state and whether the app is above `below` (the backdrop), stamped with NowMs. action 6 minimizes
+  // the app's iconic state, whether the app is above `below` (the backdrop) and the foreground window, stamped with NowMs. action 6 minimizes
   // and 9 restores and activates the app at t0 (as a taskbar click does; the caller must own the foreground); no sleeps.
   public static Sample[] Watch(IntPtr app, IntPtr host, IntPtr below, POINT chrome, POINT pane, int action, int maxMs) {
     if (chrome.X != pane.X) throw new Exception("chrome and pane must share a column");
@@ -294,7 +294,7 @@ public static class K {
       do {
         BitBlt(mem, 0, 0, 1, hh, dc, chrome.X, y0, 0x00CC0020); t = NowMs();
         var s = new Sample(); s.t = t; s.chrome = GetPixel(mem, 0, chrome.Y - y0); s.pane = GetPixel(mem, 0, pane.Y - y0);
-        s.hostVisible = IsWindowVisible(host); s.appIconic = IsIconic(app); s.appAbove = Above(app, below); list.Add(s);
+        s.hostVisible = IsWindowVisible(host); s.appIconic = IsIconic(app); s.appAbove = Above(app, below); s.fg = GetForegroundWindow(); list.Add(s);
       } while (t - t0 < maxMs);
     } finally { Thread.CurrentThread.Priority = prio; SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, dc); }
     return list.ToArray();
@@ -1020,7 +1020,7 @@ function Check-restore {
     $form.BackColor = [System.Drawing.Color]::Magenta; $form.TopMost = $false; [K]::NoTopmost($h)
     $form.Location = New-Object System.Drawing.Point(($wr.L - 20), ($wr.T - 20)); $form.Size = New-Object System.Drawing.Size(($wr.R - $wr.L + 40), ($wr.B - $wr.T + 40))
     try {
-        $form.Show(); & $pump
+        $form.Show(); & $pump; $formH = $form.Handle
         Wait-Until { & $pump; [void][K]::Foreground($h); [K]::IsForeground($h) } 5 'app above the form'
         [void](Wait-Still { & $pump; "$([K]::Pixel($chrome)),$([K]::Pixel($pt))" } 0.5 5 'app shown')
         $Cchrome = [K]::Pixel($chrome); $Ppane = [K]::Pixel($pt)
@@ -1048,23 +1048,33 @@ function Check-restore {
     } finally { $form.Close(); $form.Dispose(); [K]::Show($h, 9) }
     $gap = { param($s) $g = @(for ($i = 1; $i -lt $s.Count; $i++) { $s[$i].t - $s[$i - 1].t }); if ($g.Count) { '{0} samples, gap mean {1:N1} max {2:N1} ms' -f $s.Count, ($g | Measure-Object -Average).Average, ($g | Measure-Object -Maximum).Maximum } else { "$($s.Count) samples" } }
     "  minimize: $(& $gap $s6); restore: $(& $gap $s9)"
-    # State changes only (chrome colour, pane colour, host visible, app iconic), as ms after the action.
+    # State changes only (chrome colour, pane colour, host visible, app iconic, app above, foreground), as ms after the action.
+    $who = { param($f) if ($f -eq $h) { 'app' } elseif ($f -eq $hw) { 'host' } elseif ($f -eq $formH) { 'form' } elseif ($f -eq [IntPtr]::Zero) { 'none' } else { "other $f '$([K]::Title($f))'" } }
     foreach ($pair in @(@('minimize', $s6, $t06), @('restore', $s9, $t09))) {
         $prev = ''
         foreach ($s in $pair[1]) {
-            $d = '{0:X6} {1:X6} host {2} iconic {3} above {4}' -f $s.chrome, $s.pane, $s.hostVisible, $s.appIconic, $s.appAbove
+            $d = '{0:X6} {1:X6} host {2} iconic {3} above {4} fg {5}' -f $s.chrome, $s.pane, $s.hostVisible, $s.appIconic, $s.appAbove, (& $who $s.fg)
             if ($d -ne $prev) { '    {0} {1,6:N1} chrome/pane {2}' -f $pair[0], ($s.t - $pair[2]), $d; $prev = $d }
         }
     }
-    # Minimize: the foreground hook's own time against the first sample with the host hidden.
-    $hk = @(Log-Since $llog $l0 | ForEach-Object { if ($_ -match ' fg \S+ other .* t (\d+\.\d+) ev (\d+)') { [pscustomobject]@{ t = [double]$Matches[1]; ev = [long]$Matches[2]; line = $_ } } } | Where-Object { $_.t -ge $t06 - 5 })[0]
+    # Minimize: the foreground hook's own time against the first sample with the host hidden. Only a hook line stamped
+    # inside the minimize watch counts (the backdrop form's activation right after it fires the hook too). If the
+    # minimize moved no foreground away from the app and host, there is no hook to race: Windows hid the owned host.
     $hide = @($s6 | Where-Object { -not $_.hostVisible })[0]
-    if ($hk -and $hide) {
+    # A null foreground (between activations) is not a move. The hook's own `t` is when its callback ran, which can be
+    # seconds late, so the window is judged by the event's time (`ev`, the GetTickCount clock of $tick0).
+    $moved = @($s6 | Where-Object { $_.fg -ne $h -and $_.fg -ne $hw -and $_.fg -ne [IntPtr]::Zero })[0]
+    $watchMs = $s6[-1].t - $t06
+    $hkIn = { @(Log-Since $llog $l0 | ForEach-Object { if ($_ -match ' fg \S+ other .* t (\d+\.\d+) ev (\d+)') { [pscustomobject]@{ t = [double]$Matches[1]; ev = [long]$Matches[2]; line = $_ } } } | Where-Object { $_.ev -ge $tick0 -and $_.ev - $tick0 -le $watchMs })[0] }
+    $hk = & $hkIn
+    if ($moved -and -not $hk) { [void](Try-Until { [bool](& $hkIn) } 3); $hk = & $hkIn }
+    if (-not $moved) { Branch 'hook-before-hide' $null ("moot: the foreground stayed on the app or host through the minimize watch; {0}" -f $(if ($hide) { 'Windows hid the owned host at +{0:N1} ms' -f ($hide.t - $t06) } else { 'the host never hid' })) }
+    elseif ($hk -and $hide) {
         $delta = $hide.t - $hk.t
         $evAfter = $hk.ev - $tick0
         if ($delta -gt 0) { Branch 'hook-before-hide' $true ('{0:N1} ms (hook t +{1:N1}, first hidden sample +{2:N1}; event time {3} ms after the start tick)' -f $delta, ($hk.t - $t06), ($hide.t - $t06), $evAfter) }
         else { Branch 'hook-before-hide' $null ('inconclusive: the out-of-context hook ran {0:N1} ms after the first hidden sample (hook t +{1:N1}, hidden at +{2:N1}; event time {3} ms after the start tick)' -f (-$delta), ($hk.t - $t06), ($hide.t - $t06), $evAfter) }
-    } else { Branch 'hook-before-hide' $null "hook line $([bool]$hk), hidden sample $([bool]$hide)" }
+    } else { Branch 'hook-before-hide' $null ("foreground moved to {0} at +{1:N1} ms; hook line inside the watch {2}, hidden sample {3}" -f (& $who $moved.fg), ($moved.t - $t06), [bool]$hk, [bool]$hide) }
     # Restore. The column reads the app only once it is above the backdrop: before that (or if it never gets there,
     # as when the restore did not activate it) every restore finding is unmeasured, not False.
     $raised = @($s9 | Where-Object { $_.appAbove -and -not $_.appIconic })[0]
