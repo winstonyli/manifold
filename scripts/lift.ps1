@@ -58,7 +58,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -230,6 +230,7 @@ public static class K {
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
   public static IntPtr AtHwnd(POINT p) { return GetAncestor(WindowFromPoint(p), 2); }
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
   public static IntPtr Owner(IntPtr h) { return GetWindow(h, 4); }
   public static long ExStyle(IntPtr h) { return GetWindowLongPtr(h, -20).ToInt64(); }
@@ -251,6 +252,52 @@ public static class K {
     foreach (var m in mods) Key(m, false);
     Key(vk, false); Key(vk, true);
     for (int i = mods.Length - 1; i >= 0; i--) Key(mods[i], true);
+  }
+  // --- S3: held keys, caption, restore ---
+  public static void KeyDown(byte vk) { Key(vk, false); }
+  public static void KeyUp(byte vk) { Key(vk, true); }
+  [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t);
+  [DllImport("kernel32.dll")] static extern uint GetTickCount();
+  // Unix milliseconds from the precise system clock (the clock of the app's and the page's timestamps).
+  public static double NowMs() { long t; GetSystemTimePreciseAsFileTime(out t); return (t - 116444736000000000L) / 10000.0; }
+  public static uint Tick() { return GetTickCount(); }
+  [StructLayout(LayoutKind.Sequential)] struct ANIMINFO { public uint cb; public int min; }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SpiAnim(uint a, uint b, ref ANIMINFO p, uint c);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SpiInt(uint a, uint b, out int p, uint c);
+  // SPI_GETANIMATIONINFO (minimize animation) and SPI_GETCLIENTAREAANIMATION.
+  public static string Anim() {
+    var ai = new ANIMINFO(); ai.cb = 8; bool ok = SpiAnim(0x48, 8, ref ai, 0);
+    int ca; bool ok2 = SpiInt(0x1042, 0, out ca, 0);
+    return string.Format("minimize-animation {0}, client-area-animation {1}", ok ? ai.min.ToString() : "?", ok2 ? ca.ToString() : "?");
+  }
+  public class Sample { public double t; public uint chrome, pane; public bool hostVisible, appIconic, appAbove; }
+  public static double T0; // the time the last Watch started (the action is taken right after it)
+  // True when `below` is not above `app` in the z-order: a walk up from app (GW_HWNDPREV), which sends no messages,
+  // unlike WindowFromPoint's WM_NCHITTEST, so a busy app cannot stall the sampler.
+  static bool Above(IntPtr app, IntPtr below) {
+    for (IntPtr w = GetWindow(app, 3); w != IntPtr.Zero; w = GetWindow(w, 3)) { if (w == below) return false; }
+    return true;
+  }
+  // One screen column holds both points (same x): per composition, one BitBlt of the column plus the host's visibility,
+  // the app's iconic state and whether the app is above `below` (the backdrop), stamped with NowMs. action 6 minimizes
+  // and 9 restores and activates the app at t0 (as a taskbar click does; the caller must own the foreground); no sleeps.
+  public static Sample[] Watch(IntPtr app, IntPtr host, IntPtr below, POINT chrome, POINT pane, int action, int maxMs) {
+    if (chrome.X != pane.X) throw new Exception("chrome and pane must share a column");
+    int y0 = Math.Min(chrome.Y, pane.Y), hh = Math.Abs(chrome.Y - pane.Y) + 1;
+    var list = new System.Collections.Generic.List<Sample>();
+    IntPtr dc = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(dc), bmp = CreateCompatibleBitmap(dc, 1, hh), old = SelectObject(mem, bmp);
+    var prio = Thread.CurrentThread.Priority; Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+    try {
+      double t0 = NowMs(), t; T0 = t0;
+      if (action == 6 || action == 9) ShowWindowAsync(app, action);   // posts: ShowWindow would wait for the app, hiding the early frames
+      if (action == 9) SetForegroundWindow(app);                      // a restore from a background process does not activate
+      do {
+        BitBlt(mem, 0, 0, 1, hh, dc, chrome.X, y0, 0x00CC0020); t = NowMs();
+        var s = new Sample(); s.t = t; s.chrome = GetPixel(mem, 0, chrome.Y - y0); s.pane = GetPixel(mem, 0, pane.Y - y0);
+        s.hostVisible = IsWindowVisible(host); s.appIconic = IsIconic(app); s.appAbove = Above(app, below); list.Add(s);
+      } while (t - t0 < maxMs);
+    } finally { Thread.CurrentThread.Priority = prio; SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, dc); }
+    return list.ToArray();
   }
   // One screen row [x0,x1] at y, or one column [y0,y1] at x, with one BitBlt.
   public static uint[] Row(int y, int x0, int x1) { return Grab(x0, y, x1 - x0 + 1, 1, true); }
@@ -376,7 +423,18 @@ Set-Content -Encoding ascii "$work\latc.html" @'
 <script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()
 let d=0;addEventListener('mousedown',()=>{document.title='down '+(++d)},true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3' }[$Check] + '.html'
+# hold (S3): lat2 plus every keydown, keyup, mousedown, focus and blur as `<D|U|M|F|B> <e.code> c<ctrl> s<shift> a<alt> r<repeat>`,
+# sent to the page server (an access-log line in srv.err: GET /empty.txt?e=<Date.now()> <line>) and kept as the title (the last 6).
+Set-Content -Encoding ascii "$work\latk.html" @'
+<!doctype html><meta charset=utf-8><title>k0</title><body style="margin:0;background:#000;overflow:hidden">
+<input id=i style="position:fixed;inset:0;width:100%;height:100%;opacity:0;border:0" autofocus>
+<script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()
+let t=[];function L(k,e){const l=k+' '+(e.code||'-')+' c'+(e.ctrlKey?1:0)+' s'+(e.shiftKey?1:0)+' a'+(e.altKey?1:0)+' r'+(e.repeat?1:0)
+t.push(l);document.title=t.slice(-6).join('|');fetch('/empty.txt?e='+encodeURIComponent(Date.now()+' '+l)).catch(()=>{})}
+addEventListener('keydown',e=>L('D',e),true);addEventListener('keyup',e=>L('U',e),true);addEventListener('mousedown',e=>L('M',e),true)
+addEventListener('focus',e=>L('F',e),true);addEventListener('blur',e=>L('B',e),true)</script>
+'@
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
@@ -384,6 +442,17 @@ $page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 
 function Wait-Until([scriptblock]$cond, [int]$sec, [string]$what) {
     $end = (Get-Date).AddSeconds($sec)
     while (-not (& $cond)) { if ((Get-Date) -gt $end) { throw "timed out: $what" }; Start-Sleep -Milliseconds 100 }
+}
+# A log's mark (its length in bytes) and the lines written after a mark. Polls read only what was appended, so a log
+# that grows across launches does not slow them (a whole-file read reached ~145 ms at 7,600 lines and made edge
+# detection lag). Shared reads, since the writers hold the file. A mark taken mid-line yields that line's tail first.
+function Log-Mark([string]$f) { try { (Get-Item -LiteralPath $f -EA Stop).Length } catch { 0L } }
+function Log-Since([string]$f, [long]$mark) {
+    try {
+        $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
+        try { [void]$fs.Seek([math]::Min($mark, $fs.Length), 'Begin'); $txt = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { return @() }
+    @($txt -split "`r?`n" | Where-Object { $_ })
 }
 # Like Wait-Until but returns whether $cond held before the deadline instead of throwing.
 function Try-Until([scriptblock]$cond, [double]$sec) {
@@ -525,10 +594,10 @@ function Check-gate {
     Wait-Until { [K]::Foreground($h) } 10 'foreground after restore'
     Wait-Until { [K]::AtHwnd($pt) -eq $hw } 5 'host back after restore'
     & $shot 'gate-no-hole.png'
-    $n0 = @(Get-Content $llog -EA 0).Count
+    $n0 = (Log-Mark $llog)
     [K]::Chord([byte[]]@(0x11), [byte]0x4B); $t0 = Get-Date   # Ctrl+K: the omnibar popup
     $st = @{ line = '' }
-    Wait-Until { $st.line = @(Get-Content $llog -EA 0 | Select-Object -Skip $n0 | Where-Object { $_ -match 'holes [1-9]' })[0]; [bool]$st.line } 5 'a hole after Ctrl+K'
+    Wait-Until { $st.line = @(Log-Since $llog $n0 | Where-Object { $_ -match 'holes [1-9]' })[0]; [bool]$st.line } 5 'a hole after Ctrl+K'
     "  hole after $([int]((Get-Date) - $t0).TotalMilliseconds) ms: $($st.line -replace '^.*?holes', 'holes')"
     if ($st.line -notmatch 'screen \[\[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]') { throw "gate: no hole rect in '$($st.line)'" }
     $c = New-Object K+POINT; $c.X = [int](([int]$Matches[1] + [int]$Matches[3]) / 2); $c.Y = [int](([int]$Matches[2] + [int]$Matches[4]) / 2)
@@ -536,9 +605,9 @@ function Check-gate {
     "  hole centre $($c.X),$($c.Y): window $([K]::At($c)) (app is $h), pixel $('{0:X6}' -f [K]::Pixel($c)); probe: window $([K]::At($pt)), pixel $('{0:X6}' -f [K]::Pixel($pt))"
     & $shot 'gate-hole.png'
     & $phase 'lifted with a hole'
-    $n1 = @(Get-Content $llog -EA 0).Count
+    $n1 = (Log-Mark $llog)
     [K]::Chord([byte[]]@(), [byte]0x1B)
-    $closed = Try-Until { @(Get-Content $llog -EA 0 | Select-Object -Skip $n1 | Where-Object { $_ -match 'holes 0' }).Count -gt 0 } 3
+    $closed = Try-Until { @(Log-Since $llog $n1 | Where-Object { $_ -match 'holes 0' }).Count -gt 0 } 3
     [void](Try-Until { [K]::AtHwnd($c) -eq $hw } 2)
     "  after Esc: hole closed $closed; hole centre window $([K]::At($c)), pixel $('{0:X6}' -f [K]::Pixel($c))"
     'lift log (this launch):'
@@ -686,8 +755,8 @@ function Check-handover {
     if (-not $hw) { throw "handover: no host window holds the probe ($($hosts.Count) hosts: $(($hosts | ForEach-Object { [K]::Rect($_) }) -join '; '))" }
     $hpid = [K]::Pid($hw); $alog = Join-Path $env:TEMP 'manifold-accel.log'; $llog = Join-Path $env:TEMP 'manifold-lift.log'
     $tStart = [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds()
-    $cnt = { param($f) @(Get-Content $f -EA 0).Count }
-    $since = { param($f, $n) @(Get-Content $f -EA 0 | Select-Object -Skip $n) }
+    $cnt = { param($f) Log-Mark $f }
+    $since = { param($f, $n) Log-Since $f $n }
     $hostLines = { param($n) @(& $since $alog $n | Where-Object { $_ -like "$hpid *" }) }
     $thisLaunch = { @(Get-Content $llog -EA 0 | Where-Object { $_ -match '^(\d+) ' -and [long]$Matches[1] -ge $tStart }) }
     $branch = { param($n, $v, $d) "  BRANCH $n $([bool]$v) $d" }
@@ -771,6 +840,251 @@ function Check-handover {
     'lift log (this launch, last 40):'
     @(& $thisLaunch) | Select-Object -Last 40 | ForEach-Object { "  $_" }
 }
+# --- S3 (native hosting plan): caption, held keys, restore. Each check emits [bool]s only to say the trial measured something
+# (a state was reached, a log line was seen); every finding prints as `  BRANCH <name> <True|False> <detail>`. A trial that
+# cannot measure emits $false. Spike logs: %TEMP%\manifold-lift.log (`<unix ms> text`, the app) and manifold-accel.log.
+# A finding. $null means the trial could not measure it: printed as `-` so a False is never a reading of nothing.
+function Branch([string]$n, $v, [string]$d) { if ($null -eq $v) { "  BRANCH $n - not measured: $d" } else { "  BRANCH $n $([bool]$v) $d" } }
+# The host window of the launch that holds the probe (called from a check, so $p and $pt are the launch's).
+function Find-Host([string]$who) {
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
+    $hosts = @([K]::WindowsOf($kids, 'manifold-webview2-host'))
+    $hw = @($hosts | Where-Object { [K]::Holds($_, $pt) })[0]
+    if (-not $hw) { throw "${who}: no host window holds the probe ($($hosts.Count) hosts: $(($hosts | ForEach-Object { [K]::Rect($_) }) -join '; '))" }
+    $hw
+}
+# The page's event log (latk), oldest first: from srv.err (the http.server access lines, read with sharing since python
+# holds the file), else from the title's last 6 events (no times). Sets $script:pageSrc to the source used.
+function Get-PageEvents {
+    $ev = @(); $src = 'srv.err'
+    $mk = { param($t, $k, $code, $c, $s, $a, $r) [pscustomobject]@{ t = [double]$t; k = $k; code = $code; c = [int]$c; s = [int]$s; a = [int]$a; r = [int]$r } }
+    try {
+        $fs = [IO.File]::Open((Join-Path $work 'srv.err'), 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs)
+        try { $txt = $sr.ReadToEnd() } finally { $sr.Dispose() }
+        foreach ($m in [regex]::Matches($txt, 'GET /empty\.txt\?e=(\d+)%20([DUMFB])%20(\S+?)%20c(\d)%20s(\d)%20a(\d)%20r(\d) HTTP')) {
+            $g = $m.Groups; $ev += & $mk $g[1].Value $g[2].Value $g[3].Value $g[4].Value $g[5].Value $g[6].Value $g[7].Value
+        }
+    } catch { $ev = @() }
+    $ev = @($ev | Sort-Object t)   # http.server is threaded: the access lines can land out of order
+    if (-not $ev.Count) {
+        $src = 'title'
+        foreach ($e in (([K]::Title($h) -replace '\s.\smanifold$', '') -split '\|')) {
+            if ($e -match '^([DUMFB]) (\S+) c(\d) s(\d) a(\d) r(\d)$') { $ev += & $mk 0 $Matches[1] $Matches[2] $Matches[3] $Matches[4] $Matches[5] $Matches[6] }
+        }
+    }
+    $script:pageSrc = $src
+    $ev
+}
+# Native title bar (S3 part a): is the caption drawn inactive while the lifted host holds the foreground? One 20 px row at
+# window top + 4, in the middle of the window (clear of the title text at the left and the caption buttons at the right),
+# read in three states, each after two equal reads (the caption colours fade): the app foreground, the host foreground
+# (the click on the page), and a control with another window (a magenta form clear of the caption) foreground.
+function Check-caption {
+    $hw = Find-Host 'caption'
+    $llog = Join-Path $env:TEMP 'manifold-lift.log'
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $wr = [K]::Bounds($h); $w = $wr.R - $wr.L
+    if ($w -lt 700) { throw "caption: window too narrow for a stretch clear of the title and the buttons ($w px)" }
+    if ($wr.T + 4 -lt 0) { throw "caption: window top $($wr.T) puts the caption row off screen (maximized?)" }
+    $y = $wr.T + 4; $x0 = $wr.L + [int]($w / 2) - 10; $x1 = $x0 + 19
+    "caption: app $h rect $([K]::Rect($h)); row y $y, x $x0..$x1"
+    $read = {
+        $prev = $null; $end = (Get-Date).AddSeconds(3)
+        while ((Get-Date) -lt $end) { $r = [K]::Row($y, $x0, $x1) -join ','; if ($r -eq $prev) { return $r }; $prev = $r; Start-Sleep -Milliseconds 100 }
+        $null
+    }
+    $hex = { param($r) if ($r) { '{0:X6}' -f [uint32](($r -split ',')[0]) } else { '?' } }
+    $okA = Try-Until { [void][K]::Foreground($h); [K]::IsForeground($h) } 3
+    $ra = if ($okA) { & $read }
+    $okA = [bool]($okA -and $null -ne $ra -and [K]::IsForeground($h))   # still the app after the reads (the hand-back to the host comes 250 ms after the edge)
+    $l0 = (Log-Mark $llog)
+    [K]::Click($pt)
+    $okB = Try-Until { [K]::IsForeground($hw) } 3
+    $rb = if ($okB) { & $read }
+    $okB = [bool]($okB -and $null -ne $rb)
+    '  app lines logged during the host-foreground state:'
+    @(Log-Since $llog $l0 | Where-Object { $_ -match 'ncactivate|app activate|killfocus|app setfocus|winit Focused' }) | ForEach-Object { "    $_" }
+    $form = New-Object System.Windows.Forms.Form
+    $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.ShowInTaskbar = $false
+    $form.BackColor = [System.Drawing.Color]::Magenta; $form.TopMost = $true; [K]::NoTopmost($h)
+    $form.Location = New-Object System.Drawing.Point(($wr.L + 100), ($wr.T + 200)); $form.Size = New-Object System.Drawing.Size(200, 100)
+    $okC = $false; $rc = $null
+    try {
+        $form.Show(); [System.Windows.Forms.Application]::DoEvents()
+        $okC = Try-Until { [System.Windows.Forms.Application]::DoEvents(); [void][K]::Foreground($form.Handle); [K]::IsForeground($form.Handle) } 3
+        $rc = if ($okC) { & $read }
+        $okC = [bool]($okC -and $null -ne $rc)
+    } finally { $form.Close(); $form.Dispose() }
+    "  rows: app-foreground $(& $hex $ra), host-foreground $(& $hex $rb), other-foreground $(& $hex $rc) (first pixel)"
+    $okA; $okB; $okC
+    $all = $okA -and $okB -and $okC
+    Branch 'caption-inactive' $(if ($all) { $rb -eq $rc -and $rb -ne $ra } else { $null }) 'host-foreground row equals the other-window row and differs from the app-foreground row'
+    Branch 'caption-readable' $(if ($all) { $ra -ne $rc } else { $null }) 'app-foreground row differs from the other-window row'
+}
+# Held keys (S3 part b): Ctrl held across the foreground hand-over of a chord. Per scenario, Ctrl+P (a chord that does not
+# reload the page): A) host foreground, Ctrl down, Ctrl+P, the app edge, the hand-back, Ctrl held 1.5 s more, up; B) as A but
+# Ctrl up right after the app edge (inside the 250 ms hold); C) app foreground, Ctrl down at once, the hand-back, Ctrl up.
+# Then a click on the page probe and the key `a`. held-page: the page believes Ctrl is still down (its last Control event is
+# D, or the click or the `a` read c1); held-winit: the app's last `winit mods` line is not `-` with Ctrl up.
+function Check-hold {
+    $hw = Find-Host 'hold'
+    $llog = Join-Path $env:TEMP 'manifold-lift.log'
+    $cnt = { Log-Mark $llog }
+    $since = { param($n) Log-Since $llog $n }
+    $evs = { param($t0) @(Get-PageEvents | Where-Object { $_.t -ge $t0 - 1 -or $script:pageSrc -eq 'title' }) }
+    $has = { param($t0, $k, $code) @(& $evs $t0 | Where-Object { $_.k -eq $k -and $_.code -eq $code }).Count -gt 0 }
+    $edgeT = { param($n) $m = @(& $since $n | ForEach-Object { if ($_ -match ' fg \S+ app .* t (\d+\.\d+)') { [double]$Matches[1] } }); if ($m.Count) { $m[0] } }
+    $ctlCode = 'ControlLeft', 'ControlRight'
+    "hold: host hwnd $hw"
+    foreach ($sc in 'A', 'B', 'C') {
+        $ok = $false; $l0 = 0; $t0 = 0.0
+        try {
+            if ($sc -eq 'C') {
+                $l0 = & $cnt; $t0 = [K]::NowMs()
+                $start = Try-Until { [void][K]::Foreground($h); [K]::IsForeground($h) } 2
+            } else {
+                $start = Try-Until { [K]::IsForeground($hw) } 2
+                if (-not $start) { [K]::Click($pt); $start = Try-Until { [K]::IsForeground($hw) } 3 }
+                $l0 = & $cnt; $t0 = [K]::NowMs()
+            }
+            if (-not $start) { "hold ${sc}: start state not reached (foreground $([K]::Fg()))"; $false; continue }
+            [K]::KeyDown(0x11); $tCtl = [K]::NowMs()
+            if ($sc -eq 'C') {
+                $ho = Try-Until { @(& $since $l0 | Where-Object { $_ -match 'handover app->host sfw True' }).Count -gt 0 } 2
+                $hb = Try-Until { [K]::IsForeground($hw) } 2
+                $eT = & $edgeT $l0
+                $lat = if ($eT) { $tCtl - $eT } else { $null }
+                "hold ${sc}: ctrl-down $(if ($null -ne $lat) { '{0:N0}' -f $lat } else { '?' }) ms after the app edge (must be < 250)"
+                $ok = [bool]($ho -and $hb -and $null -ne $lat -and $lat -lt 250)
+            } elseif (-not (Try-Until { & $has $t0 'D' 'ControlLeft' } 2)) {
+                "hold ${sc}: the page never saw Control down"
+            } else {
+                [K]::Chord([byte[]]@(), [byte]0x50)
+                $edge = Try-Until { $null -ne (& $edgeT $l0) } 1.5
+                $tUp = $null
+                if ($sc -eq 'B') { [K]::KeyUp(0x11); $tUp = [K]::NowMs() }
+                $ho = Try-Until { @(& $since $l0 | Where-Object { $_ -match 'handover app->host sfw True' }).Count -gt 0 } 2
+                if ($sc -eq 'A') { Start-Sleep -Milliseconds 1500 }   # the hold itself, not a wait on a condition
+                $ok = [bool]($edge -and $ho)
+                if ($sc -eq 'B') {
+                    $eT = & $edgeT $l0; $lat = if ($eT -and $tUp) { $tUp - $eT } else { $null }
+                    "hold ${sc}: ctrl-up $(if ($null -ne $lat) { '{0:N0}' -f $lat } else { '?' }) ms after the app edge (must be < 250)"
+                    $ok = [bool]($ok -and $null -ne $lat -and $lat -lt 250)
+                }
+            }
+        } finally { [K]::KeyUp(0x11) }
+        [void](Try-Until { & $has $t0 'U' 'ControlLeft' } 0.6)
+        [void](Try-Until { [K]::IsForeground($hw) } 2)
+        [K]::Click($pt); [void](Try-Until { @(& $evs $t0 | Where-Object { $_.k -eq 'M' }).Count -gt 0 } 1)
+        [K]::Chord([byte[]]@(), [byte]0x41); [void](Try-Until { & $has $t0 'D' 'KeyA' } 1)
+        [bool]$ok
+        $ev = @(& $evs $t0)
+        $wl = @(& $since $l0 | Where-Object { $_ -match ' winit ' })
+        "hold ${sc}: hand-over lines seen $ok; page events from $script:pageSrc (Alt taps from Foreground() included, ignored by the branches):"
+        foreach ($e in $ev) { '    {0,6:N0} {1} {2} c{3} s{4} a{5} r{6}' -f $(if ($e.t -gt 0) { $e.t - $t0 } else { 0 }), $e.k, $e.code, $e.c, $e.s, $e.a, $e.r }
+        '  app winit lines:'; $wl | ForEach-Object { "    $_" }
+        $lastCtl = @($ev | Where-Object { $_.code -in $ctlCode })[-1]
+        $ci = if ($lastCtl) { [array]::LastIndexOf($ev, $lastCtl) } else { -1 }
+        $post = @($ev | Select-Object -Skip ($ci + 1))
+        $click = @($post | Where-Object { $_.k -eq 'M' })[0]; $key = @($post | Where-Object { $_.k -eq 'D' -and $_.code -eq 'KeyA' })[0]
+        $stuck = ($lastCtl -and $lastCtl.k -eq 'D') -or ($click -and $click.c -eq 1) -or ($key -and $key.c -eq 1)
+        # The page reading counts only when it logged the Control events, the click and the `a` (a page that never saw
+        # them, as the welcome page, reads as nothing, not as "not held").
+        $pageOk = [bool]($ok -and $lastCtl -and $click -and $key)
+        $pageOk
+        Branch "held-page-$sc" $(if ($pageOk) { $stuck } else { $null }) "last Control event $(if ($lastCtl) { $lastCtl.k } else { 'none' }); click c$(if ($click) { $click.c } else { '?' }); a c$(if ($key) { $key.c } else { '?' }); source $script:pageSrc"
+        $mods = @($wl | ForEach-Object { [regex]::Match($_, ' winit mods (\S+)').Groups[1].Value } | Where-Object { $_ })
+        $lastMods = if ($mods.Count) { $mods[-1] } else { $null }
+        Branch "held-winit-$sc" $(if ($ok -and $null -ne $lastMods) { $lastMods -ne '-' } else { $null }) "last winit mods $(if ($null -ne $lastMods) { $lastMods } else { 'none logged' }) with Ctrl up"
+    }
+}
+# Restore (S3 part c): does the host's page show over the pane before the app's chrome after a restore? A magenta form sits
+# under the app (non-topmost); one screen column holds a chrome point (egui, above the pane) and the pane's probe. Learn
+# C (chrome) and P (pane) with the app shown and B (the backdrop) with it minimized, then K.Watch samples the column
+# once per composition through a minimize (1.5 s) and a restore (1.5 s). Early host: pane == P while chrome != C.
+function Check-restore {
+    $hw = Find-Host 'restore'
+    $llog = Join-Path $env:TEMP 'manifold-lift.log'
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $pump = { [System.Windows.Forms.Application]::DoEvents() }
+    Wait-Until { [K]::Foreground($h) } 10 'app foreground'
+    $wr = [K]::Bounds($h)
+    $col = [K]::Col($pt.X, $wr.T, $pt.Y); $j = $col.Count - 1
+    while ($j -gt 0 -and $col[$j - 1] -eq 0) { $j-- }
+    $yc = $wr.T + $j - 6
+    if ($yc -lt $wr.T + 40) { throw "restore: no chrome row above the pane (pane top $($wr.T + $j), window top $($wr.T))" }
+    $chrome = New-Object K+POINT; $chrome.X = $pt.X; $chrome.Y = $yc
+    "restore: app $([K]::Rect($h)); chrome point $($chrome.X),$($chrome.Y), pane point $($pt.X),$($pt.Y)"
+    $form = New-Object System.Windows.Forms.Form
+    $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.ShowInTaskbar = $false
+    $form.BackColor = [System.Drawing.Color]::Magenta; $form.TopMost = $false; [K]::NoTopmost($h)
+    $form.Location = New-Object System.Drawing.Point(($wr.L - 20), ($wr.T - 20)); $form.Size = New-Object System.Drawing.Size(($wr.R - $wr.L + 40), ($wr.B - $wr.T + 40))
+    try {
+        $form.Show(); & $pump
+        Wait-Until { & $pump; [void][K]::Foreground($h); [K]::IsForeground($h) } 5 'app above the form'
+        [void](Wait-Still { & $pump; "$([K]::Pixel($chrome)),$([K]::Pixel($pt))" } 0.5 5 'app shown')
+        $Cchrome = [K]::Pixel($chrome); $Ppane = [K]::Pixel($pt)
+        [K]::Show($h, 6)
+        Wait-Until { & $pump; -not [K]::Visible($hw) } 5 'host hidden on minimize'
+        [void](Wait-Still { & $pump; [K]::Pixel($pt) } 0.5 5 'backdrop')
+        $Bback = [K]::Pixel($pt)
+        [K]::Show($h, 9)
+        Wait-Until { & $pump; [K]::Foreground($h) } 10 'foreground after restore'
+        [K]::NoTopmost($h)
+        $back = Try-Until { & $pump; [K]::Pixel($chrome) -eq $Cchrome -and [K]::Pixel($pt) -eq $Ppane } 5
+        $readable = [bool]($Bback -ne $Ppane -and $Bback -ne $Cchrome -and $back)
+        Branch 'restore-readable' $readable ("C {0:X6} P {1:X6} B {2:X6}; app back to C and P after the learn cycle {3}" -f $Cchrome, $Ppane, $Bback, $back)
+        if (-not $readable) { $false; return }
+        $true
+        $anim = [K]::Anim()
+        Branch 'anim-setting' ($anim -notmatch 'minimize-animation 0') $anim
+        $l0 = (Log-Mark $llog)
+        $tick0 = [K]::Tick()
+        $s6 = [K]::Watch($h, $hw, $form.Handle, $chrome, $pt, 6, 1500); $t06 = [K]::T0
+        # Watch(9) activates the app, which needs this process to own the foreground: take it with the backdrop form.
+        $fgOk = Try-Until { & $pump; [void][K]::Foreground($form.Handle); [K]::IsForeground($form.Handle) } 3
+        $s9 = [K]::Watch($h, $hw, $form.Handle, $chrome, $pt, 9, 1500); $t09 = [K]::T0
+        [void](Try-Until { @(Log-Since $llog $l0 | Where-Object { $_ -match ' fg \S+ other ' }).Count -gt 0 } 1)
+    } finally { $form.Close(); $form.Dispose(); [K]::Show($h, 9) }
+    $gap = { param($s) $g = @(for ($i = 1; $i -lt $s.Count; $i++) { $s[$i].t - $s[$i - 1].t }); if ($g.Count) { '{0} samples, gap mean {1:N1} max {2:N1} ms' -f $s.Count, ($g | Measure-Object -Average).Average, ($g | Measure-Object -Maximum).Maximum } else { "$($s.Count) samples" } }
+    "  minimize: $(& $gap $s6); restore: $(& $gap $s9)"
+    # State changes only (chrome colour, pane colour, host visible, app iconic), as ms after the action.
+    foreach ($pair in @(@('minimize', $s6, $t06), @('restore', $s9, $t09))) {
+        $prev = ''
+        foreach ($s in $pair[1]) {
+            $d = '{0:X6} {1:X6} host {2} iconic {3} above {4}' -f $s.chrome, $s.pane, $s.hostVisible, $s.appIconic, $s.appAbove
+            if ($d -ne $prev) { '    {0} {1,6:N1} chrome/pane {2}' -f $pair[0], ($s.t - $pair[2]), $d; $prev = $d }
+        }
+    }
+    # Minimize: the foreground hook's own time against the first sample with the host hidden.
+    $hk = @(Log-Since $llog $l0 | ForEach-Object { if ($_ -match ' fg \S+ other .* t (\d+\.\d+) ev (\d+)') { [pscustomobject]@{ t = [double]$Matches[1]; ev = [long]$Matches[2]; line = $_ } } } | Where-Object { $_.t -ge $t06 - 5 })[0]
+    $hide = @($s6 | Where-Object { -not $_.hostVisible })[0]
+    if ($hk -and $hide) {
+        $delta = $hide.t - $hk.t
+        $evAfter = $hk.ev - $tick0
+        if ($delta -gt 0) { Branch 'hook-before-hide' $true ('{0:N1} ms (hook t +{1:N1}, first hidden sample +{2:N1}; event time {3} ms after the start tick)' -f $delta, ($hk.t - $t06), ($hide.t - $t06), $evAfter) }
+        else { Branch 'hook-before-hide' $null ('inconclusive: the out-of-context hook ran {0:N1} ms after the first hidden sample (hook t +{1:N1}, hidden at +{2:N1}; event time {3} ms after the start tick)' -f (-$delta), ($hk.t - $t06), ($hide.t - $t06), $evAfter) }
+    } else { Branch 'hook-before-hide' $null "hook line $([bool]$hk), hidden sample $([bool]$hide)" }
+    # Restore. The column reads the app only once it is above the backdrop: before that (or if it never gets there,
+    # as when the restore did not activate it) every restore finding is unmeasured, not False.
+    $raised = @($s9 | Where-Object { $_.appAbove -and -not $_.appIconic })[0]
+    "  restore: foreground taken for the activation $fgOk; app above the backdrop $(if ($raised) { 'from +{0:N1} ms' -f ($raised.t - $t09) } else { 'never' }); foreground at the end $([K]::Fg())"
+    $m = { param($v) if ($raised) { $v } else { $null } }
+    $early = @($s9 | Where-Object { $_.appAbove -and $_.pane -eq $Ppane -and $_.chrome -ne $Cchrome -and $_.hostVisible })
+    $earlyNoHost = @($s9 | Where-Object { $_.appAbove -and $_.pane -eq $Ppane -and $_.chrome -ne $Cchrome -and -not $_.hostVisible }).Count
+    $firstEarly = if ($early.Count) { '{0:N1}' -f ($early[0].t - $t09) } else { '-' }
+    Branch 'restore-host-early' (& $m ($early.Count -gt 0)) "$($early.Count) samples with the host visible, first at +$firstEarly ms; $earlyNoHost more with pane == P, chrome != C and the host hidden (not counted); sample 0 at +$('{0:N1}' -f ($s9[0].t - $t09)) ms"
+    $gaps = @(for ($i = 1; $i -lt $s9.Count; $i++) { $s9[$i].t - $s9[$i - 1].t })
+    Branch 'restore-gap' ($s9.Count -ge 3) $(if ($gaps.Count) { '{0:N1} ms max over {1} samples' -f ($gaps | Measure-Object -Maximum).Maximum, $s9.Count } else { 'no gaps' })
+    # When the chrome first holds C for 3 samples, after the action: how long the restored app shows something else.
+    $si = -1
+    for ($i = 0; $i + 2 -lt $s9.Count; $i++) { if ($s9[$i].chrome -eq $Cchrome -and $s9[$i + 1].chrome -eq $Cchrome -and $s9[$i + 2].chrome -eq $Cchrome) { $si = $i; break } }
+    Branch 'settle-ms' (& $m ($si -ge 0)) $(if ($si -ge 0) { '{0:N1}' -f ($s9[$si].t - $t09) } else { 'chrome never held C for 3 samples' })
+    [bool]$raised
+    $appBack = [bool]@($s9 | Where-Object { $_.chrome -eq $Cchrome }).Count
+    $hostBack = [bool]$s9[-1].hostVisible
+    $appBack; $hostBack
+}
 # a3: does a hole land in the same composed frame as the popup it uncovers? One launch alternates (A B B A) the host
 # lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and
 # timing from the key to the first changed pixel at the popup's centre (the page is black). A hole a frame late shows
@@ -781,12 +1095,12 @@ function Check-frame {
     $off = Join-Path $env:TEMP 'manifold-lift.off'; $llog = Join-Path $env:TEMP 'manifold-lift.log'
     Wait-Until { [K]::Foreground($h) } 10 'app foreground'
     # The popup's area: every hole logged while it opens and settles, intersected.
-    $n0 = @(Get-Content $llog -EA 0).Count
+    $n0 = (Log-Mark $llog)
     [K]::Chord([byte[]]@(0x11), [byte]0x4B)
-    Wait-Until { @(Get-Content $llog -EA 0 | Select-Object -Skip $n0 | Where-Object { $_ -match 'holes [1-9]' }).Count -gt 0 } 5 'a hole after Ctrl+K'
-    [void](Wait-Still { @(Get-Content $llog -EA 0).Count } 0.7 5 'holes settled')
+    Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match 'holes [1-9]' }).Count -gt 0 } 5 'a hole after Ctrl+K'
+    [void](Wait-Still { (Log-Mark $llog) } 0.7 5 'holes settled')
     $x0 = -1e9; $y0 = -1e9; $x1 = 1e9; $y1 = 1e9
-    foreach ($l in @(Get-Content $llog | Select-Object -Skip $n0 | Where-Object { $_ -match 'holes 1 ok \d+ screen \[\[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]' })) {
+    foreach ($l in @(Log-Since $llog $n0 | Where-Object { $_ -match 'holes 1 ok \d+ screen \[\[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]' })) {
         [void]($l -match 'screen \[\[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]')
         $x0 = [math]::Max($x0, [int]$Matches[1]); $y0 = [math]::Max($y0, [int]$Matches[2]); $x1 = [math]::Min($x1, [int]$Matches[3]); $y1 = [math]::Min($y1, [int]$Matches[4])
     }
@@ -841,14 +1155,14 @@ function Check-ct {
     }
     "ct: host pid $hpid, hwnd $hw; page title $([K]::Title($h))"
     & $state 'lifted'
-    $n0 = @(Get-Content $llog -EA 0).Count
+    $n0 = (Log-Mark $llog)
     New-Item -ItemType File -Force $ct | Out-Null
     try {
-        Wait-Until { @(Get-Content $llog -EA 0 | Select-Object -Skip $n0 | Where-Object { $_ -match 'ct True' }).Count -gt 0 } 5 'ct on'
-        '  ' + (@(Get-Content $llog | Select-Object -Skip $n0 | Where-Object { $_ -match 'ct True' })[0] -replace '^.*?ct ', 'ct ')
+        Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match 'ct True' }).Count -gt 0 } 5 'ct on'
+        '  ' + (@(Log-Since $llog $n0 | Where-Object { $_ -match 'ct True' })[0] -replace '^.*?ct ', 'ct ')
         & $state 'lifted, click-through'
     } finally { Remove-Item $ct -EA 0 }
-    Wait-Until { @(Get-Content $llog -EA 0 | Select-Object -Skip $n0 | Where-Object { $_ -match 'ct False' }).Count -gt 0 } 5 'ct off'
+    Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match 'ct False' }).Count -gt 0 } 5 'ct off'
     & $state 'click-through off again'
 }
 # d2b: typing latency at the probe, lifted against lifted and click-through (A B B A, $Trials keys per block). The
@@ -858,9 +1172,9 @@ function Check-ctlat {
     $res = @{ lifted = @(); ct = @() }; $prev = $null; $polls = New-Object double[] 1
     try {
         foreach ($arm in 'lifted', 'ct', 'ct', 'lifted') {
-            $n0 = @(Get-Content $llog -EA 0).Count
+            $n0 = (Log-Mark $llog)
             if ($arm -eq 'ct') { New-Item -ItemType File -Force $ct | Out-Null } else { Remove-Item $ct -EA 0 }
-            if ($arm -ne $prev) { $want = if ($arm -eq 'ct') { 'ct True' } else { 'ct False' }; if ($prev) { Wait-Until { @(Get-Content $llog -EA 0 | Select-Object -Skip $n0 | Where-Object { $_ -match $want }).Count -gt 0 } 5 $want } }
+            if ($arm -ne $prev) { $want = if ($arm -eq 'ct') { 'ct True' } else { 'ct False' }; if ($prev) { Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match $want }).Count -gt 0 } 5 $want } }
             $prev = $arm
             Start-Sleep -Milliseconds 300
             Wait-Until { [K]::Foreground($h) } 10 'app foreground'
@@ -969,6 +1283,7 @@ try {
         $env:MANIFOLD_LIFT = if ($name -like 'lift*') { '1' } else { '' }
         $env:MANIFOLD_LIFT_ASYNC = if ($name -like 'lifta*') { '1' } else { '' }
         $env:MANIFOLD_LIFT_FOCUS = if ($name -like 'liftf*') { '1' } else { '' }
+        $env:MANIFOLD_LIFT_TRANS = if ($name -like 'liftt*') { '1' } else { '' } # the transitions-ON control arm (same exe)
         $p = Start-Process -FilePath $exes[$name] -PassThru -ArgumentList $launchArgs
         try {
             Wait-Until { [K]::FindMain($p.Id) -ne [IntPtr]::Zero } 40 'main window'
@@ -981,7 +1296,7 @@ try {
                 if ($st.title -eq '') { return $false }
                 $st.h = $hh
                 if (-not [K]::IsForeground($hh)) { [void][K]::Foreground($hh); [K]::Topmost($hh) }
-                if ($st.title -like 'Welcome*') { return $false } # not navigated yet
+                if ($st.title -like '*welcome*') { return $false } # not navigated yet ('Welcome to Manifold', 'manifold://welcome')
                 $px = [K]::Pixel([K]::Probe($hh))
                 if ($px -eq $st.prev) { if (-not $st.since) { $st.since = Get-Date }; ((Get-Date) - $st.since).TotalSeconds -ge 1.5 }
                 else { $st.since = $null; $st.prev = $px; $false }
