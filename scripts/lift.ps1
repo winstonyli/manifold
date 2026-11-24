@@ -58,7 +58,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -188,6 +188,12 @@ public static class K {
     var l = new System.Collections.Generic.List<IntPtr>();
     EnumWindows((h, x) => { uint wp; GetWindowThreadProcessId(h, out wp); if (Array.IndexOf(pids, (int)wp) >= 0 && Title(h) == title) l.Add(h); return true; }, IntPtr.Zero);
     return l.ToArray();
+  }
+  // The first visible menu window (class #32768) of process `pid`, or Zero.
+  public static IntPtr MenuOf(int pid) {
+    IntPtr r = IntPtr.Zero;
+    EnumWindows((h, x) => { uint wp; GetWindowThreadProcessId(h, out wp); if ((int)wp == pid && IsWindowVisible(h) && Cls(h) == "#32768") { r = h; return false; } return true; }, IntPtr.Zero);
+    return r;
   }
   public static RECT Bounds(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
   // Moves the window's corner to x, y, topmost or not, without resizing or activating it.
@@ -369,7 +375,7 @@ Set-Content -Encoding ascii "$work\latc.html" @'
 <script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()
 let d=0;addEventListener('mousedown',()=>{document.title='down '+(++d)},true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg' }[$Check] + '.html'
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
@@ -652,6 +658,105 @@ function Check-s1 {
     $back
     'lift log (this launch):'
     Get-Content $llog -EA 0 | Select-Object -Skip ([math]::Max(0, $n0 - 12)) | ForEach-Object { "  $_" }
+}
+# S2 (native hosting plan): foreground hand-over and the host's keyboard. After the launch click the lifted host is the
+# foreground window; each of the 26 chord keys of shortcuts.rs (then Escape) is typed at it. The host's
+# AcceleratorKeyPressed (%TEMP%\manifold-accel.log) handles a chord and gives the foreground to the app; the app's
+# foreground hook and window-call thread (%TEMP%\manifold-lift.log) then hand it back after 250 ms. Emits a bool only
+# for the STOP criterion (host foreground before each step; per chord, the app got the foreground, then the host got it
+# back); every other observation prints as `  BRANCH <name> <True|False> <detail>`, never a bool. Last: Alt+Space, then
+# the host process killed (odd -Verdict trials, and without -Verdict) or Alt+F4 (even trials).
+function Check-handover {
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
+    $hosts = @([K]::WindowsOf($kids, 'manifold-webview2-host'))
+    $hw = @($hosts | Where-Object { [K]::Holds($_, $pt) })[0]
+    if (-not $hw) { throw "handover: no host window holds the probe ($($hosts.Count) hosts: $(($hosts | ForEach-Object { [K]::Rect($_) }) -join '; '))" }
+    $hpid = [K]::Pid($hw); $alog = Join-Path $env:TEMP 'manifold-accel.log'; $llog = Join-Path $env:TEMP 'manifold-lift.log'
+    $tStart = [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds()
+    $cnt = { param($f) @(Get-Content $f -EA 0).Count }
+    $since = { param($f, $n) @(Get-Content $f -EA 0 | Select-Object -Skip $n) }
+    $hostLines = { param($n) @(& $since $alog $n | Where-Object { $_ -like "$hpid *" }) }
+    $thisLaunch = { @(Get-Content $llog -EA 0 | Where-Object { $_ -match '^(\d+) ' -and [long]$Matches[1] -ge $tStart }) }
+    $branch = { param($n, $v, $d) "  BRANCH $n $([bool]$v) $d" }
+    "handover: host pid $hpid, hwnd $hw, $($hosts.Count) hosts"
+    Wait-Until { [K]::IsForeground($hw) } 5 'host foreground after the click'
+    '  first hook lines:'
+    @(& $thisLaunch | Where-Object { $_ -match ' fg ' }) | Select-Object -First 5 | ForEach-Object { "    $_" }
+    $rows = @(
+        @{ n = 'Ctrl+Shift+T'; m = @(0x11, 0x10); k = 0x54 }, @{ n = 'Ctrl+T'; m = @(0x11); k = 0x54 },
+        @{ n = 'Ctrl+Shift+W'; m = @(0x11, 0x10); k = 0x57 }, @{ n = 'Ctrl+W'; m = @(0x11); k = 0x57 },
+        @{ n = 'Ctrl+L'; m = @(0x11); k = 0x4C }, @{ n = 'Ctrl+F'; m = @(0x11); k = 0x46 },
+        @{ n = 'Ctrl+='; m = @(0x11); k = 0xBB }, @{ n = 'Ctrl+NumpadAdd'; m = @(0x11); k = 0x6B },
+        @{ n = 'Ctrl+-'; m = @(0x11); k = 0xBD }, @{ n = 'Ctrl+NumpadSubtract'; m = @(0x11); k = 0x6D },
+        @{ n = 'Ctrl+0'; m = @(0x11); k = 0x30 }, @{ n = 'Ctrl+Numpad0'; m = @(0x11); k = 0x60 },
+        @{ n = 'F12'; m = @(); k = 0x7B }, @{ n = 'Ctrl+Shift+Tab'; m = @(0x11, 0x10); k = 0x09 },
+        @{ n = 'Ctrl+Tab'; m = @(0x11); k = 0x09 }, @{ n = 'Ctrl+K'; m = @(0x11); k = 0x4B },
+        @{ n = 'Ctrl+Shift+G'; m = @(0x11, 0x10); k = 0x47 }, @{ n = 'Ctrl+G'; m = @(0x11); k = 0x47 },
+        @{ n = 'Ctrl+P'; m = @(0x11); k = 0x50 }, @{ n = 'Ctrl+R'; m = @(0x11); k = 0x52 },
+        @{ n = 'F5'; m = @(); k = 0x74 }, @{ n = 'F2'; m = @(); k = 0x71 },
+        @{ n = 'Ctrl+D'; m = @(0x11); k = 0x44 }, @{ n = 'F1'; m = @(); k = 0x70 },
+        @{ n = 'Alt+Left'; m = @(0x12); k = 0x25 }, @{ n = 'Alt+Right'; m = @(0x12); k = 0x27 })
+    $rows += , @{ n = 'Escape'; m = @(); k = 0x1B; esc = $true }
+    foreach ($c in $rows) {
+        Try-Until { [K]::IsForeground($hw) } 3   # STOP: the hand-back of the previous step (the click, for the first)
+        if (-not [K]::IsForeground($hw)) { "  {0}: not sent, the host is not foreground ({1})" -f $c.n, [K]::Fg(); continue }   # a failed hand-back must not let keys act on the app
+        $a0 = & $cnt $alog; $l0 = & $cnt $llog; $t0 = [K]::Title($h)
+        [K]::Chord([byte[]]@($c.m), [byte]$c.k)
+        $vk = '0x{0:x}' -f $c.k
+        $acc = Try-Until { @(& $hostLines $a0 | Where-Object { $_ -match "accel kind (0|2) vk $vk " }).Count -gt 0 } 1.5
+        & $branch 'accel' $acc "$($c.n) vk $vk"
+        if ($c.esc) {
+            $saw = Try-Until { [K]::Title($h) -ne $t0 } 1.5
+            $ho = @(& $since $llog $l0 | Where-Object { $_ -match 'handover app->host' }).Count
+            & $branch 'esc-not-handed' ($saw -and $ho -eq 0) "page saw Escape $saw; handovers $ho"
+        } else {
+            Try-Until { @(& $since $llog $l0 | Where-Object { $_ -match ' fg \S+ app ' }).Count -gt 0 } 1.5   # STOP: host to app on keys alone
+            Try-Until {   # STOP: the window-call thread's hand-back
+                # two threads write these lines, so their order is not fixed: a True handover and a host fg after the app's
+                $ls = @(& $since $llog $l0); $ia = -1
+                for ($i = 0; $i -lt $ls.Count; $i++) { if ($ls[$i] -match ' fg \S+ app ') { $ia = $i; break } }
+                $ia -ge 0 -and @($ls | Where-Object { $_ -match 'handover app->host sfw True' }).Count -gt 0 -and @($ls | Select-Object -Skip ($ia + 1) | Where-Object { $_ -match ' fg \S+ host ' }).Count -gt 0
+            } 1.5
+            $mf = Try-Until { @(& $hostLines $a0 | Where-Object { $_ -match 'setfocus moveFocus Ok' }).Count -gt 0 } 1
+            & $branch 'movefocus' $mf $c.n
+        }
+        '  {0,-19} page title "{1}"; foreground {2}' -f $c.n, [K]::Title($h), [K]::Fg()
+    }
+    $hook = @(& $thisLaunch | Where-Object { $_ -match ' fg \S+ host ' }).Count
+    & $branch 'hook-host' ($hook -gt 0) "$hook fg host lines"
+    $act = @(& $hostLines 0 | Where-Object { $_ -match ' activate ' })
+    & $branch 'activate' (@($act | Where-Object { $_ -match 'insend True' }).Count -gt 0) "$($act.Count) activate lines (insend True: SendMouseInput activated the host)"
+    $act | Select-Object -First 10 | ForEach-Object { "    $_" }
+    # Alt+Space: the system menu is the app's, reached through the host's WM_SYSCOMMAND.
+    if (-not (Try-Until { [K]::IsForeground($hw) } 3)) { & $branch 'alt-space' $false 'host not foreground, not sent' } else {
+        $a0 = & $cnt $alog
+        [K]::Chord([byte[]]@(0x12), [byte]0x20)
+        $m = Try-Until { [K]::MenuOf($p.Id) -ne [IntPtr]::Zero } 1
+        $sc = @(& $hostLines $a0 | Where-Object { $_ -match 'syscommand' })
+        & $branch 'alt-space' $m "menu $([K]::MenuOf($p.Id)); host: $($sc -join ' / ')"
+        [K]::Chord([byte[]]@(), [byte]0x1B)
+        [void](Try-Until { [K]::IsForeground($hw) } 3)
+    }
+    [void](Try-Until { [K]::IsForeground($hw) } 3)
+    if ($Verdict -and $vRun % 2 -eq 0) {
+        if (-not [K]::IsForeground($hw)) { & $branch 'alt-f4' $false 'host not foreground, not sent' } else {
+            $a0 = & $cnt $alog
+            [K]::Chord([byte[]]@(0x12), [byte]0x73)
+            $gone = Try-Until { $p.Refresh(); $p.HasExited } 3
+            $hl = @(& $hostLines $a0 | Where-Object { $_ -match 'syscommand 0xf060|close -> owner' })
+            & $branch 'alt-f4' $gone "app exited $gone; host: $($hl -join ' / ')"
+        }
+    } else {
+        if (-not [K]::IsForeground($hw)) { & $branch 'host-death' $false 'host not foreground, not killed' } else {
+            & taskkill /PID $hpid /F | Out-Null
+            $toApp = Try-Until { [K]::IsForeground($h) } 2
+            & $branch 'host-death' $toApp "foreground $([K]::Fg())"
+        }
+    }
+    'host accel log (this launch, last 40):'
+    @(& $hostLines 0) | Select-Object -Last 40 | ForEach-Object { "  $_" }
+    'lift log (this launch, last 40):'
+    @(& $thisLaunch) | Select-Object -Last 40 | ForEach-Object { "  $_" }
 }
 # a3: does a hole land in the same composed frame as the popup it uncovers? One launch alternates (A B B A) the host
 # lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and
