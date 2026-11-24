@@ -117,12 +117,16 @@ Task S*n* runs the spec's spike *n*. Every spike runs on `spike/native` in workt
 
 ### Task S3: caption, held keys, restore (spec spikes 3 and 4)
 
-- [ ] **Patch on S2:** `DwmSetWindowAttribute(app, DWMWA_TRANSITIONS_FORCEDISABLED, TRUE)`.
+- [ ] **Result so far (2026-11-23, smoke runs, 4 launches each, cpu 90-97% from other sessions):** caption and held keys answered, restore open. Checks `-Check caption|hold|restore` in `lift.ps1`; spike patch on `spike/native`; runs in `docs/runs.md`.
+  - Caption (`2026-11-23-s3-caption`), 4/4: when the host takes the foreground the app gets `WM_NCACTIVATE(0)`, `WM_ACTIVATE` inactive and `WM_KILLFOCUS`, and its title row turns the inactive colour (`202020`, as with another window foreground; `0C00D0` when the app is foreground). So the `WM_NCACTIVATE(FALSE)` answer is needed (spec §3's caption fallback).
+  - Held keys (`2026-11-23-s3-hold`): no modifier stays held, in the page or in winit, in every scenario that measured (A: Ctrl held 1.5 s past the hand-back; B: Ctrl up 47-85 ms after the app edge, inside the 250 ms hold; C: Ctrl down 11-13 ms after the edge); the click and `a` after read `c0`. So the host need not release natively-seen modifiers. Launch 3 loaded the welcome page instead of the probe page (its page readings are unmeasured; the page-load wait now rejects it), and launch 4's scenario A logged no click.
+  - Restore (`2026-11-23-s3-restore`): no answer. Transitions off works (the `lift` arm hides in one composition; the `liftt` control fades through `31373A`, `202020`), but in all 4 launches the restored app never showed its chrome within 1.5 s, most likely because a background `SW_RESTORE` left it under the backdrop form (inference); the check now activates it and records its z-order per sample. The hook ran 0.8-3.0 s after the host hid (inconclusive under that load). GDI samples arrive once per composition (gaps about 17 ms, max 30-105 ms), not every 4 ms.
+- [x] **Patch on S2:** `DwmSetWindowAttribute(app, DWMWA_TRANSITIONS_FORCEDISABLED, TRUE)` (skipped under `MANIFOLD_LIFT_TRANS`, the `liftt` control arm), an app wndproc logger (`WM_NCACTIVATE`, `WM_ACTIVATE`, focus), a winit event logger and precise hook times.
 - [ ] **Run:**
   - The app caption while its host is foreground (`K.Fg`, a title-bar screenshot).
   - New check `hold`: hold Ctrl across a chord's hand-back, then click; a new page logs every keydown and keyup including modifiers, and the app logs winit `ModifiersChanged`.
   - New check `restore`: sample the screen every 4 ms through restore (no host pixels before the app's), and timestamp the hook against `IsWindowVisible(host)` flipping on minimize (the hook first).
-- [ ] **Branches:** the `WM_NCACTIVATE(FALSE)` answer needed or not; the host's release of natively-seen modifiers on losing the foreground needed or not; §5 stays, or switches to the settle-time fallback with the measured settle time.
+- [ ] **Branches:** the `WM_NCACTIVATE(FALSE)` answer needed or not (needed); the host's release of natively-seen modifiers on losing the foreground needed or not (not needed); §5 stays, or switches to the settle-time fallback with the measured settle time (open).
 
 ### Task S5: the gate desktop
 
