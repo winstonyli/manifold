@@ -90,6 +90,10 @@ public static class K {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cbSize, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT rcCaret; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO gi);
+  // GUITHREADINFO.flags of the thread that owns `h` (4 GUI_INMENUMODE, 2 GUI_INMOVESIZE, 0x10 GUI_POPUPMENUMODE), or -1.
+  public static int GuiFlags(IntPtr h) { var gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(gi); return GetGUIThreadInfo(GetWindowThreadProcessId(h, IntPtr.Zero), ref gi) ? gi.flags : -1; }
   delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -245,7 +249,7 @@ public static class K {
   public static void NoTopmost(IntPtr h) { SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, 0x13); }
   public static string Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return string.Format("{0},{1} {2}x{3}", r.L, r.T, r.R - r.L, r.B - r.T); }
   static void Key(byte vk, bool up) {
-    uint fl = (vk >= 0x21 && vk <= 0x28 ? 1u : 0u) | (up ? 2u : 0u); // arrows and paging keys are extended
+    uint fl = (vk >= 0x21 && vk <= 0x28 || vk == 0x5B ? 1u : 0u) | (up ? 2u : 0u); // arrows, paging keys and the Windows key are extended
     keybd_event(vk, (byte)MapVirtualKey(vk, 0), fl, UIntPtr.Zero);
   }
   public static void Chord(byte[] mods, byte vk) {
@@ -280,7 +284,8 @@ public static class K {
   }
   // One screen column holds both points (same x): per composition, one BitBlt of the column plus the host's visibility,
   // the app's iconic state, whether the app is above `below` (the backdrop) and the foreground window, stamped with NowMs. action 6 minimizes
-  // and 9 restores and activates the app at t0 (as a taskbar click does; the caller must own the foreground); no sleeps.
+  // and 9 restores and activates the app at t0 (as a taskbar click does; the caller must own the foreground), 8 sends
+  // Win+Down; no sleeps.
   public static Sample[] Watch(IntPtr app, IntPtr host, IntPtr below, POINT chrome, POINT pane, int action, int maxMs) {
     if (chrome.X != pane.X) throw new Exception("chrome and pane must share a column");
     int y0 = Math.Min(chrome.Y, pane.Y), hh = Math.Abs(chrome.Y - pane.Y) + 1;
@@ -291,6 +296,7 @@ public static class K {
       double t0 = NowMs(), t; T0 = t0;
       if (action == 6 || action == 9) ShowWindowAsync(app, action);   // posts: ShowWindow would wait for the app, hiding the early frames
       if (action == 9) SetForegroundWindow(app);                      // a restore from a background process does not activate
+      if (action == 8) Chord(new byte[] { 0x5B }, 0x28);              // Win+Down: the shell minimizes the foreground window
       do {
         BitBlt(mem, 0, 0, 1, hh, dc, chrome.X, y0, 0x00CC0020); t = NowMs();
         var s = new Sample(); s.t = t; s.chrome = GetPixel(mem, 0, chrome.Y - y0); s.pane = GetPixel(mem, 0, pane.Y - y0);
@@ -814,10 +820,23 @@ function Check-handover {
         $a0 = & $cnt $alog
         [K]::Chord([byte[]]@(0x12), [byte]0x20)
         $m = Try-Until { [K]::MenuOf($p.Id) -ne [IntPtr]::Zero } 1
+        # The menu must outlive the window-call thread's 250 ms hold (a hand-back to the host would close it).
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $gone = $m -and (Try-Until { [K]::MenuOf($p.Id) -eq [IntPtr]::Zero } 0.75)
         $sc = @(& $hostLines $a0 | Where-Object { $_ -match 'syscommand' })
         & $branch 'alt-space' $m "menu $([K]::MenuOf($p.Id)); host: $($sc -join ' / ')"
-        [K]::Chord([byte[]]@(), [byte]0x1B)
-        [void](Try-Until { [K]::IsForeground($hw) } 3)
+        if ($m) { & $branch 'alt-space-held' (-not $gone) "menu $(if ($gone) { "closed within $($sw.ElapsedMilliseconds) ms of appearing" } else { 'still open 750 ms after appearing' }); foreground $([K]::Fg())" }
+        else { '  BRANCH alt-space-held - not measured: no menu' }
+        # Escape closes the popup but can leave the app in menu-bar mode (GUI_INMENUMODE), which the window-call thread
+        # waits out; press Escape until the mode ends (at most 3), then the host should get the foreground back.
+        $esc = 0; $fl = @()
+        do {
+            [K]::Chord([byte[]]@(), [byte]0x1B); $esc++
+            [void](Try-Until { [K]::MenuOf($p.Id) -eq [IntPtr]::Zero -and ([K]::GuiFlags($h) -band 4) -eq 0 } 0.5)
+            $fl += '0x{0:x}' -f [K]::GuiFlags($h)
+        } while ($m -and ([K]::GuiFlags($h) -band 4) -and $esc -lt 3)
+        $back = Try-Until { [K]::IsForeground($hw) } 3
+        & $branch 'alt-space-exit' $back "$esc Escape(s), app gui flags after each: $($fl -join ' '); foreground $([K]::Fg())"
     }
     [void](Try-Until { [K]::IsForeground($hw) } 3)
     if ($Verdict -and $vRun % 2 -eq 0) {
@@ -1038,47 +1057,75 @@ function Check-restore {
         $true
         $anim = [K]::Anim()
         Branch 'anim-setting' ($anim -notmatch 'minimize-animation 0') $anim
-        $l0 = (Log-Mark $llog)
-        $tick0 = [K]::Tick()
-        $s6 = [K]::Watch($h, $hw, $form.Handle, $chrome, $pt, 6, 1500); $t06 = [K]::T0
+        # Minimize scenarios, one Watch each: `app` minimizes from the app foreground; `host` and `windown` from the
+        # host foreground (after a click on the probe), by ShowWindow (as the taskbar does) and by Win+Down; `windown-app` is Win+Down from the app foreground.
+        $mins = [System.Collections.Generic.List[object]]::new()
+        # Each record: the samples, the action time, the start tick and log mark, the foreground just before the
+        # action, and the host's state after the watch (Win+Down from the host acts on the host, not necessarily the app).
+        $minimize = {
+            param($name, $action)
+            $l = Log-Mark $llog; $tk = [K]::Tick(); $f0 = [K]::FgHwnd()
+            $s = [K]::Watch($h, $hw, $formH, $chrome, $pt, $action, 1500)
+            $mins.Add([pscustomobject]@{ name = $name; s = $s; t0 = [K]::T0; tick = $tk; mark = $l; fg0 = $f0; after = "host visible $([K]::Visible($hw)) iconic $([K]::Iconic($hw)), app iconic $([K]::Iconic($h))" })
+        }
+        & $minimize 'app' 6
         # Watch(9) activates the app, which needs this process to own the foreground: take it with the backdrop form.
-        $fgOk = Try-Until { & $pump; [void][K]::Foreground($form.Handle); [K]::IsForeground($form.Handle) } 3
-        $s9 = [K]::Watch($h, $hw, $form.Handle, $chrome, $pt, 9, 1500); $t09 = [K]::T0
-        [void](Try-Until { @(Log-Since $llog $l0 | Where-Object { $_ -match ' fg \S+ other ' }).Count -gt 0 } 1)
+        $fgOk = Try-Until { & $pump; [void][K]::Foreground($formH); [K]::IsForeground($formH) } 3
+        $s9 = [K]::Watch($h, $hw, $formH, $chrome, $pt, 9, 1500); $t09 = [K]::T0
+        $fgEnd = [K]::Fg()
+        foreach ($sc in @(@('host', 6, $true), @('windown', 8, $true), @('windown-app', 8, $false))) {
+            # Back to a shown, settled app above the backdrop (a background restore leaves it under the form), then
+            # for the host scenarios click the probe so the host holds the foreground.
+            [void][K]::Foreground($formH)
+            $shown = Try-Until { & $pump; [void][K]::Foreground($h); [K]::IsForeground($h) -and [K]::Visible($hw) } 5
+            $settled = $shown -and (Try-Until { & $pump; [K]::Pixel($chrome) -eq $Cchrome -and [K]::Pixel($pt) -eq $Ppane } 3)
+            $hostFg = $settled -and $(if ($sc[2]) { & $pump; [K]::Click($pt); Try-Until { & $pump; [K]::IsForeground($hw) } 2 } else { [K]::IsForeground($h) })
+            if ($hostFg) { & $minimize $sc[0] $sc[1] }
+            else { $mins.Add([pscustomobject]@{ name = $sc[0]; s = $null; fg0 = [K]::FgHwnd(); after = "shown $shown, settled $settled, at the probe $([K]::At($pt))" }) }
+            [K]::Show($h, 9)
+        }
     } finally { $form.Close(); $form.Dispose(); [K]::Show($h, 9) }
+    $s6 = $mins[0].s
     $gap = { param($s) $g = @(for ($i = 1; $i -lt $s.Count; $i++) { $s[$i].t - $s[$i - 1].t }); if ($g.Count) { '{0} samples, gap mean {1:N1} max {2:N1} ms' -f $s.Count, ($g | Measure-Object -Average).Average, ($g | Measure-Object -Maximum).Maximum } else { "$($s.Count) samples" } }
     "  minimize: $(& $gap $s6); restore: $(& $gap $s9)"
     # State changes only (chrome colour, pane colour, host visible, app iconic, app above, foreground), as ms after the action.
     $who = { param($f) if ($f -eq $h) { 'app' } elseif ($f -eq $hw) { 'host' } elseif ($f -eq $formH) { 'form' } elseif ($f -eq [IntPtr]::Zero) { 'none' } else { "other $f '$([K]::Title($f))'" } }
-    foreach ($pair in @(@('minimize', $s6, $t06), @('restore', $s9, $t09))) {
+    $pairs = @($mins | Where-Object { $_.s } | ForEach-Object { , @("minimize-$($_.name)", $_.s, $_.t0) }) + @(, @('restore', $s9, $t09))
+    foreach ($pair in $pairs) {
         $prev = ''
         foreach ($s in $pair[1]) {
             $d = '{0:X6} {1:X6} host {2} iconic {3} above {4} fg {5}' -f $s.chrome, $s.pane, $s.hostVisible, $s.appIconic, $s.appAbove, (& $who $s.fg)
             if ($d -ne $prev) { '    {0} {1,6:N1} chrome/pane {2}' -f $pair[0], ($s.t - $pair[2]), $d; $prev = $d }
         }
     }
-    # Minimize: the foreground hook's own time against the first sample with the host hidden. Only a hook line stamped
-    # inside the minimize watch counts (the backdrop form's activation right after it fires the hook too). If the
-    # minimize moved no foreground away from the app and host, there is no hook to race: Windows hid the owned host.
-    $hide = @($s6 | Where-Object { -not $_.hostVisible })[0]
-    # A null foreground (between activations) is not a move. The hook's own `t` is when its callback ran, which can be
-    # seconds late, so the window is judged by the event's time (`ev`, the GetTickCount clock of $tick0).
-    $moved = @($s6 | Where-Object { $_.fg -ne $h -and $_.fg -ne $hw -and $_.fg -ne [IntPtr]::Zero })[0]
-    $watchMs = $s6[-1].t - $t06
-    $hkIn = { @(Log-Since $llog $l0 | ForEach-Object { if ($_ -match ' fg \S+ other .* t (\d+\.\d+) ev (\d+)') { [pscustomobject]@{ t = [double]$Matches[1]; ev = [long]$Matches[2]; line = $_ } } } | Where-Object { $_.ev -ge $tick0 -and $_.ev - $tick0 -le $watchMs })[0] }
-    $hk = & $hkIn
-    if ($moved -and -not $hk) { [void](Try-Until { [bool](& $hkIn) } 3); $hk = & $hkIn }
-    if (-not $moved) { Branch 'hook-before-hide' $null ("moot: the foreground stayed on the app or host through the minimize watch; {0}" -f $(if ($hide) { 'Windows hid the owned host at +{0:N1} ms' -f ($hide.t - $t06) } else { 'the host never hid' })) }
-    elseif ($hk -and $hide) {
-        $delta = $hide.t - $hk.t
-        $evAfter = $hk.ev - $tick0
-        if ($delta -gt 0) { Branch 'hook-before-hide' $true ('{0:N1} ms (hook t +{1:N1}, first hidden sample +{2:N1}; event time {3} ms after the start tick)' -f $delta, ($hk.t - $t06), ($hide.t - $t06), $evAfter) }
-        else { Branch 'hook-before-hide' $null ('inconclusive: the out-of-context hook ran {0:N1} ms after the first hidden sample (hook t +{1:N1}, hidden at +{2:N1}; event time {3} ms after the start tick)' -f (-$delta), ($hk.t - $t06), ($hide.t - $t06), $evAfter) }
-    } else { Branch 'hook-before-hide' $null ("foreground moved to {0} at +{1:N1} ms; hook line inside the watch {2}, hidden sample {3}" -f (& $who $moved.fg), ($moved.t - $t06), [bool]$hk, [bool]$hide) }
+    # Per minimize scenario: did the app minimize, and did the foreground hook run before the host hid? Only a hook
+    # line whose event time (`ev`, the GetTickCount clock of the scenario's tick) falls inside the watch counts: its
+    # own `t` is when the out-of-context callback ran, which can be seconds late. A null foreground (between
+    # activations) is not a move; if the foreground never left the app and host, there is no hook to race.
+    foreach ($mn in $mins) {
+        $n = $mn.name
+        if (-not $mn.s) { Branch "minimized-$n" $null "the scenario's window not foreground before the minimize (foreground $(& $who $mn.fg0); $($mn.after))"; continue }
+        $s = $mn.s; $t0 = $mn.t0
+        $icon = @($s | Where-Object { $_.appIconic })[0]
+        Branch "minimized-$n" ([bool]$icon) $(if ($icon) { 'iconic at +{0:N1} ms; foreground before {1}; after: {2}' -f ($icon.t - $t0), (& $who $mn.fg0), $mn.after } else { "never iconic in 1.5 s; foreground before $(& $who $mn.fg0), at the end $(& $who $s[-1].fg); after: $($mn.after)" })
+        $hide = @($s | Where-Object { -not $_.hostVisible })[0]
+        $moved = @($s | Where-Object { $_.fg -ne $h -and $_.fg -ne $hw -and $_.fg -ne [IntPtr]::Zero })[0]
+        $watchMs = $s[-1].t - $t0
+        $hkIn = { @(Log-Since $llog $mn.mark | ForEach-Object { if ($_ -match ' fg \S+ other .* t (\d+\.\d+) ev (\d+)') { [pscustomobject]@{ t = [double]$Matches[1]; ev = [long]$Matches[2]; line = $_ } } } | Where-Object { $_.ev -ge $mn.tick -and $_.ev - $mn.tick -le $watchMs })[0] }
+        $hk = & $hkIn
+        if ($moved -and -not $hk) { [void](Try-Until { [bool](& $hkIn) } 3); $hk = & $hkIn }
+        if (-not $moved) { Branch "hook-before-hide-$n" $null ("moot: the foreground stayed on the app or host (or none) through the watch; {0}" -f $(if ($hide) { 'Windows hid the owned host at +{0:N1} ms' -f ($hide.t - $t0) } else { 'the host never hid' })) }
+        elseif ($hk -and $hide) {
+            $delta = $hide.t - $hk.t
+            $evAfter = $hk.ev - $mn.tick
+            if ($delta -gt 0) { Branch "hook-before-hide-$n" $true ('{0:N1} ms (hook t +{1:N1}, first hidden sample +{2:N1}; event time {3} ms after the start tick)' -f $delta, ($hk.t - $t0), ($hide.t - $t0), $evAfter) }
+            else { Branch "hook-before-hide-$n" $null ('inconclusive: the out-of-context hook ran {0:N1} ms after the first hidden sample (hook t +{1:N1}, hidden at +{2:N1}; event time {3} ms after the start tick)' -f (-$delta), ($hk.t - $t0), ($hide.t - $t0), $evAfter) }
+        } else { Branch "hook-before-hide-$n" $null ("foreground moved to {0} at +{1:N1} ms; hook line inside the watch {2}, hidden sample {3}" -f (& $who $moved.fg), ($moved.t - $t0), [bool]$hk, [bool]$hide) }
+    }
     # Restore. The column reads the app only once it is above the backdrop: before that (or if it never gets there,
     # as when the restore did not activate it) every restore finding is unmeasured, not False.
     $raised = @($s9 | Where-Object { $_.appAbove -and -not $_.appIconic })[0]
-    "  restore: foreground taken for the activation $fgOk; app above the backdrop $(if ($raised) { 'from +{0:N1} ms' -f ($raised.t - $t09) } else { 'never' }); foreground at the end $([K]::Fg())"
+    "  restore: foreground taken for the activation $fgOk; app above the backdrop $(if ($raised) { 'from +{0:N1} ms' -f ($raised.t - $t09) } else { 'never' }); foreground at the end $fgEnd"
     $m = { param($v) if ($raised) { $v } else { $null } }
     $early = @($s9 | Where-Object { $_.appAbove -and $_.pane -eq $Ppane -and $_.chrome -ne $Cchrome -and $_.hostVisible })
     $earlyNoHost = @($s9 | Where-Object { $_.appAbove -and $_.pane -eq $Ppane -and $_.chrome -ne $Cchrome -and -not $_.hostVisible }).Count
