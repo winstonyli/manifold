@@ -74,7 +74,7 @@ physical pixels. No new message. This changes every WebView2 tab, lifted or not,
 its `Resize` on focus (`focus_tab`), so a parked tab is current when lifted.
 
 The wndproc (`wndproc` in `window.rs`, `DefWindowProcW` today) gains, through a pointer in `GWLP_USERDATA`:
-`WM_SETFOCUS` → `controller.MoveFocus(PROGRAMMATIC)`; `WM_DPICHANGED` → 0; `WM_CLOSE` and `WM_SYSCOMMAND` → posted to the owner, so no key or menu can
+`WM_SETFOCUS` → `controller.MoveFocus(PROGRAMMATIC)`; `WM_DPICHANGED` → 0; `WM_CLOSE` and `WM_SYSCOMMAND` → posted to the owner (after `SetForegroundWindow(owner)` when the host is the foreground, else Alt+Space opens no window menu: S2), so no key or menu can
 destroy the host window. The startup `MoveFocus` (`main.rs:255`) stays: headless and parked hosts never get
 `WM_SETFOCUS`, and the control still needs its logical focus. The owner HWND reaches the host as the environment
 variable `VIEW_OWNER_HWND` (`host_env.rs`), like the host's other settings.
@@ -164,7 +164,7 @@ missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with
 `egui_wants_keyboard_input` is not used: it is true for any focused widget (egui `context.rs:2986`), so a clicked
 button would hold the keyboard. *(Decided m1, 2026-11-22.)*
 
-While `app_active` holds, no mouse button is down and no size/move loop runs (`GUI_INMOVESIZE`), an owner that
+While `app_active` holds, no mouse button is down and no size/move or menu loop runs (`GUI_INMOVESIZE | GUI_INMENUMODE`), an owner that
 differs from the foreground window gets it:
 - **app → host:** the window-call thread calls `SetForegroundWindow(host)`;
 - **host → app:** the host calls `SetForegroundWindow(app)`. It does so on `HostToView::ForegroundToApp` from the
