@@ -335,7 +335,22 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     win::tap_char('k')?;
     check("ctrl-k: the chord handed the foreground to the app", win::within(REACT, || win::is_foreground(n.app)));
     ctrl.release()?;
-    check("ctrl-k: the page logs Ctrl's key-up", win::within(REACT, || rig.log.saw(held, "U ControlLeft")));
+    let ctrl_up =
+        check("ctrl-k: the page logs Ctrl's key-up", win::within(REACT, || rig.log.saw(held, "U ControlLeft")));
+    if !ctrl_up {
+        let fg = if win::is_foreground(n.app) {
+            "app"
+        } else if win::is_foreground(host) {
+            "host"
+        } else {
+            "other"
+        };
+        let palette = rig.state()?.0["palette_text"].clone();
+        println!(
+            "INFO ctrl-k: after Ctrl up, foreground {fg}, palette_text {palette}; page log {:?}",
+            rig.log.since(held)
+        );
+    }
     rig.tap(ESCAPE)?;
     rig.click_page("ctrl-k")?;
     check("ctrl-k: the click after it reaches the page", win::within(REACT, || rig.log.saw(held, "M c")));
@@ -345,6 +360,9 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     rig.type_text("q")?;
     let after = rig.text_until("address_bar_text", REACT, |t| t.ends_with('q'))?;
     check(&format!("ctrl-k: the next app keystroke has no Ctrl (address_bar_text {after:?})"), after.ends_with('q'));
+    if !ctrl_up {
+        println!("INFO ctrl-k: the page log by the case's end {:?}", rig.log.since(held));
+    }
     Ok(())
 }
 
