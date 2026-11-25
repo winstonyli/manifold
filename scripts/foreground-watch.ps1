@@ -21,7 +21,7 @@
 # -Visible launches a normal on-screen window instead (`--debug-commands`, so QUIT still
 # works): it should take the foreground and keep it, its engine host never taking it.
 # -Behind (with -Visible; native hosting) waits until the page is lifted (EXPORTSTATE native.lifted), puts a borderless
-# fullscreen window over the app and takes the foreground with it, then opens a new tab (NEWTAB, WAITTABS, GRAPHOPEN: a page
+# fullscreen window over the app and takes the foreground with it, then opens a new tab (NEWTAB, WAITTABS, NEXTTAB: a page
 # load, the app focusing it and a hand-over arriving while another application is in front) and waits for the new host window and for the new tab
 # to be the focused node, loaded, with the page still not lifted (an inactive app cannot lift: native_host.rs), then
 # watches 2 s more (still polling: the app must not lift), when the page's focus request would arrive: nothing the instance owns may take the foreground back. Each foreground change is classified when it happens: ours
@@ -293,9 +293,10 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         $fg = $cover.Handle; $coverAt = $now
         foreach ($h in [Fw]::WindowsOf($pids)) { if ([Fw]::Title($h) -eq 'manifold-webview2-host') { $hostsAtCover[$h.ToInt64()] = $true } }
         Log 'behind: a fullscreen window covers the app and holds the foreground'
-        Log 'behind: NEWTAB, WAITTABS, GRAPHOPEN (a page loads, the app focuses it and a hand-over arrives while another application is in front)'
-        # NEWTAB alone leaves the new tab unfocused; GRAPHOPEN focuses it (as lift.ps1 and keylat.ps1 do).
-        try { foreach ($c in 'NEWTAB', 'WAITTABS', 'GRAPHOPEN') { $cmdIn.WriteLine($c) } } catch {}
+        Log 'behind: NEWTAB, WAITTABS, NEXTTAB (a page loads, the app focuses it and a hand-over arrives while another application is in front)'
+        # NEWTAB leaves the new tab unfocused, and GRAPHOPEN would reopen the focused (old) tab; with two tabs, NEXTTAB
+        # (Ctrl+Tab, `cycle_focused_tab`) focuses the new one.
+        try { foreach ($c in 'NEWTAB', 'WAITTABS', 'NEXTTAB') { $cmdIn.WriteLine($c) } } catch {}
     }
     if ($newHost -and -not $newBehind -and -not $missing -and -not $quitSent) {
         # The new tab must load behind the cover: a new focused node that is loaded, with the page still not lifted (an
