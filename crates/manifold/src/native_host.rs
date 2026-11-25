@@ -82,9 +82,9 @@ pub(crate) struct NativeHost {
     /// clears it) and kept while `owner` is still `Host(h)`, since the window-call thread acts on every post that
     /// carries it. `place_native` clears it the frame `owner` is anything else.
     pub(crate) host_foreground: Option<u64>,
-    /// Whether this app has asked the host in front to give the foreground back (`ForegroundToApp`), once per step:
+    /// The host this app asked to give the foreground back (`ForegroundToApp`), once per step and per host in front:
     /// cleared on the host-to-app edge, or the frame a hand-over to the app is no longer wanted.
-    pub(crate) requested_app: bool,
+    pub(crate) requested_app: Option<u64>,
     /// When a foreground edge from a host the app did not ask for happened: the owner stays `App` for `CHORD_HOLD` or
     /// until `drain_app_keys` replays a key, so the rule cannot hand the foreground back before the chord acts.
     pub(crate) hold: Option<Instant>,
@@ -105,7 +105,7 @@ impl Default for NativeHost {
             app_active: true,
             owner: Owner::App,
             host_foreground: None,
-            requested_app: false,
+            requested_app: None,
             hold: None,
             last: None,
             mailbox: None,
@@ -272,14 +272,16 @@ impl App {
         let native = &mut self.page_input.native;
         native.owner = owner;
         native.host_foreground = native.host_foreground.filter(|&h| owner == Owner::Host(h));
-        let to = self.wanted_handover(owner);
+        let (to, blocked) = self.plan_handover(owner);
         if to != Some(Owner::App) {
-            self.page_input.native.requested_app = false;
+            self.page_input.native.requested_app = None;
         }
         if let Some(to) = to {
             self.apply_handover(to);
         }
-        let host_foreground = self.page_input.native.host_foreground;
+        // A blocked guard posts no level, or the window-call thread would take the foreground mid-click; it resumes
+        // when the guard lifts.
+        let host_foreground = self.page_input.native.host_foreground.filter(|_| !blocked);
         self.page_input.native.post(Desired { lift, origin_screen_px, host_foreground });
     }
 }

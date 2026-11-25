@@ -59,6 +59,22 @@ pub(crate) fn modifiers_for(owner: &Owner, async_bits: u8, winit_bits: u8) -> u8
     }
 }
 
+/// The modifier bits of the keys `down` reports held, by virtual-key code (`VK_SHIFT`, `VK_CONTROL`, `VK_MENU`,
+/// `VK_LWIN`, `VK_RWIN`): the pure half of `os::async_modifiers`, whose `GetAsyncKeyState` is the thin shell.
+#[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "only the Windows read calls it"))]
+pub(crate) fn modifier_bits(down: impl Fn(u16) -> bool) -> u8 {
+    [
+        (0x10, manifold_view_protocol::modifiers::SHIFT),
+        (0x11, manifold_view_protocol::modifiers::CONTROL),
+        (0x12, manifold_view_protocol::modifiers::ALT),
+        (0x5B, manifold_view_protocol::modifiers::SUPER),
+        (0x5C, manifold_view_protocol::modifiers::SUPER),
+    ]
+    .into_iter()
+    .filter(|&(vk, _)| down(vk))
+    .fold(0, |bits, (_, bit)| bits | bit)
+}
+
 impl NativeHost {
     /// Whether a hold started by an unrequested edge still keeps the owner at the app at `now`.
     pub(crate) fn holding(&self, now: Instant) -> bool {
@@ -79,25 +95,32 @@ impl App {
         self.egui_ctx.input(|i| i.pointer.any_down()) || os::buttons_down()
     }
 
-    /// The owner for this frame's `place_native` before the hand-over: the foreground must not move while input is
-    /// held, since the shell applies Win+arrow to the foreground window when the arrow goes down.
-    pub(crate) fn wanted_handover(&self, owner: Owner) -> Option<Owner> {
+    /// The hand-over target for `owner` (`handover`) and whether a guard blocks the foreground now: another
+    /// application in front, a button or the Windows key held (the shell applies Win+arrow to the foreground window
+    /// when the arrow goes down), or a size/move or menu loop. While blocked `place_native` posts no level either.
+    pub(crate) fn plan_handover(&self, owner: Owner) -> (Option<Owner>, bool) {
         let native = &self.page_input.native;
         let held = self.button_down() || os::windows_key_down();
-        handover(owner, native.last_foreground, native.app_hwnd?, native.app_active, held, os::in_modal_loop())
+        let modal = os::in_modal_loop();
+        let blocked = !native.app_active || held || modal;
+        let to = native
+            .app_hwnd
+            .and_then(|app| handover(owner, native.last_foreground, app, native.app_active, held, modal));
+        (to, blocked)
     }
 
-    /// Moves the foreground toward `to`. To the app: ask the host in front once (`requested_app`), post no level. To a
-    /// host: let go of what the page saw held, post the level.
+    /// Moves the foreground toward `to`. To the app: ask the host in front (`requested_app` names the one asked, so
+    /// a foreground that moved on to another host is asked again), post no level. To a host: let go of what the page
+    /// saw held, record the level.
     pub(crate) fn apply_handover(&mut self, to: Owner) {
         match to {
             Owner::App => {
                 self.page_input.native.host_foreground = None;
-                if !self.page_input.native.requested_app {
-                    let in_front = self.page_input.native.last_foreground;
+                let in_front = self.page_input.native.last_foreground;
+                if self.page_input.native.requested_app != Some(in_front) {
                     if let Some(tab) = self.tab_of_hwnd(in_front).and_then(|id| self.nodes.get_mut(&id)?.as_tab_mut()) {
                         tab.tab.send(&HostToView::ForegroundToApp);
-                        self.page_input.native.requested_app = true;
+                        self.page_input.native.requested_app = Some(in_front);
                     }
                 }
             }
@@ -115,10 +138,12 @@ impl App {
         let button = self.button_down();
         let native = &mut self.page_input.native;
         let replayed = native.last_replayed.is_some_and(|t| t.elapsed() < CHORD_HOLD);
-        if edge_holds(native.requested_app, replayed, button) {
+        if edge_holds(native.requested_app.is_some(), replayed, button) {
             native.hold = Some(Instant::now());
+            // The loop may be idle when the hold ends; the owner is only re-read by a frame.
+            self.egui_ctx.request_repaint_after(CHORD_HOLD);
         }
-        native.requested_app = false;
+        self.page_input.native.requested_app = None;
     }
 
     /// The modifiers a page input carries now (`modifiers_for`).
@@ -133,11 +158,8 @@ impl App {
 /// read nothing held.
 #[cfg(all(windows, not(test)))]
 mod os {
-    use manifold_view_protocol::modifiers;
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN, VK_SHIFT,
-        },
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RWIN},
         WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE},
     };
 
@@ -155,16 +177,7 @@ mod os {
     }
 
     pub(super) fn async_modifiers() -> u8 {
-        [
-            (VK_SHIFT, modifiers::SHIFT),
-            (VK_CONTROL, modifiers::CONTROL),
-            (VK_MENU, modifiers::ALT),
-            (VK_LWIN, modifiers::SUPER),
-            (VK_RWIN, modifiers::SUPER),
-        ]
-        .into_iter()
-        .filter(|&(vk, _)| down(vk))
-        .fold(0, |bits, (_, bit)| bits | bit)
+        super::modifier_bits(down)
     }
 
     /// Whether the foreground thread is in a size/move or menu loop (`GetGUIThreadInfo(0)`).

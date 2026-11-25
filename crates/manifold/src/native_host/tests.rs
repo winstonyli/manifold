@@ -1,5 +1,5 @@
 use super::calls::{plan_calls, Call, PARK};
-use super::keyboard::{edge_holds, handover, keyboard_owner, modifiers_for, CHORD_HOLD};
+use super::keyboard::{edge_holds, handover, keyboard_owner, modifier_bits, modifiers_for, CHORD_HOLD};
 use super::watchdog::{probed, Silence};
 use super::*;
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
@@ -663,4 +663,66 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     assert_eq!(foreground_requests(&mut pa), 1);
     app.note_foreground(APP);
     assert_eq!(level(&app), Some(HOST2));
+}
+
+/// One egui frame carrying `events`, so `ctx.input` reads them afterwards.
+fn egui_frame(app: &App, events: Vec<egui::Event>) {
+    let raw = egui::RawInput { events, ..Default::default() };
+    app.egui_ctx.run_ui(raw, |_| {}).textures_delta.clear();
+}
+
+fn primary(pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos: egui::pos2(5.0, 5.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_held_button_gates_the_foreground_level_until_it_lifts() {
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    app.note_foreground(APP);
+    assert_eq!(level(&app), Some(HOST), "the app is in front and the host owns the keys: the level is up");
+    egui_frame(&app, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0)), primary(true)]);
+    assert!(app.button_down());
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::Host(HOST), "the owner is unchanged");
+    assert_eq!(level(&app), None, "a click or drag on the app must not lose the foreground to the host");
+    egui_frame(&app, vec![primary(false)]);
+    app.place_native();
+    assert_eq!(level(&app), Some(HOST), "the level resumes when the button lifts");
+}
+
+#[test]
+fn a_foreground_request_follows_the_host_in_front() {
+    let (mut app, _a, mut pa) = lifted_app();
+    seat(&mut app);
+    let (b, mut pb) = live_tab(&mut app, ViewKind::Webview2, "https://b/");
+    let tab = app.nodes.get_mut(&b).and_then(|n| n.as_tab_mut()).unwrap();
+    tab.tab.hwnd = Some(HOST2);
+    app.menus.shortcuts_help_open = true; // a modal: the app wants the keyboard
+    app.note_foreground(HOST);
+    assert_eq!(foreground_requests(&mut pa), 1);
+    app.note_foreground(HOST2); // another host took the foreground before the app got it
+    assert_eq!(foreground_requests(&mut pb), 1, "asked again, at the host now in front");
+    app.place_native();
+    assert_eq!((foreground_requests(&mut pa), foreground_requests(&mut pb)), (0, 0), "and only once");
+}
+
+#[test]
+fn modifier_bits_map_virtual_keys() {
+    use manifold_view_protocol::modifiers::{ALT, CONTROL, SHIFT, SUPER};
+    let held = |keys: &'static [u16]| modifier_bits(move |vk| keys.contains(&vk));
+    assert_eq!(held(&[]), 0);
+    assert_eq!(held(&[0x10]), SHIFT);
+    assert_eq!(held(&[0x11]), CONTROL);
+    assert_eq!(held(&[0x12]), ALT);
+    assert_eq!(held(&[0x5B]), SUPER);
+    assert_eq!(held(&[0x5C]), SUPER);
+    assert_eq!(held(&[0x5B, 0x5C]), SUPER);
+    assert_eq!(held(&[0x10, 0x11, 0x12, 0x5C]), SHIFT | CONTROL | ALT | SUPER);
+    assert_eq!(held(&[0x41]), 0, "a letter is no modifier");
 }
