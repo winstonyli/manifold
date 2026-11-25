@@ -106,10 +106,13 @@ renderer process, so a busy page does not stall the host's thread.
 
 ### 2. Placement and holes (app)
 
-New module `crates/manifold/src/native_host.rs` (`cfg(windows)`, a no-op elsewhere). Its state goes in an existing
-App field group (App is at `APP_FIELDS_MAX`); the per-tab HWND lives in `ViewTab`.
+New module `crates/manifold/src/native_host.rs` with `native_host/` (`active`, `calls`, `keyboard`, `watchdog`), built on
+every platform: its state is `NativeHost` in `PageInput.native` (App is at `APP_FIELDS_MAX`), plain data everywhere, and
+only the Win32 bodies (the foreground hook, the window-call thread, the watchdog) are `cfg(windows)`, so elsewhere
+nothing is ever lifted. The per-tab HWND is `ViewTab.hwnd`.
 
-`lift(&App) -> Option<Lift { hwnd, origin_screen_px, holes_px }>` is pure and returns `Some` exactly when:
+`lift(&App, &egui::Context) -> Option<Lift { hwnd, origin_client_px, size_px, holes_px }>` is pure and returns `Some`
+exactly when:
 - `focused_view_tab()` holds, no split is open, and the pane is not `pane_waits_for_frame`;
 - `app_active` holds (§3): a background app parks its host, so the host is off-screen exactly as today
   whenever another application is in front; a minimize moves no foreground (`app_active` stays true), Windows hides the
@@ -118,10 +121,14 @@ App field group (App is at `APP_FIELDS_MAX`); the per-tab HWND lives in `ViewTab
 - the app is not headless (`--debug-commands` lifts when it holds a real foreground, as keylat's visible runs do);
 - the tab's host has reported its HWND (only the WebView2 host does).
 
+`origin_client_px` is the pane's top-left in the app window's client area, `size_px` the pane size, and `holes_px` the
+pane-relative cut-outs. The screen origin (`ClientToScreen`) is made by `place_native`, which posts `Lift` with it as a
+`Desired` (`origin_screen_px`, and `host_foreground` while the keyboard rule wants a host in front).
+
 Every disturbance (tab switch, crash, split, transition) parks the window, with no per-case code.
 
 The origin comes from `content_panes_points` (the source `render_frame` uses for the quad), rounded once and converted
-with `ClientToScreen`. The size has one owner, the host, through `HostToView::Resize` (`content_size_px`,
+with `ClientToScreen` in `place_native`. The size has one owner, the host, through `HostToView::Resize` (`content_size_px`,
 `viewport.rs`); the same rounding rule gives both. During a live resize the window can show the old size for about a
 frame; the stale quad fills the gap.
 
@@ -250,7 +257,10 @@ holds and Windows hides the owned hosts with the app.
 
 ### 6. Tests and checks
 
-- A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, keyboard_owner }`.
+- A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, hwnd, origin_px, ppp, keyboard_owner,
+  app_hwnd }` (`origin_px` the lift's client origin, `ppp` the page scale, `keyboard_owner` `"host"` or `"app"`; `hwnd`
+  and `origin_px` null when not lifted) and `palette_text` beside `address_bar_text` (the Ctrl+K popup's own field, null
+  while it is closed), which the `native` stage and `scripts/lift.ps1` read.
 - **Gate stage `native`**, non-headless on the real desktop behind the foreground-run ask (spike 5: the gate's private
   desktop has no foreground window and refuses `SendInput`). A stage marked `on_input_desktop` in the gate's stage
   table skips the relaunch onto the private desktop; `native` and `focus-loss` are those stages, neither is in
@@ -263,10 +273,11 @@ then: a killed host releases the blocked minimize, as resuming it does).
 - **Guard.** `layer_painter` and `Painter::new` on a non-`Background` layer draw outside any Area, so a lifted host
   would hide them. A limits-style check in `crates/gate` fails on a new call site; its allowlist holds today's
   graph-only and transition sites and only shrinks.
-- **Acceptance**, each on request since it takes the foreground: keylat lifted median at most 19 ms, p90 recorded (`-HostPixel`
-  adapted, since it moves the host itself); g2 drag lag 0; a3 popup median about 34 ms, with p90 and max recorded;
-  `foreground-watch.ps1 -Visible -Permissive` no steal, run with the app in the background behind a fullscreen window
-  while its pages load and play; a mixed-DPI move across monitors; IME candidates at the caret; Ctrl+wheel and Ctrl+click on a
+- **Acceptance**, each on request since it takes the foreground: keylat lifted median at most 19 ms, p90 recorded
+  (`keylat.ps1 -HostPixel`, lifted form: it moves nothing and reads the pane's probe); g2 drag lag 0 and a3 popup median
+  about 34 ms, with p90 and max recorded (`lift.ps1 -Check placesteal` and `-Check framect`, arms are `-Build` pairs of
+  `main` and the branch, `-Timed`); `foreground-watch.ps1 -Visible -Permissive -Behind` no steal, a fullscreen window
+  over the app while a new tab loads and its hand-over arrives; a mixed-DPI move across monitors; IME candidates at the caret; Ctrl+wheel and Ctrl+click on a
   lifted page; the full gate. A steal blocks the merge; there is no runtime switch.
 
 ## End-state fit

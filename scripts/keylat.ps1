@@ -2,12 +2,10 @@
 #
 #   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH] [-HostPixel]
 #
-# -HostPixel also times the page in the WebView2 host's own window, in the same trials: it moves the host window that
-# shows the page (a launch has one `manifold-webview2-host` window per host process, and only the shown tab's has the
-# page, so it takes the one whose probe pixel is black) beside the app's window, topmost, with its probe on the app
-# probe's row, and reads both pixels with one screen read per poll, so the poll stays one composition. It prints the
-# host's numbers and the per-trial app minus host. One -Build is enough with it; browser builds have no host window.
-# Use -ClientSize with it so the host window fits beside the app's on the monitor (the run fails if it does not).
+# -HostPixel is for a lifted page (native hosting): the WebView2 host's window is shown over the app's pane, so the one
+# probe pixel at the pane reads the host's page and the timing is the lifted path's. It moves nothing; it fails if no
+# visible `manifold-webview2-host` window covers the probe (the page is not lifted: a tab not focused, or a build
+# without native hosting). One -Build is enough with it; browser builds have no host window.
 #
 # -ClientSize sets every window's client area to WxH physical pixels at its monitor's work-area corner before the
 # trials, so builds whose windows open at different sizes compare at one size (the run fails if a window refuses it).
@@ -100,6 +98,7 @@ public static class K {
     }, IntPtr.Zero);
     return best;
   }
+  public static bool IsVisible(IntPtr h) { return IsWindowVisible(h); }
   public static bool IsForeground(IntPtr h) { return GetForegroundWindow() == h; }
   public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); } // on top, not activated
   public static bool Foreground(IntPtr h) {
@@ -234,7 +233,7 @@ function Stats([string]$label, $all) {
 New-Item -ItemType File -Force "$work\empty.txt" | Out-Null
 $srv = Start-Process -FilePath python -ArgumentList "-P -m http.server 8123 --bind 127.0.0.1 -d `"$work`"" -WindowStyle Hidden -PassThru `
     -RedirectStandardInput "$work\empty.txt" -RedirectStandardOutput "$work\srv.out" -RedirectStandardError "$work\srv.err"
-$results = @{}; $hostResults = @{}; $pollMs = @()
+$results = @{}; $pollMs = @()
 $pmExe = "$env:USERPROFILE\scoop\apps\presentmon\current\PresentMon.exe"; $pm = $null
 try {
     if ($PresentMon) {
@@ -283,37 +282,27 @@ try {
             $pt = [K]::Probe($h)
             $pts = @($pt)
             if ($HostPixel -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
+                # Native hosting: the host window is lifted over the app's pane (its owned window, shown in place), so the
+                # app's probe at the pane reads the host's page; nothing moves. Check that a host window covers the probe.
                 $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
-                $ar = [K]::Bounds($h); $hw = [IntPtr]::Zero
+                $hw = [IntPtr]::Zero
                 foreach ($w in [K]::WindowsOf($kids, 'manifold-webview2-host')) {
-                    $was = [K]::Bounds($w)
-                    [K]::Move($w, ($ar.R + 50), $ar.T, $true) # on screen it rescales to the monitor's DPI before it settles
-                    $seen = Wait-Still { $q = [K]::Probe($w); "$($q.X),$($q.Y),$([K]::Pixel($q))" } 0.5 10 'host window on screen'
-                    if ($hw -eq [IntPtr]::Zero -and $seen.EndsWith(',0')) { $hw = $w } else { [K]::Move($w, $was.L, $was.T, $false) }
+                    $wb = [K]::Bounds($w)
+                    if ([K]::IsVisible($w) -and $pt.X -ge $wb.L -and $pt.X -lt $wb.R -and $pt.Y -ge $wb.T -and $pt.Y -lt $wb.B) { $hw = $w }
                 }
-                if ($hw -eq [IntPtr]::Zero) { throw '-HostPixel: no host window shows the page (none is black at its probe)' }
-                $hb = [K]::Bounds($hw); $hp = [K]::Probe($hw)
-                [K]::Move($hw, $hb.L, ($hb.T + $pt.Y - $hp.Y), $true) # the host probe on the app probe's row
-                [void](Wait-Still { $q = [K]::Probe($hw); "$($q.X),$($q.Y),$([K]::Pixel($q))" } 0.5 10 'host window aligned')
-                $hp = [K]::Probe($hw)
-                if ($hp.Y -ne $pt.Y -or -not [K]::OnScreen($hp)) { throw "-HostPixel: the host probe is at $($hp.X),$($hp.Y), not on screen beside the app's at $($pt.X),$($pt.Y) (use -ClientSize)" }
-                $pts += $hp
-                "host window: probe $($hp.X),$($hp.Y); $([K]::Where($hw))"
+                if ($hw -eq [IntPtr]::Zero) { throw '-HostPixel: no visible host window covers the app probe (the page is not lifted over the pane)' }
+                "host window lifted over the pane: probe $($pt.X),$($pt.Y); $([K]::Where($hw))"
             }
             Wait-Until { [K]::Foreground($h) } 10 'foreground'
             [K]::Click($pt) # focuses the page's full-size input
             $polls = New-Object double[] 1
             $warm = [K]::Trials($h, $pts, 3, $polls)
             foreach ($k in 0..($pts.Count - 1)) {
-                if (@($warm[$k] | Where-Object { -not [double]::IsNaN($_) }).Count -eq 0) { throw "warm-up keys changed nothing at the $(@('app', 'host')[$k]) probe" }
+                if (@($warm[$k] | Where-Object { -not [double]::IsNaN($_) }).Count -eq 0) { throw 'warm-up keys changed nothing at the probe' }
             }
             $r = [K]::Trials($h, $pts, $Trials, $polls)
             if (-not $results.ContainsKey($name)) { $results[$name] = @() }
             $results[$name] += $r[0]
-            if ($pts.Count -gt 1) {
-                if (-not $hostResults.ContainsKey($name)) { $hostResults[$name] = @() }
-                $hostResults[$name] += $r[1]
-            }
             $pollMs += $polls[0]
             $ok = @($r[0] | Where-Object { -not [double]::IsNaN($_) })
             '{0} launch: n={1} ok={2} median {3:N1} ms, mean poll {4:N2} ms; {5}' -f $name, $r[0].Count, $ok.Count, (Median $ok), $polls[0], [K]::Where($h)
@@ -323,18 +312,11 @@ try {
     }
     $cpu2 = [int](Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2).CounterSamples[-1].CookedValue
     $summary = @(foreach ($name in $names) { if ($results.ContainsKey($name)) { Stats $name $results[$name] } })
-    $hostRows = @(foreach ($name in $names) {
-            if (-not $hostResults.ContainsKey($name)) { continue }
-            Stats "$name host" $hostResults[$name]
-            $a = $results[$name]; $b = $hostResults[$name]
-            Stats "$name minus host" @(foreach ($i in 0..($a.Count - 1)) { $a[$i] - $b[$i] }) # NaN where either timed out
-        })
-    $summary + $hostRows | Format-Table | Out-String | Write-Output
+    $summary | Format-Table | Out-String | Write-Output
     'mean poll interval {0:N2} ms; machine cpu before/after {1}%/{2}%' -f (($pollMs | Measure-Object -Average).Average), $cpu, $cpu2
     if ($summary.Count -ge 2) {
         '{0} minus {1}: median {2:N1} ms, mean {3:N1} ms' -f $summary[1].build, $summary[0].build, ($summary[1].median - $summary[0].median), ($summary[1].mean - $summary[0].mean)
     }
-    foreach ($name in @($hostResults.Keys)) { $results["$name host"] = $hostResults[$name] }
     if ($env:RUN_DIR) { $results | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUN_DIR\samples.json" }
 } finally {
     if ($srv -and -not $srv.HasExited) { Stop-Process -Id $srv.Id -Force }

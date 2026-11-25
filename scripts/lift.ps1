@@ -4,9 +4,17 @@
 then prints `VERDICT pass k/n` and exits 1 when k is below <passes> (or fewer than <trials> trials ran).
 #>
 
-# Probe harness for the native hosting spikes (docs/superpowers native hosting plan): a fork of keylat.ps1, grown through
-# the overlay and keylat surveys. Every mode launches a real manifold window and takes the foreground, so ask before
-# each run and launch it through ~/.claude/runs/run.ps1 (-Kind probe -Priority Normal). Always needs -Build name=exe.
+# Probe harness for native hosting (docs/superpowers native hosting plan): a fork of keylat.ps1, grown through the
+# spikes. Every mode launches a real manifold window and takes the foreground, so ask before each run and launch it
+# through ~/.claude/runs/run.ps1 (-Kind probe -Priority Normal). Always needs -Build name=exe.
+#
+# The acceptance checks `placesteal`, `framect` (and their parts `place`, `steal`, `frame`, `ct`) read the production
+# build: arms are -Build pairs (`main=<exe>,branch=<exe>`, `main` before and the branch after, run A B B A by -Order),
+# one launch per arm, never a toggle file. The app is launched with its stdin held open, and a check reads the app's
+# side with `EXPORTSTATE` (Get-State: `native.hwnd`, `native.ppp`, `popups`); the host's place is `GetWindowRect` of
+# `native.hwnd`; steals are the script's own foreground poll (K.Watch). The older spike checks (behave, accel, gate,
+# s1, handover, caption, hold, restore, winkeys, suspend, focus) read spike logs and toggle files that the
+# production build has not, and need a spike build.
 #
 # Key-to-screen latency, A/B between builds of the host (Windows only; real window, takes the foreground).
 #
@@ -21,12 +29,8 @@ then prints `VERDICT pass k/n` and exits 1 when k is below <passes> (or fewer th
 # result is ignored. A check that prints only measurements returns nothing, so it never passes a -Verdict. A throw
 # before the first check (page load, foreground, -ClientSize) stops the run with no VERDICT line, exit non-zero.
 #
-# -HostPixel also times the page in the WebView2 host's own window, in the same trials: it moves the host window that
-# shows the page (a launch has one `manifold-webview2-host` window per host process, and only the shown tab's has the
-# page, so it takes the one whose probe pixel is black) beside the app's window, topmost, with its probe on the app
-# probe's row, and reads both pixels with one screen read per poll, so the poll stays one composition. It prints the
-# host's numbers and the per-trial app minus host. One -Build is enough with it; browser builds have no host window.
-# Use -ClientSize with it so the host window fits beside the app's on the monitor (the run fails if it does not).
+# -HostPixel (spike form, moves the host beside the app) is for a spike build; use keylat.ps1's lifted -HostPixel on the
+# production build.
 #
 # -ClientSize sets every window's client area to WxH physical pixels at its monitor's work-area corner before the
 # trials, so builds whose windows open at different sizes compare at one size (the run fails if a window refuses it).
@@ -58,7 +62,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore', 'winkeys', 'suspend')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'ct', 'framect', 'focus', 'place', 'steal', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore', 'winkeys', 'suspend')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -208,6 +212,10 @@ public static class K {
   public static string At(POINT p) { IntPtr w = GetAncestor(WindowFromPoint(p), 2); return string.Format("{0} '{1}' owner {2}", w, Title(w), GetWindow(w, 4)); }
   public static int Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return (int)p; }
   public static bool OnScreen(POINT p) { return MonitorFromPoint(p, 0) != IntPtr.Zero; }
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+  // The window's pixels per point at its DPI (the app's own `ppp` is EXPORTSTATE's native.ppp on a build that has it).
+  public static double Ppp(IntPtr h) { return GetDpiForWindow(h) / 96.0; }
+  public static POINT ClientOrigin(IntPtr h) { POINT p = new POINT(); ClientToScreen(h, ref p); return p; }
   public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
   // A 1 px cursor move and back: input for the window under the cursor, so an idle egui app draws a frame.
@@ -468,10 +476,9 @@ t.push(l);document.title=t.slice(-6).join('|');fetch('/empty.txt?e='+encodeURICo
 addEventListener('keydown',e=>L('D',e),true);addEventListener('keyup',e=>L('U',e),true);addEventListener('mousedown',e=>L('M',e),true)
 addEventListener('focus',e=>L('F',e),true);addEventListener('blur',e=>L('B',e),true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg'; winkeys = 'latk'; suspend = 'latg' }[$Check] + '.html'
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; ct = 'latc'; framect = 'latc'; focus = 'lat2'; place = 'latm'; steal = 'latm'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg'; winkeys = 'latk'; suspend = 'latg' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
-@('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
-    Set-Content -Encoding ascii "$work\keylat.script"
+$startup = @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER')
 
 function Wait-Until([scriptblock]$cond, [int]$sec, [string]$what) {
     $end = (Get-Date).AddSeconds($sec)
@@ -1321,104 +1328,80 @@ function Check-suspend {
 # lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and
 # timing from the key to the first changed pixel at the popup's centre (the page is black). A hole a frame late shows
 # as the lifted arm a frame slower. GDI reads one composition per poll, so times are quantized to the display frame.
-function Check-frame {
-    $hw = [K]::AtHwnd($pt)
-    if ([K]::Title($hw) -ne 'manifold-webview2-host') { throw "frame: the probe shows $([K]::At($pt)), not a lifted host" }
-    $off = Join-Path $env:TEMP 'manifold-lift.off'; $llog = Join-Path $env:TEMP 'manifold-lift.log'
-    Wait-Until { [K]::Foreground($h) } 10 'app foreground'
-    # The popup's area: every hole logged while it opens and settles, intersected.
-    $n0 = (Log-Mark $llog)
+# The app's side of the state, through the held-open stdin: EXPORTSTATE into the work folder, then the JSON.
+function Get-State {
+    $f = Join-Path $work 'state.json'; Remove-Item $f -EA 0
+    $p.StandardInput.WriteLine("EXPORTSTATE $f"); $p.StandardInput.Flush()
+    Wait-Until { Test-Path $f } 5 'EXPORTSTATE'
+    Get-Content -Raw $f | ConvertFrom-Json
+}
+# The focused tab's host window from `native.hwnd`, or $null when the page is not lifted (a `main` build has no `native`).
+function Get-LiftedHost($s) { if ($s.native -and $s.native.lifted) { [IntPtr][long]$s.native.hwnd } }
+# Pushes a result series of this launch's build (`<build> <what>`) to $results, where the summary prints its stats.
+function Add-Result([string]$what, $values) {
+    $k = "$name $what"
+    if (-not $results.ContainsKey($k)) { $results[$k] = @() }
+    $results[$k] += $values
+}
+# The palette popup's rect in points (EXPORTSTATE `popups`; the key hint beside a focused card is not a popup), or $null.
+function Get-PopupRect($s) {
+    $r = @($s.popups | Where-Object { $_.id -notlike '*card_key_hint*' -and $_.rect })
+    if ($r.Count) { $r[0].rect | ForEach-Object { [double]$_ } }
+}
+# Ctrl+K, then the popup's centre as a screen point; Esc closes it. Pixels are rect x ppp, placed from the host's
+# GetWindowRect minus `native.origin_px` when lifted (a wrong placement shows as a wrong centre), else from the app's
+# client origin and the window's DPI.
+function Get-PopupCentre {
     [K]::Chord([byte[]]@(0x11), [byte]0x4B)
-    Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match 'holes [1-9]' }).Count -gt 0 } 5 'a hole after Ctrl+K'
-    [void](Wait-Still { (Log-Mark $llog) } 0.7 5 'holes settled')
-    $x0 = -1e9; $y0 = -1e9; $x1 = 1e9; $y1 = 1e9
-    foreach ($l in @(Log-Since $llog $n0 | Where-Object { $_ -match 'holes 1 ok \d+ screen \[\[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]' })) {
-        [void]($l -match 'screen \[\[(-?\d+), (-?\d+), (-?\d+), (-?\d+)\]')
-        $x0 = [math]::Max($x0, [int]$Matches[1]); $y0 = [math]::Max($y0, [int]$Matches[2]); $x1 = [math]::Min($x1, [int]$Matches[3]); $y1 = [math]::Min($y1, [int]$Matches[4])
-    }
-    if ($x1 -le $x0 -or $y1 -le $y0) { throw "frame: the logged holes do not overlap" }
-    $c = New-Object K+POINT; $c.X = [int](($x0 + $x1) / 2); $c.Y = [int](($y0 + $y1) / 2)
-    $open = [K]::Pixel($c)
-    "popup area $x0,$y0 - $x1,$y1; watching $($c.X),$($c.Y): open $('{0:X6}' -f $open), window $([K]::At($c))"
-    if ($open -eq 0) { throw 'frame: the popup centre is black while open' }
+    Wait-Until { [bool](Get-PopupRect (Get-State)) } 5 'a popup after Ctrl+K'
+    [void](Wait-Still { (Get-PopupRect (Get-State)) -join ',' } 0.7 5 'popup settled')
+    $s = Get-State; $r = @(Get-PopupRect $s); $hw = Get-LiftedHost $s
+    if ($hw) {
+        $ppp = [double]$s.native.ppp; $hr = [K]::Bounds($hw)
+        $ox = $hr.L - [int]$s.native.origin_px[0]; $oy = $hr.T - [int]$s.native.origin_px[1]
+    } else { $ppp = [K]::Ppp($h); $o = [K]::ClientOrigin($h); $ox = $o.X; $oy = $o.Y }
+    $c = New-Object K+POINT
+    $c.X = [int]($ox + (($r[0] + $r[2]) / 2) * $ppp); $c.Y = [int]($oy + (($r[1] + $r[3]) / 2) * $ppp)
+    if ([K]::Pixel($c) -eq 0) { throw "the popup centre $($c.X),$($c.Y) is black while open" }
     [K]::Chord([byte[]]@(), [byte]0x1B)
     Wait-Until { [K]::Pixel($c) -eq 0 } 3 'popup closed'
-    $res = @{ lift = @(); quad = @() }; $miss = @{ lift = 0; quad = 0 }
+    $c
+}
+# a3: Ctrl+K to the first changed pixel at the popup's centre, $Trials times in this launch's build. The A/B is across
+# launches (-Build main=...,branch=..., A B B A); `lifted` says which window shows the page at the probe.
+function Check-frame {
+    $s = Get-State; $hw = Get-LiftedHost $s
+    $want = if ($hw) { $hw } else { $h }
+    if ([K]::AtHwnd($pt) -ne $want) { throw "frame: the probe shows $([K]::At($pt)), not $(if ($hw) { 'the lifted host' } else { 'the app' })" }
+    Wait-Until { [K]::Foreground($h) } 10 'app foreground'
+    $c = Get-PopupCentre
+    "$name popup centre $($c.X),$($c.Y); lifted $([bool]$hw); window at probe $([K]::At($pt))"
+    $res = @(); $miss = 0
     $sw = New-Object System.Diagnostics.Stopwatch
-    foreach ($k in 0..(2 * $Trials - 1)) {
-        $arm = @('lift', 'quad', 'quad', 'lift')[$k % 4]
-        if ($arm -eq 'quad') { New-Item -ItemType File -Force $off | Out-Null } else { Remove-Item $off -EA 0 }
-        $want = if ($arm -eq 'lift') { $hw } else { $h }
-        Wait-Until { [K]::AtHwnd($pt) -eq $want } 5 "$arm state"
+    foreach ($k in 1..$Trials) {
+        Wait-Until { [K]::AtHwnd($pt) -eq $want } 5 'page window'
         [void](Wait-Still { [K]::Pixel($c) } 0.2 3 'black before the key')
         $sw.Restart(); [K]::Chord([byte[]]@(0x11), [byte]0x4B)
         while ([K]::Pixel($c) -eq 0 -and $sw.ElapsedMilliseconds -lt 1000) { }
         $ms = $sw.Elapsed.TotalMilliseconds
-        if ($ms -ge 1000) { $miss[$arm]++ } else { $res[$arm] += $ms }
+        if ($ms -ge 1000) { $miss++ } else { $res += $ms }
         [K]::Chord([byte[]]@(), [byte]0x1B)
         Wait-Until { [K]::Pixel($c) -eq 0 } 3 'popup closed'
     }
-    Remove-Item $off -EA 0
-    "misses (no popup in 1 s): lift $($miss.lift), quad $($miss.quad)"
-    Stats 'lift+holes' $res.lift | Format-Table | Out-String | Write-Output
-    Stats 'quad (today)' $res.quad | Format-Table -HideTableHeaders | Out-String | Write-Output
-    'per-trial lift: ' + (($res.lift | ForEach-Object { '{0:N1}' -f $_ }) -join ' ')
-    'per-trial quad: ' + (($res.quad | ForEach-Object { '{0:N1}' -f $_ }) -join ' ')
+    "$name misses (no popup in 1 s): $miss"
+    Add-Result 'popup' $res
+    Stats "$name popup" $res | Format-Table | Out-String | Write-Output
+    "per-trial ${name}: " + (($res | ForEach-Object { '{0:N1}' -f $_ }) -join ' ')
 }
-# d2: the lifted host made click-through (WS_EX_LAYERED | WS_EX_TRANSPARENT, switched by a file). Does the page still
-# render and capture keep running, and does a click on the page reach the app (which forwards it, so the page's
-# mouse-press count rises)? Each state: a key must flip the probe pixel, capture frames are counted over 2 s, then a click.
+# Does the page still take a key and a click? (latc counts the page's mouse presses in its title.) Prints; no verdict.
 function Check-ct {
-    $hw = [K]::AtHwnd($pt)
-    if ([K]::Title($hw) -ne 'manifold-webview2-host') { throw "ct: the probe shows $([K]::At($pt)), not a lifted host" }
-    $hpid = [K]::Pid($hw); $flog = Join-Path $env:TEMP 'manifold-frames.log'; $ct = Join-Path $env:TEMP 'manifold-lift.ct'
-    $llog = Join-Path $env:TEMP 'manifold-lift.log'
-    $frames = { @(Get-Content $flog -EA 0 | Where-Object { $_ -like "$hpid *" }).Count }
     $downs = { if ([K]::Title($h) -match 'down (\d+)') { [int]$Matches[1] } else { -1 } }
-    $state = {
-        param($label)
-        Wait-Until { [K]::Foreground($h) } 10 'app foreground'
-        $p0 = [K]::Pixel($pt); $f0 = & $frames
-        [K]::Chord([byte[]]@(), [byte]0x41)   # 'a': the page flips black and white
-        $flip = Try-Until { [K]::Pixel($pt) -ne $p0 } 1
-        Start-Sleep -Seconds 2; $f1 = & $frames
-        $d0 = & $downs; [K]::Click($pt); $got = Try-Until { (& $downs) -gt $d0 } 1.5
-        '  {0,-24} window at probe {1}; key flips pixel {2}; capture frames in 2 s {3}; click reached page {4} (downs {5} -> {6}); foreground {7}' -f $label, [K]::At($pt), $flip, ($f1 - $f0), $got, $d0, (& $downs), [K]::Fg()
-    }
-    "ct: host pid $hpid, hwnd $hw; page title $([K]::Title($h))"
-    & $state 'lifted'
-    $n0 = (Log-Mark $llog)
-    New-Item -ItemType File -Force $ct | Out-Null
-    try {
-        Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match 'ct True' }).Count -gt 0 } 5 'ct on'
-        '  ' + (@(Log-Since $llog $n0 | Where-Object { $_ -match 'ct True' })[0] -replace '^.*?ct ', 'ct ')
-        & $state 'lifted, click-through'
-    } finally { Remove-Item $ct -EA 0 }
-    Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match 'ct False' }).Count -gt 0 } 5 'ct off'
-    & $state 'click-through off again'
-}
-# d2b: typing latency at the probe, lifted against lifted and click-through (A B B A, $Trials keys per block). The
-# native host flips in about one frame and the captured quad under it in about two, so this tells which one the eye sees.
-function Check-ctlat {
-    $ct = Join-Path $env:TEMP 'manifold-lift.ct'; $llog = Join-Path $env:TEMP 'manifold-lift.log'
-    $res = @{ lifted = @(); ct = @() }; $prev = $null; $polls = New-Object double[] 1
-    try {
-        foreach ($arm in 'lifted', 'ct', 'ct', 'lifted') {
-            $n0 = (Log-Mark $llog)
-            if ($arm -eq 'ct') { New-Item -ItemType File -Force $ct | Out-Null } else { Remove-Item $ct -EA 0 }
-            if ($arm -ne $prev) { $want = if ($arm -eq 'ct') { 'ct True' } else { 'ct False' }; if ($prev) { Wait-Until { @(Log-Since $llog $n0 | Where-Object { $_ -match $want }).Count -gt 0 } 5 $want } }
-            $prev = $arm
-            Start-Sleep -Milliseconds 300
-            Wait-Until { [K]::Foreground($h) } 10 'app foreground'
-            "  $arm block: window at probe $([K]::At($pt))"
-            $r = [K]::Trials($h, @($pt), $Trials, $polls)
-            $res[$arm] += $r[0]
-        }
-    } finally { Remove-Item $ct -EA 0 }
-    Stats 'lifted' $res.lifted | Format-Table | Out-String | Write-Output
-    Stats 'lifted + click-through' $res.ct | Format-Table -HideTableHeaders | Out-String | Write-Output
-    'per-trial lifted: ' + (($res.lifted | ForEach-Object { '{0:N1}' -f $_ }) -join ' ')
-    'per-trial ct: ' + (($res.ct | ForEach-Object { '{0:N1}' -f $_ }) -join ' ')
+    Wait-Until { [K]::Foreground($h) } 10 'app foreground'
+    $p0 = [K]::Pixel($pt)
+    [K]::Chord([byte[]]@(), [byte]0x41)   # 'a': the page flips black and white
+    $flip = Try-Until { [K]::Pixel($pt) -ne $p0 } 1
+    $d0 = & $downs; [K]::Click($pt); $got = Try-Until { (& $downs) -gt $d0 } 1.5
+    '  {0}: window at probe {1}; key flips pixel {2}; click reached page {3} (downs {4} -> {5}); foreground {6}' -f $name, [K]::At($pt), $flip, $got, $d0, (& $downs), [K]::Fg()
 }
 # f2: after a click on the page, which window holds the foreground, and when (on press or release)? For each host state
 # (lifted, lifted + click-through, not lifted), three real clicks and three clicks posted to the app's queue (no real
@@ -1482,7 +1465,7 @@ function Stats([string]$label, $all) {
     [pscustomobject]@{
         build = $label; n = $v.Count; timeouts = @($all).Count - $v.Count
         median = [math]::Round((Median $v), 1); mean = [math]::Round(($v | Measure-Object -Average).Average, 1)
-        p90 = [math]::Round($v[[int](($v.Count - 1) * 0.9)], 1)
+        p90 = [math]::Round($v[[int](($v.Count - 1) * 0.9)], 1); max = [math]::Round($v[-1], 1)
     }
 }
 
@@ -1508,15 +1491,21 @@ try {
         # A Chromium browser (Edge: `EdgeCore\<version>\msedge.exe`) is the native baseline: it opens the page itself as
         # an app window on a fresh profile; InPrivate with sync off, or Edge signs the profile in to the Windows account,
         # syncs its extensions and opens a dialog that takes the foreground.
-        $launchArgs = '--debug-commands', '--profile-dir', "`"$prof`"", '--script', "`"$work\keylat.script`""
+        $launchArgs = '--debug-commands', '--profile-dir', "`"$prof`""
         if ((Split-Path -Leaf $exes[$name]) -in 'msedge.exe', 'chrome.exe') {
             $launchArgs = "--user-data-dir=`"$prof`"", '--no-first-run', '--no-default-browser-check', '--inprivate', '--disable-sync', '--disable-extensions', "--app=$page"
         }
-        $env:MANIFOLD_LIFT = if ($name -like 'lift*') { '1' } else { '' }
-        $env:MANIFOLD_LIFT_ASYNC = if ($name -like 'lifta*') { '1' } else { '' }
-        $env:MANIFOLD_LIFT_FOCUS = if ($name -like 'liftf*') { '1' } else { '' }
-        $env:MANIFOLD_LIFT_TRANS = if ($name -like 'liftt*') { '1' } else { '' } # the transitions-ON control arm (same exe)
-        $p = Start-Process -FilePath $exes[$name] -PassThru -ArgumentList $launchArgs
+        if ((Split-Path -Leaf $exes[$name]) -in 'msedge.exe', 'chrome.exe') {
+            $p = Start-Process -FilePath $exes[$name] -PassThru -ArgumentList $launchArgs
+        } else {
+            # The commands go in on stdin, which stays open: Get-State sends EXPORTSTATE later (EOF would quit the app).
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $exes[$name]; $psi.Arguments = $launchArgs -join ' '; $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true
+            $p = [System.Diagnostics.Process]::Start($psi)
+            foreach ($cmd in $startup) { $p.StandardInput.WriteLine($cmd) }
+            $p.StandardInput.Flush()
+        }
         try {
             Wait-Until { [K]::FindMain($p.Id) -ne [IntPtr]::Zero } 40 'main window'
             # The scripted ENTER only reaches egui when the window has the OS focus: take it before the script gets there.
@@ -1608,6 +1597,8 @@ try {
         '{0} minus {1}: median {2:N1} ms, mean {3:N1} ms' -f $summary[1].build, $summary[0].build, ($summary[1].median - $summary[0].median), ($summary[1].mean - $summary[0].mean)
     }
     foreach ($name in @($hostResults.Keys)) { $results["$name host"] = $hostResults[$name] }
+    @(foreach ($k in ($results.Keys | Where-Object { $_ -notin $names -and $_ -notlike '* host' } | Sort-Object)) { Stats $k $results[$k] }) |
+        Format-Table | Out-String | Write-Output
     if ($env:RUN_DIR) { $results | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUN_DIR\samples.json" }
     if ($Verdict) {
         "VERDICT pass $vOk/$vRun"

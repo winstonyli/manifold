@@ -1,6 +1,6 @@
 # Watches the OS foreground across one headless launch (Windows only).
 #
-#   foreground-watch.ps1 [-Engine webview2|cef] [-Seconds 8] [-Permissive] [-Visible] [-Exe <manifold.exe>]
+#   foreground-watch.ps1 [-Engine webview2|cef] [-Seconds 8] [-Permissive] [-Visible] [-Behind] [-Exe <manifold.exe>]
 #
 # Whether a background process may take the foreground depends on the moment: refused while
 # the user is active in another app, allowed when no window has the foreground or the
@@ -20,6 +20,11 @@
 #     foreground.
 # -Visible launches a normal on-screen window instead (`--debug-commands`, so QUIT still
 # works): it should take the foreground and keep it, its engine host never taking it.
+# -Behind (with -Visible; native hosting) puts a borderless fullscreen window over the app once its window is up,
+# takes the foreground with it, then opens a new tab (NEWTAB: a page load and a hand-over arriving while another
+# application is in front) and watches the rest of the run: nothing the instance owns may take the foreground back
+# (its windows appearing or activating before the cover do not count). Add -Permissive for the worst case. Ends
+# with "VERDICT behind: foreground held" or "VERDICT behind: foreground taken by <window>".
 # Ends with "VERDICT foreground unchanged" or "VERDICT foreground taken by <process>" (only
 # changes to one of the instance's windows count; a change to some other app is reported but
 # not blamed on it). Kills only the processes it started.
@@ -28,9 +33,11 @@ param(
     [double]$Seconds = 8,
     [switch]$Permissive,
     [switch]$Visible,
+    [switch]$Behind,
     [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\manifold.exe')
 )
 $ErrorActionPreference = 'Stop'
+if ($Behind -and -not $Visible) { throw '-Behind needs -Visible (the cover goes over the app window)' }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -108,6 +115,15 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.EnvironmentVariables['APPDATA'] = $root
 
+function Take-Foreground($f) {
+    if ([Fw]::SetForegroundWindow($f.Handle) -and [Fw]::GetForegroundWindow() -eq $f.Handle) { return $true }
+    # Alt down, set, Alt up: the Alt-up lands on the form, so no menu opens elsewhere.
+    [Fw]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [void][Fw]::SetForegroundWindow($f.Handle)
+    [Fw]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 100
+    return [Fw]::GetForegroundWindow() -eq $f.Handle
+}
 $fg0 = [Fw]::GetForegroundWindow()
 $orig = $fg0
 Log "start foreground: $([Fw]::Describe($fg0)) ($((Get-Process -Id ([Fw]::Pid($fg0)) -EA 0).ProcessName))"
@@ -124,14 +140,7 @@ if ($Permissive) {
     $form.Size = New-Object System.Drawing.Size(64, 64)
     $form.Show()
     [System.Windows.Forms.Application]::DoEvents()
-    if (-not [Fw]::SetForegroundWindow($form.Handle) -or [Fw]::GetForegroundWindow() -ne $form.Handle) {
-        # Alt down, set, Alt up: the Alt-up lands on the form, so no menu opens elsewhere.
-        [Fw]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-        [void][Fw]::SetForegroundWindow($form.Handle)
-        [Fw]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-        Start-Sleep -Milliseconds 100
-    }
-    if ([Fw]::GetForegroundWindow() -ne $form.Handle) {
+    if (-not (Take-Foreground $form)) {
         $form.Close()
         Write-Output 'SKIP could not take the foreground for -Permissive'
         exit 0
@@ -158,6 +167,9 @@ $quitAt = $Seconds * 1000
 $endAt = $quitAt + 2000
 $quitSent = $false
 $nextScan = 0
+$cover = $null
+$coverAt = $null
+$tabAt = $null
 while ($sw.ElapsedMilliseconds -lt $endAt) {
     $now = $sw.ElapsedMilliseconds
     if (-not $quitSent -and $now -ge $quitAt) {
@@ -174,6 +186,29 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
             if ($pids.Add([uint32]$c.ProcessId)) { Log "child process $($c.ProcessId) $($c.Name)" }
         }
         $nextScan = $now + 500
+    }
+    if ($Behind -and -not $cover -and $seen.Count -gt 0 -and $now -ge 2000) {
+        # The app's window has been up for a moment: cover it with a borderless fullscreen window and keep the foreground.
+        Add-Type -AssemblyName System.Windows.Forms
+        $cover = New-Object System.Windows.Forms.Form
+        $cover.Text = 'foreground-watch cover'
+        $cover.FormBorderStyle = 'None'
+        $cover.ShowInTaskbar = $false
+        $cover.TopMost = $true
+        $cover.StartPosition = 'Manual'
+        $cover.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $cover.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        if (-not (Take-Foreground $cover)) {
+            $cover.Close(); Write-Output 'SKIP could not take the foreground for -Behind'; & taskkill /F /T /PID $p.Id | Out-Null; exit 0
+        }
+        $fg = $cover.Handle; $coverAt = $now; $tabAt = $now + 500
+        Log 'behind: a fullscreen window covers the app and holds the foreground'
+    }
+    if ($tabAt -and $now -ge $tabAt -and -not $quitSent) {
+        $tabAt = $null
+        Log 'behind: NEWTAB (a page loads and a hand-over arrives while another application is in front)'
+        try { $p.StandardInput.WriteLine('NEWTAB'); $p.StandardInput.Flush() } catch {}
     }
     foreach ($h in [Fw]::WindowsOf($pids)) {
         $k = $h.ToInt64()
@@ -192,11 +227,15 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         $owner = [Fw]::Pid($cur)
         $mine = $pids.Contains([uint32]$owner)
         Log ("foreground -> $([Fw]::Describe($cur)) ($((Get-Process -Id $owner -EA 0).ProcessName))" + $(if ($mine) { '  <== INSTANCE' } else { '' }))
-        if ($mine -and -not $takenBy) { $takenBy = "$([Fw]::Describe($cur))" }
+        if ($mine -and -not $takenBy -and (-not $Behind -or $cover)) { $takenBy = "$([Fw]::Describe($cur))" }
         $fg = $cur
     }
-    if ($form) { [System.Windows.Forms.Application]::DoEvents() }
+    if ($form -or $cover) { [System.Windows.Forms.Application]::DoEvents() }
     Start-Sleep -Milliseconds 50
+}
+if ($cover) {
+    $coverHeld = [Fw]::GetForegroundWindow() -eq $cover.Handle
+    $cover.Close(); $cover.Dispose()
 }
 if ($form) {
     # Hand the foreground back only if the form still has it and it was not a manifold window.
@@ -215,6 +254,10 @@ if (-not $p.WaitForExit(10000)) {
 $log = $outTask.Result + $errTask.Result
 foreach ($line in ($log -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 5)) { Log "app: $line" }
 Remove-Item -Recurse -Force $root -EA 0
-if ($Visible) {
+if ($Behind) {
+    if (-not $cover) { Write-Output 'VERDICT behind: the cover never went up (no instance window within the run)' }
+    elseif ($takenBy) { Write-Output "VERDICT behind: foreground taken by $takenBy" }
+    else { Write-Output ('VERDICT behind: foreground held' + $(if ($coverHeld) { '' } else { ' (by someone other than the cover at the end)' })) }
+} elseif ($Visible) {
     Write-Output ("VERDICT visible: foreground at QUIT was $atQuitDesc" + $(if ($atQuitOwn) { ' (its own window: OK)' } else { ' (NOT its own window)' }))
 } elseif ($takenBy) { Write-Output "VERDICT foreground taken by $takenBy" } else { Write-Output 'VERDICT foreground unchanged' }

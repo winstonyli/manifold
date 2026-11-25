@@ -1,7 +1,8 @@
 //! `gate focus-loss` (was scripts/focus-loss-probe.sh; `CASES="connect card"`, `NO_STEAL=1` is the control run that must
-//! FAIL): losing window focus mid-drag ends the drag. winit's `WindowEvent::Focused(false)` reaches
-//! `App::on_window_focus`, so the button-up that went to another window cannot act when it arrives (spec
-//! 2026-10-07-link-gestures). Each case is one headless instance on its own fresh profile
+//! FAIL): losing window focus mid-drag ends the drag. In these headless runs winit's `WindowEvent::Focused(false)`
+//! reaches `App::on_window_focus` (a visible Windows run uses the `app_active` edge instead, spec
+//! 2026-11-22-native-hosting §3), so the button-up that went to another window cannot act
+//! when it arrives (spec 2026-10-07-link-gestures). Each case is one headless instance on its own fresh profile
 //! seeded with two about:blank tabs, a (left) and b.
 //!
 //! - `connect`: a MOUSEDOWN on a's right handle and MOUSEMOVEs halfway to b: `connect_drag` is a. The steal; then,
