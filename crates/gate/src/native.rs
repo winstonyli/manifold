@@ -222,7 +222,7 @@ impl Rig {
     fn click_page(&mut self, case: &str) -> io::Result<u64> {
         self.aimed()?;
         let host = self.native()?.hwnd;
-        win::click_window_centre(host)?;
+        win::click_window_centre(host, self.app)?;
         if !win::within(REACT, || win::is_foreground(host)) {
             return Err(io::Error::other(format!("{case}: the click did not give the host the foreground")));
         }

@@ -160,13 +160,15 @@ pub(crate) fn click(x: i32, y: i32, expect_root: u64) -> io::Result<()> {
     result
 }
 
-/// A left click on the middle of window `h`, which must be shown (not hidden, not parked) and on top at that point.
-pub(crate) fn click_window_centre(h: u64) -> io::Result<()> {
+/// A left click on the middle of window `h`, which must be shown (not hidden, not parked), with `root` the top-level
+/// window under that point. A lifted host is click-through (`WS_EX_TRANSPARENT`, the spec's "Pointer (b1)"), so for
+/// a click on the page `root` is the app, which forwards the press.
+pub(crate) fn click_window_centre(h: u64, root: u64) -> io::Result<()> {
     let [l, t, r, b] = window_rect(h).ok_or_else(|| io::Error::other("the window has no rect"))?;
     if !is_visible(h) || l <= PARKED_BELOW {
         return Err(io::Error::other(format!("window {h:#x} is hidden or parked at ({l}, {t}): no click")));
     }
-    click((l + r) / 2, (t + b) / 2, h)
+    click((l + r) / 2, (t + b) / 2, root)
 }
 
 pub(crate) fn foreground() -> u64 {
