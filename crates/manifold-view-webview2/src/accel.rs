@@ -139,8 +139,15 @@ impl Taken {
                 let key = key.filter(|_| classify(vk, key, modifiers) == Verdict::Chord);
                 Route::Taken { key, return_foreground: true }
             }
-            Verdict::Escape => Route::Escape,
-            Verdict::Page => Route::Page,
+            // A down the page gets proves an earlier taken down's up was missed (it went to the app natively).
+            Verdict::Escape => {
+                self.0.remove(&vk);
+                Route::Escape
+            }
+            Verdict::Page => {
+                self.0.remove(&vk);
+                Route::Page
+            }
         }
     }
 }
@@ -293,6 +300,12 @@ mod tests {
         let l = Some(KeyCode::KeyL);
         assert_eq!(t.route(true, 0x4C, l, 0), Route::Page);
         assert_eq!(t.route(false, 0x4C, l, CONTROL), Route::Page);
+
+        // A chord down taken whose up the app got natively: typing that key in the page later is not swallowed.
+        let mut t = Taken::default();
+        assert_eq!(t.route(true, 0x4C, l, CONTROL), Route::Taken { key: l, return_foreground: true });
+        assert_eq!(t.route(true, 0x4C, l, 0), Route::Page);
+        assert_eq!(t.route(false, 0x4C, l, 0), Route::Page);
 
         // A shell key: down taken, up swallowed; Escape both ways reaches the app.
         let mut t = Taken::default();
