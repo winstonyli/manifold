@@ -85,13 +85,24 @@ signal.
 **No deadlock through the owner.** Once the host is owned, minimizing or destroying the app makes Windows send to
 the host synchronously from the UI thread. The code map's cycle: (1) the UI thread waits on the host; (2) the host's
 main thread is in a blocking pipe write; (3) the app's reader thread is blocked on the full 256-slot events channel
-(`EVENTS_CAP`, `view_io.rs`; frames bypass it); (4) only the UI thread drains it. Two changes cut this cycle; spike 6 checks the rest:
+(`EVENTS_CAP`, `view_io.rs`; frames bypass it); (4) only the UI thread drains it. Two changes cut this cycle, and a
+watchdog covers a host that stops pumping on its own:
 - the events channel becomes unbounded, so the reader never blocks and a host's pipe write always finishes; this
   gives up `EVENTS_CAP`'s back-pressure (survey E3) for every engine, accepted because `drain_tab_events` takes up to 64
   messages per tab each frame (`VIEW_MESSAGES_PER_DRAIN`) and the queue grows only while the UI thread is stalled
   or an engine floods it;
 - `retry_while_busy`'s `thread::sleep` (up to 60 s at startup, after the window exists) becomes a pumping wait on
   `wake.wait` with a deadline.
+
+**Watchdog.** A host whose thread stops pumping (suspended, deadlocked) freezes the app's minimize: Windows hides
+owned windows synchronously, and parked hosts are owned too (spike 6). The existing unresponsive signal
+(`UNRESPONSIVE_AFTER`, `view_io.rs`) cannot see it, since it reads a blocked pipe write and an idle app writes nothing.
+So a watchdog thread of its own (the UI and window-call threads may both be blocked), started when not headless,
+probes every window of the WebView2 host class that the app owns and another process runs, with
+`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG)`, and kills the process of one unanswered for `UNRESPONSIVE_AFTER`;
+the existing crash path then restarts the tab (`AfterCrash::Restart`). It enumerates owned windows, so it needs no app
+state. It relies on the host pumping from window creation on (§1's pumping retry); page script runs in WebView2's
+renderer process, so a busy page does not stall the host's thread.
 
 ### 2. Placement and holes (app)
 
@@ -120,7 +131,7 @@ makes the repeat a no-op):
 - a region: `SetWindowRgn(pane minus holes)`, null when there are no holes;
 - a foreground hand-over from the app (§3).
 
-A stalled lifted host stalls this thread, freezing placement and hand-overs until it recovers or spike 6's watchdog
+A stalled lifted host stalls this thread, freezing placement and hand-overs until it recovers or the watchdog (§1)
 ends it; the UI thread never waits. The app writes the state at the start of `render_frame` (egui's `Memory`
 from this frame's `run_egui_frame`), on each `app_active` edge (frames stop while minimized), and in the `Moved`
 (outside its `!self.headless` block), `ScaleFactorChanged` and `Resized` arms. Placing on every frame and move lagged the title bar by over 5 ms in 0 of 12 steps (run `2026-11-20-t1-lift-behave3`, async arm).
@@ -238,11 +249,14 @@ holds and Windows hides the owned hosts with the app.
 
 - A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, keyboard_owner }`.
 - **Gate stage `native`**, non-headless on the real desktop behind the foreground-run ask (spike 5: the gate's private
-  desktop has no foreground window and refuses `SendInput`): a page click makes
+  desktop has no foreground window and refuses `SendInput`). A stage marked `on_input_desktop` in the gate's stage
+  table skips the relaunch onto the private desktop; `native` and `focus-loss` are those stages, neither is in
+  `gate all`, and each runs on request after asking. A page click makes
   the host foreground and the page receives it; Ctrl+K cuts a hole at the popup, hands the foreground to the app, and
   characters typed right after it reach the palette and not the page;
   minimize and restore show no host outside the pane; killing the host leaves nothing placed and the
-  foreground on the app.
+  foreground on the app; with the host suspended, a minimize completes once the watchdog kills it (inference until
+then: a killed host releases the blocked minimize, as resuming it does).
 - **Guard.** `layer_painter` and `Painter::new` on a non-`Background` layer draw outside any Area, so a lifted host
   would hide them. A limits-style check in `crates/gate` fails on a new call site; its allowlist holds today's
   graph-only and transition sites and only shrinks.
@@ -260,6 +274,8 @@ holds and Windows hides the owned hosts with the app.
 | No deadlock through the owner | `process_manager.rs`, host `main.rs` | The bounded events channel; the sleep in `retry_while_busy` | `EVENTS_CAP`, its back-pressure comments (`view_io.rs:26-28`, `process_manager.rs:807`); `fake_fed`'s `SyncSender` |
 | `app_claims_chord` and `APP_CHORDS` | `manifold-view-protocol` | `claims_chord`'s matching in `shortcuts.rs` | The `mods`, `key` and `codes` columns of `Chord` |
 | `app_active` | `native_host`, `event_loop/frame.rs` | winit `Focused` as the Windows focus-loss trigger | The `Focused` arm's `on_window_focus` call on Windows when not headless |
+| Watchdog | `native_host/watchdog.rs` | nothing (new) | nothing |
+| Stages on the input desktop | `gate/src/main.rs` (`Stage::on_input_desktop`) | `focus-loss`'s relaunch onto the private desktop | nothing |
 | Docs | PARKED "Native hosting" (status line points here), "Input fidelity gaps" (F-keys, repeat and real-focus parts; its `shortcuts.rs` `CHORDS` evidence), `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, the `Focused` trigger described in `crates/gate/src/focus.rs`'s header, `on_window_focus`'s doc comment and `2026-10-07-link-gestures-design.md` | Stale lines | Stale lines |
 
 ## Spikes before building
@@ -303,5 +319,4 @@ Recorded 2026-11-25; detail and every run in the plan's Tasks S1-S6, rows in `do
 | 5 | fail | real desktop; headless keeps `Focused` |
 | 6 | minimize freezes, exit passes | watchdog |
 
-**Verdict: go.** Spikes 2 and 3 added §3's Alt+Space and Windows-key rules. The watchdog's design is pending a
-decision (plan Task 7).
+**Verdict: go.** Spikes 2 and 3 added §3's Alt+Space and Windows-key rules; spike 6 added §1's watchdog.
