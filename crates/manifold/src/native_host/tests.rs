@@ -339,6 +339,7 @@ fn foreground_edge_names_only_changes() {
     assert_eq!(foreground_edge(APP, &[HOST], true, HOST), None, "a page click hands to the host: no edge");
     assert_eq!(foreground_edge(APP, &[HOST], true, APP), None);
     assert_eq!(foreground_edge(APP, &[HOST], false, OTHER), None);
+    assert_eq!(foreground_edge(APP, &[HOST], false, 0), None);
 }
 
 #[test]
@@ -396,9 +397,11 @@ fn null_foreground_is_ignored() {
     let (mut app, ..) = lifted_app();
     app.focused = None;
     app.page_input.native.app_hwnd = Some(APP);
+    app.note_foreground(OTHER);
+    assert!(!app.page_input.native.app_active);
     app.note_foreground(0);
-    assert!(app.page_input.native.app_active);
-    assert_eq!(app.page_input.native.last_foreground, 0);
+    assert!(!app.page_input.native.app_active, "a null foreground does not bring the app back");
+    assert_eq!(app.page_input.native.last_foreground, OTHER);
 }
 
 #[test]
@@ -422,4 +425,23 @@ fn headless_takes_app_active_from_focused() {
     assert!(!app.page_input.native.app_active, "note_foreground changes nothing headless");
     app.on_focused(true);
     assert!(app.page_input.native.app_active);
+}
+
+#[test]
+fn only_gaining_the_foreground_wakes_the_loop() {
+    let (mut app, ..) = lifted_app();
+    app.focused = None;
+    app.page_input.native.app_hwnd = Some(APP);
+    app.pacing.last_activity = Instant::now() - Duration::from_secs(3600);
+    app.note_foreground(OTHER);
+    assert!(stale(&app), "losing the foreground is no activity");
+    app.note_foreground(OTHER + 1);
+    assert!(stale(&app), "another app to another app: no edge, no activity");
+    app.note_foreground(APP);
+    assert!(!stale(&app), "gaining the foreground wakes the loop");
+}
+
+/// Whether `last_activity` is still the hour-old stamp the test set.
+fn stale(app: &App) -> bool {
+    app.pacing.last_activity.elapsed() > Duration::from_secs(60)
 }

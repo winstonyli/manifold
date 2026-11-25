@@ -64,10 +64,11 @@ impl Default for FramePacing {
     }
 }
 
-/// Whether `event` counts as activity that ends idle pacing (`App::mark_active`). An engine wake does not: the drain
+/// Whether `event` counts as activity that ends idle pacing (`App::mark_active`). A foreground report does not (the hook
+/// is system-wide; `note_foreground` wakes the loop itself on the edge that gains the foreground). An engine wake does not: the drain
 /// it runs marks the loop active only when it applies a message, as a tick's drain does.
 pub(super) fn is_activity(event: &UserEvent) -> bool {
-    !matches!(event, UserEvent::ViewMessage)
+    !matches!(event, UserEvent::ViewMessage | UserEvent::Foreground(_))
 }
 
 /// The `Wake` a tab's reader calls (`process_manager::spawn_tab`): posts `UserEvent::ViewMessage` unless one is
@@ -132,7 +133,7 @@ impl App {
 
     /// Input reached the app by a route other than its own window (a host's `AppKey`): leaves idle and draws the
     /// next frame at once.
-    pub(super) fn wake_for_input(&mut self) {
+    pub(crate) fn wake_for_input(&mut self) {
         self.mark_active();
         self.pacing.next_idle_frame = std::time::Instant::now();
         if let Some(window) = &self.window {
@@ -244,6 +245,7 @@ mod tests {
     #[test]
     fn a_view_wake_is_not_activity_but_a_command_is() {
         assert!(!is_activity(&UserEvent::ViewMessage));
+        assert!(!is_activity(&UserEvent::Foreground(1)));
         assert!(is_activity(&UserEvent::Debug(DebugJob::quit())));
     }
 

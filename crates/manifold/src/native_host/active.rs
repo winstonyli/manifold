@@ -52,6 +52,10 @@ impl App {
             let hosts = self.host_hwnds();
             if let Some(active) = foreground_edge(app, &hosts, self.page_input.native.app_active, hwnd) {
                 self.set_active(active);
+                if active {
+                    // winit's `Focused(true)` usually follows, but a hand-over from a host may not raise it.
+                    self.wake_for_input();
+                }
                 if !active {
                     self.on_window_focus(false);
                     refresh_caption(app);

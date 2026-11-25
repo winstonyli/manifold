@@ -127,6 +127,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         self.window = Some(window);
+        if !self.headless {
+            // One read after the hook is installed, so an app launched into the background starts inactive.
+            self.frame_native();
+        }
         self.open_store();
         let restored = self.restore_session();
         if self.ensure_default_jar() {
