@@ -192,7 +192,8 @@ impl App {
                 }
             }
             // Only the foreground host sends these; they replay into the next frame (`NativeHost::drain_app_keys`), so
-            // the chord is input like a key on the app window (`mark_active`): an idle loop must not hold it to its tick.
+            // the chord is input like a key on the app window (`mark_active`): an idle loop must not hold it to its
+            // tick.
             ViewToHost::AppKey { key, modifiers, pressed, repeat } => {
                 self.page_input
                     .native

@@ -62,7 +62,8 @@ impl App {
                 if self.headless || self.debug_commands {
                     raw_input.focused = true;
                 } else if cfg!(windows) {
-                    // The foreground hook owns it (`note_foreground`): a host holding the foreground is still "focused".
+                    // The foreground hook owns it (`note_foreground`): a host holding the foreground is still
+                    // "focused".
                     raw_input.focused = self.page_input.native.app_active;
                 }
                 raw_input.events.append(&mut self.debug.debug_input_events);

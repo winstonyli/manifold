@@ -65,8 +65,8 @@ impl Default for FramePacing {
 }
 
 /// Whether `event` counts as activity that ends idle pacing (`App::mark_active`). A foreground report does not (the hook
-/// is system-wide; `note_foreground` wakes the loop itself on the edge that gains the foreground). An engine wake does not: the drain
-/// it runs marks the loop active only when it applies a message, as a tick's drain does.
+/// is system-wide; `note_foreground` wakes the loop itself on the edge that gains the foreground). An engine wake does
+/// not: the drain it runs marks the loop active only when it applies a message, as a tick's drain does.
 pub(super) fn is_activity(event: &UserEvent) -> bool {
     !matches!(event, UserEvent::ViewMessage | UserEvent::Foreground(_))
 }
