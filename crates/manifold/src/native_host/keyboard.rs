@@ -83,10 +83,14 @@ impl NativeHost {
 }
 
 impl App {
-    /// Whether the app's own widgets want this frame's keys (`m1`): a text field, a modal, or a focus request whose
-    /// field has not drawn yet. Not egui's `wants_keyboard_input`, which any focused button satisfies.
+    /// Whether the app's own widgets want this frame's keys (`m1`): a text field, a modal, the Ctrl+K palette (its
+    /// Escape and arrows work even after its field loses focus), or a focus request whose field has not drawn yet.
+    /// Not egui's `wants_keyboard_input`, which any focused button satisfies.
     pub(crate) fn app_wants_keyboard(&self) -> bool {
-        crate::shortcuts::text_field_has_keys(&self.egui_ctx) || self.modal_open() || self.pending_focus.is_some()
+        crate::shortcuts::text_field_has_keys(&self.egui_ctx)
+            || self.modal_open()
+            || self.menus.omni_popup.open.is_some()
+            || self.pending_focus.is_some()
     }
 
     /// A mouse button is down: egui's pointer, or the physical state, since the foreground hook's edge for a click

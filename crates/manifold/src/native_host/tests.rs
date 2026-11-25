@@ -511,6 +511,17 @@ fn a_focused_button_does_not_take_the_keyboard() {
 }
 
 #[test]
+fn open_palette_keeps_the_keyboard_with_the_app() {
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    app.menus.omni_popup.open = Some(());
+    assert!(!crate::shortcuts::text_field_has_keys(&app.egui_ctx) && !app.modal_open());
+    assert!(app.app_wants_keyboard(), "the Ctrl+K palette is open though its field lost focus");
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::App);
+}
+
+#[test]
 fn pending_focus_keeps_the_keyboard_with_the_app() {
     let (mut app, ..) = lifted_app();
     seat(&mut app);
