@@ -21,10 +21,10 @@
 # -Visible launches a normal on-screen window instead (`--debug-commands`, so QUIT still
 # works): it should take the foreground and keep it, its engine host never taking it.
 # -Behind (with -Visible; native hosting) waits until the page is lifted (EXPORTSTATE native.lifted), puts a borderless
-# fullscreen window over the app and takes the foreground with it, then opens a new tab (NEWTAB: a page load and a
-# hand-over arriving while another application is in front) and waits for the new host window and for the new tab
+# fullscreen window over the app and takes the foreground with it, then opens a new tab (NEWTAB, WAITTABS, GRAPHOPEN: a page
+# load, the app focusing it and a hand-over arriving while another application is in front) and waits for the new host window and for the new tab
 # to be the focused node, loaded, with the page still not lifted (an inactive app cannot lift: native_host.rs), then
-# watches 2 s more, when the page's focus request would arrive: nothing the instance owns may take the foreground back. Each foreground change is classified when it happens: ours
+# watches 2 s more (still polling: the app must not lift), when the page's focus request would arrive: nothing the instance owns may take the foreground back. Each foreground change is classified when it happens: ours
 # when the window, or its root owner (GA_ROOTOWNER), belongs to the instance's process tree. Add -Permissive for the
 # worst case. Ends with "VERDICT behind: foreground held" (only after the first lift, the new host window and the
 # new tab loaded behind the cover were all seen), "VERDICT behind: FAIL ..." (exit 1; also when the app lifts while
@@ -117,6 +117,26 @@ New-Item -ItemType Directory -Force (Join-Path $root 'manifold') | Out-Null
 "{`"has_shown_first_launch_demo`": true, `"default_starting_view_kind`": `"$Engine`"}" |
     Out-File -Encoding ascii (Join-Path $root 'manifold\settings.json')
 
+$p = $null; $form = $null; $cover = $null; $orig = [IntPtr]::Zero
+# Closes the cover and the -Permissive form; hands the foreground back only if the form still has it and it was not a
+# manifold window.
+function Restore-Desktop {
+    if ($script:cover) {
+        $script:coverHeld = [Fw]::GetForegroundWindow() -eq $script:cover.Handle
+        $script:cover.Close(); $script:cover.Dispose(); $script:cover = $null
+    }
+    if ($script:form) {
+        $origName = (Get-Process -Id ([Fw]::Pid($orig)) -EA 0).ProcessName
+        if ([Fw]::GetForegroundWindow() -eq $script:form.Handle -and $orig -ne [IntPtr]::Zero -and $origName -notlike 'manifold*') {
+            [void][Fw]::SetForegroundWindow($orig)
+        }
+        $script:form.Close(); $script:form.Dispose(); $script:form = $null
+    }
+}
+# From here a failure of any kind (startup included) ends in the finally block: desktop restored, instance stopped,
+# profile removed.
+try {
+
 $sw = [Diagnostics.Stopwatch]::StartNew()
 function Log([string]$s) { Write-Output ("{0,6} ms  {1}" -f $sw.ElapsedMilliseconds, $s) }
 
@@ -163,21 +183,6 @@ if ($Permissive) {
     [void][Fw]::AllowSetForegroundWindow(-1) # ASFW_ANY
     $fg0 = $form.Handle
     Log "permissive: foreground taken by an off-screen form, AllowSetForegroundWindow(ASFW_ANY)"
-}
-# Closes the cover and the -Permissive form; hands the foreground back only if the form still has it and it was not a
-# manifold window.
-function Restore-Desktop {
-    if ($script:cover) {
-        $script:coverHeld = [Fw]::GetForegroundWindow() -eq $script:cover.Handle
-        $script:cover.Close(); $script:cover.Dispose(); $script:cover = $null
-    }
-    if ($script:form) {
-        $origName = (Get-Process -Id ([Fw]::Pid($orig)) -EA 0).ProcessName
-        if ([Fw]::GetForegroundWindow() -eq $script:form.Handle -and $orig -ne [IntPtr]::Zero -and $origName -notlike 'manifold*') {
-            [void][Fw]::SetForegroundWindow($orig)
-        }
-        $script:form.Close(); $script:form.Dispose(); $script:form = $null
-    }
 }
 # Ends the run without a verdict: kills the instance, restores what -Permissive and -Behind changed, removes the profile.
 function Skip-Run([string]$why) {
@@ -250,7 +255,6 @@ $lastSeen = 'no state'
 $isNew = $false
 $isLoaded = $false
 if ($Behind) { $quitAt = 3600000; $endAt = $quitAt + 2000 } # set when the new host is seen (or the wait runs out)
-try {
 while ($sw.ElapsedMilliseconds -lt $endAt) {
     $now = $sw.ElapsedMilliseconds
     if (-not $quitSent -and $now -ge $quitAt) {
@@ -289,8 +293,9 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         $fg = $cover.Handle; $coverAt = $now
         foreach ($h in [Fw]::WindowsOf($pids)) { if ([Fw]::Title($h) -eq 'manifold-webview2-host') { $hostsAtCover[$h.ToInt64()] = $true } }
         Log 'behind: a fullscreen window covers the app and holds the foreground'
-        Log 'behind: NEWTAB (a page loads and a hand-over arrives while another application is in front)'
-        try { $cmdIn.WriteLine('NEWTAB') } catch {}
+        Log 'behind: NEWTAB, WAITTABS, GRAPHOPEN (a page loads, the app focuses it and a hand-over arrives while another application is in front)'
+        # NEWTAB alone leaves the new tab unfocused; GRAPHOPEN focuses it (as lift.ps1 and keylat.ps1 do).
+        try { foreach ($c in 'NEWTAB', 'WAITTABS', 'GRAPHOPEN') { $cmdIn.WriteLine($c) } } catch {}
     }
     if ($newHost -and -not $newBehind -and -not $missing -and -not $quitSent) {
         # The new tab must load behind the cover: a new focused node that is loaded, with the page still not lifted (an
@@ -316,6 +321,14 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
             if (-not $isNew) { $need += 'a new focused node' }
             if (-not $isLoaded) { $need += 'the new node loaded' }
             $missing = "within 30 s of the new host window, missing: $($need -join ', ') (last state: $lastSeen)"
+            $quitAt = $now; $endAt = $quitAt + 2000
+        }
+    }
+    if ($newBehind -and -not $missing -and -not $quitSent) {
+        # Through the watch window too: the page's focus request arrives now, and must not lift an inactive app.
+        $js = Get-AppState
+        if ($js -and $js.native -and $js.native.lifted -and [string]$js.focused -eq $newBehind) {
+            $missing = "the app lifted while the cover held the foreground (native.hwnd 0x$(([long]$js.native.hwnd).ToString('x')))"
             $quitAt = $now; $endAt = $quitAt + 2000
         }
     }
@@ -360,7 +373,7 @@ foreach ($line in ($log -split "`r?`n" | Where-Object { $_ } | Select-Object -La
 } finally {
     # Whatever ended the run (a throw, exit, Skip-Run): restore the desktop, stop the instance, remove the profile.
     Restore-Desktop
-    if (-not $p.HasExited) { & taskkill /F /T /PID $p.Id | Out-Null }
+    if ($p -and -not $p.HasExited) { & taskkill /F /T /PID $p.Id | Out-Null }
     Remove-Item -Recurse -Force $root -EA 0
 }
 if ($Behind) {
