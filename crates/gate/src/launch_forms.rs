@@ -8,8 +8,9 @@
 //! - `import`, `dump`, `check`: the file tools (exit 0)
 //! - `refused`: `--headless ... --hedless` exits 2 and names the argument
 //!
-//! `--debug-commands` is not launched: it opens a real window (a unit test covers it). Every run is headless or a file
-//! tool, on a temp profile (never the real `%APPDATA%\manifold`), under a 60 s limit so a hang fails instead of
+//! `--debug-commands` is not launched: it opens a real window (a unit test covers it; `gate native`, through
+//! `Instance::launch_visible`, and `gate profile --visible` are the stages that launch it). Every run is headless or a
+//! file tool, on a temp profile (never the real `%APPDATA%\manifold`), under a 60 s limit so a hang fails instead of
 //! stalling.
 
 use std::fs::{self, File};

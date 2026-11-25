@@ -1,14 +1,16 @@
 //! Process queries the gate's stages share: a snapshot of this user's processes, each with its creation time (an id
-//! alone is reused), and a process's CPU time.
+//! alone is reused), a process's CPU time, and freezing one.
 
 use std::mem::{size_of, zeroed};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME,
+};
 
 /// A process as one snapshot saw it. `created` (FILETIME ticks) tells it from a later process that reused its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +70,26 @@ pub(crate) fn snapshot() -> Vec<Proc> {
         CloseHandle(snap);
     }
     out
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtSuspendProcess(process: HANDLE) -> i32;
+}
+
+/// Freezes `p` if it is still the process recorded (same creation time); a frozen process still dies with its job.
+pub(crate) fn suspend(p: &Proc) {
+    if creation_time(p.pid) != Some(p.created) {
+        return;
+    }
+    // SAFETY: plain calls; the handle is closed before returning.
+    unsafe {
+        let handle = OpenProcess(PROCESS_SUSPEND_RESUME, 0, p.pid);
+        if !handle.is_null() {
+            NtSuspendProcess(handle);
+            CloseHandle(handle);
+        }
+    }
 }
 
 #[cfg(test)]

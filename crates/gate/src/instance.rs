@@ -189,7 +189,16 @@ impl Instance {
         envs: &[(&str, &str)],
     ) -> io::Result<Instance> {
         let offline = Offline::start()?;
-        let mut inst = Self::spawn(exe, profile, work, log_name, &offline.env(envs))?;
+        let mut inst = Self::spawn(exe, profile, work, log_name, &offline.env(envs), "--headless")?;
+        inst.offline = Some(offline);
+        Ok(inst)
+    }
+
+    /// `launch` as a real window on the desktop (`--debug-commands`, no `--headless`): the commands still come on
+    /// stdin, and the window takes the OS foreground only when the stage asks (`gate native`).
+    pub fn launch_visible(exe: &Path, profile: &Path, work: &Path, log_name: &str) -> io::Result<Instance> {
+        let offline = Offline::start()?;
+        let mut inst = Self::spawn(exe, profile, work, log_name, &offline.env(&[]), "--debug-commands")?;
         inst.offline = Some(offline);
         Ok(inst)
     }
@@ -202,7 +211,7 @@ impl Instance {
         log_name: &str,
         envs: &[(&str, &str)],
     ) -> io::Result<Instance> {
-        Self::spawn(exe, profile, work, log_name, envs)
+        Self::spawn(exe, profile, work, log_name, envs, "--headless")
     }
 
     /// The proxy this instance's fetches go to (`launch` and `launch_env` only).
@@ -210,14 +219,21 @@ impl Instance {
         self.offline.as_ref().map(|o| &o.proxy)
     }
 
-    fn spawn(exe: &Path, profile: &Path, work: &Path, log_name: &str, envs: &[(&str, &str)]) -> io::Result<Instance> {
+    fn spawn(
+        exe: &Path,
+        profile: &Path,
+        work: &Path,
+        log_name: &str,
+        envs: &[(&str, &str)],
+        mode: &str,
+    ) -> io::Result<Instance> {
         fs::create_dir_all(work)?;
         let log = work.join(log_name);
         let out = File::create(&log)?;
         register_log(&log);
         let err = out.try_clone()?;
         let mut child = Command::new(exe)
-            .arg("--headless")
+            .arg(mode)
             .arg("--profile-dir")
             .arg(profile)
             .envs(envs.iter().copied())

@@ -312,3 +312,68 @@ fn the_gate_chrome_height_is_the_apps() {
         line.split('=').nth(1).unwrap().trim().trim_end_matches(';').trim_end_matches("f32").parse().unwrap();
     assert_eq!(value, crate::state::CHROME_HEIGHT, "theme.rs CHROME_HEIGHT_POINTS moved: update state::CHROME_HEIGHT");
 }
+
+/// The `layer_painter(` and `Painter::new(` calls in each app source, outside comments and inline tests. A painter
+/// outside an egui area draws over the page without an area `visible_areas` can see, so the lift (`native_host`) cuts
+/// no hole for it: a new one goes through an area, or is listed here with the reason it draws nothing over the page.
+/// A count rises only with its file's entry, and a listed file that is gone fails too, so the list only shrinks.
+const PAINTER_SITES: &[(&str, usize)] = &[
+    ("manifold/src/chrome_ui.rs", 1),
+    ("manifold/src/graph_ui/hints.rs", 1),
+    ("manifold/src/graph_ui/scene.rs", 1),
+    ("manifold/src/graph_ui/selection_bar.rs", 1),
+    ("manifold/src/graph_ui/suggestions.rs", 1),
+];
+
+#[test]
+fn painters_outside_an_area_stay_listed() {
+    let mut problems = Vec::new();
+    let mut seen = Vec::new();
+    for (path, source) in sources().into_iter().filter(|(p, _)| p.starts_with("manifold/src/")) {
+        let production = source.lines().take(measure(&source).0);
+        let count: usize = production
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .map(|l| l.matches("layer_painter(").count() + l.matches("Painter::new(").count())
+            .sum();
+        let allowed = PAINTER_SITES.iter().find(|(p, _)| *p == path).map_or(0, |&(_, n)| n);
+        if count != allowed {
+            problems.push(format!("{path}: {count} painters outside an area, {allowed} listed; draw in an area"));
+        }
+        seen.push(path);
+    }
+    for (path, _) in PAINTER_SITES {
+        if !seen.iter().any(|p| p == path) {
+            problems.push(format!("{path}: listed but not found; delete its entry"));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// Window calls into a host are made on the window-call thread alone (spec §2: no UI-thread call into a host
+/// window), so a stalled host stalls that thread and never a frame. Comments may name them.
+#[test]
+fn window_calls_stay_on_the_call_thread() {
+    const CALLS: [&str; 5] = ["SetWindowPos", "SetWindowRgn", "SetForegroundWindow", "MoveWindow", "ShowWindow"];
+    let mut users = Vec::new();
+    for (path, source) in sources().into_iter().filter(|(p, _)| p.starts_with("manifold/src/")) {
+        if path == "manifold/src/native_host/calls.rs" {
+            continue;
+        }
+        let production = source.lines().take(measure(&source).0);
+        for line in production.filter(|l| !l.trim_start().starts_with("//")) {
+            if CALLS.iter().any(|c| line.contains(c)) {
+                users.push(format!("{path}: {}", line.trim()));
+            }
+        }
+    }
+    assert!(users.is_empty(), "window calls outside native_host/calls.rs: {users:#?}");
+}
+
+/// The gate's copy of the watchdog's silence limit (`native::UNRESPONSIVE_AFTER_SECS`) equals the app's.
+#[test]
+fn the_gate_unresponsive_after_is_the_apps() {
+    let source = std::fs::read_to_string(crates_dir().join("manifold/src/process_manager/view_io.rs")).unwrap();
+    let line = source.lines().find(|l| l.contains("const UNRESPONSIVE_AFTER: Duration =")).expect("UNRESPONSIVE_AFTER");
+    let secs: u64 = line.split("from_secs(").nth(1).unwrap().split(')').next().unwrap().parse().unwrap();
+    assert_eq!(secs, crate::native::UNRESPONSIVE_AFTER_SECS, "view_io.rs UNRESPONSIVE_AFTER moved: update native.rs");
+}

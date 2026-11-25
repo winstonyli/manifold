@@ -362,7 +362,6 @@ impl State {
     }
 
     /// `native`, the lifted host window and who holds the keyboard (`native_host`).
-    #[allow(dead_code, reason = "no gate stage reads it yet; added with the export key")]
     pub fn native(&self) -> &Value {
         &self.0["native"]
     }

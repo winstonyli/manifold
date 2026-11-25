@@ -49,6 +49,10 @@ mod limits;
 mod link;
 #[cfg(windows)]
 mod loads;
+#[cfg(windows)]
+mod native;
+#[cfg(windows)]
+mod native_win;
 mod nonce;
 #[cfg(windows)]
 mod package;
@@ -173,6 +177,7 @@ mod windows_main {
         Stage::work("loads", crate::loads::loads),
         Stage::work("unresponsive", crate::stress::unresponsive),
         Stage::work("focus-loss", crate::focus::focus_loss).listed_as("").on_input_desktop(),
+        Stage::work("native", crate::native::native).listed_as("").on_input_desktop(),
         Stage::work("bad-url", crate::probes::bad_url),
         Stage::work("hostrate", crate::hostrate::hostrate),
         Stage::work("failed-spawn", crate::probes::failed_spawn),
@@ -425,7 +430,7 @@ mod windows_main {
         #[test]
         fn only_listed_stages_skip_the_private_desktop() {
             let on_input: Vec<&str> = STAGES.iter().filter(|s| s.input_desktop).map(|s| s.name).collect();
-            assert_eq!(on_input, ["focus-loss"]);
+            assert_eq!(on_input, ["focus-loss", "native"]);
         }
 
         #[test]

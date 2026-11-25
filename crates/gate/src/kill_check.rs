@@ -19,13 +19,13 @@ use std::io;
 use std::time::Duration;
 
 use manifold_hosts::CEF_RUNTIME_DIR;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE};
+use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 
 use crate::check::check;
 use crate::instance::{poll, seed_settings, Instance, STEP_TIMEOUT};
 use crate::probes::views;
-use crate::procs::{creation_time, snapshot, Proc};
+use crate::procs::{creation_time, snapshot, suspend, Proc};
 use crate::windows_main::Ctx;
 
 /// How long the dead processes get to disappear after the kill.
@@ -68,26 +68,6 @@ fn terminate(p: &Proc) {
         let handle = OpenProcess(PROCESS_TERMINATE, 0, p.pid);
         if !handle.is_null() {
             TerminateProcess(handle, 1);
-            CloseHandle(handle);
-        }
-    }
-}
-
-#[link(name = "ntdll")]
-extern "system" {
-    fn NtSuspendProcess(process: HANDLE) -> i32;
-}
-
-/// Freezes `p` if it is still the process recorded (same creation time); a frozen process still dies with its job.
-fn suspend(p: &Proc) {
-    if creation_time(p.pid) != Some(p.created) {
-        return;
-    }
-    // SAFETY: plain calls; the handle is closed before returning.
-    unsafe {
-        let handle = OpenProcess(PROCESS_SUSPEND_RESUME, 0, p.pid);
-        if !handle.is_null() {
-            NtSuspendProcess(handle);
             CloseHandle(handle);
         }
     }
