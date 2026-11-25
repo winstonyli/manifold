@@ -58,7 +58,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore', 'winkeys')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore', 'winkeys', 'suspend')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -273,6 +273,21 @@ public static class K {
     Key(0x5B, true);
     return hand;
   }
+  // --- S6: a suspended host ---
+  [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
+  [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  // NtSuspendProcess (or NtResumeProcess) on `pid` through PROCESS_SUSPEND_RESUME: the NTSTATUS, or -1 when it cannot be opened.
+  public static int Suspend(int pid, bool resume) {
+    IntPtr p = OpenProcess(0x0800, false, pid); if (p == IntPtr.Zero) return -1;
+    try { return resume ? NtResumeProcess(p) : NtSuspendProcess(p); } finally { CloseHandle(p); }
+  }
+  // Posted, so the caller never waits on the app: each runs only when the app's thread pumps its queue (a thread
+  // blocked in a SendMessage serves sent messages, not posted ones). WM_APP+6 is the spike app's "ping" log line.
+  public static void ShowAsync(IntPtr h, int cmd) { ShowWindowAsync(h, cmd); }
+  public static bool PostClose(IntPtr h) { return PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
+  public static bool PostPing(IntPtr h) { return PostMessage(h, 0x8006, IntPtr.Zero, IntPtr.Zero); }
   [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t);
   [DllImport("kernel32.dll")] static extern uint GetTickCount();
   // Unix milliseconds from the precise system clock (the clock of the app's and the page's timestamps).
@@ -453,7 +468,7 @@ t.push(l);document.title=t.slice(-6).join('|');fetch('/empty.txt?e='+encodeURICo
 addEventListener('keydown',e=>L('D',e),true);addEventListener('keyup',e=>L('U',e),true);addEventListener('mousedown',e=>L('M',e),true)
 addEventListener('focus',e=>L('F',e),true);addEventListener('blur',e=>L('B',e),true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg'; winkeys = 'latk' }[$Check] + '.html'
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg'; winkeys = 'latk'; suspend = 'latg' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
@@ -1208,6 +1223,81 @@ function Check-winkeys {
         Branch "win-held-$n" (($meta.Count -gt 0 -and $meta[-1].k -eq 'D') -or $lastMods -match 'W') "page Meta events $($meta.Count) (last $(if ($meta.Count) { $meta[-1].k } else { '-' }), source $script:pageSrc); last winit mods $lastMods"
     }
     [K]::Show($h, 9)
+}
+# S6 (native hosting plan): a suspended host must not freeze the app's minimize, restore or exit (Windows sends to owned
+# windows synchronously). From the host foreground, suspends the lifted host's process (NtSuspendProcess; the `liftc`
+# control arm, the same exe, leaves it running), then posts minimize, restore and WM_CLOSE to the app, each with a 2 s
+# deadline (a first step posts the ping alone: does the suspend by itself stall the app?; build names ending in `e`,
+# `lifte` and `liftce`, skip minimize and restore, so exit is tested on its own). Minimize and restore are done when the
+# window state is reached and a WM_APP ping posted after them is logged
+# by the app ("ping"): a posted message is dispatched only once the thread is back in its loop, so a thread blocked inside
+# the minimize on the host fails its own step even when IsIconic already reads true. Exit is done when the process has
+# exited; WM_CLOSE is winit CloseRequested, which calls event_loop.exit() as QUIT does (the --script reader cannot take a
+# QUIT mid-run); it must reach CloseRequested within 2 s, and the process must be gone within $exitBound, which allows the
+# app's own exit waits (final cookie pull, up to 1 s; 200 ms flush). The host is resumed in a finally. Then the app and
+# the host must exit on their own within 5 s (else the trial fails); any process of the launch still there (the app, its
+# hosts, their WebView2 processes, tracked by pid and creation time) is then killed, and one left after that fails too.
+function Check-suspend {
+    $hw = Find-Host 'suspend'; $hpid = [K]::Pid($hw); $llog = Join-Path $env:TEMP 'manifold-lift.log'
+    $ctl = $name -like 'liftc*'; $exitOnly = $name -like 'lift*e'
+    # Exit: CloseRequested within 2 s (the loop is free), then the process gone within the app's own exit waits plus 2 s
+    # (QUIT_PULL_WAIT 1 s, SHUTDOWN_FLUSH 0.2 s; the control arm alone took 1.6-2.1 s, run 2026-11-24-s6-suspend-4).
+    $exitBound = 3.2
+    # CIM reads pid, parent and creation time in one snapshot, so a process exiting mid-read cannot throw.
+    $snap = { @(Get-CimInstance Win32_Process | Select-Object @{ n = 'Id'; e = { [int]$_.ProcessId } }, @{ n = 'Parent'; e = { [int]$_.ParentProcessId } }, CreationDate, Name) }
+    $since0 = $p.StartTime.AddSeconds(-1); $all = & $snap
+    $born = @{ ([int]$p.Id) = @($all | Where-Object Id -eq $p.Id)[0].CreationDate }; $queue = @([int]$p.Id); $i = 0
+    while ($i -lt $queue.Count) {
+        foreach ($c in @($all | Where-Object { $_.Parent -eq $queue[$i] -and $_.CreationDate -ge $since0 -and -not $born.ContainsKey($_.Id) })) { $born[$c.Id] = $c.CreationDate; $queue += $c.Id }
+        $i++
+    }
+    # Alive: a tracked process with its creation time, or a newer child of one (a WebView2 process started after the snapshot).
+    $alive = { @(& $snap | Where-Object { ($born.ContainsKey($_.Id) -and [math]::Abs(($born[$_.Id] - $_.CreationDate).TotalSeconds) -lt 1) -or ($_.CreationDate -ge $since0 -and $born.ContainsKey($_.Parent) -and -not $born.ContainsKey($_.Id)) }) }
+    "suspend: $(if ($ctl) { 'control, not suspended' } else { 'suspended' }); host pid $hpid hwnd $hw; tree $($born.Count) processes"
+    if (-not (Try-Until { [K]::IsForeground($hw) } 2)) { "suspend: the host is not foreground ($([K]::Fg()))"; $false; return }
+    $logTime = { param($l) [double]($l -split ' ', 2)[0] }
+    try {
+        if (-not $ctl) { $st = [K]::Suspend($hpid, $false); Branch 'suspended' ($st -eq 0) ('NtSuspendProcess 0x{0:x}' -f $st); $st -eq 0 }
+        $steps = @(
+            @('ping', {}, { $true }),
+            @('minimize', { [K]::ShowAsync($h, 6) }, { [K]::Iconic($h) }),
+            @('restore', { [K]::ShowAsync($h, 9) }, { -not [K]::Iconic($h) }),
+            @('exit', { [void][K]::PostClose($h) }, $null))
+        if ($exitOnly) { $steps = @($steps[0], $steps[3]) }
+        foreach ($s in $steps) {
+            $n, $act, $state = $s
+            $l0 = Log-Mark $llog; $t0 = [K]::NowMs()
+            & $act
+            if ($state) {
+                # The ping goes only once the state is reached: one posted earlier can be dispatched before the
+                # minimize starts blocking on the host, and would pass a thread that is stuck.
+                $reached = Try-Until $state 2
+                $lp = Log-Mark $llog; [void][K]::PostPing($h)
+                $got = $reached -and (Try-Until { @(Log-Since $llog $lp | Where-Object { $_ -match ' ping$' }).Count -gt 0 } (2 - ([K]::NowMs() - $t0) / 1000))
+                $pl = @(Log-Since $llog $lp | Where-Object { $_ -match ' ping$' })
+                # Log stamps are whole ms, so a delta is taken from floor(t0) and never reads negative.
+                $d = "state $([bool](& $state)), ping $(if ($pl.Count) { '{0} ms' -f [int]((& $logTime $pl[0]) - [math]::Floor($t0)) } else { 'not logged' })"
+            } else {
+                $crOk = Try-Until { @(Log-Since $llog $l0 | Where-Object { $_ -match 'winit CloseRequested' }).Count -gt 0 } 2
+                $exited = Try-Until { $p.Refresh(); $p.HasExited } ($exitBound - ([K]::NowMs() - $t0) / 1000)
+                $got = $crOk -and $exited
+                $cr = @(Log-Since $llog $l0 | Where-Object { $_ -match 'winit CloseRequested' })
+                $d = "exited $($p.HasExited) (bound $exitBound s), CloseRequested $(if ($cr.Count) { '{0} ms' -f [int]((& $logTime $cr[0]) - [math]::Floor($t0)) } else { 'not logged' })"
+            }
+            $got
+            Branch "step-$n" $got ("{0} ms; {1}" -f [int]([K]::NowMs() - $t0), $d)
+        }
+    } finally {
+        if (-not $ctl) { [void][K]::Suspend($hpid, $true) }   # -1 when the host already went with the app
+    }
+    $own = Try-Until { -not @(& $alive | Where-Object { $_.Id -in @([int]$p.Id, $hpid) }).Count } 5
+    $own
+    $left = @(& $alive)
+    Branch 'exits' $own "app and host $(if ($own) { 'exited' } else { 'still running' }) 5 s after the last step; launch processes left: $(if ($left.Count) { ($left | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ' } else { 'none' })"
+    foreach ($q in $left) { Stop-Process -Id $q.Id -Force -EA 0 }
+    $gone = Try-Until { -not @(& $alive).Count } 5
+    $gone
+    if (-not $gone) { "suspend: still alive after Stop-Process: $((& $alive | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ')" }
 }
 # a3: does a hole land in the same composed frame as the popup it uncovers? One launch alternates (A B B A) the host
 # lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and
