@@ -142,7 +142,8 @@ pub enum Route {
 /// The virtual keys whose down this handler took, each with the key it was sent to the app as. An up is routed by
 /// membership, not by reclassifying under the modifiers held at up time: a chord whose Ctrl came up first must not
 /// leak its up to the page, and a key the page saw go down must not have its up swallowed because Ctrl is held now.
-/// The up carries the down's key, not its own reading: Shift let go first turns a "+" down into an "=" up.
+/// The up carries the down's key, not its own reading: Shift let go first turns a "+" down into an "=" up. A key the
+/// shell takes (no `AppKey`) is stored as `None`.
 #[derive(Debug, Default)]
 pub struct Taken(std::collections::HashMap<u32, Option<KeyCode>>);
 

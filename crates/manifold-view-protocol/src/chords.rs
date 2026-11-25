@@ -58,10 +58,11 @@ pub fn app_claims_chord(key: KeyCode, modifiers: u8) -> bool {
 }
 
 /// The key a press counts as for `app_claims_chord`, read the way egui reads the app's own shortcuts (egui-winit's
-/// "logical, else physical"): by `typed`, the text the key types on the current layout with Ctrl removed (winit's
-/// `logical_key`, which keeps Ctrl under Alt), when that text names a key; else by `physical`. So Ctrl+Z is undo wherever the
-/// layout puts Z, and a layout without Latin letters keeps the QWERTY positions. Text naming a key no chord uses (a
-/// comma) is `None`, never its physical key. Keys that type no text (arrows, F-keys, a dead key) go by `physical`.
+/// "logical, else physical"): by `typed` when that text names a key, else by `physical`. `typed` is the text the
+/// key types on the current layout with Ctrl removed, as winit's `logical_key` gives it (Ctrl under Alt stays).
+/// So Ctrl+Z is undo wherever the layout puts Z, and a layout without Latin letters keeps the QWERTY positions.
+/// Text naming a key no chord uses (a comma) is `None`, never its physical key. Keys that type no text (arrows,
+/// F-keys, a dead key) go by `physical`.
 pub fn chord_key(typed: Option<&str>, physical: Option<KeyCode>) -> Option<KeyCode> {
     use KeyCode as K;
     let mut chars = typed.unwrap_or_default().chars();
