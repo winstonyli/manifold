@@ -844,7 +844,8 @@ pub enum ViewToHost {
     /// own it.
     Window { hwnd: u64 },
     /// A key chord of `APP_CHORDS` the host's window took while it had the keyboard (the app owns these, the page never
-    /// sees them); `modifiers` are the `modifiers` bits held, `repeat` an auto-repeat press.
+    /// sees them); `key` is the key as `chord_key` reads it on the host's layout, not the physical key, `modifiers`
+    /// are the `modifiers` bits held, `repeat` an auto-repeat press.
     AppKey { key: KeyCode, modifiers: u8, pressed: bool, repeat: bool },
 }
 

@@ -259,7 +259,8 @@ impl App {
     pub(crate) fn release_page_keys(&mut self) {
         let held: Vec<_> = self.page_input.keys_down.iter().copied().collect();
         for code in held {
-            self.page_key(winit::keyboard::PhysicalKey::Code(code), winit::event::ElementState::Released, None, false);
+            let released = winit::event::ElementState::Released;
+            self.page_key(winit::keyboard::PhysicalKey::Code(code), released, None, None, false);
         }
     }
 

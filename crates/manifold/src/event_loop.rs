@@ -443,13 +443,25 @@ impl App {
 
     /// `to_page`: the tab view is showing and egui didn't take the event.
     fn on_key(&mut self, event: &winit::event::KeyEvent, to_page: bool) {
-        self.page_key(event.physical_key, event.state, event.text.as_deref(), to_page);
+        let typed = match &event.logical_key {
+            winit::keyboard::Key::Character(text) => Some(text.as_str()),
+            _ => None,
+        };
+        self.page_key(event.physical_key, event.state, event.text.as_deref(), typed, to_page);
     }
 
     /// A press reaches the page only when `to_page`, no shortcut claims it and the focused tab shows no ask; a
     /// press that reaches it joins `keys_down`. A release reaches the page exactly when its key is in `keys_down`,
     /// whatever `to_page` says, so a held key is always let go and a chord's or an ask-time key's release stays home.
-    pub(crate) fn page_key(&mut self, key: PhysicalKey, state: ElementState, text: Option<&str>, to_page: bool) {
+    /// `typed` is winit's `logical_key` text, which decides the chord with the physical key (`chord_key`).
+    pub(crate) fn page_key(
+        &mut self,
+        key: PhysicalKey,
+        state: ElementState,
+        text: Option<&str>,
+        typed: Option<&str>,
+        to_page: bool,
+    ) {
         let code = match key {
             PhysicalKey::Code(code) => Some(code),
             PhysicalKey::Unidentified(_) => None,
@@ -460,7 +472,8 @@ impl App {
                 let held_back = self.focused.is_some_and(|id| self.tab_shows_ask(id));
                 if !to_page
                     || held_back
-                    || translate_key_code(key).is_some_and(|k| manifold_view_protocol::app_claims_chord(k, modifiers))
+                    || manifold_view_protocol::chord_key(typed, translate_key_code(key))
+                        .is_some_and(|k| manifold_view_protocol::app_claims_chord(k, modifiers))
                 {
                     return;
                 }

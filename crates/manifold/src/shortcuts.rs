@@ -616,6 +616,27 @@ mod chord_tests {
         assert!(!app_claims_chord(KeyCode::F5, SHIFT));
     }
 
+    /// `chord_key` must read a key as egui-winit does (`logical.or(physical)`, `egui::Key::from_name` for text), or
+    /// a host would claim a chord the app's egui never fires, or let the page have one it does. Every one-character
+    /// text egui names, and some it does not, against every physical key.
+    #[test]
+    fn chord_key_reads_a_key_as_egui_does() {
+        let ours_range: Vec<egui::Key> = KeyCode::ALL.iter().filter_map(|&k| egui_key(k)).collect();
+        let texts = (0x20u8..0x7F).map(|b| (b as char).to_string()).chain(["−", "é", "я", "ß", "€"].map(String::from));
+        for text in texts {
+            for physical in KeyCode::ALL.iter().copied().map(Some).chain([None]) {
+                let egui = egui::Key::from_name(&text).or(physical.and_then(egui_key));
+                let ours = manifold_view_protocol::chord_key(Some(&text), physical);
+                match ours {
+                    Some(k) => assert_eq!(egui_key(k), egui, "{text:?} on {physical:?}"),
+                    None => {
+                        assert!(egui.is_none_or(|e| !ours_range.contains(&e)), "{text:?} on {physical:?}: {egui:?}")
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn alt_left_and_right_are_back_and_forward_and_claimed_only_with_alt() {
         let action = |key| CHORDS.iter().find(|c| c.entry.keys == [key] && c.entry.modifiers == ALT).map(|c| c.action);

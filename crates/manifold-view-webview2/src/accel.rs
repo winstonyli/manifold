@@ -1,7 +1,9 @@
 //! App chords through WebView2's `AcceleratorKeyPressed`: while the host window holds the foreground the page gets the
 //! keys, so a chord the app owns (`APP_CHORDS`) is taken here before the page sees it, sent to the app as
-//! `ViewToHost::AppKey`, and the foreground goes back to the app's window so the next keys reach it natively. The
-//! handler only decides and queues; `main.rs` sends and hands back after its wait (as `popup.rs` queues).
+//! `ViewToHost::AppKey`, and the foreground goes back to the app's window so the next keys reach it natively. A key
+//! is read as the app's egui reads it (`chord_key`): by the text it types on the current layout (`typed_text`), else
+//! by its scan code (`key_from_scan`). The handler only decides and queues; `main.rs` sends and hands back after its
+//! wait (as `popup.rs` queues).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,10 +14,11 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, GetKeyboardLayout, GetKeyboardState, ToUnicodeEx, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LWIN,
+    VK_MENU, VK_RCONTROL, VK_RWIN, VK_SHIFT,
 };
 
-use manifold_view_protocol::chords::app_claims_chord;
+use manifold_view_protocol::chords::{app_claims_chord, chord_key};
 use manifold_view_protocol::modifiers::{ALT, CONTROL, SHIFT, SUPER};
 use manifold_view_protocol::{KeyCode, ViewToHost};
 
@@ -40,7 +43,8 @@ pub enum Action {
 
 pub type PendingAccel = Rc<RefCell<Vec<Action>>>;
 
-/// Set-1 scan codes (with the extended bit) of every key the app can be told about.
+/// Set-1 scan codes (with the extended bit) of every key the app can be told about: the physical key, which
+/// `chord_key` falls back to for a key whose typed text names none (an F-key, a Cyrillic letter).
 #[rustfmt::skip] // One row per key group reads as the scan table it is.
 const SCANS: &[(u32, bool, KeyCode)] = {
     use KeyCode as K;
@@ -71,6 +75,22 @@ pub fn key_from_scan(scan: u32, extended: bool) -> Option<KeyCode> {
     SCANS.iter().find(|&&(s, e, _)| s == scan && e == extended).map(|&(_, _, key)| key)
 }
 
+/// The text virtual key `vk` (scan code `scan`) types on this thread's keyboard layout with the held modifiers but
+/// Ctrl, from the input-synchronized key state: winit's `logical_key`, which the app's egui reads. `None` for a key
+/// that types nothing or a control character (Enter, Tab), and for a dead key. Flag 4 leaves the layout's dead-key
+/// state alone, so the page's own typing is unchanged.
+pub fn typed_text(vk: u32, scan: u32) -> Option<String> {
+    let mut state = [0u8; 256];
+    unsafe { GetKeyboardState(&mut state) }.ok()?;
+    for ctrl in [VK_CONTROL, VK_LCONTROL, VK_RCONTROL] {
+        state[ctrl.0 as usize] = 0;
+    }
+    let mut buf = [0u16; 8];
+    let n = unsafe { ToUnicodeEx(vk, scan, &state, &mut buf, 4, Some(GetKeyboardLayout(0))) };
+    let text = String::from_utf16(buf.get(..usize::try_from(n).ok()?)?).ok()?;
+    (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text)
+}
+
 /// The held modifiers as the protocol's bits, from the input-synchronized key state (`GetKeyState`, what the
 /// handler's own key event saw), not the asynchronous hardware state.
 pub fn host_modifiers() -> u8 {
@@ -92,7 +112,7 @@ pub fn pressed(kind: COREWEBVIEW2_KEY_EVENT_KIND) -> bool {
     kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
 }
 
-/// The verdict for virtual key `vk` (`key` is its `key_from_scan`) with `modifiers` held. The Windows keys are
+/// The verdict for virtual key `vk` (`key` is its `chord_key`) with `modifiers` held. The Windows keys are
 /// `Shell` before the key lookup, whether or not the scan names a key.
 pub fn classify(vk: u32, key: Option<KeyCode>, modifiers: u8) -> Verdict {
     if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
@@ -170,7 +190,8 @@ pub fn register(controller: &ICoreWebView2Controller) -> PendingAccel {
             return Ok(());
         }
         let down = pressed(kind);
-        let key = key_from_scan(status.ScanCode, status.IsExtendedKey.as_bool());
+        let physical = key_from_scan(status.ScanCode, status.IsExtendedKey.as_bool());
+        let key = chord_key(typed_text(vk, status.ScanCode).as_deref(), physical);
         let modifiers = host_modifiers();
         let repeat = down && status.WasKeyDown.as_bool();
         let app_key = |key: KeyCode| Action::Send(ViewToHost::AppKey { key, modifiers, pressed: down, repeat });
@@ -313,6 +334,16 @@ mod tests {
         assert_eq!(t.route(false, 0x5B, None, 0), Route::Taken { key: None, return_foreground: false });
         assert_eq!(t.route(true, 0x1B, Some(KeyCode::Escape), 0), Route::Escape);
         assert_eq!(t.route(false, 0x1B, Some(KeyCode::Escape), 0), Route::Escape);
+    }
+
+    #[test]
+    fn typed_text_is_the_character_and_never_a_control_character() {
+        // Layout-independent: every layout types a space on the space bar and nothing on F5 or Enter.
+        assert_eq!(typed_text(0x20, 0x39).as_deref(), Some(" "));
+        assert_eq!(typed_text(0x74, 0x3F), None, "F5 types nothing");
+        assert_eq!(typed_text(0x0D, 0x1C), None, "Enter types a control character");
+        assert_eq!(typed_text(0x09, 0x0F), None, "Tab types a control character");
+        assert_eq!(chord_key(typed_text(0x74, 0x3F).as_deref(), key_from_scan(0x3F, false)), Some(KeyCode::F5));
     }
 
     #[test]

@@ -322,7 +322,7 @@ Rules (spec §3):
 
 **Interfaces:**
 - Consumes: `app_claims_chord`, `KeyCode` (Task 5); `ViewToHost::AppKey` (Task 6).
-- Produces: `fn key_from_scan(scan: u32, extended: bool) -> Option<KeyCode>`; `fn host_modifiers() -> u8` (`GetKeyState`); `enum Verdict { Chord, Escape, Shell, Page }`; `fn classify(vk: u32, key: Option<KeyCode>, modifiers: u8) -> Verdict` (`Shell` for vk 0x5B/0x5C, before the key lookup).
+- Produces: `fn key_from_scan(scan: u32, extended: bool) -> Option<KeyCode>` (since 2026-11-25 the fallback of `chord_key`, see the spec's chord paragraph); `fn host_modifiers() -> u8` (`GetKeyState`); `enum Verdict { Chord, Escape, Shell, Page }`; `fn classify(vk: u32, key: Option<KeyCode>, modifiers: u8) -> Verdict` (`Shell` for vk 0x5B/0x5C, before the key lookup).
 
 Values: set-1 scan codes with the extended bit; `0x52` non-extended is `Numpad0`, extended is Insert. F1 `0x3B`, F2 `0x3C`, F5 `0x3F`, F12 `0x58`, Equal `0x0D`, Minus `0x0C`, NumpadAdd `0x4E`, NumpadSubtract `0x4A`; letters, digits, Tab, arrows (extended) and Escape `0x01` per the US set-1 table.
 

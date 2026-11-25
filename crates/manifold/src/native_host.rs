@@ -149,11 +149,11 @@ impl NativeHost {
 }
 
 /// The egui event for a key a host sent (`ViewToHost::AppKey`); `None` for a modifier key, which no host sends.
+/// `key` is already the key egui reads (`chord_key`), so the event's physical key is unknown.
 pub(crate) fn app_key_event(key: KeyCode, modifiers: u8, pressed: bool, repeat: bool) -> Option<egui::Event> {
-    let physical = egui_key(key)?;
     Some(egui::Event::Key {
-        key: physical,
-        physical_key: Some(physical),
+        key: egui_key(key)?,
+        physical_key: None,
         pressed,
         repeat,
         modifiers: egui_modifiers(modifiers),

@@ -228,9 +228,15 @@ The chord set is today's `claims_chord` set, with the same page-versus-app prior
 the chords' keys: each entry holds the protocol `KeyCode`s and a `u8` modifier mask, matched with today's rule that an
 extra Shift is ignored when Ctrl or Alt is required. The app's `Chord` rows in `shortcuts.rs` shrink to an entry of
 `APP_CHORDS` plus the action, and the app derives the egui key from the `KeyCode` by a function that is total except for the six modifier keys, which have no egui key (`Numpad0` and `Digit0` both give `Num0`),
-with a unit test that replaying each `APP_CHORDS` entry fires its action. Both sides match physical keys, as
-`claims_chord` does today: the app converts winit's physical code to `KeyCode`, and `accel.rs` converts the event's
-scan code (`PhysicalKeyStatus`), not its layout-dependent virtual key. `KeyCode` gains F1, F2, F5, F12, `=`, `-`, and
+with a unit test that replaying each `APP_CHORDS` entry fires its action. Both sides read a key as egui reads the
+app's own shortcuts, by one function `chord_key(typed, physical)` in `manifold-view-protocol`: the text the key types
+on the current layout (all modifiers but Ctrl) when that text names a key, else the physical key, so Ctrl+Z is undo
+wherever the layout puts Z and a layout without Latin letters keeps the QWERTY positions. The app passes winit's
+`logical_key` text and physical code (`page_key`); `accel.rs` passes `ToUnicodeEx` under the host thread's layout
+(`typed_text`) and the event's scan code (`PhysicalKeyStatus`, which keeps Numpad0 apart from Insert), and `AppKey`
+carries the result. A test holds `chord_key` to egui-winit's own reading for every one-character text and physical
+key. (Changed 2026-11-25 from physical-only matching, which closed the tab on Ctrl+Z on AZERTY: final review F1.)
+`KeyCode` gains F1, F2, F5, F12, `=`, `-`, and
 numpad `+`, `-`, `0`, with `produces_text` handling (they type text, so they count as text keys; decided o1, 2026-11-22) and the WebKit and Servo key tables checked, as the `KeyCode` docs
 require.
 

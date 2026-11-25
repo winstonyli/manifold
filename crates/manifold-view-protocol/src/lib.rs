@@ -19,7 +19,7 @@ pub mod wheel;
 
 pub use ask_table::AskTable;
 pub use channel::MessageChannel;
-pub use chords::{app_claims_chord, AppChord, APP_CHORDS};
+pub use chords::{app_claims_chord, chord_key, AppChord, APP_CHORDS};
 pub use frame_buffer::{frame_path, remove_frame_file, sweep_stale_frames_in, SharedFrameBuffer};
 pub use frame_sink::{copy_changed_rows, FrameSink};
 pub use host_env::{HostEnv, StartupMessages};

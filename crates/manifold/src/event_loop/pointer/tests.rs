@@ -705,7 +705,7 @@ fn ask(app: &mut App, id: NodeId) {
 
 fn key(app: &mut App, code: winit::keyboard::KeyCode, state: winit::event::ElementState, to_page: bool, text: &str) {
     let text = (!text.is_empty()).then_some(text);
-    app.page_key(winit::keyboard::PhysicalKey::Code(code), state, text, to_page);
+    app.page_key(winit::keyboard::PhysicalKey::Code(code), state, text, text, to_page);
 }
 
 #[test]
@@ -793,6 +793,19 @@ fn a_claimed_chords_release_stays_home() {
     key(&mut app, KeyW, Released, true, "");
     assert_eq!(got(&mut pa), Vec::<String>::new());
     assert!(app.page_input.keys_down.is_empty());
+}
+
+#[test]
+fn a_chord_is_read_by_the_layouts_letter() {
+    use winit::keyboard::KeyCode::{KeyW, KeyZ};
+    let (mut app, _a, mut pa) = rig();
+    app.page_input.key_modifiers = manifold_view_protocol::modifiers::CONTROL;
+    // AZERTY: QWERTY's W types "z". Ctrl+it is undo, the page's; QWERTY's Z typing "w" is Ctrl+W, the app's.
+    key(&mut app, KeyW, Pressed, true, "z");
+    let sent = got(&mut pa);
+    assert!(sent.first().is_some_and(|m| m.starts_with("kd ")), "{sent:?}");
+    key(&mut app, KeyZ, Pressed, true, "w");
+    assert_eq!(got(&mut pa), Vec::<String>::new());
 }
 
 #[test]
