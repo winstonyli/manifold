@@ -26,7 +26,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DPICHANGED, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const CLASS_NAME: PCWSTR = w!("ManifoldWebView2Host");
+/// The window class, registered from `HOST_WINDOW_CLASS` (which the app's watchdog matches) as a runtime wide string
+/// (`w!` needs a literal).
+fn class_name() -> windows::core::HSTRING {
+    windows::core::HSTRING::from(manifold_view_protocol::host_env::HOST_WINDOW_CLASS)
+}
 
 /// What the window procedure does with a message (`wndproc_action`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,11 +107,12 @@ pub(crate) fn may_return_foreground(foreground: isize, own: isize) -> bool {
 pub fn create_host_window(owner: Option<HWND>) -> Result<HWND> {
     unsafe {
         let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)?;
+        let class_name = class_name();
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
-            lpszClassName: CLASS_NAME,
+            lpszClassName: PCWSTR(class_name.as_ptr()),
             hbrBackground: HBRUSH::default(),
             ..Default::default()
         };
@@ -117,7 +122,7 @@ pub fn create_host_window(owner: Option<HWND>) -> Result<HWND> {
 
         let hwnd = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-            CLASS_NAME,
+            PCWSTR(class_name.as_ptr()),
             w!("manifold-webview2-host"),
             WS_POPUP,
             -32000,

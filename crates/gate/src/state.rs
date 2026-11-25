@@ -361,6 +361,12 @@ impl State {
         self.0["page_cursor"].as_str()
     }
 
+    /// `native`, the lifted host window and who holds the keyboard (`native_host`).
+    #[allow(dead_code, reason = "no gate stage reads it yet; added with the export key")]
+    pub fn native(&self) -> &Value {
+        &self.0["native"]
+    }
+
     /// The shown page ask (`page_ask`: `{tab, kind, message}`, a list's `items` and `row`), `None` when none is shown.
     pub fn page_ask(&self) -> Option<&Value> {
         self.0.get("page_ask").filter(|a| !a.is_null())

@@ -309,3 +309,30 @@ fn page_ask_reports_the_focused_shown_ask() {
     app.focused = None;
     assert!(app.export_state()["page_ask"].is_null(), "not shown");
 }
+
+/// `native` says whether the focused tab's host window is lifted, which one, where (the client origin the lift
+/// asked for), the page scale, and who holds the keyboard.
+#[test]
+fn export_names_native_state() {
+    let mut app = App::default();
+    let state = app.export_state();
+    assert_eq!(
+        state["native"],
+        serde_json::json!({
+            "lifted": false, "hwnd": null, "origin_px": null, "ppp": 1.0, "keyboard_owner": "app", "app_hwnd": null
+        })
+    );
+    let (id, _peer) = crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "u");
+    app.focused = Some(id);
+    let tab = app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap();
+    tab.tab.first_frame = crate::process_manager::FirstFrame::Framed;
+    tab.tab.hwnd = Some(0x77);
+    app.page_input.native.app_hwnd = None;
+    app.place_native();
+    let native = &app.export_state()["native"];
+    assert_eq!(native["lifted"], true);
+    assert_eq!(native["hwnd"], 0x77);
+    assert_eq!(native["origin_px"], serde_json::json!([0, app.chrome_height_px()]));
+    app.page_input.native.owner = crate::native_host::Owner::Host(0x77);
+    assert_eq!(app.export_state()["native"]["keyboard_owner"], "host");
+}

@@ -119,6 +119,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.egui_state = Some(egui_state);
         self.page_input.native.app_hwnd = crate::native_host::hwnd_of(&window);
+        if let Some(app) = self.page_input.native.owner_hwnd(self.headless) {
+            crate::native_host::watchdog::start(app);
+        }
         self.window = Some(window);
         self.open_store();
         let restored = self.restore_session();
@@ -286,6 +289,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.settings.value.window_y = Some(position.y);
                     self.note_settings_changed();
                 }
+                self.place_native();
             }
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position.x, position.y),
             WindowEvent::CursorLeft { .. } => self.on_cursor_left(),
@@ -399,6 +403,7 @@ impl App {
             }
         }
         self.resize_panes();
+        self.place_native();
     }
 
     fn on_resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
@@ -411,6 +416,7 @@ impl App {
         if size.width > 0 && size.height > 0 {
             self.resize_panes();
         }
+        self.place_native();
         // Not saved in headless mode -- see `Settings::window_width`'s
         // own doc comment for why that would corrupt a real saved
         // geometry with the deliberate off-screen placeholder size.

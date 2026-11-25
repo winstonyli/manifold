@@ -26,6 +26,8 @@ pub const ENV_FRAME_STATS: &str = "VIEW_FRAME_STATS";
 /// WebView2: the app window's `HWND`, in decimal, which owns the host window (`window.rs`). Not set when the app is
 /// headless.
 pub const ENV_OWNER_HWND: &str = "VIEW_OWNER_HWND";
+/// WebView2: the window class of the host window (`window.rs` registers it; the app's watchdog finds hosts by it).
+pub const HOST_WINDOW_CLASS: &str = "ManifoldWebView2Host";
 
 // One engine's own variables: only its host reads them, but they are named here too, once for both sides
 // (`gate`'s `host_variables_are_named_only_in_host_env`).

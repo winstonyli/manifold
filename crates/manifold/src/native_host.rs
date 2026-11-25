@@ -1,12 +1,59 @@
 //! What the app knows of its own window for the hosts it owns: the handle a WebView2 host window is created owned by
 //! (`process_manager::spawn_tab`'s `owner_hwnd`), the one `cursor_point` reads the pointer against, and the keys a
 //! foreground host sends back (`ViewToHost::AppKey`) until the next frame replays them.
+//!
+//! It also decides where the focused tab's host window goes: `lift` says whether it covers the pane (and where, with
+//! which `holes` cut for egui popups), `place_native` posts that as a `Desired` to the window-call thread (`calls`),
+//! which makes the Win32 calls so the UI thread never waits on a host, and `watchdog` kills a host that stopped
+//! pumping messages.
+
+mod calls;
+pub(crate) mod watchdog;
 
 use crate::shortcuts::{egui_key, egui_modifiers};
 use crate::store::model::NodeId;
 use crate::App;
 use manifold_view_protocol::KeyCode;
 use std::time::Instant;
+
+/// A rectangle in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RectPx {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+}
+
+/// Where the focused tab's host window goes (`lift`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Lift {
+    pub(crate) hwnd: u64,
+    /// The pane's top-left in the app window's client area.
+    pub(crate) origin_client_px: (i32, i32),
+    pub(crate) size_px: (u32, u32),
+    /// Pane-relative cut-outs where egui draws over the pane.
+    pub(crate) holes_px: Vec<RectPx>,
+}
+
+/// Who holds the keyboard (spec §3); `App` until the keyboard-owner rule writes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Owner {
+    #[default]
+    App,
+    #[allow(dead_code, reason = "written by the keyboard-owner rule (plan Task 9)")]
+    Host(u64),
+}
+
+/// What the app wants of the host windows now, as `place_native` posts it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Desired {
+    pub(crate) lift: Option<Lift>,
+    /// `lift`'s origin in screen pixels (`ClientToScreen`), where the host window goes.
+    pub(crate) origin_screen_px: (i32, i32),
+    /// `Some(h)` while the keyboard rule wants host `h` in front.
+    pub(crate) host_foreground: Option<u64>,
+}
 
 /// Held by `PageInput`: input-forwarding state, not a field of `App` (at its field cap). Plain data on every
 /// platform; the Win32 bodies that use it are `cfg(windows)`.
@@ -23,13 +70,28 @@ pub(crate) struct NativeHost {
     #[allow(dead_code, reason = "read by the foreground watch (plan Task 8)")]
     pub(crate) last_foreground: u64,
     /// Whether the app window is the active one; true until a foreground change says otherwise.
-    #[allow(dead_code, reason = "read by the foreground watch (plan Task 8)")]
     pub(crate) app_active: bool,
+    /// Who holds the keyboard.
+    pub(crate) owner: Owner,
+    /// The newest `Desired` posted (`last_desired`).
+    last: Option<Desired>,
+    /// The window-call thread's mailbox, started by the first post that has something to do; dropping it ends the
+    /// thread. Never started with no app window (tests, `App::default()`).
+    mailbox: Option<calls::Mailbox>,
 }
 
 impl Default for NativeHost {
     fn default() -> Self {
-        Self { app_hwnd: None, app_keys: Vec::new(), last_replayed: None, last_foreground: 0, app_active: true }
+        Self {
+            app_hwnd: None,
+            app_keys: Vec::new(),
+            last_replayed: None,
+            last_foreground: 0,
+            app_active: true,
+            owner: Owner::App,
+            last: None,
+            mailbox: None,
+        }
     }
 }
 
@@ -47,6 +109,22 @@ impl NativeHost {
         }
         raw.events.append(&mut self.app_keys);
         self.last_replayed = Some(Instant::now());
+    }
+
+    /// Hands the window-call thread what the app wants now (a one-slot mailbox: the newest wins), and keeps it for
+    /// `last_desired`. The thread starts on the first post with something to do, and only with an app window.
+    pub(crate) fn post(&mut self, desired: Desired) {
+        if let Some(app) = self.app_hwnd {
+            if self.mailbox.is_some() || desired.lift.is_some() || desired.host_foreground.is_some() {
+                self.mailbox.get_or_insert_with(|| calls::Mailbox::start(app)).post(desired.clone());
+            }
+        }
+        self.last = Some(desired);
+    }
+
+    /// The newest `Desired` posted, `None` before the first.
+    pub(crate) fn last_desired(&self) -> Option<&Desired> {
+        self.last.as_ref()
     }
 }
 
@@ -79,47 +157,100 @@ pub(crate) fn hwnd_of(window: &winit::window::Window) -> Option<u64> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn headless_owns_nothing_but_keeps_the_handle() {
-        let host = NativeHost { app_hwnd: Some(0x1234), ..Default::default() };
-        assert_eq!(host.owner_hwnd(false), Some(0x1234));
-        assert_eq!(host.owner_hwnd(true), None);
-        assert_eq!(host.app_hwnd, Some(0x1234));
-        assert_eq!(NativeHost::default().owner_hwnd(false), None);
+/// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, no split is open,
+/// the app is active and not headless, and the tab's host has reported its window. The pane is the single-pane quad
+/// (`content_panes_points`), rounded as `content_size_px` rounds. Pure: it reads `app` and `ctx` and calls nothing.
+pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
+    if app.headless || !app.page_input.native.app_active || app.split_tab.is_some() {
+        return None;
     }
+    let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id))?;
+    let hwnd = app.nodes.get(&id)?.as_tab()?.tab.hwnd?;
+    let (width, height) = app.content_size_px();
+    let pane = RectPx { x: 0, y: app.chrome_height_px() as i32, w: width as i32, h: height as i32 };
+    Some(Lift {
+        hwnd,
+        origin_client_px: (pane.x, pane.y),
+        size_px: (width, height),
+        holes_px: holes(ctx, pane, app.ppp() as f32),
+    })
+}
 
-    #[test]
-    fn app_key_replays_into_the_next_frame() {
-        use manifold_view_protocol::{modifiers::CONTROL, KeyCode};
-        let mut app = App::default();
-        let ctx = app.egui_ctx.clone();
-        let event = app_key_event(KeyCode::KeyK, CONTROL, true, false).expect("K is a key");
-        app.page_input.native.app_keys.push(event);
-        let mut raw = egui::RawInput::default();
-        assert!(app.page_input.native.last_replayed.is_none());
-        app.page_input.native.drain_app_keys(&mut raw);
-        assert!(app.page_input.native.app_keys.is_empty());
-        assert!(app.page_input.native.last_replayed.is_some(), "replay, not receipt, stamps the time");
-        assert!(app.menus.omni_popup.open.is_none());
-        let mut output = ctx.run_ui(raw, |ui| app.handle_global_shortcuts(ui));
-        output.textures_delta.clear();
-        assert!(app.menus.omni_popup.open.is_some(), "Ctrl+K opened the quick switcher");
-        // An empty drain stamps nothing and adds nothing.
-        let before = app.page_input.native.last_replayed;
-        let mut raw = egui::RawInput::default();
-        app.page_input.native.drain_app_keys(&mut raw);
-        assert!(raw.events.is_empty() && app.page_input.native.last_replayed == before);
+/// The visible egui layers whose order `keep` accepts, each with its area rect (points): what covers the page
+/// (`holes`) and what `EXPORTSTATE` reports (`popups`), one enumeration for both. A layer with no area (painter-only)
+/// is not listed.
+pub(crate) fn visible_areas(
+    ctx: &egui::Context,
+    keep: impl Fn(egui::Order) -> bool,
+) -> Vec<(egui::LayerId, egui::Rect)> {
+    ctx.memory(|m| {
+        let layers = m.areas().visible_layer_ids();
+        layers.into_iter().filter(|layer| keep(layer.order)).filter_map(|l| m.area_rect(l.id).map(|r| (l, r))).collect()
+    })
+}
+
+/// The cut-outs, relative to the pane at `pane_px` (window pixels), where an egui layer above the background draws
+/// over it: each area's rect grown by the popup shadow's margin, scaled by `ppp`, rounded outward and clipped to the
+/// pane. Sorted, so an unchanged set compares equal frame to frame.
+pub(crate) fn holes(ctx: &egui::Context, pane_px: RectPx, ppp: f32) -> Vec<RectPx> {
+    let margin = ctx.global_style().visuals.popup_shadow.margin();
+    let pane = egui::Rect::from_min_size(
+        egui::pos2(pane_px.x as f32, pane_px.y as f32),
+        egui::vec2(pane_px.w as f32, pane_px.h as f32),
+    );
+    let mut found: Vec<RectPx> = visible_areas(ctx, |order| order != egui::Order::Background)
+        .into_iter()
+        .filter_map(|(_, rect)| {
+            let grown = egui::Rect::from_min_max(
+                rect.min - egui::vec2(margin.left, margin.top),
+                rect.max + egui::vec2(margin.right, margin.bottom),
+            );
+            let clipped = (grown * ppp).intersect(pane);
+            clipped.is_positive().then(|| RectPx {
+                x: clipped.min.x.floor() as i32 - pane_px.x,
+                y: clipped.min.y.floor() as i32 - pane_px.y,
+                w: clipped.max.x.ceil() as i32 - clipped.min.x.floor() as i32,
+                h: clipped.max.y.ceil() as i32 - clipped.min.y.floor() as i32,
+            })
+        })
+        .collect();
+    found.sort_by_key(|h| (h.y, h.x, h.h, h.w));
+    found
+}
+
+/// `point` (client pixels of the window `hwnd`) in screen pixels; `None` when the call fails or off Windows.
+fn client_to_screen(hwnd: u64, point: (i32, i32)) -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::ClientToScreen};
+        let mut p = POINT { x: point.0, y: point.1 };
+        // SAFETY: a plain Win32 call on a window handle and a local POINT that outlives it.
+        let ok = unsafe { ClientToScreen(hwnd as _, &mut p) != 0 };
+        ok.then_some((p.x, p.y))
     }
-
-    #[test]
-    fn a_modifier_key_is_no_app_key() {
-        use manifold_view_protocol::KeyCode;
-        assert!(app_key_event(KeyCode::ControlLeft, 0, true, false).is_none());
-        let released = app_key_event(KeyCode::KeyK, 0, false, true).expect("key");
-        assert!(matches!(released, egui::Event::Key { pressed: false, repeat: true, .. }));
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, point);
+        None
     }
 }
+
+impl App {
+    /// Posts where the host windows should be now (`lift`, with its origin in screen pixels) to the window-call
+    /// thread. Cheap: no Win32 call here. The event loop's `Moved`, `Resized` and `ScaleFactorChanged` arms and
+    /// `render_frame` call it, so every disturbance re-places the window.
+    pub(crate) fn place_native(&mut self) {
+        let lift = lift(self, &self.egui_ctx);
+        let client = lift.as_ref().map_or((0, 0), |l| l.origin_client_px);
+        let origin_screen_px =
+            self.page_input.native.app_hwnd.and_then(|app| client_to_screen(app, client)).unwrap_or(client);
+        let host_foreground = match (self.page_input.native.owner, &lift) {
+            (Owner::Host(h), Some(l)) if l.hwnd == h => Some(h),
+            _ => None,
+        };
+        self.page_input.native.post(Desired { lift, origin_screen_px, host_foreground });
+    }
+}
+
+#[cfg(test)]
+mod tests;

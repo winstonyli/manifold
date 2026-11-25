@@ -134,6 +134,7 @@ impl App {
     /// `RedrawRequested`: draws the content panes and the egui output,
     /// taking a pending screenshot (and print-to-PDF) along the way.
     pub(crate) fn render_frame(&mut self, egui_output: Option<egui::FullOutput>) {
+        self.place_native();
         // One save for the files dropped since the last frame, then reset
         // here, the one place every frame reaches, so no count goes stale.
         if self.drop_batch > 0 {

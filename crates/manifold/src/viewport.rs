@@ -116,7 +116,7 @@ impl App {
     /// both `focused` and `split_tab` get resent through it whenever this
     /// value would change for either of them (window resize, or a split
     /// opening/closing) -- see those call sites.
-    fn content_size_px(&self) -> (u32, u32) {
+    pub(crate) fn content_size_px(&self) -> (u32, u32) {
         let full = self.window_size_px();
         let height = full.height.saturating_sub(self.chrome_height_px());
         let width = if self.split_tab.is_some() { full.width / 2 } else { full.width };

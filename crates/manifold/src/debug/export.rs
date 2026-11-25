@@ -14,6 +14,8 @@
 //! - `edges`: `screen` is the point halfway along the curve (t = 0.5); `near_from` and `near_to` are t = 0.2 and
 //!   0.8, where a probe grabs a link's end.
 //! - `trail`: per tab, `NavHistory::export` plus the chips' enablement (`App::trail_state`).
+//! - `native`: the focused tab's host window: `lifted`, its `hwnd` and `origin_px` (client pixels), the page scale
+//!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`) and the app window's `app_hwnd` (`App::native_state`).
 //!
 //! The file is replaced atomically (`store::atomic::replace`), so a test may read it as soon as it exists.
 
@@ -73,6 +75,26 @@ impl App {
             "focused_url": focused_url,
             "page_cursor": page_cursor,
             "page_ask": self.page_ask_state(),
+            "native": self.native_state(),
+        })
+    }
+
+    /// `export_state`'s `native`: whether the focused tab's host window is lifted (from the newest `Desired`, so a
+    /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), the page scale `ppp`, who holds the
+    /// keyboard (`keyboard_owner`: `"host"` or `"app"`) and the app window's `app_hwnd`.
+    fn native_state(&self) -> Value {
+        let native = &self.page_input.native;
+        let lift = native.last_desired().and_then(|d| d.lift.as_ref());
+        json!({
+            "lifted": lift.is_some(),
+            "hwnd": lift.map(|l| l.hwnd),
+            "origin_px": lift.map(|l| [l.origin_client_px.0, l.origin_client_px.1]),
+            "ppp": self.ppp(),
+            "keyboard_owner": match native.owner {
+                crate::native_host::Owner::App => "app",
+                crate::native_host::Owner::Host(_) => "host",
+            },
+            "app_hwnd": native.app_hwnd,
         })
     }
 
@@ -447,24 +469,19 @@ impl App {
     /// tooltips), as `{id, order, rect: [left, top, right, bottom]}` in points, so a layout check can see one run past
     /// the window.
     fn popups_state(&self) -> Vec<serde_json::Value> {
-        self.egui_ctx.memory(|m| {
-            let mut layers: Vec<_> = m
-                .areas()
-                .visible_layer_ids()
-                .into_iter()
-                .filter(|layer| matches!(layer.order, egui::Order::Foreground | egui::Order::Tooltip))
-                .filter_map(|layer| m.area_rect(layer.id).map(|rect| (layer, rect)))
-                .map(|(layer, rect)| {
-                    serde_json::json!({
-                        "id": format!("{:?}", layer.id),
-                        "order": format!("{:?}", layer.order),
-                        "rect": [rect.min.x, rect.min.y, rect.max.x, rect.max.y],
-                    })
+        let keep = |order| matches!(order, egui::Order::Foreground | egui::Order::Tooltip);
+        let mut layers: Vec<_> = crate::native_host::visible_areas(&self.egui_ctx, keep)
+            .into_iter()
+            .map(|(layer, rect)| {
+                serde_json::json!({
+                    "id": format!("{:?}", layer.id),
+                    "order": format!("{:?}", layer.order),
+                    "rect": [rect.min.x, rect.min.y, rect.max.x, rect.max.y],
                 })
-                .collect();
-            layers.sort_by_key(|v| v["id"].to_string());
-            layers
-        })
+            })
+            .collect();
+        layers.sort_by_key(|v| v["id"].to_string());
+        layers
     }
 
     /// `export_state`'s `view_kinds`: each engine's name mapped to `{state, disk}`, the label the lists show
