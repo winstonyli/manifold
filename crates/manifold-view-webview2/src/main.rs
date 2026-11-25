@@ -103,7 +103,7 @@ fn main() {
         job.assign_self();
     }
 
-    // Must happen before any window exists (`create_hidden_window` below is
+    // Must happen before any window exists (`create_host_window` below is
     // the first one) -- `manifold`'s own main process is DPI-aware for free
     // via `winit` (it calls this same API internally), but this process
     // creates its host window with plain Win32 calls (`window.rs`), which
@@ -181,10 +181,14 @@ fn main() {
         move || w.set()
     });
 
-    // Composition hosting against a real, off-screen host window -- see
-    // docs/superpowers/specs/2026-09-20-composition-hosting-migration-design.md
-    // for why this replaced plain windowed hosting.
-    let hwnd = window::create_hidden_window().expect("create hidden host window");
+    // Composition hosting against a real host window, owned by the app's window when it passed one (`window.rs`) --
+    // see docs/superpowers/specs/2026-09-20-composition-hosting-migration-design.md for why this replaced plain
+    // windowed hosting. The app passes none when headless.
+    let owner = std::env::var(manifold_view_protocol::host_env::ENV_OWNER_HWND)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map(|v| windows::Win32::Foundation::HWND(v as *mut core::ffi::c_void));
+    let hwnd = window::create_host_window(owner).expect("create host window");
     let (_composition_target, root_visual) =
         composition::create_composition_target(hwnd, DEFAULT_WIDTH, DEFAULT_HEIGHT).expect("create composition target");
 
@@ -241,16 +245,13 @@ fn main() {
             .expect("install the drag guard script");
     }
 
-    // Gives the webview logical focus programmatically -- no real OS window
-    // activation (`SetForegroundWindow`) needed or wanted, this project's
-    // off-screen host window deliberately never becomes the real foreground
-    // window.
-    //
-    // **Once at startup is enough**: a native click focuses a plain `<input>`
-    // on its own, and subsequent `Char` events type into it, with no
-    // per-dispatch `MoveFocus`. This call stays because some WebView2
-    // behaviors depend on the control having logical focus at all, which
-    // this establishes once for the process lifetime.
+    // The window procedure needs the controller (`WM_SETFOCUS` moves focus into it) and the owner (close requests).
+    window::install(hwnd, Box::new(window::WindowState { controller: controller.clone(), owner }));
+
+    // Gives the webview logical focus programmatically, once at startup: a native click focuses a plain `<input>`
+    // on its own, and `Char` events type into it, with no per-dispatch `MoveFocus`. Headless and parked hosts never
+    // get `WM_SETFOCUS` (the window procedure's own `MoveFocus`), and some WebView2 behaviors depend on the control
+    // having logical focus at all.
     unsafe {
         let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }
@@ -306,7 +307,6 @@ fn main() {
     }
 
     let mut capture = Capture::new(&root_visual).expect("create capture pipeline");
-    window::hide_from_taskbar(hwnd);
     let mut sink = FrameSink::shared(&socket_id);
     let mut last_size = (0, 0);
     let mut last_device_check = std::time::Instant::now();

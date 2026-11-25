@@ -35,6 +35,8 @@ pub(crate) struct PageInput {
     pub(crate) click_counter: click_count::ClickCounter,
     /// The keys whose press the page got: a release reaches the page exactly when its key is here (`page_key`).
     pub(crate) keys_down: std::collections::HashSet<WinitKeyCode>,
+    /// The app window's handle for the hosts it owns (`native_host`).
+    pub(crate) native: crate::native_host::NativeHost,
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -116,6 +118,7 @@ impl ApplicationHandler<UserEvent> for App {
             crate::theme::steady_caret(&self.egui_ctx);
         }
         self.egui_state = Some(egui_state);
+        self.page_input.native.app_hwnd = crate::native_host::hwnd_of(&window);
         self.window = Some(window);
         self.open_store();
         let restored = self.restore_session();

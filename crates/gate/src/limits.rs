@@ -206,7 +206,6 @@ const HOST_SLEEPS: &[(&str, usize)] = &[
     ("manifold-view-protocol/src/transport.rs", 2),       // the app's waits for a host to connect, not a host loop
     ("manifold-view-webkitgtk/src/main.rs", 1),           // loop poll, until a paint signal is found
     ("manifold-view-webview2/src/main.rs", 1),            // profile-busy retry at startup, not the loop
-    ("manifold-view-webview2/src/window.rs", 1),          // taskbar retry on its own thread, not the loop
 ];
 
 #[test]

@@ -1,63 +1,99 @@
-//! A minimal Win32 window to anchor WebView2's Composition visual tree to.
+//! The host window: the `HWND` WebView2's Composition visual tree is anchored to, in its final form.
 //!
-//! Nothing renders into this window's own client area any more: WebView2 is
-//! hosted via `ICoreWebView2CompositionController` against a
-//! `Windows.UI.Composition` visual (`composition.rs`), and frames are
-//! captured from that visual (`capture.rs`). But Composition hosting still
-//! needs a real top-level `HWND` -- `CreateDesktopWindowTarget` takes one,
-//! and `CreateCoreWebView2CompositionController` takes one as its parent --
-//! which is all this window is for.
+//! Nothing renders into this window's own client area: WebView2 is hosted via
+//! `ICoreWebView2CompositionController` against a `Windows.UI.Composition` visual (`composition.rs`), and frames are
+//! captured from that visual (`capture.rs`). Composition hosting still needs a real top-level `HWND`
+//! (`CreateDesktopWindowTarget` takes one, and `CreateCoreWebView2CompositionController` takes one as its parent).
 //!
-//! Genuinely invisible windows (`WS_VISIBLE` never set) are a known trap on
-//! Windows for GPU-composited content -- `manifold`'s own headless mode
-//! hit this exact issue (see its `resumed()` doc comment: DWM permanently
-//! treats a truly-invisible window's swapchain as occluded, so it never
-//! successfully renders a frame). The proven fix used there, replicated
-//! here: a real, shown window, undecorated and positioned far off-screen,
-//! so it never overlaps anything the user can see or click while still
-//! being something the compositor treats as a normal paintable window.
+//! A truly invisible window (`WS_VISIBLE` never set) is a trap for GPU-composited content: DWM permanently treats its
+//! swapchain as occluded and never renders a frame (see `manifold`'s `resumed()` doc comment). So the window is shown
+//! (`SW_SHOWNOACTIVATE`), `WS_EX_LAYERED | WS_EX_TRANSPARENT` (click-through, fully opaque) and `WS_EX_NOACTIVATE`,
+//! created at (-32000, -32000), and owned by the app's window when there is one: an owned popup has no taskbar
+//! button (spike 1) and is lifted and hidden with its owner. The window procedure gives it its behaviour: the control
+//! takes logical focus when the window gets the OS focus, DPI changes are not applied (the app sizes the host), and
+//! close requests go to the owner, so no key or menu closes only the host.
 
-use windows::core::{w, Result, GUID, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2Controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+};
+use windows::core::{w, Result, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBRUSH;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::ITaskbarList;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, RegisterClassW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowLongPtrW, PostMessageW, RegisterClassW,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_CLOSE,
+    WM_DPICHANGED, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CLASS_NAME: PCWSTR = w!("ManifoldWebView2Host");
-// CLSID_TaskbarList -- {56FDF344-FD6D-11D0-958A-006097C9A090}. Not
-// generated as a coclass helper by windows-rs here, so constructed
-// directly from the well-known GUID rather than guessed.
-const CLSID_TASKBAR_LIST: GUID = GUID::from_u128(0x56FDF344_FD6D_11D0_958A_006097C9A090);
 
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // WebView2's own window-subclassing handles everything it cares about;
-    // this process never needs custom message handling of its own.
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+/// What the window procedure does with a message (`wndproc_action`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WndAction {
+    /// Give the control logical focus (`WM_SETFOCUS`).
+    MoveFocus,
+    /// Handled, result 0, nothing else happens.
+    Swallow,
+    /// Hand the message to the owner, after making it the foreground when this window is.
+    PostToOwner,
+    /// `DefWindowProc`.
+    Default,
 }
 
-/// Creates the host window: off-screen positioned (never overlaps the
-/// user's real desktop), a plain `WS_OVERLAPPEDWINDOW`.
-///
-/// Capture reads the Composition visual (`CreateFromVisual`), which doesn't
-/// inspect the window, so the style and ownership are not load-bearing.
-/// `WS_OVERLAPPEDWINDOW` is kept because it is what has been verified to
-/// work end to end; `hide_from_taskbar` handles the taskbar entry it
-/// produces (see its doc comment for why that mechanism was picked, and
-/// what changing it would need re-verifying).
-///
-/// `WS_EX_NOACTIVATE`: the window still activates inside this process's own
-/// thread (its first `ShowWindow`, despite `SW_SHOWNOACTIVATE`, and
-/// `MoveFocus`'s `SetFocus` in `main` both did), which keeps the WebView's
-/// logical focus, but it never becomes the OS foreground window. Without
-/// it, whenever this process had foreground rights (inherited from a
-/// `manifold` that had the foreground, or the foreground lock open), that
-/// activation took the foreground from the user's own app, e.g. out of a
-/// fullscreen game (`scripts/foreground-watch.ps1 -Permissive`, 2026-10-07).
-pub fn create_hidden_window() -> Result<HWND> {
+/// The routing table, apart from the Win32 calls so a test can read it.
+pub(crate) fn wndproc_action(msg: u32, has_owner: bool) -> WndAction {
+    match msg {
+        WM_SETFOCUS => WndAction::MoveFocus,
+        WM_DPICHANGED => WndAction::Swallow,
+        WM_CLOSE | WM_SYSCOMMAND if has_owner => WndAction::PostToOwner,
+        WM_CLOSE | WM_SYSCOMMAND => WndAction::Swallow,
+        _ => WndAction::Default,
+    }
+}
+
+/// What the window procedure needs, kept in `GWLP_USERDATA` for the process's life (`install`).
+pub(crate) struct WindowState {
+    pub controller: ICoreWebView2Controller,
+    pub owner: Option<HWND>,
+}
+
+/// Stores `state` in the window; until then (null) every message takes `DefWindowProc`.
+pub(crate) fn install(hwnd: HWND, state: Box<WindowState>) {
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        // SAFETY: only `install` writes it, with a leaked `Box<WindowState>`; this window never outlives the process.
+        let Some(state) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() else {
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        };
+        match wndproc_action(msg, state.owner.is_some()) {
+            WndAction::MoveFocus => {
+                let _ = state.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                LRESULT(0)
+            }
+            WndAction::Swallow => LRESULT(0),
+            WndAction::PostToOwner => {
+                if let Some(owner) = state.owner {
+                    // Else Alt+Space opens no window menu on a background owner (spike S2, a1).
+                    if GetForegroundWindow() == hwnd {
+                        let _ = SetForegroundWindow(owner);
+                    }
+                    let _ = PostMessageW(Some(owner), msg, wparam, lparam);
+                }
+                LRESULT(0)
+            }
+            WndAction::Default => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+/// Creates the host window (see the module doc), owned by `owner` when given.
+pub fn create_host_window(owner: Option<HWND>) -> Result<HWND> {
     unsafe {
         let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)?;
         let class = WNDCLASSW {
@@ -68,84 +104,58 @@ pub fn create_hidden_window() -> Result<HWND> {
             hbrBackground: HBRUSH::default(),
             ..Default::default()
         };
-        // A stale registration from a prior process is fine to ignore --
-        // each view-host is a fresh process, but RegisterClassW can still
-        // race with itself across rapid respawns of the same binary if the
-        // OS hasn't fully unregistered the class yet.
+        // A stale registration from a prior process is fine to ignore: RegisterClassW can race with itself across
+        // rapid respawns of the same binary if the OS hasn't fully unregistered the class yet.
         let _ = RegisterClassW(&class);
 
         let hwnd = CreateWindowExW(
-            WS_EX_NOACTIVATE,
+            WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
             CLASS_NAME,
             w!("manifold-webview2-host"),
-            WS_OVERLAPPEDWINDOW,
+            WS_POPUP,
             -32000,
             -32000,
             1024,
             768,
-            None,
+            owner,
             None,
             Some(instance.into()),
             None,
         )?;
+        // A layered window paints nothing until it has its attributes.
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Ok(hwnd)
     }
 }
 
-/// Drops this window's taskbar entry via `ITaskbarList::DeleteTab` --
-/// Explorer's own documented API for exactly this ("app has a top-level
-/// window that must stay a normal window for other reasons, but shouldn't
-/// show up in the taskbar"), not a window-style trick at all.
-///
-/// The old `CreateForWindow` capture rejected window-style approaches (owner, tool-window styles); that capture is gone,
-/// but see `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md` before simplifying this away.
-///
-/// Runs on a **detached background thread**, not inline. `DeleteTab` itself
-/// does not hang (a synchronous call completes well under the 2s retry
-/// budget below); the reason to background it is that the retry loop below
-/// is a synchronous sleep totalling up to 2s, and blocking view-host
-/// startup for that long before the first frame is captured would be an
-/// avoidable regression. It has the same best-effort shape as
-/// `favicon::register`.
-/// `HWND` isn't `Send` (wraps a raw pointer Rust can't prove is
-/// thread-safe, even though Win32 handles are designed to cross threads
-/// freely) -- carried across as a plain `isize` and reconstructed on the
-/// other side instead of fighting the type system.
-pub fn hide_from_taskbar(hwnd: HWND) {
-    let hwnd_value = hwnd.0 as isize;
-    std::thread::spawn(move || unsafe {
-        let hwnd = HWND(hwnd_value as *mut core::ffi::c_void);
-        let _ =
-            windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-        let Ok(taskbar_list) = CoCreateInstance::<_, ITaskbarList>(&CLSID_TASKBAR_LIST, None, CLSCTX_INPROC_SERVER)
-        else {
-            return;
-        };
-        let _ = taskbar_list.HrInit();
-        // `ShowWindow` returning doesn't guarantee Explorer's shell hook has
-        // already registered this window as a taskbar tab -- a `DeleteTab`
-        // that races ahead of that registration deletes nothing, and the
-        // entry can still appear once Explorer catches up. `DeleteTab` is
-        // idempotent, so retrying a few times over a short window is cheap,
-        // reliable insurance against that race rather than trusting a single
-        // fire-and-forget call to always land after registration.
-        for _ in 0..10 {
-            let _ = taskbar_list.DeleteTab(hwnd);
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-    });
-}
-
 /// Resizes the host window to match the requested content size.
 ///
-/// Capture no longer depends on this (it reads the Composition visual,
-/// which `composition::resize_root_visual` sizes directly), but WebView2
-/// still lays out against its parent window: leaving the window at its
-/// original fixed size while `SetBounds` grew past it is a mismatch with no
-/// upside, so the window tracks `HostToView::Resize` too.
+/// Capture no longer depends on this (it reads the Composition visual, which `composition::resize_root_visual` sizes
+/// directly), but WebView2 still lays out against its parent window: leaving the window at its original fixed size
+/// while `SetBounds` grew past it is a mismatch with no upside, so the window tracks `HostToView::Resize` too.
 pub fn resize(hwnd: HWND, width: u32, height: u32) {
     unsafe {
         let _ = SetWindowPos(hwnd, None, 0, 0, width as i32, height as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wndproc_routes_focus_dpi_and_close() {
+        for has_owner in [false, true] {
+            assert_eq!(wndproc_action(WM_SETFOCUS, has_owner), WndAction::MoveFocus);
+            assert_eq!(wndproc_action(WM_DPICHANGED, has_owner), WndAction::Swallow);
+            let close = if has_owner { WndAction::PostToOwner } else { WndAction::Swallow };
+            assert_eq!(wndproc_action(WM_CLOSE, has_owner), close);
+            assert_eq!(wndproc_action(WM_SYSCOMMAND, has_owner), close);
+            assert_eq!(
+                wndproc_action(windows::Win32::UI::WindowsAndMessaging::WM_PAINT, has_owner),
+                WndAction::Default
+            );
+        }
     }
 }

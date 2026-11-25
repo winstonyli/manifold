@@ -971,6 +971,9 @@ fn prepare_webview2(kind: ViewKind, _custom: Option<&Path>) -> Result<Prepared, 
 ///
 /// `settings` is what the host acts on from the start (`App::host_settings`).
 ///
+/// `owner_hwnd` is the app window's handle (`None` headless): a WebView2 host creates its window owned by it
+/// (`ENV_OWNER_HWND`); no other engine reads it.
+///
 /// `wake` is called by the tab's reader thread after each engine message (`event_loop::view_wake`).
 pub fn spawn_tab(
     kind: ViewKind,
@@ -978,6 +981,7 @@ pub fn spawn_tab(
     initial_url: &str,
     custom_cef: Option<&Path>,
     settings: &HostSettings,
+    owner_hwnd: Option<u64>,
     wake: view_io::Wake,
 ) -> Result<ViewTab, SpawnError> {
     let desc = kind.desc();
@@ -1031,6 +1035,9 @@ pub fn spawn_tab(
         .stdout(stdout_file)
         .stderr(stderr_file);
     command.env(host_env::ENV_SETTINGS, settings.to_hex());
+    if let Some(owner) = owner_hwnd {
+        command.env(host_env::ENV_OWNER_HWND, owner.to_string());
+    }
     // Jar engines wait for the jar (`SetCookies`, sent when the tab lands: `seed_landed_host`) before their first
     // navigation.
     if desc.tags.has(Tag::Jars) {

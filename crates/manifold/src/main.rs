@@ -40,6 +40,7 @@ mod links;
 mod local_state;
 mod mirror;
 mod names;
+mod native_host;
 mod net;
 mod node;
 mod node_menu;

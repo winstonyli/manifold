@@ -197,15 +197,14 @@ impl App {
     /// window handle/OS call fails; `last_pointer_point` is the fallback.
     #[cfg(target_os = "windows")]
     pub(super) fn cursor_point(&self) -> Option<egui::Pos2> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use windows_sys::Win32::{
             Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
         };
-        let RawWindowHandle::Win32(handle) = self.window.as_ref()?.window_handle().ok()?.as_raw() else { return None };
+        let hwnd = self.page_input.native.app_hwnd?;
         let mut p = POINT { x: 0, y: 0 };
         // SAFETY: plain Win32 calls on our own window handle and a local
         // POINT that outlives them both.
-        let ok = unsafe { GetCursorPos(&mut p) != 0 && ScreenToClient(handle.hwnd.get() as _, &mut p) != 0 };
+        let ok = unsafe { GetCursorPos(&mut p) != 0 && ScreenToClient(hwnd as _, &mut p) != 0 };
         let ppp = self.ppp() as f32;
         ok.then(|| egui::pos2(p.x as f32 / ppp, p.y as f32 / ppp))
     }

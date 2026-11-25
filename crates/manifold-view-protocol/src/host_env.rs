@@ -23,6 +23,9 @@ pub const ENV_SETTINGS: &str = "VIEW_SETTINGS";
 /// poll that found nothing) or `[frame] -` (a turn while hidden), so the gate can count frames and loop turns from
 /// the host log.
 pub const ENV_FRAME_STATS: &str = "VIEW_FRAME_STATS";
+/// WebView2: the app window's `HWND`, in decimal, which owns the host window (`window.rs`). Not set when the app is
+/// headless.
+pub const ENV_OWNER_HWND: &str = "VIEW_OWNER_HWND";
 
 // One engine's own variables: only its host reads them, but they are named here too, once for both sides
 // (`gate`'s `host_variables_are_named_only_in_host_env`).
