@@ -10,6 +10,7 @@
 //! `docs/superpowers/specs/2026-09-20-composition-hosting-migration-design.md`
 //! for why.
 
+mod accel;
 mod ask;
 mod audio;
 mod capture;
@@ -36,8 +37,8 @@ use manifold_view_protocol::wake::WakeEvent;
 use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, ViewToHost};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller3,
-    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2_8,
-    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2Settings3,
+    ICoreWebView2_8, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
@@ -244,6 +245,16 @@ fn main() {
             .expect("disable WebView2's own script dialogs");
     }
 
+    // The host takes the app's chords itself (`accel.rs`), so the browser's own accelerators (F5, Ctrl+P, Ctrl+F,
+    // zoom...) are off: otherwise they would act on the page as well.
+    unsafe {
+        webview
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+            .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false))
+            .expect("disable WebView2's browser accelerator keys");
+    }
+
     // Keeps pages from starting a drag, in every frame and before `initial_url` is navigated to below: see
     // `DRAG_GUARD_SCRIPT`. Hard-failed like the context-menu call above.
     unsafe {
@@ -279,6 +290,7 @@ fn main() {
         pending_redirect_content_type.clone(),
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
+    let pending_accel = accel::register(&controller);
     let asks = ask::register(&webview);
     // Best-effort -- an `ICoreWebView2_28`/`ICoreWebView2Environment15`-less
     // WebView2 Runtime just means this tab's find bar never reports results.
@@ -480,10 +492,7 @@ fn main() {
                 HostToView::Answer { id, answer } => ask::answer(&webview, &asks, id, answer),
                 HostToView::ForegroundToApp => {
                     if let Some(owner) = owner {
-                        let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-                        if window::may_return_foreground(foreground.0 as isize, hwnd.0 as isize) {
-                            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(owner) };
-                        }
+                        window::return_foreground(hwnd, owner);
                     }
                 }
                 HostToView::RestoreScroll { x, y } => {
@@ -561,6 +570,22 @@ fn main() {
 
         for (url, user_gesture) in pending_popup.borrow_mut().drain(..) {
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
+        }
+
+        // Chords the host took (`accel.rs`): the app gets the key, then the foreground. Drained before sending, as a
+        // send blocks.
+        let accel_work: Vec<_> = pending_accel.borrow_mut().drain(..).collect();
+        for action in accel_work {
+            match action {
+                accel::Action::Send(message) => {
+                    let _ = control.send(&message);
+                }
+                accel::Action::ReturnForeground => {
+                    if let Some(owner) = owner {
+                        window::return_foreground(hwnd, owner);
+                    }
+                }
+            }
         }
 
         // The table's borrow ends before the sends: a send blocks, and an engine callback may come back to the table.
