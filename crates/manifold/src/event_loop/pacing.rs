@@ -128,6 +128,16 @@ impl App {
         self.pacing.last_activity = std::time::Instant::now();
     }
 
+    /// Input reached the app by a route other than its own window (a host's `AppKey`): leaves idle and draws the
+    /// next frame at once.
+    pub(super) fn wake_for_input(&mut self) {
+        self.mark_active();
+        self.pacing.next_idle_frame = std::time::Instant::now();
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
     /// `UserEvent::ViewMessage`: clears the pending flag first (a message arriving during the drain posts again),
     /// then applies what arrived (`drain_tab_events`).
     pub(super) fn on_view_wake(&mut self) {

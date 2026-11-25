@@ -191,12 +191,14 @@ impl App {
                     tab.tab.hwnd = Some(hwnd);
                 }
             }
-            // Only the foreground host sends these; they replay into the next frame (`NativeHost::drain_app_keys`).
+            // Only the foreground host sends these; they replay into the next frame (`NativeHost::drain_app_keys`), so
+            // the chord is input like a key on the app window (`mark_active`): an idle loop must not hold it to its tick.
             ViewToHost::AppKey { key, modifiers, pressed, repeat } => {
                 self.page_input
                     .native
                     .app_keys
                     .extend(crate::native_host::app_key_event(key, modifiers, pressed, repeat));
+                self.wake_for_input();
             }
             ViewToHost::AudioPlayingChanged { playing } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
@@ -464,5 +466,28 @@ mod tests {
         // A message for a node with no live tab changes nothing.
         app.handle_view_message(A, ViewToHost::Window { hwnd: 0x99 });
         assert_eq!(app.tab_of_hwnd(0x99), None);
+    }
+
+    #[test]
+    fn an_app_key_wakes_an_idle_loop_like_real_input() {
+        use super::super::pacing::FramePacing;
+        use manifold_view_protocol::{modifiers::CONTROL, KeyCode};
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut app = App {
+            pacing: FramePacing {
+                last_activity: std::time::Instant::now() - std::time::Duration::from_secs(2),
+                next_idle_frame: later,
+                ..Default::default()
+            },
+            ..App::default()
+        };
+        assert!(app.is_idle());
+        app.handle_view_message(
+            N,
+            ViewToHost::AppKey { key: KeyCode::KeyK, modifiers: CONTROL, pressed: true, repeat: false },
+        );
+        assert!(!app.is_idle(), "a replayed chord is input: the loop leaves idle");
+        assert!(app.pacing.next_idle_frame <= std::time::Instant::now(), "and the next frame is due now");
+        assert_eq!(app.page_input.native.app_keys.len(), 1);
     }
 }
