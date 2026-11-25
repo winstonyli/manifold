@@ -107,11 +107,50 @@ pub fn classify(vk: u32, key: Option<KeyCode>, modifiers: u8) -> Verdict {
     }
 }
 
+/// What the handler does with one key event, once the downs it took are accounted for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// Untouched: the page gets it.
+    Page,
+    /// The app also sees it (Escape); the page keeps it.
+    Escape,
+    /// Handled here. `key` is sent to the app when there is one; `return_foreground` on a taken down.
+    Taken { key: Option<KeyCode>, return_foreground: bool },
+}
+
+/// The virtual keys whose down this handler took. An up is routed by membership, not by reclassifying under the
+/// modifiers held at up time: a chord whose Ctrl came up first must not leak its up to the page, and a key the page
+/// saw go down must not have its up swallowed because Ctrl is held now.
+#[derive(Debug, Default)]
+pub struct Taken(std::collections::HashSet<u32>);
+
+impl Taken {
+    pub fn route(&mut self, down: bool, vk: u32, key: Option<KeyCode>, modifiers: u8) -> Route {
+        if !down {
+            return match classify(vk, key, 0) {
+                Verdict::Escape => Route::Escape,
+                _ if self.0.remove(&vk) => Route::Taken { key, return_foreground: false },
+                _ => Route::Page,
+            };
+        }
+        match classify(vk, key, modifiers) {
+            Verdict::Chord | Verdict::Shell => {
+                self.0.insert(vk);
+                let key = key.filter(|_| classify(vk, key, modifiers) == Verdict::Chord);
+                Route::Taken { key, return_foreground: true }
+            }
+            Verdict::Escape => Route::Escape,
+            Verdict::Page => Route::Page,
+        }
+    }
+}
+
 /// Registers the `AcceleratorKeyPressed` handler. A chord (or a shell key) is `SetHandled` here, synchronously, so
 /// the page never sees it; the sends and the foreground hand-back are queued for `main.rs` to run after its wait.
 pub fn register(controller: &ICoreWebView2Controller) -> PendingAccel {
     let pending: PendingAccel = Rc::new(RefCell::new(Vec::new()));
     let queue = pending.clone();
+    let mut taken = Taken::default();
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
@@ -129,26 +168,23 @@ pub fn register(controller: &ICoreWebView2Controller) -> PendingAccel {
         let repeat = down && status.WasKeyDown.as_bool();
         let app_key = |key: KeyCode| Action::Send(ViewToHost::AppKey { key, modifiers, pressed: down, repeat });
         let mut queue = queue.borrow_mut();
-        match (classify(vk, key, modifiers), key) {
-            (Verdict::Chord, Some(key)) => {
+        match taken.route(down, vk, key, modifiers) {
+            Route::Taken { key, return_foreground } => {
                 let _ = unsafe { args.SetHandled(true) };
-                queue.push(app_key(key));
-                if down {
+                queue.extend(key.map(app_key));
+                if return_foreground {
                     queue.push(Action::ReturnForeground);
                 }
             }
-            (Verdict::Escape, _) => queue.push(app_key(KeyCode::Escape)),
-            (Verdict::Shell, _) if down => {
-                let _ = unsafe { args.SetHandled(true) };
-                queue.push(Action::ReturnForeground);
-            }
-            _ => {}
+            Route::Escape => queue.push(app_key(KeyCode::Escape)),
+            Route::Page => {}
         }
         Ok(())
     }));
     let mut token = Default::default();
-    unsafe {
-        let _ = controller.add_AcceleratorKeyPressed(&handler, &mut token);
+    // Browser accelerators are already off, so a failure here leaves every chord dead: say so.
+    if let Err(e) = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut token) } {
+        eprintln!("accel: add_AcceleratorKeyPressed failed, app chords will not work: {e}");
     }
     pending
 }
@@ -196,6 +232,74 @@ mod tests {
         assert_eq!(classify(0x25, k(KeyCode::ArrowLeft), CONTROL), Verdict::Page);
         assert_eq!(classify(0x5B, None, 0), Verdict::Shell);
         assert_eq!(classify(0x5C, None, CONTROL), Verdict::Shell);
+    }
+
+    #[test]
+    fn scan_table_is_the_us_set1_table() {
+        let mut expected: Vec<(u32, bool, KeyCode)> = Vec::new();
+        let by_code = |code: &str| KeyCode::ALL.iter().copied().find(|k| k.dom_code() == code).unwrap();
+        for (first, row) in [(0x10, "QWERTYUIOP"), (0x1E, "ASDFGHJKL"), (0x2C, "ZXCVBNM")] {
+            for (i, c) in row.chars().enumerate() {
+                expected.push((first + i as u32, false, by_code(&format!("Key{c}"))));
+            }
+        }
+        for (i, c) in "1234567890".chars().enumerate() {
+            expected.push((0x02 + i as u32, false, by_code(&format!("Digit{c}"))));
+        }
+        for (scan, name) in [(0x01, "Escape"), (0x0C, "Minus"), (0x0D, "Equal"), (0x0E, "Backspace"), (0x0F, "Tab")] {
+            expected.push((scan, false, by_code(name)));
+        }
+        for (scan, name) in [(0x1C, "Enter"), (0x39, "Space"), (0x3B, "F1"), (0x3C, "F2"), (0x3F, "F5"), (0x58, "F12")]
+        {
+            expected.push((scan, false, by_code(name)));
+        }
+        for (scan, name) in [(0x4A, "NumpadSubtract"), (0x4E, "NumpadAdd"), (0x52, "Numpad0")] {
+            expected.push((scan, false, by_code(name)));
+        }
+        for (scan, name) in [
+            (0x47, "Home"),
+            (0x48, "ArrowUp"),
+            (0x49, "PageUp"),
+            (0x4B, "ArrowLeft"),
+            (0x4D, "ArrowRight"),
+            (0x4F, "End"),
+            (0x50, "ArrowDown"),
+            (0x51, "PageDown"),
+            (0x53, "Delete"),
+        ] {
+            expected.push((scan, true, by_code(name)));
+        }
+        for scan in 0..0x100 {
+            for extended in [false, true] {
+                let want = expected.iter().find(|&&(s, e, _)| s == scan && e == extended).map(|&(_, _, k)| k);
+                assert_eq!(key_from_scan(scan, extended), want, "scan {scan:#x} extended {extended}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_up_follows_its_down_whatever_modifiers_are_held() {
+        // A chord taken, Ctrl released first: its up is still the app's, not the page's.
+        let mut t = Taken::default();
+        let k = Some(KeyCode::KeyK);
+        let down = t.route(true, 0x4B, k, CONTROL);
+        assert_eq!(down, Route::Taken { key: k, return_foreground: true });
+        assert_eq!(t.route(false, 0x4B, k, 0), Route::Taken { key: k, return_foreground: false });
+        // The up is consumed: a second one goes to the page.
+        assert_eq!(t.route(false, 0x4B, k, 0), Route::Page);
+
+        // The page saw L go down, Ctrl came after: the up must reach the page.
+        let mut t = Taken::default();
+        let l = Some(KeyCode::KeyL);
+        assert_eq!(t.route(true, 0x4C, l, 0), Route::Page);
+        assert_eq!(t.route(false, 0x4C, l, CONTROL), Route::Page);
+
+        // A shell key: down taken, up swallowed; Escape both ways reaches the app.
+        let mut t = Taken::default();
+        assert_eq!(t.route(true, 0x5B, None, 0), Route::Taken { key: None, return_foreground: true });
+        assert_eq!(t.route(false, 0x5B, None, 0), Route::Taken { key: None, return_foreground: false });
+        assert_eq!(t.route(true, 0x1B, Some(KeyCode::Escape), 0), Route::Escape);
+        assert_eq!(t.route(false, 0x1B, Some(KeyCode::Escape), 0), Route::Escape);
     }
 
     #[test]
