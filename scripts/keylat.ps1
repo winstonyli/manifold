@@ -102,7 +102,6 @@ public static class K {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
   // The app window `h` or a window it owns (GA_ROOTOWNER): the app's own host holds the foreground after a hand-over.
   public static bool Ours(IntPtr h) { IntPtr f = GetForegroundWindow(); return f == h || (f != IntPtr.Zero && GetAncestor(f, 3) == h); }
-  public static bool IsForeground(IntPtr h) { return GetForegroundWindow() == h; }
   public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); } // on top, not activated
   public static bool Foreground(IntPtr h) {
     IntPtr fg = GetForegroundWindow();
@@ -140,7 +139,6 @@ public static class K {
     GetClientRect(h, out cr);
     return cr.R == w && cr.B == hh;
   }
-  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
   [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
   [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
   [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);

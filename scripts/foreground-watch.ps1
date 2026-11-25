@@ -194,13 +194,33 @@ function Test-InTree([uint32]$procId) {
     }
     return $false
 }
+# One EXPORTSTATE outstanding at a time: returns the parsed state once the reply file is there, else $null. Asks again
+# 250 ms after a reply (or 3 s after an unanswered ask).
+function Get-AppState {
+    $now = $sw.ElapsedMilliseconds
+    if (Test-Path $stateFile) {
+        try {
+            $js = Get-Content -Raw $stateFile | ConvertFrom-Json
+            Remove-Item $stateFile -EA 0; $script:stateAskedAt = $null; $script:nextAsk = $now + 250
+            return $js
+        } catch { return $null } # half-written: read it again next tick
+    }
+    $due = if ($script:stateAskedAt) { $now -ge $script:stateAskedAt + 3000 } else { $now -ge $script:nextAsk }
+    if ($due) {
+        $script:stateAskedAt = $now
+        try { $cmdIn.WriteLine("EXPORTSTATE $stateFile") } catch {}
+    }
+    return $null
+}
 $p = [Diagnostics.Process]::Start($psi)
 $outTask = $p.StandardOutput.ReadToEndAsync()
 $errTask = $p.StandardError.ReadToEndAsync()
 try { $p.PriorityClass = 'BelowNormal' } catch {}
 Log "launched manifold pid $($p.Id) (engine $Engine, profile $root)"
-$p.StandardInput.WriteLine('WAITTABS')
-$p.StandardInput.Flush()
+# Our own writer over the pipe, UTF-8 without a BOM (the default one follows the console code page).
+$cmdIn = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding $false))
+$cmdIn.AutoFlush = $true
+$cmdIn.WriteLine('WAITTABS')
 
 $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'
 [void]$pids.Add([uint32]$p.Id)
@@ -220,7 +240,12 @@ $missing = $null
 $hostsAtCover = @{}
 $stateFile = Join-Path $root 'state.json'
 $stateAskedAt = $null
+$nextAsk = 0
+$newHostAt = $null
+$newLifted = $false
+$lastHwnd = $null
 if ($Behind) { $quitAt = 3600000; $endAt = $quitAt + 2000 } # set when the new host is seen (or the wait runs out)
+try {
 while ($sw.ElapsedMilliseconds -lt $endAt) {
     $now = $sw.ElapsedMilliseconds
     if (-not $quitSent -and $now -ge $quitAt) {
@@ -228,7 +253,7 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         $atQuitDesc = [Fw]::Describe($atQuit)
         $atQuitOwn = [Fw]::Pid($atQuit) -eq $p.Id
         Log 'sending QUIT'
-        try { $p.StandardInput.WriteLine('QUIT'); $p.StandardInput.Flush() } catch {}
+        try { $cmdIn.WriteLine('QUIT') } catch {}
         $quitSent = $true
     }
     if ($now -ge $nextScan) {
@@ -239,17 +264,8 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         $nextScan = $now + 500
     }
     if ($Behind -and -not $liftedHost) {
-        # One EXPORTSTATE outstanding at a time (re-asked after 3 s); lifted means native.lifted.
-        if (Test-Path $stateFile) {
-            try {
-                $js = Get-Content -Raw $stateFile | ConvertFrom-Json
-                Remove-Item $stateFile -EA 0; $stateAskedAt = $null
-                if ($js.native -and $js.native.lifted) { $liftedHost = [IntPtr][long]$js.native.hwnd; Log "behind: lifted, host 0x$($liftedHost.ToInt64().ToString('x'))" }
-            } catch {}
-        } elseif (-not $stateAskedAt -or $now -ge $stateAskedAt + 3000) {
-            $stateAskedAt = $now
-            try { $p.StandardInput.WriteLine("EXPORTSTATE $stateFile"); $p.StandardInput.Flush() } catch {}
-        }
+        $js = Get-AppState
+        if ($js -and $js.native -and $js.native.lifted) { $liftedHost = [IntPtr][long]$js.native.hwnd; Log "behind: lifted, host 0x$($liftedHost.ToInt64().ToString('x'))" }
         if (-not $liftedHost -and $now -ge 30000) { Skip-Run 'the page never lifted (no native.lifted in EXPORTSTATE within 30 s); -Behind has nothing to check' }
     }
     if ($Behind -and $liftedHost -and -not $cover) {
@@ -269,9 +285,24 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         foreach ($h in [Fw]::WindowsOf($pids)) { if ([Fw]::Title($h) -eq 'manifold-webview2-host') { $hostsAtCover[$h.ToInt64()] = $true } }
         Log 'behind: a fullscreen window covers the app and holds the foreground'
         Log 'behind: NEWTAB (a page loads and a hand-over arrives while another application is in front)'
-        try { $p.StandardInput.WriteLine('NEWTAB'); $p.StandardInput.Flush() } catch {}
+        try { $cmdIn.WriteLine('NEWTAB') } catch {}
     }
-    if ($Behind -and $cover -and -not $newHost -and -not $quitSent -and $now -ge $coverAt + 30000) {
+    if ($newHost -and -not $newLifted -and -not $missing -and -not $quitSent) {
+        # The new page lifts after its host window appears, and the hand-over comes after that: wait for both.
+        $js = Get-AppState
+        if ($js -and $js.native) {
+            $lastHwnd = if ($js.native.lifted) { '0x' + ([long]$js.native.hwnd).ToString('x') } else { 'not lifted' }
+            if ($js.native.lifted -and [long]$js.native.hwnd -eq $newHost.ToInt64()) {
+                $newLifted = $true; $quitAt = $now + 2000; $endAt = $quitAt + 2000
+                Log 'behind: the new tab lifted; watching 2 s more'
+            }
+        }
+        if (-not $newLifted -and $now -ge $newHostAt + 30000) {
+            $missing = "the new tab's host (0x$($newHost.ToInt64().ToString('x'))) never lifted within 30 s (last native: $lastHwnd)"
+            $quitAt = $now; $endAt = $quitAt + 2000
+        }
+    }
+    if ($Behind -and $cover -and -not $newHost -and -not $missing -and -not $quitSent -and $now -ge $coverAt + 30000) {
         $missing = 'no new host window appeared within 30 s of NEWTAB'; $quitAt = $now; $endAt = $quitAt + 2000
     }
     foreach ($h in [Fw]::WindowsOf($pids)) {
@@ -281,8 +312,8 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
             Log "window appeared: $([Fw]::Describe($h)) $([Fw]::Styles($h))"
         }
         if ($cover -and -not $newHost -and [Fw]::Title($h) -eq 'manifold-webview2-host' -and -not $hostsAtCover.ContainsKey($k)) {
-            $newHost = $h; $quitAt = $now + 2000; $endAt = $quitAt + 2000
-            Log "behind: the new tab's host window appeared (0x$($k.ToString('x'))); watching 2 s more"
+            $newHost = $h; $newHostAt = $now
+            Log "behind: the new tab's host window appeared (0x$($k.ToString('x'))); waiting for it to lift"
         }
         $tid = [Fw]::Tid($h)
         if ($tid -ne 0) {
@@ -309,11 +340,16 @@ if (-not $p.WaitForExit(10000)) {
 }
 $log = $outTask.Result + $errTask.Result
 foreach ($line in ($log -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 5)) { Log "app: $line" }
-Remove-Item -Recurse -Force $root -EA 0
+} finally {
+    # Whatever ended the run (a throw, exit, Skip-Run): restore the desktop, stop the instance, remove the profile.
+    Restore-Desktop
+    if (-not $p.HasExited) { & taskkill /F /T /PID $p.Id | Out-Null }
+    Remove-Item -Recurse -Force $root -EA 0
+}
 if ($Behind) {
     if ($takenBy) { Write-Output "VERDICT behind: FAIL foreground taken by $takenBy"; exit 1 }
     elseif ($missing) { Write-Output "VERDICT behind: FAIL $missing"; exit 1 }
-    else { Write-Output ("VERDICT behind: foreground held (lifted host 0x$($liftedHost.ToInt64().ToString('x')), new host 0x$($newHost.ToInt64().ToString('x')))" + $(if ($coverHeld) { '' } else { ' (the cover had lost the foreground by the end)' })) }
+    else { Write-Output ("VERDICT behind: foreground held (lifted host 0x$($liftedHost.ToInt64().ToString('x')); the new host 0x$($newHost.ToInt64().ToString('x')) lifted and took over)" + $(if ($coverHeld) { '' } else { ' (the cover had lost the foreground by the end)' })) }
 } elseif ($Visible) {
     Write-Output ("VERDICT visible: foreground at QUIT was $atQuitDesc" + $(if ($atQuitOwn) { ' (its own window: OK)' } else { ' (NOT its own window)' }))
 } elseif ($takenBy) { Write-Output "VERDICT foreground taken by $takenBy" } else { Write-Output 'VERDICT foreground unchanged' }
