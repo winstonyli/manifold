@@ -17,7 +17,8 @@
 //! window-focus field, so the app's side of the focus change is seen only through the drag state.
 //!
 //! WARNING: steals the OS foreground for a few seconds per case. Keystrokes typed meanwhile go to the probe's off-screen
-//! windows.
+//! windows. So it runs on the user's desktop (`on_input_desktop`; the gate's own desktop has no foreground), is not in
+//! `gate all`, and runs on request.
 
 use std::io;
 use std::path::Path;

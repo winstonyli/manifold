@@ -130,16 +130,26 @@ mod windows_main {
         name: &'static str,
         usage: &'static str,
         run: Run,
+        /// Runs on the user's (input) desktop instead of `manifold-gate`: the stage needs the OS foreground or
+        /// injected input, which a desktop that is not the input desktop refuses (`desktop.rs`). It takes the
+        /// foreground, so it is not in `gate all` and runs on request, hands-off.
+        input_desktop: bool,
     }
 
     impl Stage {
         /// A stage that takes `[WORKDIR_PARENT]`; `run_stage` runs its body with `manifold.exe` and its work dir.
         const fn work(name: &'static str, f: Body) -> Self {
-            Self { name, usage: "[WORKDIR_PARENT]", run: Run::Work(f) }
+            Self { name, usage: "[WORKDIR_PARENT]", run: Run::Work(f), input_desktop: false }
         }
 
         const fn args(name: &'static str, usage: &'static str, f: fn(&[String]) -> ExitCode) -> Self {
-            Self { name, usage, run: Run::Args(f) }
+            Self { name, usage, run: Run::Args(f), input_desktop: false }
+        }
+
+        /// See `input_desktop`.
+        const fn on_input_desktop(mut self) -> Self {
+            self.input_desktop = true;
+            self
         }
 
         /// The usage text after the name, for a stage that takes its parent argument but does not list it.
@@ -162,7 +172,7 @@ mod windows_main {
         Stage::work("trail", crate::trail::trail),
         Stage::work("loads", crate::loads::loads),
         Stage::work("unresponsive", crate::stress::unresponsive),
-        Stage::work("focus-loss", crate::focus::focus_loss).listed_as(""),
+        Stage::work("focus-loss", crate::focus::focus_loss).listed_as("").on_input_desktop(),
         Stage::work("bad-url", crate::probes::bad_url),
         Stage::work("hostrate", crate::hostrate::hostrate),
         Stage::work("failed-spawn", crate::probes::failed_spawn),
@@ -193,7 +203,12 @@ mod windows_main {
         Stage::args("release-check", "vX.Y.Z", crate::release_check::release_check),
         Stage::args("release-tag", "vX.Y.Z", crate::release_check::release_tag),
         Stage::args("release-notes", "vX.Y.Z [HOST_PINS]", crate::release_check::release_notes),
-        Stage { name: "sync-runtime-deps", usage: "", run: Run::Bare(crate::sync_deps::sync_runtime_deps) },
+        Stage {
+            name: "sync-runtime-deps",
+            usage: "",
+            run: Run::Bare(crate::sync_deps::sync_runtime_deps),
+            input_desktop: false,
+        },
         Stage::args("cef-pin", "[--platform ID] PREFIX", crate::cef_pin::cef_pin_main),
         Stage::args("profile", "SCENARIO [SECONDS] [--samply] [--visible]", crate::profile::profile),
         Stage::args(
@@ -223,9 +238,15 @@ mod windows_main {
         let name = args.next().unwrap_or_default();
         let rest: Vec<String> = args.collect();
         match STAGES.iter().find(|s| s.name == name) {
-            // Every stage that launches manifold runs on the gate's own desktop, out of reach of the user's keys.
-            Some(Stage { name, run: Run::Work(f), .. }) => {
-                crate::desktop::relaunch().unwrap_or_else(|| run_stage(name, rest.first().map(PathBuf::from), true, *f))
+            // A stage that launches manifold runs on the gate's own desktop, out of reach of the user's keys, unless it
+            // needs the input desktop (`Stage::input_desktop`).
+            Some(Stage { name, run: Run::Work(f), input_desktop, .. }) => {
+                let here = || run_stage(name, rest.first().map(PathBuf::from), true, *f);
+                if *input_desktop {
+                    here()
+                } else {
+                    crate::desktop::relaunch().unwrap_or_else(here)
+                }
             }
             Some(Stage { run: Run::Args(f), .. }) => f(&rest),
             Some(Stage { run: Run::Bare(f), .. }) => f(),
@@ -400,6 +421,12 @@ mod windows_main {
         use std::os::windows::fs::OpenOptionsExt;
 
         use super::*;
+
+        #[test]
+        fn only_listed_stages_skip_the_private_desktop() {
+            let on_input: Vec<&str> = STAGES.iter().filter(|s| s.input_desktop).map(|s| s.name).collect();
+            assert_eq!(on_input, ["focus-loss"]);
+        }
 
         #[test]
         fn a_failed_run_or_keep_keeps_the_work_dir() {

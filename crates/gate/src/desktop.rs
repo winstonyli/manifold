@@ -7,6 +7,10 @@
 //!
 //! `relaunch` runs this gate command again on that desktop and returns its exit code; every process it starts
 //! (instances, view hosts, scripts) inherits the desktop. A command already on it runs in place.
+//!
+//! The exception is a stage marked `on_input_desktop` (`main.rs`): a desktop that is not the input desktop has no
+//! foreground window and refuses `SendInput` (native hosting spike 5, `2026-11-24-s5-desk-probe`), so a stage that
+//! needs either runs where it was started. Such a stage takes the foreground: run it on request, hands-off.
 
 use std::io;
 use std::process::ExitCode;
