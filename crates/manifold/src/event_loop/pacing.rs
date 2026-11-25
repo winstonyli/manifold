@@ -12,6 +12,8 @@ pub(crate) enum UserEvent {
     Accessibility(egui_winit::accesskit_winit::Event),
     /// An engine reader handed over a message (`view_wake`): apply it now. Posted at most once until handled.
     ViewMessage,
+    /// The foreground window changed (`native_host::install`'s hook): `note_foreground`.
+    Foreground(u64),
 }
 
 impl From<egui_winit::accesskit_winit::Event> for UserEvent {

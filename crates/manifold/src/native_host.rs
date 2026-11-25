@@ -7,8 +7,14 @@
 //! which makes the Win32 calls so the UI thread never waits on a host, and `watchdog` kills a host that stopped
 //! pumping messages.
 
+mod active;
 mod calls;
 pub(crate) mod watchdog;
+
+#[cfg(windows)]
+pub(crate) use active::install;
+#[cfg(test)]
+use active::{foreground_edge, nc_active};
 
 use crate::shortcuts::{egui_key, egui_modifiers};
 use crate::store::model::NodeId;
@@ -67,7 +73,6 @@ pub(crate) struct NativeHost {
     /// When `drain_app_keys` last replayed a key (replay, not receipt).
     pub(crate) last_replayed: Option<Instant>,
     /// The window that was in the foreground at the last `note_foreground`.
-    #[allow(dead_code, reason = "read by the foreground watch (plan Task 8)")]
     pub(crate) last_foreground: u64,
     /// Whether the app window is the active one; true until a foreground change says otherwise.
     pub(crate) app_active: bool,
@@ -142,7 +147,7 @@ pub(crate) fn app_key_event(key: KeyCode, modifiers: u8, pressed: bool, repeat: 
 
 impl App {
     /// The tab whose host window is `hwnd` (`ViewToHost::Window`).
-    #[allow(dead_code, reason = "read by the foreground watch (plan Task 8)")]
+    #[allow(dead_code, reason = "read by the keyboard-owner rule's hand-over (plan Task 9)")]
     pub(crate) fn tab_of_hwnd(&self, hwnd: u64) -> Option<NodeId> {
         self.nodes.iter().find(|(_, n)| n.as_tab().is_some_and(|t| t.tab.hwnd == Some(hwnd))).map(|(id, _)| *id)
     }

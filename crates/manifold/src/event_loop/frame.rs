@@ -61,6 +61,9 @@ impl App {
                 // take the foreground).
                 if self.headless || self.debug_commands {
                     raw_input.focused = true;
+                } else if cfg!(windows) {
+                    // The foreground hook owns it (`note_foreground`): a host holding the foreground is still "focused".
+                    raw_input.focused = self.page_input.native.app_active;
                 }
                 raw_input.events.append(&mut self.debug.debug_input_events);
                 self.page_input.native.drain_app_keys(&mut raw_input);
@@ -134,7 +137,7 @@ impl App {
     /// `RedrawRequested`: draws the content panes and the egui output,
     /// taking a pending screenshot (and print-to-PDF) along the way.
     pub(crate) fn render_frame(&mut self, egui_output: Option<egui::FullOutput>) {
-        self.place_native();
+        self.frame_native();
         // One save for the files dropped since the last frame, then reset
         // here, the one place every frame reaches, so no count goes stale.
         if self.drop_batch > 0 {
@@ -224,7 +227,9 @@ impl App {
         egui::pos2(self.page_input.cursor_pos.0 as f32 / ppp, self.page_input.cursor_pos.1 as f32 / ppp)
     }
 
-    /// Window focus changed. A key's up can be lost while the window is in the background (Alt-Tab mid-chord): the
+    /// The app stopped being the active window: the true-to-false edge of `app_active` (`note_foreground`; winit's
+    /// `Focused(false)` headless and off Windows, `on_focused`), not a page click that hands the foreground to a host.
+    /// A key's up can be lost while the window is in the background (Alt-Tab mid-chord): the
     /// page gets a `KeyUp` for each key it saw go down, or it would see the key stuck. A mouse button's up can be lost the same way, and
     /// egui keeps it down: a connect-drag (and a line press) ends here, or the next ordinary click would link. A card
     /// drag ends as a release where the card is (`release_drag` saves its pos), never as a drop onto what is under it,

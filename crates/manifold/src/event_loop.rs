@@ -121,6 +121,10 @@ impl ApplicationHandler<UserEvent> for App {
         self.page_input.native.app_hwnd = crate::native_host::hwnd_of(&window);
         if let Some(app) = self.page_input.native.owner_hwnd(self.headless) {
             crate::native_host::watchdog::start(app);
+            #[cfg(windows)]
+            if let Some(proxy) = self.event_proxy.clone() {
+                crate::native_host::install(app, proxy);
+            }
         }
         self.window = Some(window);
         self.open_store();
@@ -224,6 +228,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         match event {
             UserEvent::ViewMessage => self.on_view_wake(),
+            UserEvent::Foreground(hwnd) => self.note_foreground(hwnd),
             UserEvent::Accessibility(event) => {
                 use egui_winit::accesskit_winit::WindowEvent as A11y;
                 match event.window_event {
@@ -280,7 +285,7 @@ impl ApplicationHandler<UserEvent> for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(focused) => self.on_window_focus(focused),
+            WindowEvent::Focused(focused) => self.on_focused(focused),
             WindowEvent::ScaleFactorChanged { .. } => self.on_scale_factor_changed(),
             WindowEvent::Resized(size) => self.on_resized(size),
             WindowEvent::Moved(position) => {

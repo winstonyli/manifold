@@ -318,3 +318,108 @@ fn no_thread_starts_without_an_app_window() {
     assert!(host.mailbox.is_none(), "no app_hwnd: no thread");
     assert_eq!(host.last_desired(), Some(&desired(1, (5, 6), vec![])));
 }
+
+const APP: u64 = 0x10;
+const OTHER: u64 = 0x999;
+
+/// A press on the page left on the app, as `on_window_focus(false)` clears it: the probe for "it ran".
+fn arm_focus_probe(app: &mut App, id: NodeId) {
+    app.link.line_press = Some((id, egui::Rect::NOTHING));
+}
+
+fn focus_probe_ran(app: &App) -> bool {
+    app.link.line_press.is_none()
+}
+
+#[test]
+fn foreground_edge_names_only_changes() {
+    assert_eq!(foreground_edge(APP, &[HOST], true, OTHER), Some(false));
+    assert_eq!(foreground_edge(APP, &[HOST], false, APP), Some(true));
+    assert_eq!(foreground_edge(APP, &[HOST], false, HOST), Some(true));
+    assert_eq!(foreground_edge(APP, &[HOST], true, HOST), None, "a page click hands to the host: no edge");
+    assert_eq!(foreground_edge(APP, &[HOST], true, APP), None);
+    assert_eq!(foreground_edge(APP, &[HOST], false, OTHER), None);
+}
+
+#[test]
+fn another_app_in_front_parks_once() {
+    let (mut app, id, _peer) = lifted_app();
+    app.place_native();
+    assert!(app.page_input.native.last_desired().unwrap().lift.is_some(), "lifted before");
+    app.page_input.native.app_hwnd = Some(APP);
+    arm_focus_probe(&mut app, id);
+    app.note_foreground(OTHER);
+    assert!(!app.page_input.native.app_active);
+    assert!(app.page_input.native.last_desired().unwrap().lift.is_none(), "parked");
+    assert!(focus_probe_ran(&app));
+    arm_focus_probe(&mut app, id);
+    app.note_foreground(OTHER);
+    assert!(!focus_probe_ran(&app), "a second report runs on_window_focus no more");
+}
+
+#[test]
+fn page_click_hands_to_own_host_without_an_edge() {
+    let (mut app, id, _peer) = lifted_app();
+    app.focused = None; // nothing lifts, so no window-call thread starts on the made-up handle
+    app.page_input.native.app_hwnd = Some(APP);
+    arm_focus_probe(&mut app, id);
+    app.note_foreground(HOST);
+    assert!(app.page_input.native.app_active);
+    assert_eq!(app.page_input.native.last_foreground, HOST);
+    assert!(!focus_probe_ran(&app), "a page click cancels nothing");
+}
+
+#[test]
+fn missed_event_heals_on_the_next_read() {
+    let (mut app, id, _peer) = lifted_app();
+    app.focused = None;
+    app.page_input.native.app_hwnd = Some(APP);
+    arm_focus_probe(&mut app, id);
+    app.note_foreground(OTHER);
+    assert_eq!(app.page_input.native.last_foreground, OTHER);
+    assert!(!app.page_input.native.app_active && focus_probe_ran(&app));
+    app.note_foreground(APP);
+    assert!(app.page_input.native.app_active, "the app is back in front");
+}
+
+#[test]
+fn foreground_on_an_unknown_window_is_app_lost() {
+    let (mut app, ..) = lifted_app();
+    app.focused = None;
+    app.page_input.native.app_hwnd = Some(APP);
+    app.note_foreground(HOST + 1);
+    assert!(!app.page_input.native.app_active, "a window that is neither the app nor a known host");
+}
+
+#[test]
+fn null_foreground_is_ignored() {
+    let (mut app, ..) = lifted_app();
+    app.focused = None;
+    app.page_input.native.app_hwnd = Some(APP);
+    app.note_foreground(0);
+    assert!(app.page_input.native.app_active);
+    assert_eq!(app.page_input.native.last_foreground, 0);
+}
+
+#[test]
+fn caption_stays_active_while_app_active() {
+    assert!(nc_active(false, true));
+    assert!(!nc_active(false, false));
+    assert!(nc_active(true, false));
+    assert!(nc_active(true, true));
+}
+
+#[test]
+fn headless_takes_app_active_from_focused() {
+    let (mut app, id, _peer) = lifted_app();
+    app.headless = true;
+    app.page_input.native.app_hwnd = Some(APP);
+    arm_focus_probe(&mut app, id);
+    app.on_focused(false);
+    assert!(!app.page_input.native.app_active);
+    assert!(focus_probe_ran(&app));
+    app.note_foreground(APP);
+    assert!(!app.page_input.native.app_active, "note_foreground changes nothing headless");
+    app.on_focused(true);
+    assert!(app.page_input.native.app_active);
+}

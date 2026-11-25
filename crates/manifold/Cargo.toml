@@ -67,6 +67,10 @@ windows-sys = { workspace = true, features = [
     # reported by winit's own `DroppedFile` (see that arm's own comment in
     # event_loop.rs), so it's read straight from the OS instead.
     "Win32_Graphics_Gdi",
+    # `SetWinEventHook` (`native_host::active`): the foreground hook.
+    "Win32_UI_Accessibility",
+    # `SetWindowSubclass`/`DefSubclassProc`: the caption answers `WM_NCACTIVATE` as active while a host is foreground.
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     # `OpenProcess`/`WaitForSingleObject` (`jar.rs`) and `GetProcessTimes` (`telemetry.rs`). The view-host job is
     # `manifold_view_protocol::job`.
