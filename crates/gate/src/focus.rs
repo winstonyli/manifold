@@ -13,8 +13,8 @@
 //!
 //! The steal (scripts/foreground.ps1, one process): gives the instance's (off-screen) window the OS foreground and
 //! checks `GetForegroundWindow`, then at once takes it for a throwaway off-screen form, holds it 1 s, hands it back and
-//! closes the form. Refused: that case prints SKIP. EXPORTSTATE has no window-focus field, so the app's side of the
-//! focus change is seen only through the drag state.
+//! closes the form. Refused: that case is a `check::skip`, and the stage ends `skipped`. EXPORTSTATE has no
+//! window-focus field, so the app's side of the focus change is seen only through the drag state.
 //!
 //! WARNING: steals the OS foreground for a few seconds per case. Keystrokes typed meanwhile go to the probe's off-screen
 //! windows.
@@ -121,7 +121,7 @@ fn steal(script: &Path, pid: u32, case: &str) -> io::Result<bool> {
         String::from_utf8_lossy(&out.stdout).trim().replace('\r', "")
     };
     if !cycle.starts_with("OK") {
-        println!("SKIP: {case}: could not take foreground: {cycle}");
+        crate::check::skip(&format!("{case}: could not take foreground: {cycle}"));
         return Ok(false);
     }
     println!("INFO: {case}: {cycle}");

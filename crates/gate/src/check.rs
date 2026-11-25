@@ -9,6 +9,19 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static FAILURES: AtomicU32 = AtomicU32::new(0);
+static SKIPS: AtomicU32 = AtomicU32::new(0);
+
+/// Prints `SKIP: label` and counts it: a case the machine refused to run (no foreground, say). A stage with a skip
+/// and no failure ends `skipped`, never `ok`, and exits 3, so a run that checked nothing cannot read as a pass. The
+/// one way to print `SKIP:` (`only_skip_prints_skip` holds the gate's sources to it).
+pub fn skip(label: &str) {
+    println!("SKIP: {label}");
+    SKIPS.fetch_add(1, Ordering::SeqCst);
+}
+
+pub fn skips() -> u32 {
+    SKIPS.load(Ordering::SeqCst)
+}
 
 /// `PASS: label` (the old scripts/lib.sh `check`).
 pub fn pass_line(label: &str) -> String {
@@ -70,9 +83,19 @@ pub fn failures() -> u32 {
     FAILURES.load(Ordering::SeqCst)
 }
 
-/// The process exit code: 0 when no check failed.
+/// The process exit code: 1 when a check failed, else 3 when a case was skipped, else 0.
 pub fn exit_code() -> std::process::ExitCode {
-    std::process::ExitCode::from(u8::from(failures() > 0))
+    std::process::ExitCode::from(exit_value(failures(), skips()))
+}
+
+fn exit_value(failures: u32, skips: u32) -> u8 {
+    if failures > 0 {
+        1
+    } else if skips > 0 {
+        3
+    } else {
+        0
+    }
 }
 
 /// `TIMING <name> <secs>.<ms> <start epoch>`, the `TIMING` format timing.rs reads: whole seconds, then
@@ -175,5 +198,31 @@ mod tests {
         assert_eq!(failures(), before);
         assert!(!check_eq("fails on purpose in the unit test", 1, 2));
         assert!(failures() > before);
+    }
+
+    #[test]
+    fn a_skip_without_a_failure_exits_3() {
+        assert_eq!((exit_value(0, 0), exit_value(0, 2), exit_value(1, 2), exit_value(1, 0)), (0, 3, 1, 1));
+    }
+
+    #[test]
+    fn only_skip_prints_skip() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut offenders = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("check.rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    if text.contains("\"SKIP:") {
+                        offenders.push(p.display().to_string());
+                    }
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "print skips through check::skip: {offenders:?}");
     }
 }

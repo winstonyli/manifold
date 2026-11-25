@@ -110,7 +110,7 @@ mod windows_main {
     use std::process::ExitCode;
     use std::time::{Duration, SystemTime};
 
-    use crate::check::{exit_code, failures, no_verdict_words, note_failure, Marks};
+    use crate::check::{exit_code, failures, no_verdict_words, note_failure, skips, Marks};
     use crate::fresh::require_fresh_exe;
     use crate::instance::{log_tail, remove_dir_with_retries, take_logs};
 
@@ -307,7 +307,7 @@ mod windows_main {
 
     /// The one frame of every stage that takes a work dir. Finds `manifold.exe` (when `needs_exe`) and makes the work
     /// dir, runs `body`, prints an error it returns, prints the registered logs if anything failed, keeps the dir after
-    /// a failure (or with `KEEP` set) and deletes it otherwise, and ends with `{name}: ok` or
+    /// a failure (or with `KEEP` set) and deletes it otherwise, and ends with `{name}: ok`, `{name}: skipped …` or
     /// `{name}: failed (kept {dir})`, the line `gate all` reports.
     pub(crate) fn run_stage(
         name: &str,
@@ -328,7 +328,7 @@ mod windows_main {
             Err(e) => return setup_failed(name, &format!("work dir: {e}")),
         };
         let mut ctx = Ctx { exe, work, marks: Marks::default() };
-        let before = failures();
+        let (before, skipped_before) = (failures(), skips());
         let errored = if let Err(e) = body(&mut ctx) {
             println!("{}", early_stop_line(name, &e));
             note_failure();
@@ -346,7 +346,7 @@ mod windows_main {
         if !keep_dir(failed, std::env::var_os("KEEP").is_some()) {
             remove_dir_with_retries(&ctx.work);
         }
-        println!("{}", closing_line(name, failed, &ctx.work));
+        println!("{}", closing_line(name, failed, skips() > skipped_before, &ctx.work));
         exit_code()
     }
 
@@ -375,10 +375,12 @@ mod windows_main {
         format!("ERROR: {name} stopped early: {}", no_verdict_words(&e.to_string()))
     }
 
-    /// A stage's last line.
-    fn closing_line(name: &str, failed: bool, work: &Path) -> String {
+    /// A stage's last line: a failure wins over a skip (`check::skip`), and either one is not `ok`.
+    fn closing_line(name: &str, failed: bool, skipped: bool, work: &Path) -> String {
         if failed {
             format!("{name}: failed (kept {})", work.display())
+        } else if skipped {
+            format!("{name}: skipped (a case could not run)")
         } else {
             format!("{name}: ok")
         }
@@ -412,11 +414,18 @@ mod windows_main {
             let e = std::io::Error::other("export s1 never appeared");
             assert_eq!(early_stop_line("link", &e), "ERROR: link stopped early: export s1 never appeared");
             let work = Path::new(r"C:\t\gate-runs\link-7");
-            assert_eq!(closing_line("link", false, work), "link: ok");
-            assert_eq!(closing_line("link", true, work), r"link: failed (kept C:\t\gate-runs\link-7)");
+            assert_eq!(closing_line("link", false, false, work), "link: ok");
+            assert_eq!(closing_line("link", false, true, work), "link: skipped (a case could not run)");
+            assert_eq!(closing_line("link", true, true, work), r"link: failed (kept C:\t\gate-runs\link-7)");
             let quoting = std::io::Error::other("host said FAIL: no PASS");
             assert_eq!(early_stop_line("x", &quoting), "ERROR: x stopped early: host said F-AIL: no P-ASS");
-            for line in [early_stop_line("x", &e), early_stop_line("x", &quoting), closing_line("x", true, work)] {
+            let skipped = closing_line("x", false, true, work);
+            for line in [
+                early_stop_line("x", &e),
+                early_stop_line("x", &quoting),
+                closing_line("x", true, false, work),
+                skipped,
+            ] {
                 assert!(!line.contains("PASS") && !line.contains("FAIL"), "{line}");
             }
         }
