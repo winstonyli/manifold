@@ -4,8 +4,7 @@
 # `native`) and the OS (GetWindowRect of `native.hwnd`).
 function Check-place {
     $s = Get-State; $hw = Get-LiftedHost $s
-    $want = if ($hw) { $hw } else { $h }
-    if ([K]::AtHwnd($pt) -ne $want) { throw "place: the probe shows $([K]::At($pt)), not $(if ($hw) { 'the lifted host' } else { 'the app' })" }
+    if (-not (Test-PageWindow $hw)) { throw "place: the probe shows $([K]::At($pt)), not $(if ($hw) { 'the lifted host' } else { 'the app' })" }
     Wait-Until { [K]::Foreground($h) } 10 'app foreground'
     if ($hw) {
         # The host sits on the pane: its rect is the app's client origin plus the lift's `origin_px`, at the lift's size.
@@ -30,13 +29,13 @@ function Check-place {
     $lag = @(); $open = @(); $miss = 0
     $sw = New-Object System.Diagnostics.Stopwatch
     foreach ($block in 1..2) {
-        Wait-Until { [K]::AtHwnd($pt) -eq $want } 5 'page window'
+        Wait-Until { Test-PageWindow $hw } 5 'page window'
         [void](Wait-Still { [K]::Pixel($pt) } 0.3 3 'page still')
         $d = [K]::Drag($h, $yBar, $pt.Y, ($wr.L + 10), ($wr.R - $dx - 10), $px0, ($L + 59), $dx, 8)
         $lg = @(foreach ($k in 0..7) { $d[2][$k] - $d[1][$k] })
         $lag += $lg
         foreach ($k in 1..$Trials) {
-            Wait-Until { [K]::AtHwnd($pt) -eq $want } 5 'page window'
+            Wait-Until { Test-PageWindow $hw } 5 'page window'
             [void](Wait-Still { [K]::Pixel($c) } 0.2 3 'black before the key')
             $sw.Restart(); [K]::Chord([byte[]]@(0x11), [byte]0x4B)
             while ([K]::Pixel($c) -eq 0 -and $sw.ElapsedMilliseconds -lt 1000) { }

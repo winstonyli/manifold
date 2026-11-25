@@ -258,9 +258,8 @@ holds and Windows hides the owned hosts with the app.
 ### 6. Tests and checks
 
 - A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, hwnd, origin_px, ppp, keyboard_owner,
-  app_hwnd }` (`origin_px` the lift's client origin, `ppp` the page scale, `keyboard_owner` `"host"` or `"app"`; `hwnd`
-  and `origin_px` null when not lifted) and `palette_text` beside `address_bar_text` (the Ctrl+K popup's own field, null
-  while it is closed), which the `native` stage and `scripts/lift.ps1` read.
+  app_hwnd }` and `palette_text` beside `address_bar_text`; their meaning is in `debug/export.rs`'s module doc, and the
+  `native` stage and `scripts/lift.ps1` read them.
 - **Gate stage `native`**, non-headless on the real desktop behind the foreground-run ask (spike 5: the gate's private
   desktop has no foreground window and refuses `SendInput`). A stage marked `on_input_desktop` in the gate's stage
   table skips the relaunch onto the private desktop; `native` and `focus-loss` are those stages, neither is in
@@ -273,11 +272,9 @@ then: a killed host releases the blocked minimize, as resuming it does).
 - **Guard.** `layer_painter` and `Painter::new` on a non-`Background` layer draw outside any Area, so a lifted host
   would hide them. A limits-style check in `crates/gate` fails on a new call site; its allowlist holds today's
   graph-only and transition sites and only shrinks.
-- **Acceptance**, each on request since it takes the foreground: keylat lifted median at most 19 ms, p90 recorded
-  (`keylat.ps1 -HostPixel`, lifted form: it moves nothing and reads the pane's probe); g2 drag lag 0 and a3 popup median
-  about 34 ms, with p90 and max recorded (`lift.ps1 -Check placesteal` and `-Check framect`, arms are `-Build` pairs of
-  `main` and the branch, `-Timed`); `foreground-watch.ps1 -Visible -Permissive -Behind` no steal, a fullscreen window
-  over the app while a new tab loads and its hand-over arrives; a mixed-DPI move across monitors; IME candidates at the caret; Ctrl+wheel and Ctrl+click on a
+- **Acceptance**, each on request since it takes the foreground: keylat lifted median at most 19 ms, p90 recorded;
+  g2 drag lag 0 and a3 popup median about 34 ms, with p90 and max recorded; no steal with a fullscreen window over the
+  app while a new tab loads and its hand-over arrives (the script forms: plan Task 12 Step 3); a mixed-DPI move across monitors; IME candidates at the caret; Ctrl+wheel and Ctrl+click on a
   lifted page; the full gate. A steal blocks the merge; there is no runtime switch.
 
 ## End-state fit
@@ -290,7 +287,7 @@ then: a killed host releases the blocked minimize, as resuming it does).
 | `app_active` | `native_host`, `event_loop/frame.rs` | winit `Focused` as the Windows focus-loss trigger | The `Focused` arm's `on_window_focus` call on Windows when not headless |
 | Watchdog | `native_host/watchdog.rs` | nothing (new) | nothing |
 | Stages on the input desktop | `gate/src/main.rs` (`Stage::on_input_desktop`) | `focus-loss`'s relaunch onto the private desktop | nothing |
-| Docs | PARKED "Native hosting" (status line points here), "Input fidelity gaps" (F-keys, repeat and real-focus parts; its `shortcuts.rs` `CHORDS` evidence), `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, the `Focused` trigger described in `crates/gate/src/focus.rs`'s header, `on_window_focus`'s doc comment and `2026-10-07-link-gestures-design.md` | Stale lines | Stale lines |
+| Docs | PARKED "Native hosting" (status line points here), "Input fidelity gaps" (what remains: F-keys but F1 F2 F5 F12, punctuation but `=` `-`, numpad but `+` `-` `0`, Insert, the repeat flag; evidence `manifold-view-protocol/src/chords.rs` `APP_CHORDS`), `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, the `Focused` trigger described in `crates/gate/src/focus.rs`'s header, `on_window_focus`'s doc comment and `2026-10-07-link-gestures-design.md` | Stale lines | Stale lines |
 
 ## Spikes before building
 

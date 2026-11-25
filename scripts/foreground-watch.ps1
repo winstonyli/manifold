@@ -20,11 +20,13 @@
 #     foreground.
 # -Visible launches a normal on-screen window instead (`--debug-commands`, so QUIT still
 # works): it should take the foreground and keep it, its engine host never taking it.
-# -Behind (with -Visible; native hosting) puts a borderless fullscreen window over the app once its window is up,
-# takes the foreground with it, then opens a new tab (NEWTAB: a page load and a hand-over arriving while another
-# application is in front) and watches the rest of the run: nothing the instance owns may take the foreground back
-# (its windows appearing or activating before the cover do not count). Add -Permissive for the worst case. Ends
-# with "VERDICT behind: foreground held" or "VERDICT behind: foreground taken by <window>".
+# -Behind (with -Visible; native hosting) waits until the page is lifted (EXPORTSTATE native.lifted), puts a borderless
+# fullscreen window over the app and takes the foreground with it, then opens a new tab (NEWTAB: a page load and a
+# hand-over arriving while another application is in front), waits for the new host window and watches 2 s more:
+# nothing the instance owns may take the foreground back. Each foreground change is classified when it happens: ours
+# when the window, or its root owner (GA_ROOTOWNER), belongs to the instance's process tree. Add -Permissive for the
+# worst case. Ends with "VERDICT behind: foreground held" (only after the lift and the new host were both seen),
+# "VERDICT behind: FAIL ..." (exit 1), or "SKIP ..." when the page never lifted or the cover could not take the foreground.
 # Ends with "VERDICT foreground unchanged" or "VERDICT foreground taken by <process>" (only
 # changes to one of the instance's windows count; a change to some other app is reported but
 # not blamed on it). Kills only the processes it started.
@@ -60,6 +62,7 @@ public static class Fw {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -67,6 +70,15 @@ public static class Fw {
 
     public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
     public static uint Tid(IntPtr h) { uint p; return GetWindowThreadProcessId(h, out p); }
+
+    public static string Title(IntPtr h) { var t = new StringBuilder(256); GetWindowText(h, t, 256); return t.ToString(); }
+    // Whether `h` belongs to one of `pids` by its own process or its root owner's (GA_ROOTOWNER), read now.
+    public static bool Belongs(IntPtr h, HashSet<uint> pids) {
+        if (h == IntPtr.Zero) return false;
+        if (pids.Contains(Pid(h))) return true;
+        IntPtr r = GetAncestor(h, 3);
+        return r != IntPtr.Zero && pids.Contains(Pid(r));
+    }
 
     public static string Describe(IntPtr h) {
         if (h == IntPtr.Zero) return "0 (none)";
@@ -141,13 +153,46 @@ if ($Permissive) {
     $form.Show()
     [System.Windows.Forms.Application]::DoEvents()
     if (-not (Take-Foreground $form)) {
-        $form.Close()
+        $form.Close(); $form.Dispose()
+        Remove-Item -Recurse -Force $root -EA 0
         Write-Output 'SKIP could not take the foreground for -Permissive'
         exit 0
     }
     [void][Fw]::AllowSetForegroundWindow(-1) # ASFW_ANY
     $fg0 = $form.Handle
     Log "permissive: foreground taken by an off-screen form, AllowSetForegroundWindow(ASFW_ANY)"
+}
+# Closes the cover and the -Permissive form; hands the foreground back only if the form still has it and it was not a
+# manifold window.
+function Restore-Desktop {
+    if ($script:cover) {
+        $script:coverHeld = [Fw]::GetForegroundWindow() -eq $script:cover.Handle
+        $script:cover.Close(); $script:cover.Dispose(); $script:cover = $null
+    }
+    if ($script:form) {
+        $origName = (Get-Process -Id ([Fw]::Pid($orig)) -EA 0).ProcessName
+        if ([Fw]::GetForegroundWindow() -eq $script:form.Handle -and $orig -ne [IntPtr]::Zero -and $origName -notlike 'manifold*') {
+            [void][Fw]::SetForegroundWindow($orig)
+        }
+        $script:form.Close(); $script:form.Dispose(); $script:form = $null
+    }
+}
+# Ends the run without a verdict: kills the instance, restores what -Permissive and -Behind changed, removes the profile.
+function Skip-Run([string]$why) {
+    & taskkill /F /T /PID $p.Id | Out-Null
+    Restore-Desktop
+    Remove-Item -Recurse -Force $root -EA 0
+    Write-Output "SKIP $why"
+    exit 0
+}
+# Whether a process is in the instance's tree (read now: walks ParentProcessId; the 500 ms scan may not have it yet).
+function Test-InTree([uint32]$procId) {
+    for ($i = 0; $i -lt 6 -and $procId; $i++) {
+        if ($pids.Contains($procId)) { return $true }
+        $q = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -EA 0
+        $procId = if ($q) { [uint32]$q.ParentProcessId } else { 0 }
+    }
+    return $false
 }
 $p = [Diagnostics.Process]::Start($psi)
 $outTask = $p.StandardOutput.ReadToEndAsync()
@@ -169,7 +214,13 @@ $quitSent = $false
 $nextScan = 0
 $cover = $null
 $coverAt = $null
-$tabAt = $null
+$liftedHost = $null
+$newHost = $null
+$missing = $null
+$hostsAtCover = @{}
+$stateFile = Join-Path $root 'state.json'
+$stateAskedAt = $null
+if ($Behind) { $quitAt = 3600000; $endAt = $quitAt + 2000 } # set when the new host is seen (or the wait runs out)
 while ($sw.ElapsedMilliseconds -lt $endAt) {
     $now = $sw.ElapsedMilliseconds
     if (-not $quitSent -and $now -ge $quitAt) {
@@ -187,8 +238,22 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         }
         $nextScan = $now + 500
     }
-    if ($Behind -and -not $cover -and $seen.Count -gt 0 -and $now -ge 2000) {
-        # The app's window has been up for a moment: cover it with a borderless fullscreen window and keep the foreground.
+    if ($Behind -and -not $liftedHost) {
+        # One EXPORTSTATE outstanding at a time (re-asked after 3 s); lifted means native.lifted.
+        if (Test-Path $stateFile) {
+            try {
+                $js = Get-Content -Raw $stateFile | ConvertFrom-Json
+                Remove-Item $stateFile -EA 0; $stateAskedAt = $null
+                if ($js.native -and $js.native.lifted) { $liftedHost = [IntPtr][long]$js.native.hwnd; Log "behind: lifted, host 0x$($liftedHost.ToInt64().ToString('x'))" }
+            } catch {}
+        } elseif (-not $stateAskedAt -or $now -ge $stateAskedAt + 3000) {
+            $stateAskedAt = $now
+            try { $p.StandardInput.WriteLine("EXPORTSTATE $stateFile"); $p.StandardInput.Flush() } catch {}
+        }
+        if (-not $liftedHost -and $now -ge 30000) { Skip-Run 'the page never lifted (no native.lifted in EXPORTSTATE within 30 s); -Behind has nothing to check' }
+    }
+    if ($Behind -and $liftedHost -and -not $cover) {
+        # Cover the app with a borderless fullscreen window and keep the foreground; then open the new tab.
         Add-Type -AssemblyName System.Windows.Forms
         $cover = New-Object System.Windows.Forms.Form
         $cover.Text = 'foreground-watch cover'
@@ -199,22 +264,25 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         $cover.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
         $cover.Show()
         [System.Windows.Forms.Application]::DoEvents()
-        if (-not (Take-Foreground $cover)) {
-            $cover.Close(); Write-Output 'SKIP could not take the foreground for -Behind'; & taskkill /F /T /PID $p.Id | Out-Null; exit 0
-        }
-        $fg = $cover.Handle; $coverAt = $now; $tabAt = $now + 500
+        if (-not (Take-Foreground $cover)) { Skip-Run 'could not take the foreground for -Behind' }
+        $fg = $cover.Handle; $coverAt = $now
+        foreach ($h in [Fw]::WindowsOf($pids)) { if ([Fw]::Title($h) -eq 'manifold-webview2-host') { $hostsAtCover[$h.ToInt64()] = $true } }
         Log 'behind: a fullscreen window covers the app and holds the foreground'
-    }
-    if ($tabAt -and $now -ge $tabAt -and -not $quitSent) {
-        $tabAt = $null
         Log 'behind: NEWTAB (a page loads and a hand-over arrives while another application is in front)'
         try { $p.StandardInput.WriteLine('NEWTAB'); $p.StandardInput.Flush() } catch {}
+    }
+    if ($Behind -and $cover -and -not $newHost -and -not $quitSent -and $now -ge $coverAt + 30000) {
+        $missing = 'no new host window appeared within 30 s of NEWTAB'; $quitAt = $now; $endAt = $quitAt + 2000
     }
     foreach ($h in [Fw]::WindowsOf($pids)) {
         $k = $h.ToInt64()
         if (-not $seen.ContainsKey($k)) {
             $seen[$k] = $true
             Log "window appeared: $([Fw]::Describe($h)) $([Fw]::Styles($h))"
+        }
+        if ($cover -and -not $newHost -and [Fw]::Title($h) -eq 'manifold-webview2-host' -and -not $hostsAtCover.ContainsKey($k)) {
+            $newHost = $h; $quitAt = $now + 2000; $endAt = $quitAt + 2000
+            Log "behind: the new tab's host window appeared (0x$($k.ToString('x'))); watching 2 s more"
         }
         $tid = [Fw]::Tid($h)
         if ($tid -ne 0) {
@@ -225,27 +293,15 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
     $cur = [Fw]::GetForegroundWindow()
     if ($cur -ne $fg) {
         $owner = [Fw]::Pid($cur)
-        $mine = $pids.Contains([uint32]$owner)
+        $mine = [Fw]::Belongs($cur, $pids) -or ($owner -ne 0 -and (Test-InTree ([uint32]$owner)))
         Log ("foreground -> $([Fw]::Describe($cur)) ($((Get-Process -Id $owner -EA 0).ProcessName))" + $(if ($mine) { '  <== INSTANCE' } else { '' }))
-        if ($mine -and -not $takenBy -and (-not $Behind -or $cover)) { $takenBy = "$([Fw]::Describe($cur))" }
+        if ($mine -and -not $takenBy -and (-not $Behind -or $cover) -and $cur -ne $cover.Handle) { $takenBy = "$([Fw]::Describe($cur))" }
         $fg = $cur
     }
     if ($form -or $cover) { [System.Windows.Forms.Application]::DoEvents() }
     Start-Sleep -Milliseconds 50
 }
-if ($cover) {
-    $coverHeld = [Fw]::GetForegroundWindow() -eq $cover.Handle
-    $cover.Close(); $cover.Dispose()
-}
-if ($form) {
-    # Hand the foreground back only if the form still has it and it was not a manifold window.
-    $origName = (Get-Process -Id ([Fw]::Pid($orig)) -EA 0).ProcessName
-    if ([Fw]::GetForegroundWindow() -eq $form.Handle -and $orig -ne [IntPtr]::Zero -and $origName -notlike 'manifold*') {
-        [void][Fw]::SetForegroundWindow($orig)
-    }
-    $form.Close()
-    $form.Dispose()
-}
+Restore-Desktop
 
 if (-not $p.WaitForExit(10000)) {
     Log 'still running 10 s after QUIT: killing its tree'
@@ -255,9 +311,9 @@ $log = $outTask.Result + $errTask.Result
 foreach ($line in ($log -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 5)) { Log "app: $line" }
 Remove-Item -Recurse -Force $root -EA 0
 if ($Behind) {
-    if (-not $cover) { Write-Output 'VERDICT behind: the cover never went up (no instance window within the run)' }
-    elseif ($takenBy) { Write-Output "VERDICT behind: foreground taken by $takenBy" }
-    else { Write-Output ('VERDICT behind: foreground held' + $(if ($coverHeld) { '' } else { ' (by someone other than the cover at the end)' })) }
+    if ($takenBy) { Write-Output "VERDICT behind: FAIL foreground taken by $takenBy"; exit 1 }
+    elseif ($missing) { Write-Output "VERDICT behind: FAIL $missing"; exit 1 }
+    else { Write-Output ("VERDICT behind: foreground held (lifted host 0x$($liftedHost.ToInt64().ToString('x')), new host 0x$($newHost.ToInt64().ToString('x')))" + $(if ($coverHeld) { '' } else { ' (the cover had lost the foreground by the end)' })) }
 } elseif ($Visible) {
     Write-Output ("VERDICT visible: foreground at QUIT was $atQuitDesc" + $(if ($atQuitOwn) { ' (its own window: OK)' } else { ' (NOT its own window)' }))
 } elseif ($takenBy) { Write-Output "VERDICT foreground taken by $takenBy" } else { Write-Output 'VERDICT foreground unchanged' }

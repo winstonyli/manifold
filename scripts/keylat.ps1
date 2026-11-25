@@ -99,6 +99,9 @@ public static class K {
     return best;
   }
   public static bool IsVisible(IntPtr h) { return IsWindowVisible(h); }
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  // The app window `h` or a window it owns (GA_ROOTOWNER): the app's own host holds the foreground after a hand-over.
+  public static bool Ours(IntPtr h) { IntPtr f = GetForegroundWindow(); return f == h || (f != IntPtr.Zero && GetAncestor(f, 3) == h); }
   public static bool IsForeground(IntPtr h) { return GetForegroundWindow() == h; }
   public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); } // on top, not activated
   public static bool Foreground(IntPtr h) {
@@ -151,9 +154,6 @@ public static class K {
     return l.ToArray();
   }
   public static RECT Bounds(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
-  // Moves the window's corner to x, y, topmost or not, without resizing or activating it.
-  public static void Move(IntPtr h, int x, int y, bool topmost) { SetWindowPos(h, new IntPtr(topmost ? -1 : -2), x, y, 0, 0, 0x11); }
-  public static bool OnScreen(POINT p) { return MonitorFromPoint(p, 0) != IntPtr.Zero; }
   public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
   public static void Click(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
@@ -173,7 +173,7 @@ public static class K {
     try {
       for (int i = 0; i < n; i++) {
         Thread.Sleep(300 + rnd.Next(400)); // a random phase against the display's frames
-        if (GetForegroundWindow() != h) throw new Exception("lost the foreground");
+        if (!Ours(h)) throw new Exception("lost the foreground");
         BitBlt(mem, 0, 0, w, 1, dc, x0, pts[0].Y, 0x00CC0020); // SRCCOPY
         for (int k = 0; k < m; k++) { c0[k] = GetPixel(mem, pts[k].X - x0, 0); res[k][i] = double.NaN; }
         long t0 = Q(); keybd_event(0x41, 0x1E, 0, UIntPtr.Zero); keybd_event(0x41, 0x1E, 2, UIntPtr.Zero);
@@ -267,7 +267,7 @@ try {
                 $st.title = if ($hh -eq [IntPtr]::Zero) { '' } else { [K]::Title($hh) }
                 if ($st.title -eq '') { return $false }
                 $st.h = $hh
-                if (-not [K]::IsForeground($hh)) { [void][K]::Foreground($hh); [K]::Topmost($hh) }
+                if (-not [K]::Ours($hh)) { [void][K]::Foreground($hh); [K]::Topmost($hh) } # not once lifted: the host holds the foreground
                 if ($st.title -like 'Welcome*') { return $false } # not navigated yet
                 $px = [K]::Pixel([K]::Probe($hh))
                 if ($px -eq $st.prev) { if (-not $st.since) { $st.since = Get-Date }; ((Get-Date) - $st.since).TotalSeconds -ge 1.5 }
@@ -284,13 +284,17 @@ try {
             if ($HostPixel -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
                 # Native hosting: the host window is lifted over the app's pane (its owned window, shown in place), so the
                 # app's probe at the pane reads the host's page; nothing moves. Check that a host window covers the probe.
-                $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
-                $hw = [IntPtr]::Zero
-                foreach ($w in [K]::WindowsOf($kids, 'manifold-webview2-host')) {
-                    $wb = [K]::Bounds($w)
-                    if ([K]::IsVisible($w) -and $pt.X -ge $wb.L -and $pt.X -lt $wb.R -and $pt.Y -ge $wb.T -and $pt.Y -lt $wb.B) { $hw = $w }
-                }
-                if ($hw -eq [IntPtr]::Zero) { throw '-HostPixel: no visible host window covers the app probe (the page is not lifted over the pane)' }
+                # The page lifts a moment after it loads: wait for a visible host window over the probe, with a deadline.
+                $st = @{ hw = [IntPtr]::Zero }
+                Wait-Until {
+                    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
+                    foreach ($w in [K]::WindowsOf($kids, 'manifold-webview2-host')) {
+                        $wb = [K]::Bounds($w)
+                        if ([K]::IsVisible($w) -and $pt.X -ge $wb.L -and $pt.X -lt $wb.R -and $pt.Y -ge $wb.T -and $pt.Y -lt $wb.B) { $st.hw = $w }
+                    }
+                    $st.hw -ne [IntPtr]::Zero
+                } 20 '-HostPixel: a visible host window over the app probe (the page is not lifted over the pane)'
+                $hw = $st.hw
                 "host window lifted over the pane: probe $($pt.X),$($pt.Y); $([K]::Where($hw))"
             }
             Wait-Until { [K]::Foreground($h) } 10 'foreground'

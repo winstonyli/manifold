@@ -146,6 +146,8 @@ public static class K {
     if (!GetGUIThreadInfo(GetWindowThreadProcessId(h, IntPtr.Zero), ref g)) return "GetGUIThreadInfo failed";
     return "active " + g.act + " " + Cls(g.act) + ", focus " + g.foc + " " + Cls(g.foc) + " '" + Title(g.foc) + "'";
   }
+  // The app window `h` or a window it owns (GA_ROOTOWNER): the app's own host holds the foreground after a hand-over.
+  public static bool Ours(IntPtr h) { IntPtr f = GetForegroundWindow(); return f == h || (f != IntPtr.Zero && GetAncestor(f, 3) == h); }
   public static bool IsForeground(IntPtr h) { return GetForegroundWindow() == h; }
   public static void Topmost(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); } // on top, not activated
   public static bool Foreground(IntPtr h) {
@@ -365,7 +367,7 @@ public static class K {
     try {
       for (int i = 0; i < steps; i++) {
         Thread.Sleep(300 + rnd.Next(400));
-        if (GetForegroundWindow() != h) throw new Exception("lost the foreground");
+        if (!Ours(h)) throw new Exception("lost the foreground");
         BitBlt(mem, 0, 0, w, hh, dc, x0, y0, 0x00CC0020);
         for (int x = cx0; x <= cx1; x++) bar0[x - cx0] = GetPixel(mem, x - x0, yBar - y0);
         for (int x = px0; x <= px1; x++) page0[x - px0] = GetPixel(mem, x - x0, yPage - y0);
@@ -404,7 +406,7 @@ public static class K {
     try {
       for (int i = 0; i < n; i++) {
         Thread.Sleep(300 + rnd.Next(400)); // a random phase against the display's frames
-        if (GetForegroundWindow() != h) throw new Exception("lost the foreground");
+        if (!Ours(h)) throw new Exception("lost the foreground");
         BitBlt(mem, 0, 0, w, 1, dc, x0, pts[0].Y, 0x00CC0020); // SRCCOPY
         for (int k = 0; k < m; k++) { c0[k] = GetPixel(mem, pts[k].X - x0, 0); res[k][i] = double.NaN; }
         long t0 = Q(); keybd_event(0x41, 0x1E, 0, UIntPtr.Zero); keybd_event(0x41, 0x1E, 2, UIntPtr.Zero);
@@ -1324,19 +1326,26 @@ function Check-suspend {
     $gone
     if (-not $gone) { "suspend: still alive after Stop-Process: $((& $alive | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ')" }
 }
-# a3: does a hole land in the same composed frame as the popup it uncovers? One launch alternates (A B B A) the host
-# lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and
-# timing from the key to the first changed pixel at the popup's centre (the page is black). A hole a frame late shows
-# as the lifted arm a frame slower. GDI reads one composition per poll, so times are quantized to the display frame.
-# The app's side of the state, through the held-open stdin: EXPORTSTATE into the work folder, then the JSON.
+# --- the production-build checks (frame, ct; g2checks.ps1: place, steal) ---
+# The app's side of the state, through the held-open stdin ($cmdIn): EXPORTSTATE into the work folder, then the JSON.
 function Get-State {
     $f = Join-Path $work 'state.json'; Remove-Item $f -EA 0
-    $p.StandardInput.WriteLine("EXPORTSTATE $f"); $p.StandardInput.Flush()
+    $cmdIn.WriteLine("EXPORTSTATE $f")
     Wait-Until { Test-Path $f } 5 'EXPORTSTATE'
     Get-Content -Raw $f | ConvertFrom-Json
 }
-# The focused tab's host window from `native.hwnd`, or $null when the page is not lifted (a `main` build has no `native`).
-function Get-LiftedHost($s) { if ($s.native -and $s.native.lifted) { [IntPtr][long]$s.native.hwnd } }
+# The focused tab's host window from `native.hwnd`; $null for a build with no `native` key (`main`); throws when the key
+# is there and the page is not lifted, so an arm that never lifted fails instead of measuring the wrong thing.
+function Get-LiftedHost($s) {
+    if (-not $s.native) { return }
+    if (-not $s.native.lifted) { throw "$name`: native.lifted is false (the page is not lifted)" }
+    [IntPtr][long]$s.native.hwnd
+}
+# Waits (deadline 20 s) until a build that has `native` reports `native.lifted`; a build without it needs no wait.
+function Wait-Lifted { Wait-Until { $s = Get-State; -not $s.native -or [bool]$s.native.lifted } 20 'native.lifted (the page lifting over the pane)' }
+# Whether the page is what shows at the probe: the lifted host holds the point (it is click-through, so WindowFromPoint
+# reads the app under it), else the app is the window there.
+function Test-PageWindow($hw) { if ($hw) { [K]::Holds($hw, $pt) } else { [K]::AtHwnd($pt) -eq $h } }
 # Pushes a result series of this launch's build (`<build> <what>`) to $results, where the summary prints its stats.
 function Add-Result([string]$what, $values) {
     $k = "$name $what"
@@ -1371,15 +1380,14 @@ function Get-PopupCentre {
 # launches (-Build main=...,branch=..., A B B A); `lifted` says which window shows the page at the probe.
 function Check-frame {
     $s = Get-State; $hw = Get-LiftedHost $s
-    $want = if ($hw) { $hw } else { $h }
-    if ([K]::AtHwnd($pt) -ne $want) { throw "frame: the probe shows $([K]::At($pt)), not $(if ($hw) { 'the lifted host' } else { 'the app' })" }
+    if (-not (Test-PageWindow $hw)) { throw "frame: the probe shows $([K]::At($pt)), not $(if ($hw) { 'the lifted host' } else { 'the app' })" }
     Wait-Until { [K]::Foreground($h) } 10 'app foreground'
     $c = Get-PopupCentre
     "$name popup centre $($c.X),$($c.Y); lifted $([bool]$hw); window at probe $([K]::At($pt))"
     $res = @(); $miss = 0
     $sw = New-Object System.Diagnostics.Stopwatch
     foreach ($k in 1..$Trials) {
-        Wait-Until { [K]::AtHwnd($pt) -eq $want } 5 'page window'
+        Wait-Until { Test-PageWindow $hw } 5 'page window'
         [void](Wait-Still { [K]::Pixel($c) } 0.2 3 'black before the key')
         $sw.Restart(); [K]::Chord([byte[]]@(0x11), [byte]0x4B)
         while ([K]::Pixel($c) -eq 0 -and $sw.ElapsedMilliseconds -lt 1000) { }
@@ -1497,14 +1505,17 @@ try {
         }
         if ((Split-Path -Leaf $exes[$name]) -in 'msedge.exe', 'chrome.exe') {
             $p = Start-Process -FilePath $exes[$name] -PassThru -ArgumentList $launchArgs
+            $cmdIn = $null
         } else {
             # The commands go in on stdin, which stays open: Get-State sends EXPORTSTATE later (EOF would quit the app).
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = $exes[$name]; $psi.Arguments = $launchArgs -join ' '; $psi.UseShellExecute = $false
             $psi.RedirectStandardInput = $true
             $p = [System.Diagnostics.Process]::Start($psi)
-            foreach ($cmd in $startup) { $p.StandardInput.WriteLine($cmd) }
-            $p.StandardInput.Flush()
+            # Our own writer over the pipe, UTF-8 without a BOM (the default one follows the console code page).
+            $cmdIn = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding $false))
+            $cmdIn.AutoFlush = $true
+            foreach ($cmd in $startup) { $cmdIn.WriteLine($cmd) }
         }
         try {
             Wait-Until { [K]::FindMain($p.Id) -ne [IntPtr]::Zero } 40 'main window'
@@ -1516,7 +1527,7 @@ try {
                 $st.title = if ($hh -eq [IntPtr]::Zero) { '' } else { [K]::Title($hh) }
                 if ($st.title -eq '') { return $false }
                 $st.h = $hh
-                if (-not [K]::IsForeground($hh)) { [void][K]::Foreground($hh); [K]::Topmost($hh) }
+                if (-not [K]::Ours($hh)) { [void][K]::Foreground($hh); [K]::Topmost($hh) } # not once lifted: the host holds the foreground
                 if ($st.title -like '*welcome*') { return $false } # not navigated yet ('Welcome to Manifold', 'manifold://welcome')
                 $px = [K]::Pixel([K]::Probe($hh))
                 if ($px -eq $st.prev) { if (-not $st.since) { $st.since = Get-Date }; ((Get-Date) - $st.since).TotalSeconds -ge 1.5 }
@@ -1530,7 +1541,7 @@ try {
             }
             $pt = [K]::Probe($h)
             $pts = @($pt)
-            Start-Sleep -Milliseconds 500
+            if ($cmdIn) { Wait-Lifted }
             "at probe: $([K]::At($pt)); app $h" 
             if ($HostPixel -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
                 $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
