@@ -19,8 +19,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindowAsync, SW_MINIMIZE, SW_RESTORE,
+    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
+    SW_MINIMIZE, SW_RESTORE,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -133,13 +134,22 @@ pub(crate) fn ctrl_chord(c: char) -> io::Result<()> {
     ctrl.release()
 }
 
-/// A left click with the pointer at screen `(x, y)`; the pointer goes back where the user had it.
-pub(crate) fn click(x: i32, y: i32) -> io::Result<()> {
+/// A left click with the pointer at screen `(x, y)`, sent only when the top-level window under that point is
+/// `expect_root` (else an error and no click); the pointer goes back where the user had it. The left-up is sent even
+/// when the left-down was refused, so the button is never left held.
+pub(crate) fn click(x: i32, y: i32, expect_root: u64) -> io::Result<()> {
+    // SAFETY: plain calls.
+    let under = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) } as usize as u64;
+    if expect_root == 0 || under != expect_root {
+        return Err(io::Error::other(format!("window {under:#x} is at ({x}, {y}), not {expect_root:#x}: no click")));
+    }
     let mut before = POINT { x: 0, y: 0 };
     // SAFETY: plain calls into a local.
     let (had, moved) = unsafe { (GetCursorPos(&mut before) != 0, SetCursorPos(x, y) != 0) };
     let result = if moved {
-        send_mouse(MOUSEEVENTF_LEFTDOWN).and_then(|()| send_mouse(MOUSEEVENTF_LEFTUP))
+        let down = send_mouse(MOUSEEVENTF_LEFTDOWN);
+        let up = send_mouse(MOUSEEVENTF_LEFTUP);
+        down.and(up)
     } else {
         Err(io::Error::other("SetCursorPos refused"))
     };
@@ -150,10 +160,13 @@ pub(crate) fn click(x: i32, y: i32) -> io::Result<()> {
     result
 }
 
-/// A left click on the middle of window `h`.
+/// A left click on the middle of window `h`, which must be shown (not hidden, not parked) and on top at that point.
 pub(crate) fn click_window_centre(h: u64) -> io::Result<()> {
     let [l, t, r, b] = window_rect(h).ok_or_else(|| io::Error::other("the window has no rect"))?;
-    click((l + r) / 2, (t + b) / 2)
+    if !is_visible(h) || l <= PARKED_BELOW {
+        return Err(io::Error::other(format!("window {h:#x} is hidden or parked at ({l}, {t}): no click")));
+    }
+    click((l + r) / 2, (t + b) / 2, h)
 }
 
 pub(crate) fn foreground() -> u64 {

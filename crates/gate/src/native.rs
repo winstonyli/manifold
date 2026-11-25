@@ -220,6 +220,7 @@ impl Rig {
 
     /// Clicks the middle of the host window; an error unless the host then has the foreground. Returns its handle.
     fn click_page(&mut self, case: &str) -> io::Result<u64> {
+        self.aimed()?;
         let host = self.native()?.hwnd;
         win::click_window_centre(host)?;
         if !win::within(REACT, || win::is_foreground(host)) {
