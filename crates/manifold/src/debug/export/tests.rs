@@ -336,3 +336,15 @@ fn export_names_native_state() {
     app.page_input.native.owner = crate::native_host::Owner::Host(0x77);
     assert_eq!(app.export_state()["native"]["keyboard_owner"], "host");
 }
+
+/// `palette_text` is the Ctrl+K popup's field (not the inline `address_bar_text`), null while the popup is closed.
+#[test]
+fn export_state_gives_the_palettes_own_text() {
+    let mut app = App::default();
+    assert!(app.export_state()["palette_text"].is_null());
+    app.open_omni_popup();
+    app.omni_popup.text = "abc".into();
+    let state = app.export_state();
+    assert_eq!(state["palette_text"].as_str(), Some("abc"));
+    assert_ne!(state["address_bar_text"].as_str(), Some("abc"), "the inline bar has its own text");
+}

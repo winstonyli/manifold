@@ -1,22 +1,26 @@
 //! The window and input calls of `gate native` (`native.rs`): real input by `SendInput`, the foreground, a window's
 //! rect and clip region. Every coordinate is physical px (the stage makes the process per-monitor aware first,
-//! `per_monitor_aware`). Handles travel as `u64`, the form `EXPORTSTATE`'s `native` key carries them in.
+//! `per_monitor_aware`). Handles travel as `u64`, the form `EXPORTSTATE`'s `native` key carries them in. An input call
+//! that Windows does not take returns an error, so a case stops instead of typing into the user's desktop.
 
+use std::io;
 use std::mem::{size_of, zeroed};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn, RectInRegion};
-use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-use windows_sys::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows_sys::Win32::UI::HiDpi::{
+    AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_F24, VK_LCONTROL,
+    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    SetCursorPos, SetForegroundWindow, ShowWindowAsync, SW_MINIMIZE, SW_RESTORE,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindowAsync, SW_MINIMIZE, SW_RESTORE,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -26,32 +30,48 @@ fn hwnd(h: u64) -> HWND {
     h as usize as HWND
 }
 
-/// Makes this process per-monitor DPI aware, so every window rect and input coordinate is physical px. Once, before
-/// any window or input call.
-pub(crate) fn per_monitor_aware() {
-    // SAFETY: plain call with a constant.
-    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+/// Makes this process per-monitor (v2) DPI aware, so every window rect and input coordinate is physical px. Once,
+/// before any window or input call. A refused call is fine only when the process already is.
+pub(crate) fn per_monitor_aware() -> io::Result<()> {
+    // SAFETY: plain calls with constants.
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 {
+            return Ok(());
+        }
+        let already =
+            AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+                != 0;
+        if already {
+            Ok(())
+        } else {
+            Err(io::Error::other("the process is not per-monitor DPI aware (v2): window and input px would differ"))
+        }
+    }
+}
+
+/// Sends one input and fails when Windows took none of it (another desktop, an elevated foreground window).
+fn send(input: &INPUT) -> io::Result<()> {
+    // SAFETY: a plain call; `input` outlives it.
+    let sent = unsafe { SendInput(1, input, size_of::<INPUT>() as i32) };
+    if sent == 1 {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("SendInput took {sent} of 1 events (blocked input)")))
+    }
 }
 
 /// The key event of virtual key `vk`, with its scan code (a page reads `e.code` from it).
-fn send_key(vk: u16, up: bool) {
-    // SAFETY: a plain call; `input` is a local that outlives it.
-    unsafe {
-        let scan = MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16;
-        let ki =
-            KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 };
-        let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } };
-        SendInput(1, &input, size_of::<INPUT>() as i32);
-    }
+fn send_key(vk: u16, up: bool) -> io::Result<()> {
+    // SAFETY: a plain call.
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } as u16;
+    let flags = if up { KEYEVENTF_KEYUP } else { 0 };
+    let ki = KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+    send(&INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } })
 }
 
-fn send_mouse(flags: u32) {
-    // SAFETY: a plain call; `input` is a local that outlives it.
-    unsafe {
-        let mi = MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 };
-        let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } };
-        SendInput(1, &input, size_of::<INPUT>() as i32);
-    }
+fn send_mouse(flags: u32) -> io::Result<()> {
+    let mi = MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+    send(&INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } })
 }
 
 /// The virtual key of a typed character: a lower-case letter or a digit, the keys the stage types.
@@ -60,47 +80,80 @@ fn vk_of(c: char) -> u16 {
     u16::from(c.to_ascii_uppercase() as u8)
 }
 
-pub(crate) fn key_down(vk: u16) {
-    send_key(vk, false);
+/// A key held down: its key-up is sent by `release` or, on any other way out of the case, by the drop.
+pub(crate) struct Held {
+    vk: u16,
+    down: bool,
 }
 
-pub(crate) fn key_up(vk: u16) {
-    send_key(vk, true);
+impl Held {
+    pub(crate) fn press(vk: u16) -> io::Result<Held> {
+        send_key(vk, false)?;
+        Ok(Held { vk, down: true })
+    }
+
+    pub(crate) fn release(&mut self) -> io::Result<()> {
+        if self.down {
+            self.down = false;
+            send_key(self.vk, true)?;
+        }
+        Ok(())
+    }
 }
 
-/// The left Ctrl key, held with `key_down` and let go with `key_up`.
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
+/// The left Ctrl key.
 pub(crate) const CTRL: u16 = VK_LCONTROL;
+pub(crate) const ESCAPE: u16 = VK_ESCAPE;
 
-pub(crate) fn tap_char(c: char) {
-    key_down(vk_of(c));
-    key_up(vk_of(c));
+/// A tap of virtual key `vk`.
+pub(crate) fn tap(vk: u16) -> io::Result<()> {
+    send_key(vk, false)?;
+    send_key(vk, true)
+}
+
+pub(crate) fn tap_char(c: char) -> io::Result<()> {
+    tap(vk_of(c))
 }
 
 /// Types `text` (letters and digits) into the foreground window, one key after another.
-pub(crate) fn type_text(text: &str) {
-    text.chars().for_each(tap_char);
+pub(crate) fn type_text(text: &str) -> io::Result<()> {
+    text.chars().try_for_each(tap_char)
 }
 
-/// Ctrl+`c`, released again.
-pub(crate) fn ctrl_chord(c: char) {
-    key_down(CTRL);
-    tap_char(c);
-    key_up(CTRL);
+/// Ctrl+`c`; the Ctrl is let go again on every way out.
+pub(crate) fn ctrl_chord(c: char) -> io::Result<()> {
+    let mut ctrl = Held::press(CTRL)?;
+    tap_char(c)?;
+    ctrl.release()
 }
 
-/// A left click with the pointer at screen `(x, y)`.
-pub(crate) fn click(x: i32, y: i32) {
-    // SAFETY: a plain call.
-    unsafe { SetCursorPos(x, y) };
-    send_mouse(MOUSEEVENTF_LEFTDOWN);
-    send_mouse(MOUSEEVENTF_LEFTUP);
+/// A left click with the pointer at screen `(x, y)`; the pointer goes back where the user had it.
+pub(crate) fn click(x: i32, y: i32) -> io::Result<()> {
+    let mut before = POINT { x: 0, y: 0 };
+    // SAFETY: plain calls into a local.
+    let (had, moved) = unsafe { (GetCursorPos(&mut before) != 0, SetCursorPos(x, y) != 0) };
+    let result = if moved {
+        send_mouse(MOUSEEVENTF_LEFTDOWN).and_then(|()| send_mouse(MOUSEEVENTF_LEFTUP))
+    } else {
+        Err(io::Error::other("SetCursorPos refused"))
+    };
+    if had {
+        // SAFETY: a plain call.
+        unsafe { SetCursorPos(before.x, before.y) };
+    }
+    result
 }
 
-/// A left click on the middle of window `h`; `None` when it has no rect.
-pub(crate) fn click_window_centre(h: u64) -> Option<()> {
-    let [l, t, r, b] = window_rect(h)?;
-    click((l + r) / 2, (t + b) / 2);
-    Some(())
+/// A left click on the middle of window `h`.
+pub(crate) fn click_window_centre(h: u64) -> io::Result<()> {
+    let [l, t, r, b] = window_rect(h).ok_or_else(|| io::Error::other("the window has no rect"))?;
+    click((l + r) / 2, (t + b) / 2)
 }
 
 pub(crate) fn foreground() -> u64 {
@@ -108,14 +161,18 @@ pub(crate) fn foreground() -> u64 {
     unsafe { GetForegroundWindow() as usize as u64 }
 }
 
+/// Whether `h` is the foreground window; no window (0, as when the foreground is in transit) is never a match.
+pub(crate) fn is_foreground(h: u64) -> bool {
+    h != 0 && foreground() == h
+}
+
 /// Gives `h` the foreground. Windows lets the process that sent the last input do it, so an F24 tap (no key anyone
 /// binds) comes first. False when it still is not the foreground a moment later.
-pub(crate) fn take_foreground(h: u64) -> bool {
-    key_down(VK_F24);
-    key_up(VK_F24);
+pub(crate) fn take_foreground(h: u64) -> io::Result<bool> {
+    tap(VK_F24)?;
     // SAFETY: a plain call.
     unsafe { SetForegroundWindow(hwnd(h)) };
-    within(Duration::from_secs(2), || foreground() == h)
+    Ok(within(Duration::from_secs(2), || is_foreground(h)))
 }
 
 /// Polls `cond` until it holds or `limit` passes; whether it held. For the stage's negative and short positive
@@ -189,34 +246,23 @@ pub(crate) fn pid_of(h: u64) -> Option<u32> {
     (pid != 0).then_some(pid)
 }
 
-/// Force-kills process `pid`.
-pub(crate) fn kill(pid: u32) {
-    // SAFETY: plain calls; the handle is closed before returning.
-    unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if !handle.is_null() {
-            TerminateProcess(handle, 1);
-            CloseHandle(handle);
-        }
-    }
-}
-
 /// Whether any part of `rect` (`[left, top, right, bottom]`, relative to the window's top-left) is in the window's
 /// real region (`GetWindowRgn`; a window with none is one rectangle). `None` when the window has gone.
 pub(crate) fn rect_in_window_region(h: u64, rect: [i32; 4]) -> Option<bool> {
     let [width, height] = window_rect(h).map(|[l, t, r, b]| [r - l, b - t])?;
-    // SAFETY: plain calls; the region is deleted before returning.
+    let r = RECT { left: rect[0], top: rect[1], right: rect[2], bottom: rect[3] };
+    // SAFETY: plain calls; the regions are deleted before returning.
     unsafe {
         let region = CreateRectRgn(0, 0, 0, 0);
-        if GetWindowRgn(hwnd(h), region) == 0 {
+        let hit = if GetWindowRgn(hwnd(h), region) == 0 {
             // No region set: the whole window shows.
-            DeleteObject(region as _);
             let whole = CreateRectRgn(0, 0, width, height);
-            let hit = RectInRegion(whole, &RECT { left: rect[0], top: rect[1], right: rect[2], bottom: rect[3] });
+            let hit = RectInRegion(whole, &r);
             DeleteObject(whole as _);
-            return Some(hit != 0);
-        }
-        let hit = RectInRegion(region, &RECT { left: rect[0], top: rect[1], right: rect[2], bottom: rect[3] });
+            hit
+        } else {
+            RectInRegion(region, &r)
+        };
         DeleteObject(region as _);
         Some(hit != 0)
     }
@@ -226,12 +272,13 @@ pub(crate) fn rect_in_window_region(h: u64, rect: [i32; 4]) -> Option<bool> {
 /// pane origin (px), the left and top rounded down and the right and bottom up so the whole popup is covered.
 pub(crate) fn popup_in_host_px(rect_points: [f64; 4], ppp: f64, origin_px: [i32; 2]) -> [i32; 4] {
     let [l, t, r, b] = rect_points.map(|v| v * ppp);
-    [
-        l.floor() as i32 - origin_px[0],
-        t.floor() as i32 - origin_px[1],
-        r.ceil() as i32 - origin_px[0],
-        b.ceil() as i32 - origin_px[1],
-    ]
+    let [ox, oy] = origin_px;
+    [l.floor() as i32 - ox, t.floor() as i32 - oy, r.ceil() as i32 - ox, b.ceil() as i32 - oy]
+}
+
+/// Whether two `[left, top, right, bottom]` rects share an area.
+pub(crate) fn rects_meet(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
 #[cfg(test)]
@@ -252,5 +299,12 @@ mod tests {
     fn within_returns_at_once_when_the_condition_holds_and_gives_up_otherwise() {
         assert!(within(Duration::ZERO, || true));
         assert!(!within(Duration::from_millis(30), || false));
+    }
+
+    #[test]
+    fn no_foreground_window_matches_nothing_and_rects_meet_only_with_area() {
+        assert!(!is_foreground(0));
+        assert!(rects_meet([0, 0, 10, 10], [9, 9, 20, 20]));
+        assert!(!rects_meet([0, 0, 10, 10], [10, 0, 20, 10]));
     }
 }

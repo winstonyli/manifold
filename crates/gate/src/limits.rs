@@ -349,27 +349,78 @@ fn painters_outside_an_area_stay_listed() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// The window calls that reach into another window's thread or state (and the ones that move, show, clip or focus
+/// it). Matched as substrings, so `SendMessage` covers `SendMessageW` and `SendMessageTimeoutW`.
+const WINDOW_CALLS: [&str; 13] = [
+    "SetWindowPos",
+    "SetWindowRgn",
+    "SetForegroundWindow",
+    "MoveWindow",
+    "ShowWindow",
+    "SendMessage",
+    "SetFocus",
+    "BringWindowToTop",
+    "SetParent",
+    "DestroyWindow",
+    "SetActiveWindow",
+    "SetWindowLong",
+    "DeferWindowPos",
+];
+
+/// Calls outside `native_host/calls.rs` that are not a UI-thread call into a host window, each with why. The list
+/// only shrinks: a listed file with no call left fails.
+const WINDOW_CALLS_ALLOWED: &[(&str, &str)] = &[
+    ("manifold/src/native_host/active.rs", "WM_NCACTIVATE to the app's own window (its caption), not a host"),
+    ("manifold/src/native_host/watchdog.rs", "WM_NULL probe on the watchdog's own thread, SMTO_ABORTIFHUNG"),
+];
+
+/// The production lines of `source` (before an inline `mod tests {`) that name a `WINDOW_CALLS` entry in code: a
+/// whole-line comment and a trailing `//` comment are ignored.
+fn window_call_lines(source: &str) -> Vec<String> {
+    let production = source.lines().take(measure(source).0);
+    production
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .filter(|code| WINDOW_CALLS.iter().any(|c| code.contains(c)))
+        .map(|code| code.trim().to_owned())
+        .collect()
+}
+
 /// Window calls into a host are made on the window-call thread alone (spec §2: no UI-thread call into a host
 /// window), so a stalled host stalls that thread and never a frame. Comments may name them.
 #[test]
 fn window_calls_stay_on_the_call_thread() {
-    const CALLS: [&str; 5] = ["SetWindowPos", "SetWindowRgn", "SetForegroundWindow", "MoveWindow", "ShowWindow"];
     let mut users = Vec::new();
+    let mut allowed_hits = Vec::new();
     for (path, source) in sources().into_iter().filter(|(p, _)| p.starts_with("manifold/src/")) {
         if path == "manifold/src/native_host/calls.rs" {
             continue;
         }
-        let production = source.lines().take(measure(&source).0);
-        for line in production.filter(|l| !l.trim_start().starts_with("//")) {
-            if CALLS.iter().any(|c| line.contains(c)) {
-                users.push(format!("{path}: {}", line.trim()));
+        let lines = window_call_lines(&source);
+        match WINDOW_CALLS_ALLOWED.iter().find(|(p, _)| *p == path) {
+            Some(_) if !lines.is_empty() => allowed_hits.push(path),
+            Some(_) => {
+                users.push(format!("{path}: listed in WINDOW_CALLS_ALLOWED but calls nothing; delete its entry"))
             }
+            None => users.extend(lines.into_iter().map(|l| format!("{path}: {l}"))),
+        }
+    }
+    for (path, _) in WINDOW_CALLS_ALLOWED {
+        if !allowed_hits.iter().any(|p| p == path) && !users.iter().any(|u| u.starts_with(path)) {
+            users.push(format!("{path}: listed but not found; delete its entry"));
         }
     }
     assert!(users.is_empty(), "window calls outside native_host/calls.rs: {users:#?}");
 }
 
+#[test]
+fn the_window_call_scan_flags_a_call_and_ignores_comments() {
+    let source = "// SetWindowPos in a comment\nfn f() {\n    SendMessageW(h, 0, 0, 0); // and SetFocus here\n    \
+                  let x = 1; // BringWindowToTop\n}\n#[cfg(test)]\nmod tests {\n    SetParent();\n}";
+    assert_eq!(window_call_lines(source), ["SendMessageW(h, 0, 0, 0);"]);
+}
+
 /// The gate's copy of the watchdog's silence limit (`native::UNRESPONSIVE_AFTER_SECS`) equals the app's.
+#[cfg(windows)]
 #[test]
 fn the_gate_unresponsive_after_is_the_apps() {
     let source = std::fs::read_to_string(crates_dir().join("manifold/src/process_manager/view_io.rs")).unwrap();

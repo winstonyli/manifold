@@ -155,6 +155,8 @@ impl App {
         };
         json!({
             "address_bar_text": self.omni.text,
+            // The Ctrl+K popup's own field (`omni_popup`, empty when it opens); null while the popup is closed.
+            "palette_text": self.menus.omni_popup.open.map(|()| self.omni_popup.text.clone()),
             "suggestions": suggestions,
             "omni_matches": omni_matches,
             "group_suggestions": self.suggestions().iter().map(|s| json!({"label": s.label, "cards": s.cards})).collect::<Vec<_>>(),

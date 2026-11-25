@@ -19,13 +19,11 @@ use std::io;
 use std::time::Duration;
 
 use manifold_hosts::CEF_RUNTIME_DIR;
-use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 
 use crate::check::check;
 use crate::instance::{poll, seed_settings, Instance, STEP_TIMEOUT};
 use crate::probes::views;
-use crate::procs::{creation_time, snapshot, suspend, Proc};
+use crate::procs::{snapshot, suspend, terminate, Proc};
 use crate::windows_main::Ctx;
 
 /// How long the dead processes get to disappear after the kill.
@@ -56,21 +54,6 @@ fn alive(p: &Proc, now: &[Proc]) -> bool {
 /// Whether cleanup may kill a leftover: only the app and the engine processes this stage starts.
 fn ours(p: &Proc) -> bool {
     p.name.starts_with("manifold") || p.name.starts_with("msedgewebview2")
-}
-
-/// Force-kills `p` if it is still the process recorded (same creation time).
-fn terminate(p: &Proc) {
-    if creation_time(p.pid) != Some(p.created) {
-        return;
-    }
-    // SAFETY: plain Win32 calls; the handle is closed before returning.
-    unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, p.pid);
-        if !handle.is_null() {
-            TerminateProcess(handle, 1);
-            CloseHandle(handle);
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

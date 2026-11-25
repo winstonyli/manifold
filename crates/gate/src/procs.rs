@@ -1,5 +1,5 @@
 //! Process queries the gate's stages share: a snapshot of this user's processes, each with its creation time (an id
-//! alone is reused), a process's CPU time, and freezing one.
+//! alone is reused), a process's CPU time, and ending or freezing one.
 
 use std::mem::{size_of, zeroed};
 use std::time::Duration;
@@ -9,7 +9,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME,
+    GetProcessTimes, OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME,
+    PROCESS_TERMINATE,
 };
 
 /// A process as one snapshot saw it. `created` (FILETIME ticks) tells it from a later process that reused its id.
@@ -70,6 +71,21 @@ pub(crate) fn snapshot() -> Vec<Proc> {
         CloseHandle(snap);
     }
     out
+}
+
+/// Force-kills `p` if it is still the process recorded (same creation time).
+pub(crate) fn terminate(p: &Proc) {
+    if creation_time(p.pid) != Some(p.created) {
+        return;
+    }
+    // SAFETY: plain Win32 calls; the handle is closed before returning.
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, p.pid);
+        if !handle.is_null() {
+            TerminateProcess(handle, 1);
+            CloseHandle(handle);
+        }
+    }
 }
 
 #[link(name = "ntdll")]
