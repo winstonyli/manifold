@@ -235,7 +235,7 @@ wherever the layout puts Z and a layout without Latin letters keeps the QWERTY p
 `logical_key` text and physical code (`page_key`); `accel.rs` passes `ToUnicodeEx` under the host thread's layout
 (`typed_text`) and the event's scan code (`PhysicalKeyStatus`, which keeps Numpad0 apart from Insert), and `AppKey`
 carries the result. A test holds `chord_key` to egui-winit's own reading for every one-character text and physical
-key. (Changed 2026-11-25 from physical-only matching, which closed the tab on Ctrl+Z on AZERTY: final review F1.)
+key (character keys; a named logical key goes by its physical key, PARKED "NumLock-off numpad chords"). (Changed 2026-11-25 from physical-only matching, which closed the tab on Ctrl+Z on AZERTY: final review F1.)
 `KeyCode` gains F1, F2, F5, F12, `=`, `-`, and
 numpad `+`, `-`, `0`, with `produces_text` handling (they type text, so they count as text keys; decided o1, 2026-11-22) and the WebKit and Servo key tables checked, as the `KeyCode` docs
 require.

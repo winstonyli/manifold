@@ -76,7 +76,8 @@ pub fn key_from_scan(scan: u32, extended: bool) -> Option<KeyCode> {
 }
 
 /// The text virtual key `vk` (scan code `scan`) types on this thread's keyboard layout with the held modifiers but
-/// Ctrl, from the input-synchronized key state: winit's `logical_key`, which the app's egui reads. `None` for a key
+/// Ctrl, from the input-synchronized key state: winit's `logical_key`, which the app's egui reads (winit keeps Ctrl
+/// when Alt is held, so AltGr text differs here; no chord has Ctrl and Alt, so no claim can see it). `None` for a key
 /// that types nothing or a control character (Enter, Tab), and for a dead key. Flag 4 leaves the layout's dead-key
 /// state alone, so the page's own typing is unchanged.
 pub fn typed_text(vk: u32, scan: u32) -> Option<String> {
@@ -138,25 +139,28 @@ pub enum Route {
     Taken { key: Option<KeyCode>, return_foreground: bool },
 }
 
-/// The virtual keys whose down this handler took. An up is routed by membership, not by reclassifying under the
-/// modifiers held at up time: a chord whose Ctrl came up first must not leak its up to the page, and a key the page
-/// saw go down must not have its up swallowed because Ctrl is held now.
+/// The virtual keys whose down this handler took, each with the key it was sent to the app as. An up is routed by
+/// membership, not by reclassifying under the modifiers held at up time: a chord whose Ctrl came up first must not
+/// leak its up to the page, and a key the page saw go down must not have its up swallowed because Ctrl is held now.
+/// The up carries the down's key, not its own reading: Shift let go first turns a "+" down into an "=" up.
 #[derive(Debug, Default)]
-pub struct Taken(std::collections::HashSet<u32>);
+pub struct Taken(std::collections::HashMap<u32, Option<KeyCode>>);
 
 impl Taken {
     pub fn route(&mut self, down: bool, vk: u32, key: Option<KeyCode>, modifiers: u8) -> Route {
         if !down {
             return match classify(vk, key, 0) {
                 Verdict::Escape => Route::Escape,
-                _ if self.0.remove(&vk) => Route::Taken { key, return_foreground: false },
-                _ => Route::Page,
+                _ => match self.0.remove(&vk) {
+                    Some(key) => Route::Taken { key, return_foreground: false },
+                    None => Route::Page,
+                },
             };
         }
         match classify(vk, key, modifiers) {
             Verdict::Chord | Verdict::Shell => {
-                self.0.insert(vk);
                 let key = key.filter(|_| classify(vk, key, modifiers) == Verdict::Chord);
+                self.0.insert(vk, key);
                 Route::Taken { key, return_foreground: true }
             }
             // A down the page gets proves an earlier taken down's up was missed (it went to the app natively).
@@ -334,6 +338,22 @@ mod tests {
         assert_eq!(t.route(false, 0x5B, None, 0), Route::Taken { key: None, return_foreground: false });
         assert_eq!(t.route(true, 0x1B, Some(KeyCode::Escape), 0), Route::Escape);
         assert_eq!(t.route(false, 0x1B, Some(KeyCode::Escape), 0), Route::Escape);
+    }
+
+    #[test]
+    fn a_taken_up_carries_its_downs_key() {
+        // US Ctrl+Shift+= types "+" (NumpadAdd); Shift let go first, the up types "=" (Equal). egui must see the
+        // release of the key it saw pressed.
+        let mut t = Taken::default();
+        let plus = Some(KeyCode::NumpadAdd);
+        assert_eq!(t.route(true, 0xBB, plus, CONTROL | SHIFT), Route::Taken { key: plus, return_foreground: true });
+        let up = t.route(false, 0xBB, Some(KeyCode::Equal), CONTROL);
+        assert_eq!(up, Route::Taken { key: plus, return_foreground: false });
+        // An up whose own reading names no key still releases the down's.
+        let mut t = Taken::default();
+        let k = Some(KeyCode::KeyK);
+        t.route(true, 0x4B, k, CONTROL);
+        assert_eq!(t.route(false, 0x4B, None, 0), Route::Taken { key: k, return_foreground: false });
     }
 
     #[test]

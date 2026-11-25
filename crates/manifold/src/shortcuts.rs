@@ -618,11 +618,14 @@ mod chord_tests {
 
     /// `chord_key` must read a key as egui-winit does (`logical.or(physical)`, `egui::Key::from_name` for text), or
     /// a host would claim a chord the app's egui never fires, or let the page have one it does. Every one-character
-    /// text egui names, and some it does not, against every physical key.
+    /// text egui names, and some it does not, against every physical key. Character keys only: a named logical key
+    /// (an arrow, NumLock-off numpad keys) is read by its physical key, see PARKED "NumLock-off numpad chords".
     #[test]
     fn chord_key_reads_a_key_as_egui_does() {
         let ours_range: Vec<egui::Key> = KeyCode::ALL.iter().filter_map(|&k| egui_key(k)).collect();
-        let texts = (0x20u8..0x7F).map(|b| (b as char).to_string()).chain(["−", "é", "я", "ß", "€"].map(String::from));
+        let texts = (0x20u8..0x7F)
+            .map(|b| (b as char).to_string())
+            .chain(["−", "é", "я", "ß", "€", "⏴", "⏵", "⏶", "⏷"].map(String::from));
         for text in texts {
             for physical in KeyCode::ALL.iter().copied().map(Some).chain([None]) {
                 let egui = egui::Key::from_name(&text).or(physical.and_then(egui_key));

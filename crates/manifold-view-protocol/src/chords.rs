@@ -58,8 +58,8 @@ pub fn app_claims_chord(key: KeyCode, modifiers: u8) -> bool {
 }
 
 /// The key a press counts as for `app_claims_chord`, read the way egui reads the app's own shortcuts (egui-winit's
-/// "logical, else physical"): by `typed`, the text the key types on the current layout with every modifier but Ctrl
-/// applied (winit's `logical_key`), when that text names a key; else by `physical`. So Ctrl+Z is undo wherever the
+/// "logical, else physical"): by `typed`, the text the key types on the current layout with Ctrl removed (winit's
+/// `logical_key`, which keeps Ctrl under Alt), when that text names a key; else by `physical`. So Ctrl+Z is undo wherever the
 /// layout puts Z, and a layout without Latin letters keeps the QWERTY positions. Text naming a key no chord uses (a
 /// comma) is `None`, never its physical key. Keys that type no text (arrows, F-keys, a dead key) go by `physical`.
 pub fn chord_key(typed: Option<&str>, physical: Option<KeyCode>) -> Option<KeyCode> {
@@ -76,6 +76,11 @@ pub fn chord_key(typed: Option<&str>, physical: Option<KeyCode>) -> Option<KeyCo
         '+' => Some(K::NumpadAdd),
         // The other characters egui names a key by (`egui::Key::from_name`); none is a chord's.
         ':' | ',' | '.' | ';' | '\\' | '/' | '|' | '?' | '!' | '[' | ']' | '{' | '}' | '`' | '\'' => None,
+        // egui's arrow glyphs (no layout types them); Alt+Left and Alt+Right are chords.
+        '⏴' => Some(K::ArrowLeft),
+        '⏵' => Some(K::ArrowRight),
+        '⏶' => Some(K::ArrowUp),
+        '⏷' => Some(K::ArrowDown),
         _ => physical,
     }
 }
