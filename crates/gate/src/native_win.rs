@@ -9,7 +9,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn, RectInRegion};
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, PtInRegion, RectInRegion,
+};
 use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -19,9 +21,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-    IsWindow, IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
-    SW_MINIMIZE, SW_RESTORE,
+    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindowAsync,
+    WindowFromPoint, GA_ROOT, SW_MINIMIZE, SW_RESTORE,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -248,9 +250,25 @@ pub(crate) fn minimize(h: u64) {
     unsafe { ShowWindowAsync(hwnd(h), SW_MINIMIZE) };
 }
 
-pub(crate) fn restore(h: u64) {
+/// Restores `h` and gives it the foreground, as a click on its taskbar button does (a bare restore leaves the foreground
+/// with whatever window Windows activated on the minimize, so the app would stay inactive). False when the window
+/// does not come up or Windows refuses it the foreground.
+pub(crate) fn restore_and_activate(h: u64) -> io::Result<bool> {
     // SAFETY: a plain call.
     unsafe { ShowWindowAsync(hwnd(h), SW_RESTORE) };
+    if !within(Duration::from_secs(4), || !is_iconic(h)) {
+        return Ok(false);
+    }
+    take_foreground(h)
+}
+
+/// The foreground window as `{handle} "{title}"`, for the record.
+pub(crate) fn foreground_description() -> String {
+    let h = foreground();
+    let mut title = [0u16; 256];
+    // SAFETY: a plain call into a local buffer of the length given.
+    let len = unsafe { GetWindowTextW(hwnd(h), title.as_mut_ptr(), title.len() as i32) }.max(0) as usize;
+    format!("{h:#x} {:?}", String::from_utf16_lossy(&title[..len]))
 }
 
 /// The id of the process that owns `h`.
@@ -280,6 +298,24 @@ pub(crate) fn rect_in_window_region(h: u64, rect: [i32; 4]) -> Option<bool> {
         };
         DeleteObject(region as _);
         Some(hit != 0)
+    }
+}
+
+/// What `GetWindowRgn` says of the window, for a failed hole check: the return code (0 ERROR or no region, 1
+/// NULLREGION, 2 SIMPLEREGION, 3 COMPLEXREGION), its bounding box, and whether the centre of `rect` is in it.
+pub(crate) fn region_report(h: u64, rect: [i32; 4]) -> String {
+    // SAFETY: plain calls; the region is deleted before returning.
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        let code = GetWindowRgn(hwnd(h), region);
+        let mut b: RECT = zeroed();
+        let box_code = GetRgnBox(region, &mut b);
+        let centre = PtInRegion(region, (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2) != 0;
+        DeleteObject(region as _);
+        format!(
+            "GetWindowRgn={code} box({box_code})=[{}, {}, {}, {}] rect centre in region: {centre}",
+            b.left, b.top, b.right, b.bottom
+        )
     }
 }
 

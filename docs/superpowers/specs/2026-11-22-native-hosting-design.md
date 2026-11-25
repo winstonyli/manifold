@@ -115,9 +115,10 @@ nothing is ever lifted. The per-tab HWND is `ViewTab.hwnd`.
 exactly when:
 - `focused_view_tab()` holds, no split is open, and the pane is not `pane_waits_for_frame`;
 - `app_active` holds (§3): a background app parks its host, so the host is off-screen exactly as today
-  whenever another application is in front; a minimize moves no foreground (`app_active` stays true), Windows hides the
-  owned host itself, the 0x0 `place_native` from the `Resized` arm is a no-op on a hidden window, and the restore's
-  `Resized` re-places it;
+  whenever another application is in front; on a desktop with other windows a minimize hands the foreground to the next
+  window (`app_active` goes false), and a restore that activates the app (a taskbar click; the gate's restore does the
+  same) brings it back; Windows hides the owned host itself, the 0x0 `place_native` from the `Resized` arm is a no-op
+  on a hidden window, and the restore's `Resized` re-places it;
 - the app is not headless (`--debug-commands` lifts when it holds a real foreground, as keylat's visible runs do);
 - the tab's host has reported its HWND (only the WebView2 host does).
 
@@ -251,8 +252,9 @@ On restore, Windows shows the owned host at its final place while the app window
 taskbar. **No transitions** hides it: `DWMWA_TRANSITIONS_FORCEDISABLED` on the app window, so the app and the host
 appear and vanish together, with no constant, no timed state in `lift` and no race. manifold loses the OS minimize and
 restore animation. Spike 4 confirmed it: with transitions off no host pixel shows before the app's chrome, and with
-them on the host shows over the fading chrome for about 160 ms. A minimize fires no foreground event, so `app_active`
-holds and Windows hides the owned hosts with the app.
+them on the host shows over the fading chrome for about 160 ms. With other windows open a minimize hands the foreground
+to the next window, so `app_active` goes false; a restore that activates the app (a taskbar click, as the gate's
+restore does) brings it back. Windows hides the owned hosts with the app.
 
 
 ### 6. Tests and checks

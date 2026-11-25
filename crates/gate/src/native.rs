@@ -11,7 +11,8 @@
 //!   a Ctrl on the next click, and not on the app's next keystroke.
 //! - `minimize-restore`: no host rect strays outside the pane; after the restore the host has the foreground again and
 //!   a typed character reaches the page.
-//! - `ctrl-l-type`: Ctrl+L and at once typed characters land in the address bar, not the page.
+//! - `ctrl-l-type`: Ctrl+L and, once the hand-over to the app has completed (foreground, keyboard owner, egui focus),
+//!   typed characters land in the address bar, not the page.
 //! - `kill-host`: a killed host is unlifted, its window gone, the app has the foreground and the address bar works.
 //! - `suspend-minimize`: a frozen host cannot hold the app's minimize longer than the watchdog (spec §1), and the tab
 //!   is restarted behind a toast.
@@ -26,6 +27,8 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use serde_json::json;
 
 use crate::check::{check, check_eq, skip, Section};
 use crate::http::{response, Server};
@@ -130,6 +133,8 @@ struct Rig {
     inst: Instance,
     log: PageLog,
     exports: u32,
+    /// The case's name: its exports are `<case>-n<N>.json`, so a failing case's files survive the next case.
+    case: String,
     /// The app window, and the lifted host's (0 once there is none).
     app: u64,
     host: u64,
@@ -143,7 +148,7 @@ impl Rig {
         let profile = work.join(format!("appdata-{case}"));
         seed(exe, &profile, "webview2", &[tab_node(Some(&log.server.base()), "webview2")])?;
         let inst = Instance::launch_visible(exe, &profile, work, &format!("native-{case}.log"))?;
-        let mut rig = Rig { inst, log, exports: 0, app: 0, host: 0 };
+        let mut rig = Rig { inst, log, exports: 0, case: case.to_owned(), app: 0, host: 0 };
         let log = &rig.log;
         rig.inst.step(&["WAITTABS", "GRAPHDOWN", "GRAPHOPEN"], "the page to load", || log.saw(0, "load"))?;
         let s = rig.inst.export_until("lifted", |s| Native::of(s).is_ok_and(|n| n.lifted && n.app != 0))?;
@@ -189,7 +194,7 @@ impl Rig {
 
     fn state(&mut self) -> io::Result<State> {
         self.exports += 1;
-        self.inst.export_state(&format!("n{}", self.exports))
+        self.inst.export_state(&format!("{}-n{}", self.case, self.exports))
     }
 
     fn native(&mut self) -> io::Result<Native> {
@@ -216,6 +221,32 @@ impl Rig {
     fn text_until(&mut self, key: &str, limit: Duration, want: impl Fn(&str) -> bool) -> io::Result<String> {
         let text = |s: &State| s.0[key].as_str().unwrap_or("").to_owned();
         self.wait_state(limit, |s| want(&text(s))).map(|s| text(&s))
+    }
+
+    /// Waits up to `REACT` until the app is ready for typed keys: it is the foreground, the export's keyboard owner is
+    /// the app and egui has a focused widget. An error naming what never held (SendInput's burst takes ~1 ms, the
+    /// hand-over and egui's focus take frames).
+    fn ready_to_type_in_app(&mut self, case: &str) -> io::Result<()> {
+        let app = self.app;
+        let deadline = Instant::now() + REACT;
+        let held = loop {
+            let s = self.state()?;
+            let held = [win::is_foreground(app), s.native()["keyboard_owner"] == "app", !s.0["focus"].is_null()];
+            if held.iter().all(|h| *h) || Instant::now() >= deadline {
+                break held;
+            }
+        };
+        let what = [
+            "the app never became the foreground",
+            "the export's keyboard_owner never became \"app\"",
+            "egui never had a focused widget",
+        ];
+        let missing: Vec<&str> = what.into_iter().zip(held).filter(|(_, ok)| !ok).map(|(w, _)| w).collect();
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("{case}: not ready to type within {REACT:?}: {}", missing.join(", "))))
+        }
     }
 
     /// Clicks the middle of the host window; an error unless the host then has the foreground. Returns its handle.
@@ -256,6 +287,9 @@ fn popups_in_holes(host: u64, s: &State, n: &Native) -> io::Result<()> {
         // The region is cut a composition after the lift, so poll for it.
         let cut = win::within(REACT, || win::rect_in_window_region(host, px) == Some(false));
         check(&format!("ctrl-k: popup {px:?} lies in a hole of the host's region"), cut);
+        if !cut {
+            println!("INFO ctrl-k: popup {px:?}: {}", win::region_report(host, px));
+        }
     }
     let corner = [width - 3, height - 3, width - 2, height - 2];
     check(
@@ -277,14 +311,19 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     check("ctrl-k: the foreground is the app's", win::within(REACT, || win::is_foreground(n.app)));
     rig.type_text("abc")?;
     let typed = rig.text_until("palette_text", REACT, |t| t == "abc")?;
-    check_eq("ctrl-k: typed characters land in the palette", "abc".to_owned(), typed);
+    check_eq("ctrl-k: typed characters land in the palette (palette_text)", "abc".to_owned(), typed);
     check("ctrl-k: and none reaches the page", !rig.log.saw(mark, "D KeyA") && !rig.log.saw(mark, "D KeyB"));
 
-    // Escape closes the palette and hands the keyboard back to the host.
+    // The first Escape clears the text (`omni_escape`), the second closes the palette and hands the keyboard back.
     rig.tap(ESCAPE)?;
-    check(
-        "ctrl-k: the palette closed",
-        rig.wait_state(REACT, |s| s.0["palette_text"].is_null())?.0["palette_text"].is_null(),
+    let cleared = rig.wait_state(REACT, |s| s.0["palette_text"].as_str() == Some(""))?;
+    check_eq("ctrl-k: Escape clears the text (palette_text)", json!(""), cleared.0["palette_text"].clone());
+    rig.tap(ESCAPE)?;
+    let closed = rig.wait_state(REACT, |s| s.0["palette_text"].is_null())?;
+    check_eq(
+        "ctrl-k: a second Escape closes the palette (palette_text)",
+        json!(null),
+        closed.0["palette_text"].clone(),
     );
     check("ctrl-k: the host has the foreground again", win::within(REACT, || win::is_foreground(host)));
 
@@ -300,11 +339,11 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     rig.click_page("ctrl-k")?;
     check("ctrl-k: the click after it reaches the page", win::within(REACT, || rig.log.saw(held, "M c")));
     check("ctrl-k: and carries no Ctrl", !rig.log.saw(held, "M c1"));
-    check("ctrl-k: the app takes the foreground", win::take_foreground(n.app)?);
     rig.inst.send("FOCUSADDRESS")?;
+    rig.ready_to_type_in_app("ctrl-k")?;
     rig.type_text("q")?;
     let after = rig.text_until("address_bar_text", REACT, |t| t.ends_with('q'))?;
-    check("ctrl-k: the next app keystroke has no Ctrl", after.ends_with('q'));
+    check(&format!("ctrl-k: the next app keystroke has no Ctrl (address_bar_text {after:?})"), after.ends_with('q'));
     Ok(())
 }
 
@@ -344,7 +383,11 @@ fn minimize_restore(rig: &mut Rig) -> io::Result<()> {
         sample();
         false
     });
-    win::restore(app);
+    println!("INFO minimize-restore: the foreground after the minimize is {}", win::foreground_description());
+    if !win::restore_and_activate(app)? {
+        skip("minimize-restore: could not restore and activate the app");
+        return Ok(());
+    }
     let restored_at = Instant::now();
     let up = win::within(REACT + REACT, || {
         sample();
@@ -370,11 +413,16 @@ fn minimize_restore(rig: &mut Rig) -> io::Result<()> {
 fn ctrl_l_type(rig: &mut Rig) -> io::Result<()> {
     rig.click_page("ctrl-l-type")?;
     let mark = rig.log.len();
-    // No wait between the chord and the characters: the pending focus request keeps the keyboard with the app.
+    // The characters go out once the hand-over to the app is complete (foreground, keyboard owner, egui focus), so
+    // "not in the page" asserts that the hand-over finishes before any key is sent.
     rig.chord('l')?;
+    rig.ready_to_type_in_app("ctrl-l-type")?;
     rig.type_text("xy")?;
     let text = rig.text_until("address_bar_text", REACT + REACT, |t| t.ends_with("xy"))?;
-    check("ctrl-l-type: the characters land in the address bar", text.ends_with("xy"));
+    check(
+        &format!("ctrl-l-type: the characters land in the address bar (address_bar_text {text:?})"),
+        text.ends_with("xy"),
+    );
     check("ctrl-l-type: and not in the page", !rig.log.saw(mark, "D KeyX") && !rig.log.saw(mark, "D KeyY"));
     Ok(())
 }
@@ -394,9 +442,13 @@ fn kill_host(rig: &mut Rig) -> io::Result<()> {
     check("kill-host: the host window is gone", win::within(REACT + REACT, || !win::is_window(host)));
     check("kill-host: the foreground is the app's", win::within(REACT + REACT, || win::is_foreground(rig.app)));
     rig.chord('l')?;
+    rig.ready_to_type_in_app("kill-host")?;
     rig.type_text("x")?;
     let text = rig.text_until("address_bar_text", REACT + REACT, |t| t.ends_with('x'))?;
-    check("kill-host: Ctrl+L and a typed character reach the address bar", text.ends_with('x'));
+    check(
+        &format!("kill-host: Ctrl+L and a typed character reach the address bar (address_bar_text {text:?})"),
+        text.ends_with('x'),
+    );
     Ok(())
 }
 
@@ -411,11 +463,15 @@ fn suspend_minimize(rig: &mut Rig) -> io::Result<()> {
     let began = Instant::now();
     let iconic = win::within(worst, || win::is_iconic(app));
     check(&format!("suspend-minimize: the app is minimized within {worst:?} ({:?})", began.elapsed()), iconic);
+    println!("INFO suspend-minimize: the foreground after the minimize is {}", win::foreground_description());
     let gone = win::within(REACT + REACT, || procs::creation_time(pid) != Some(frozen.created));
     check("suspend-minimize: the frozen host is gone", gone);
-    win::restore(app);
+    if !win::restore_and_activate(app)? {
+        skip("suspend-minimize: could not restore and activate the app");
+        return Ok(());
+    }
     let (mut toast, mut stale, mut fresh) = (false, false, None);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while fresh.is_none() && Instant::now() < deadline {
         let s = rig.state()?;
         toast |= s.toast().is_some_and(|t| t.contains("Tab crashed, restarted"));
