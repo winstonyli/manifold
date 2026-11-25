@@ -22,11 +22,13 @@
 # works): it should take the foreground and keep it, its engine host never taking it.
 # -Behind (with -Visible; native hosting) waits until the page is lifted (EXPORTSTATE native.lifted), puts a borderless
 # fullscreen window over the app and takes the foreground with it, then opens a new tab (NEWTAB: a page load and a
-# hand-over arriving while another application is in front), waits for the new host window and watches 2 s more:
-# nothing the instance owns may take the foreground back. Each foreground change is classified when it happens: ours
+# hand-over arriving while another application is in front) and waits for the new host window and for the new tab
+# to be the focused node, loaded, with the page still not lifted (an inactive app cannot lift: native_host.rs), then
+# watches 2 s more, when the page's focus request would arrive: nothing the instance owns may take the foreground back. Each foreground change is classified when it happens: ours
 # when the window, or its root owner (GA_ROOTOWNER), belongs to the instance's process tree. Add -Permissive for the
-# worst case. Ends with "VERDICT behind: foreground held" (only after the lift and the new host were both seen),
-# "VERDICT behind: FAIL ..." (exit 1), or "SKIP ..." when the page never lifted or the cover could not take the foreground.
+# worst case. Ends with "VERDICT behind: foreground held" (only after the first lift, the new host window and the
+# new tab loaded behind the cover were all seen), "VERDICT behind: FAIL ..." (exit 1; also when the app lifts while
+# the cover holds the foreground, or a wait times out, naming what was missing), or "SKIP ..." when the page never lifted or the cover could not take the foreground.
 # Ends with "VERDICT foreground unchanged" or "VERDICT foreground taken by <process>" (only
 # changes to one of the instance's windows count; a change to some other app is reported but
 # not blamed on it). Kills only the processes it started.
@@ -242,8 +244,11 @@ $stateFile = Join-Path $root 'state.json'
 $stateAskedAt = $null
 $nextAsk = 0
 $newHostAt = $null
-$newLifted = $false
-$lastHwnd = $null
+$newBehind = $null
+$focusAtCover = $null
+$lastSeen = 'no state'
+$isNew = $false
+$isLoaded = $false
 if ($Behind) { $quitAt = 3600000; $endAt = $quitAt + 2000 } # set when the new host is seen (or the wait runs out)
 try {
 while ($sw.ElapsedMilliseconds -lt $endAt) {
@@ -265,7 +270,7 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
     }
     if ($Behind -and -not $liftedHost) {
         $js = Get-AppState
-        if ($js -and $js.native -and $js.native.lifted) { $liftedHost = [IntPtr][long]$js.native.hwnd; Log "behind: lifted, host 0x$($liftedHost.ToInt64().ToString('x'))" }
+        if ($js -and $js.native -and $js.native.lifted) { $focusAtCover = [string]$js.focused; $liftedHost = [IntPtr][long]$js.native.hwnd; Log "behind: lifted, host 0x$($liftedHost.ToInt64().ToString('x'))" }
         if (-not $liftedHost -and $now -ge 30000) { Skip-Run 'the page never lifted (no native.lifted in EXPORTSTATE within 30 s); -Behind has nothing to check' }
     }
     if ($Behind -and $liftedHost -and -not $cover) {
@@ -287,18 +292,30 @@ while ($sw.ElapsedMilliseconds -lt $endAt) {
         Log 'behind: NEWTAB (a page loads and a hand-over arrives while another application is in front)'
         try { $cmdIn.WriteLine('NEWTAB') } catch {}
     }
-    if ($newHost -and -not $newLifted -and -not $missing -and -not $quitSent) {
-        # The new page lifts after its host window appears, and the hand-over comes after that: wait for both.
+    if ($newHost -and -not $newBehind -and -not $missing -and -not $quitSent) {
+        # The new tab must load behind the cover: a new focused node that is loaded, with the page still not lifted (an
+        # inactive app cannot lift). A lift now would mean the app lifted while inactive.
         $js = Get-AppState
-        if ($js -and $js.native) {
-            $lastHwnd = if ($js.native.lifted) { '0x' + ([long]$js.native.hwnd).ToString('x') } else { 'not lifted' }
-            if ($js.native.lifted -and [long]$js.native.hwnd -eq $newHost.ToInt64()) {
-                $newLifted = $true; $quitAt = $now + 2000; $endAt = $quitAt + 2000
-                Log 'behind: the new tab lifted; watching 2 s more'
+        if ($js) {
+            $fid = if ($null -ne $js.focused) { [string]$js.focused } else { $null }
+            $card = @($js.cards | Where-Object { [string]$_.id -eq $fid }) | Select-Object -First 1
+            $isNew = $fid -and $fid -ne $focusAtCover
+            $isLoaded = [bool]($card -and $card.loaded)
+            $isLifted = [bool]($js.native -and $js.native.lifted)
+            $lastSeen = "focused $fid (at cover: $focusAtCover), loaded $isLoaded, lifted $isLifted"
+            if ($isNew -and $isLoaded -and $isLifted) {
+                $missing = "the app lifted while the cover held the foreground (native.hwnd 0x$(([long]$js.native.hwnd).ToString('x')))"
+                $quitAt = $now; $endAt = $quitAt + 2000
+            } elseif ($isNew -and $isLoaded) {
+                $newBehind = $fid; $quitAt = $now + 2000; $endAt = $quitAt + 2000
+                Log "behind: new tab $fid loaded behind the cover, not lifted; watching 2 s more"
             }
         }
-        if (-not $newLifted -and $now -ge $newHostAt + 30000) {
-            $missing = "the new tab's host (0x$($newHost.ToInt64().ToString('x'))) never lifted within 30 s (last native: $lastHwnd)"
+        if (-not $newBehind -and -not $missing -and $now -ge $newHostAt + 30000) {
+            $need = @()
+            if (-not $isNew) { $need += 'a new focused node' }
+            if (-not $isLoaded) { $need += 'the new node loaded' }
+            $missing = "within 30 s of the new host window, missing: $($need -join ', ') (last state: $lastSeen)"
             $quitAt = $now; $endAt = $quitAt + 2000
         }
     }
@@ -349,7 +366,7 @@ foreach ($line in ($log -split "`r?`n" | Where-Object { $_ } | Select-Object -La
 if ($Behind) {
     if ($takenBy) { Write-Output "VERDICT behind: FAIL foreground taken by $takenBy"; exit 1 }
     elseif ($missing) { Write-Output "VERDICT behind: FAIL $missing"; exit 1 }
-    else { Write-Output ("VERDICT behind: foreground held (lifted host 0x$($liftedHost.ToInt64().ToString('x')); the new host 0x$($newHost.ToInt64().ToString('x')) lifted and took over)" + $(if ($coverHeld) { '' } else { ' (the cover had lost the foreground by the end)' })) }
+    else { Write-Output ("VERDICT behind: foreground held: the new tab $newBehind loaded behind the cover (host 0x$($newHost.ToInt64().ToString('x'))) and the foreground stayed" + $(if ($coverHeld) { '' } else { ' (the cover had lost the foreground by the end)' })) }
 } elseif ($Visible) {
     Write-Output ("VERDICT visible: foreground at QUIT was $atQuitDesc" + $(if ($atQuitOwn) { ' (its own window: OK)' } else { ' (NOT its own window)' }))
 } elseif ($takenBy) { Write-Output "VERDICT foreground taken by $takenBy" } else { Write-Output 'VERDICT foreground unchanged' }
