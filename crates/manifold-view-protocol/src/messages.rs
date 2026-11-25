@@ -379,7 +379,8 @@ pub enum HostToView {
     /// host reads an answer the ask does not admit (`Ask::admits`) as `Ask::default_answer`. Never refused or
     /// coalesced by the app's send queue.
     Answer { id: u32, answer: Answer },
-    /// Hand the keyboard focus back to the app's window (the host's own window has it and the user pressed a key that is not the page's).
+    /// Hand the keyboard focus back to the app's window (the host's own window has it and the user pressed a key
+    /// that is not the page's).
     ForegroundToApp,
 }
 
@@ -839,7 +840,8 @@ pub enum ViewToHost {
     Ask { id: u32, ask: Ask },
     /// The engine took ask `id` back, or a navigation ended it: it will not take an answer.
     AskWithdrawn { id: u32 },
-    /// The host's top-level window handle (an `HWND` as a number), sent once after the window exists so the app can own it.
+    /// The host's top-level window handle (an `HWND` as a number), sent once after the window exists so the app can
+    /// own it.
     Window { hwnd: u64 },
     /// A key chord of `APP_CHORDS` the host's window took while it had the keyboard (the app owns these, the page never
     /// sees them); `modifiers` are the `modifiers` bits held, `repeat` an auto-repeat press.

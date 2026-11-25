@@ -88,18 +88,49 @@ pub(crate) struct Chord {
 /// Shift, so each `Ctrl+Shift+X` comes before its plain `Ctrl+X`, or the plain one would consume it). An action
 /// with two chords fires on the first that matches.
 pub(crate) const CHORDS: &[Chord] = {
+    use manifold_view_protocol::modifiers::{ALT, CONTROL, SHIFT};
+    use KeyCode as K;
     use Shortcut as S;
-    #[rustfmt::skip] // One action per `APP_CHORDS` row, in its order.
-    const ACTIONS: [Shortcut; APP_CHORDS.len()] = [
-        S::ReopenTab, S::NewTab, S::CloseAllLevel, S::CloseTab, S::FocusAddress, S::OpenFind,
-        S::ZoomIn, S::ZoomIn, S::ZoomOut, S::ZoomReset, S::OpenDevtools, S::PrevTab, S::NextTab,
-        S::QuickSwitch, S::NewGroup, S::ViewToggle, S::PinToggle, S::Reload, S::Reload,
-        S::RenameGroup, S::DuplicateTab, S::ShortcutsHelp, S::Back, S::Forward,
+    // Each row restates its `APP_CHORDS` chord beside the action; the loop below fails the build on any mismatch.
+    #[rustfmt::skip]
+    const ROWS: [(&[KeyCode], u8, Shortcut); APP_CHORDS.len()] = [
+        (&[K::KeyT], CONTROL | SHIFT, S::ReopenTab),
+        (&[K::KeyT], CONTROL, S::NewTab),
+        (&[K::KeyW], CONTROL | SHIFT, S::CloseAllLevel),
+        (&[K::KeyW], CONTROL, S::CloseTab),
+        (&[K::KeyL], CONTROL, S::FocusAddress),
+        (&[K::KeyF], CONTROL, S::OpenFind),
+        (&[K::Equal], CONTROL, S::ZoomIn),
+        (&[K::NumpadAdd], CONTROL, S::ZoomIn),
+        (&[K::Minus, K::NumpadSubtract], CONTROL, S::ZoomOut),
+        (&[K::Digit0, K::Numpad0], CONTROL, S::ZoomReset),
+        (&[K::F12], 0, S::OpenDevtools),
+        (&[K::Tab], CONTROL | SHIFT, S::PrevTab),
+        (&[K::Tab], CONTROL, S::NextTab),
+        (&[K::KeyK], CONTROL, S::QuickSwitch),
+        (&[K::KeyG], CONTROL | SHIFT, S::NewGroup),
+        (&[K::KeyG], CONTROL, S::ViewToggle),
+        (&[K::KeyP], CONTROL, S::PinToggle),
+        (&[K::KeyR], CONTROL, S::Reload),
+        (&[K::F5], 0, S::Reload),
+        (&[K::F2], 0, S::RenameGroup),
+        (&[K::KeyD], CONTROL, S::DuplicateTab),
+        (&[K::F1], 0, S::ShortcutsHelp),
+        (&[K::ArrowLeft], ALT, S::Back),
+        (&[K::ArrowRight], ALT, S::Forward),
     ];
-    let mut out = [Chord { entry: &APP_CHORDS[0], action: ACTIONS[0] }; APP_CHORDS.len()];
+    let mut out = [Chord { entry: &APP_CHORDS[0], action: ROWS[0].2 }; APP_CHORDS.len()];
     let mut i = 0;
     while i < out.len() {
-        out[i] = Chord { entry: &APP_CHORDS[i], action: ACTIONS[i] };
+        let (keys, modifiers, action) = ROWS[i];
+        let entry = &APP_CHORDS[i];
+        assert!(modifiers == entry.modifiers && keys.len() == entry.keys.len(), "ROWS is out of step with APP_CHORDS");
+        let mut k = 0;
+        while k < keys.len() {
+            assert!(keys[k] as u8 == entry.keys[k] as u8, "ROWS is out of step with APP_CHORDS");
+            k += 1;
+        }
+        out[i] = Chord { entry, action };
         i += 1;
     }
     &{ out }
@@ -612,23 +643,12 @@ mod chord_tests {
         }
     }
 
-    /// The pairing of `ACTIONS` with `APP_CHORDS` rows, at its ends and one row in each shape.
-    #[test]
-    fn actions_line_up_with_their_chords() {
-        let action = |key, mods| CHORDS.iter().find(|c| c.entry.keys.contains(&key) && c.entry.modifiers == mods);
-        assert_eq!(action(KeyCode::KeyT, CONTROL | SHIFT).map(|c| c.action), Some(Shortcut::ReopenTab));
-        assert_eq!(action(KeyCode::Numpad0, CONTROL).map(|c| c.action), Some(Shortcut::ZoomReset));
-        assert_eq!(action(KeyCode::NumpadAdd, CONTROL).map(|c| c.action), Some(Shortcut::ZoomIn));
-        assert_eq!(action(KeyCode::F5, 0).map(|c| c.action), Some(Shortcut::Reload));
-        assert_eq!(action(KeyCode::F1, 0).map(|c| c.action), Some(Shortcut::ShortcutsHelp));
-        assert_eq!(action(KeyCode::ArrowRight, ALT).map(|c| c.action), Some(Shortcut::Forward));
-    }
-
     /// The shortcuts `fired_shortcuts` returns in a real egui pass fed `events`.
     fn fired_in_pass(events: Vec<egui::Event>) -> Vec<Shortcut> {
         let ctx = egui::Context::default();
         let mut fired = Vec::new();
         let raw = egui::RawInput { events, ..Default::default() };
+        // egui panics if a pass drops unapplied texture uploads, so clear them.
         ctx.run_ui(raw, |ui| fired = ui.input_mut(fired_shortcuts)).textures_delta.clear();
         fired
     }
