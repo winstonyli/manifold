@@ -238,15 +238,7 @@ impl App {
     /// likewise; its engine gets no release (one outside the view clicks, page cursor spec "Cancel").
     pub(crate) fn on_window_focus(&mut self, focused: bool) {
         if !focused {
-            let held: Vec<_> = self.page_input.keys_down.iter().copied().collect();
-            for code in held {
-                self.page_key(
-                    winit::keyboard::PhysicalKey::Code(code),
-                    winit::event::ElementState::Released,
-                    None,
-                    false,
-                );
-            }
+            self.release_page_keys();
             self.cancel_connect();
             self.link.line_press = None;
             if self.interaction.dragging.is_some() {
@@ -258,6 +250,15 @@ impl App {
             // The page's press too, at the event: a minimized window runs no frame to find it unqualified, and the
             // engine must not keep the button (`pointer`).
             self.cancel_press();
+        }
+    }
+
+    /// The page gets a `KeyUp` for each key it saw go down (`keys_down`); a second call finds nothing held. Used when
+    /// the app stops being active and when the keyboard moves to a host, whose native key-ups cannot match them.
+    pub(crate) fn release_page_keys(&mut self) {
+        let held: Vec<_> = self.page_input.keys_down.iter().copied().collect();
+        for code in held {
+            self.page_key(winit::keyboard::PhysicalKey::Code(code), winit::event::ElementState::Released, None, false);
         }
     }
 

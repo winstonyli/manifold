@@ -39,17 +39,22 @@ impl App {
 
     /// Reacts to the foreground window being `hwnd`, from the hook's event or the per-frame read: the only writer of
     /// `last_foreground` and the only place a foreground change acts. On the edge to another application it runs
-    /// `on_window_focus(false)`; it always places the hosts, so a background app, which draws no frames, parks its
-    /// host. Headless it does nothing (`on_focused`).
+    /// `on_window_focus(false)`; on a host-to-app edge it settles the hand-over (`host_to_app_edge`); it always
+    /// places the hosts, so a background app, which draws no frames, parks its host. Headless it does nothing
+    /// (`on_focused`).
     pub(crate) fn note_foreground(&mut self, hwnd: u64) {
         if self.headless {
             return;
         }
+        let before = self.page_input.native.last_foreground;
         if hwnd != 0 {
             self.page_input.native.last_foreground = hwnd;
         }
         if let Some(app) = self.page_input.native.app_hwnd {
             let hosts = self.host_hwnds();
+            if hwnd == app && hosts.contains(&before) {
+                self.host_to_app_edge();
+            }
             if let Some(active) = foreground_edge(app, &hosts, self.page_input.native.app_active, hwnd) {
                 self.set_active(active);
                 if active {

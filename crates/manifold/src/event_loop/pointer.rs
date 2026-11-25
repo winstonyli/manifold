@@ -97,7 +97,7 @@ impl App {
             _ => (self.point_owner(), 0),
         };
         if let Some(id) = target {
-            let (modifiers, top) = (self.page_input.key_modifiers, self.chrome_height_px() as f64);
+            let (modifiers, top) = (self.page_modifiers(), self.chrome_height_px() as f64);
             if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
                 node.tab.send_move((x, y), top, buttons, modifiers);
             }
@@ -112,7 +112,7 @@ impl App {
     pub(crate) fn sync_page_pointer(&mut self, out: &mut egui::PlatformOutput) {
         let Some(id) = self.point_owner() else { return };
         let at = self.page_input.cursor_pos;
-        let (modifiers, top) = (self.page_input.key_modifiers, self.chrome_height_px() as f64);
+        let (modifiers, top) = (self.page_modifiers(), self.chrome_height_px() as f64);
         let idle = self.page_input.press.is_none();
         let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if idle && tab.tab.hover != Some(at) {
@@ -131,7 +131,7 @@ impl App {
         let bit = button.bit();
         let (x, y) = self.page_input.cursor_pos;
         let at = (x, y - self.chrome_height_px() as f64);
-        let modifiers = self.page_input.key_modifiers;
+        let modifiers = self.page_modifiers();
         match state {
             ElementState::Pressed => {
                 // A button already held lost its release: end that gesture, then judge this press with none.
@@ -178,7 +178,7 @@ impl App {
         self.settle_press();
         let Some(id) = self.point_owner() else { return };
         let (x, y) = self.page_input.cursor_pos;
-        let modifiers = self.page_input.key_modifiers;
+        let modifiers = self.page_modifiers();
         // Passed on in the device's own unit: each view host turns notches or pixels into its engine's unit once
         // (`ScrollDelta`).
         let delta = match delta {

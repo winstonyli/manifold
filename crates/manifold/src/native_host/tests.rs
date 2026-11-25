@@ -1,4 +1,5 @@
 use super::calls::{plan_calls, Call, PARK};
+use super::keyboard::{edge_holds, handover, keyboard_owner, modifiers_for, CHORD_HOLD};
 use super::watchdog::{probed, Silence};
 use super::*;
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
@@ -444,4 +445,222 @@ fn only_gaining_the_foreground_wakes_the_loop() {
 /// Whether `last_activity` is still the hour-old stamp the test set.
 fn stale(app: &App) -> bool {
     app.pacing.last_activity.elapsed() > Duration::from_secs(60)
+}
+
+// Keyboard owner and foreground hand-over (spec §3).
+
+const HOST2: u64 = 0x78;
+
+/// The app's window handle and a mailbox that makes no Win32 calls, so `place_native` runs on made-up handles.
+fn seat(app: &mut App) {
+    app.page_input.native.app_hwnd = Some(APP);
+    app.page_input.native.mailbox = Some(calls::Mailbox::start_with(|_| {}).0);
+}
+
+fn lift_at(hwnd: u64) -> Lift {
+    Lift { hwnd, origin_client_px: (0, 0), size_px: (800, 600), holes_px: vec![] }
+}
+
+fn owner_of(app: &App) -> Owner {
+    app.page_input.native.owner
+}
+
+fn level(app: &App) -> Option<u64> {
+    app.page_input.native.last_desired().expect("posted").host_foreground
+}
+
+fn foreground_requests(peer: &mut Peer) -> usize {
+    peer.sent().iter().filter(|m| matches!(m, manifold_view_protocol::HostToView::ForegroundToApp)).count()
+}
+
+#[test]
+fn owner_is_host_only_when_lifted_and_app_wants_no_keys() {
+    let lifted = lift_at(HOST);
+    assert_eq!(keyboard_owner(Some(&lifted), false, false), Owner::Host(HOST));
+    assert_eq!(keyboard_owner(Some(&lifted), true, false), Owner::App, "a text field or modal wants the keys");
+    assert_eq!(keyboard_owner(Some(&lifted), false, true), Owner::App, "a hold keeps the app");
+    assert_eq!(keyboard_owner(None, false, false), Owner::App, "nothing lifted");
+
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::Host(HOST));
+    app.menus.shortcuts_help_open = true;
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::App, "an open modal takes the keyboard");
+}
+
+#[test]
+fn a_focused_button_does_not_take_the_keyboard() {
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    let ctx = app.egui_ctx.clone();
+    for _ in 0..2 {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let button = ui.button("a button");
+            if !button.has_focus() {
+                button.request_focus();
+            }
+        });
+        out.textures_delta.clear();
+    }
+    assert!(ctx.memory(|m| m.focused()).is_some(), "the button holds egui's focus");
+    assert!(!app.app_wants_keyboard());
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::Host(HOST));
+}
+
+#[test]
+fn pending_focus_keeps_the_keyboard_with_the_app() {
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    app.pending_focus = Some(crate::popups::FocusTarget::Omni(crate::omnibar::Host::Graph));
+    assert!(!crate::shortcuts::text_field_has_keys(&app.egui_ctx) && !app.modal_open());
+    assert!(app.app_wants_keyboard());
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::App);
+    app.pending_focus = None;
+    app.place_native();
+    assert_eq!(owner_of(&app), Owner::Host(HOST));
+}
+
+#[test]
+fn no_handover_while_a_button_or_windows_key_is_held_or_sizing_or_inactive() {
+    let host = Owner::Host(HOST);
+    assert_eq!(handover(host, APP, APP, true, false, false), Some(host), "app in front, host owns: to the host");
+    assert_eq!(handover(host, HOST, APP, true, false, false), None, "already there");
+    assert_eq!(handover(host, HOST2, APP, true, false, false), Some(Owner::App), "another host: through the app");
+    assert_eq!(handover(Owner::App, HOST, APP, true, false, false), Some(Owner::App), "a host in front, app owns");
+    assert_eq!(handover(Owner::App, APP, APP, true, false, false), None);
+    assert_eq!(handover(Owner::App, 0, APP, true, false, false), None, "no foreground known");
+    for to in [host, Owner::App] {
+        let front = if to == host { APP } else { HOST };
+        assert_eq!(handover(to, front, APP, true, true, false), None, "a button or the Windows key is held");
+        assert_eq!(handover(to, front, APP, true, false, true), None, "a size/move or menu loop runs");
+        assert_eq!(handover(to, front, APP, false, false, false), None, "another application is in front");
+    }
+}
+
+/// A host foreground, then the app takes it back unasked, as a chord does; `key_before_edge` orders the chord's
+/// `AppKey` against the foreground edge.
+fn chord_edge(key_before_edge: bool) {
+    use manifold_view_protocol::{modifiers::CONTROL, KeyCode};
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    app.note_foreground(HOST);
+    assert_eq!(owner_of(&app), Owner::Host(HOST));
+    assert_eq!(level(&app), None, "the host already holds the foreground");
+    let key = app_key_event(KeyCode::KeyK, CONTROL, true, false).unwrap();
+    if key_before_edge {
+        app.page_input.native.app_keys.push(key.clone());
+    }
+    app.note_foreground(APP);
+    assert!(app.page_input.native.hold.is_some(), "an unrequested edge holds");
+    assert_eq!((owner_of(&app), level(&app)), (Owner::App, None));
+    if !key_before_edge {
+        app.page_input.native.app_keys.push(key);
+    }
+    app.place_native();
+    assert_eq!((owner_of(&app), level(&app)), (Owner::App, None), "the chord has not replayed");
+    app.page_input.native.drain_app_keys(&mut egui::RawInput::default());
+    assert!(app.page_input.native.hold.is_none(), "the replaying frame clears the hold");
+    app.place_native();
+    assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), Some(HOST)), "then the host gets it back");
+}
+
+#[test]
+fn unrequested_edge_holds_the_app_until_the_chord_replays() {
+    chord_edge(true);
+    chord_edge(false);
+}
+
+#[test]
+fn edge_holds_only_for_an_unrequested_buttonless_edge() {
+    assert!(edge_holds(false, false, false));
+    assert!(!edge_holds(true, false, false), "the app asked for it");
+    assert!(!edge_holds(false, true, false), "a chord replayed just now");
+    assert!(!edge_holds(false, false, true), "a page click activates the app natively");
+}
+
+#[test]
+fn hold_expires_after_250_ms() {
+    let mut native = NativeHost::default();
+    let t = Instant::now();
+    assert!(!native.holding(t));
+    native.hold = Some(t);
+    assert!(native.holding(t + CHORD_HOLD - Duration::from_millis(1)));
+    assert!(!native.holding(t + CHORD_HOLD));
+    assert_eq!(CHORD_HOLD, Duration::from_millis(250));
+}
+
+#[test]
+fn handover_to_host_releases_keys_down() {
+    use manifold_view_protocol::{modifiers::CONTROL, HostToView, InputEvent};
+    let (mut app, _id, mut peer) = lifted_app();
+    seat(&mut app);
+    app.page_input.keys_down.insert(winit::keyboard::KeyCode::KeyA);
+    app.page_input.key_modifiers = CONTROL;
+    peer.sent();
+    app.apply_handover(Owner::Host(HOST));
+    let ups =
+        |sent: &[HostToView]| sent.iter().filter(|m| matches!(m, HostToView::Input(InputEvent::KeyUp { .. }))).count();
+    assert_eq!(ups(&peer.sent()), 1, "the page gets the key-up");
+    assert!(app.page_input.keys_down.is_empty() && app.page_input.key_modifiers == 0);
+    app.apply_handover(Owner::Host(HOST));
+    assert_eq!(ups(&peer.sent()), 0, "idempotent");
+    app.place_native();
+    assert_eq!(level(&app), Some(HOST));
+}
+
+#[test]
+fn page_modifiers_follow_the_owner() {
+    use manifold_view_protocol::modifiers::{CONTROL, SHIFT};
+    assert_eq!(modifiers_for(&Owner::Host(HOST), CONTROL, SHIFT), CONTROL, "a host owner: the keys' real state");
+    assert_eq!(modifiers_for(&Owner::App, CONTROL, SHIFT), SHIFT, "the app owner: winit's");
+    let mut app = App::default();
+    app.page_input.key_modifiers = SHIFT;
+    assert_eq!(app.page_modifiers(), SHIFT);
+}
+
+#[test]
+fn rapid_ctrl_tab_hands_over_once_per_step() {
+    let (mut app, a, mut pa) = lifted_app();
+    seat(&mut app);
+    let (b, mut pb) = live_tab(&mut app, ViewKind::Webview2, "https://b/");
+    let tab = app.nodes.get_mut(&b).and_then(|n| n.as_tab_mut()).unwrap();
+    tab.tab.first_frame = FirstFrame::Framed;
+    tab.tab.hwnd = Some(HOST2);
+    app.note_foreground(HOST);
+    assert_eq!(owner_of(&app), Owner::Host(HOST));
+    foreground_requests(&mut pa);
+    foreground_requests(&mut pb);
+
+    // a -> b: through the app.
+    app.focused = Some(b);
+    app.place_native();
+    assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST2), None));
+    assert_eq!(foreground_requests(&mut pa), 1, "a is asked to give the foreground up");
+    app.place_native();
+    assert_eq!(foreground_requests(&mut pa), 0, "once per step");
+    app.note_foreground(APP);
+    assert!(app.page_input.native.hold.is_none(), "the app asked for that edge");
+    assert_eq!(level(&app), Some(HOST2));
+    app.note_foreground(HOST2);
+    assert_eq!(level(&app), Some(HOST2), "the request level stays while the host is wanted");
+
+    // b -> a.
+    app.focused = Some(a);
+    app.place_native();
+    assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), None));
+    assert_eq!(foreground_requests(&mut pb), 1);
+    app.note_foreground(APP);
+    assert_eq!(level(&app), Some(HOST));
+    app.note_foreground(HOST);
+
+    // a -> b again.
+    app.focused = Some(b);
+    app.place_native();
+    assert_eq!(foreground_requests(&mut pa), 1);
+    app.note_foreground(APP);
+    assert_eq!(level(&app), Some(HOST2));
 }

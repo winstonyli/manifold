@@ -69,6 +69,8 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     # `SetWinEventHook` (`native_host::active`): the foreground hook.
     "Win32_UI_Accessibility",
+    # `GetAsyncKeyState` (`native_host::keyboard`): buttons and modifier keys a foreground host hides from winit.
+    "Win32_UI_Input_KeyboardAndMouse",
     # `SetWindowSubclass`/`DefSubclassProc`: the caption answers `WM_NCACTIVATE` as active while a host is foreground.
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
