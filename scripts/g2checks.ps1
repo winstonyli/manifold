@@ -1,6 +1,6 @@
 # g2: window drag lag and popup open time of the production build, one build per launch (-Build main=<exe>,branch=<exe>,
 # A B B A by -Order; no toggle file). Per launch: $Trials palette opens timed as in Check-frame, and two blocks of 8
-# window moves timed as in Check-behave (lag = page minus title bar). Placement is read from the app (EXPORTSTATE
+# window moves timed with K.Drag (lag = page minus title bar). Placement is read from the app (EXPORTSTATE
 # `native`) and the OS (GetWindowRect of `native.hwnd`).
 function Check-place {
     $s = Get-State; $hw = Get-LiftedHost $s
@@ -12,7 +12,7 @@ function Check-place {
         $dx0 = $hr.L - ($o.X + [int]$s.native.origin_px[0]); $dy0 = $hr.T - ($o.Y + [int]$s.native.origin_px[1])
         "$name host $hw at $($hr.L),$($hr.T) ($($hr.R - $hr.L)x$($hr.B - $hr.T)); off the pane origin by $dx0,$dy0 px; ppp $($s.native.ppp)"
     } else { "${name}: not lifted (the page is the app's own quad)" }
-    # Geometry for the drag (Check-behave): the marker's left edge on the probe row, the pane top on the probe column.
+    # Geometry for the drag: the marker's left edge on the probe row, the pane top on the probe column.
     $wr = [K]::Bounds($h)
     $row = [K]::Row($pt.Y, $wr.L, $pt.X); $i = $row.Count - 1
     while ($i -gt 0 -and $row[$i] -eq 0) { $i-- }
