@@ -255,6 +255,8 @@ pub struct ViewTab {
     pub(crate) reenter: Reenter,
     /// The engine's open asks (`asks`), in arrival order; the front one is shown.
     pub(crate) asks: std::collections::VecDeque<PendingAsk>,
+    /// The host window's `HWND`, once it has sent `ViewToHost::Window` (`App::tab_of_hwnd`).
+    pub(crate) hwnd: Option<u64>,
 }
 
 impl ViewTab {
@@ -353,6 +355,7 @@ impl ViewTab {
             hover: None,
             reenter: Reenter::Idle,
             asks: Default::default(),
+            hwnd: None,
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -1104,6 +1107,7 @@ pub fn spawn_tab(
         hover: None,
         reenter: Reenter::Idle,
         asks: Default::default(),
+        hwnd: None,
     })
 }
 

@@ -319,6 +319,9 @@ fn main() {
     let mut last_size = (0, 0);
     let mut last_device_check = std::time::Instant::now();
 
+    // The app finds this tab by its window (`App::tab_of_hwnd`).
+    let _ = control.send(&ViewToHost::Window { hwnd: hwnd.0 as u64 });
+
     loop {
         while let Some(msg) = first_message.take().or_else(|| rx.try_recv().ok()) {
             match msg {
@@ -475,7 +478,14 @@ fn main() {
                     };
                 }
                 HostToView::Answer { id, answer } => ask::answer(&webview, &asks, id, answer),
-                HostToView::ForegroundToApp => {}
+                HostToView::ForegroundToApp => {
+                    if let Some(owner) = owner {
+                        let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                        if window::may_return_foreground(foreground.0 as isize, hwnd.0 as isize) {
+                            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(owner) };
+                        }
+                    }
+                }
                 HostToView::RestoreScroll { x, y } => {
                     let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                     let script = manifold_view_protocol::restore_scroll_script(x, y);

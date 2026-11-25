@@ -186,8 +186,18 @@ impl App {
                     tab.tab.withdraw_ask(id);
                 }
             }
-            // Task 6 handles these.
-            ViewToHost::Window { .. } | ViewToHost::AppKey { .. } => {}
+            ViewToHost::Window { hwnd } => {
+                if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
+                    tab.tab.hwnd = Some(hwnd);
+                }
+            }
+            // Only the foreground host sends these; they replay into the next frame (`NativeHost::drain_app_keys`).
+            ViewToHost::AppKey { key, modifiers, pressed, repeat } => {
+                self.page_input
+                    .native
+                    .app_keys
+                    .extend(crate::native_host::app_key_event(key, modifiers, pressed, repeat));
+            }
             ViewToHost::AudioPlayingChanged { playing } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
                     tab.audio_playing = playing;
@@ -422,5 +432,37 @@ mod tests {
                 .is_some()
         };
         assert!(by_parent(A) && !by_parent(B));
+    }
+
+    #[test]
+    fn window_message_fills_the_tab_hwnd() {
+        use crate::node::TabPayload;
+        use crate::process_manager::{ViewKind, ViewTab};
+        let mut app = App::default();
+        let (tab, _peer, feed) = ViewTab::fake_fed(ViewKind::Servo);
+        let payload = TabPayload {
+            tab,
+            url: "https://a/".into(),
+            title: String::new(),
+            can_go_back: false,
+            can_go_forward: false,
+            loading: false,
+            audio_playing: false,
+            muted: false,
+            zoom_factor: 1.0,
+            swap_target: None,
+        };
+        app.test_node(N, crate::store::model::Kind::Tab, crate::node::Runtime::Tab(Box::new(payload)));
+        let hwnd_of = |app: &App| app.nodes.get(&N).and_then(|n| n.as_tab()).and_then(|t| t.tab.hwnd);
+        assert_eq!(hwnd_of(&app), None);
+        assert_eq!(app.tab_of_hwnd(0x77), None);
+        feed.send(ViewToHost::Window { hwnd: 0x77 }).unwrap();
+        app.drain_view_ipc();
+        assert_eq!(hwnd_of(&app), Some(0x77));
+        assert_eq!(app.tab_of_hwnd(0x77), Some(N));
+        assert_eq!(app.tab_of_hwnd(0x78), None);
+        // A message for a node with no live tab changes nothing.
+        app.handle_view_message(A, ViewToHost::Window { hwnd: 0x99 });
+        assert_eq!(app.tab_of_hwnd(0x99), None);
     }
 }

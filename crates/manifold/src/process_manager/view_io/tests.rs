@@ -401,3 +401,14 @@ fn send_reports_whether_the_message_was_queued() {
     writer.shutdown();
     assert!(!writer.send(&url(0)), "closed");
 }
+
+#[test]
+fn foreground_to_app_is_queued_past_the_cap() {
+    let mut queue = SendQueue::default();
+    for n in 0..SEND_QUEUE_CAP {
+        assert!(queue.push(url(n)));
+    }
+    assert!(!queue.push(url(SEND_QUEUE_CAP)), "full");
+    assert!(queue.push(HostToView::ForegroundToApp), "the keyboard would stay with a host window the user left");
+    assert!(matches!(drain(&mut queue).last(), Some(HostToView::ForegroundToApp)));
+}

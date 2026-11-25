@@ -92,6 +92,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
+/// Whether a `ForegroundToApp` that arrives now may take the foreground back for the app: only while this host
+/// window (`own`) or no window holds it, so a late message never steals from another application. `foreground` and
+/// `own` are `HWND`s as numbers; 0 is no window.
+pub(crate) fn may_return_foreground(foreground: isize, own: isize) -> bool {
+    foreground == 0 || foreground == own
+}
+
 /// Creates the host window (see the module doc), owned by `owner` when given.
 pub fn create_host_window(owner: Option<HWND>) -> Result<HWND> {
     unsafe {
@@ -157,5 +164,13 @@ mod tests {
                 WndAction::Default
             );
         }
+    }
+
+    #[test]
+    fn late_foreground_to_app_does_nothing_when_another_app_is_in_front() {
+        let (own, other) = (0x10, 0x20);
+        assert!(may_return_foreground(own, own), "the host window is in front: hand the keyboard back");
+        assert!(may_return_foreground(0, own), "nothing is in front");
+        assert!(!may_return_foreground(other, own), "another application is in front: leave it be");
     }
 }

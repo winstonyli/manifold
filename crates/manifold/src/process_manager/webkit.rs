@@ -193,5 +193,6 @@ pub(super) fn spawn_webkit_tab(
         hover: None,
         reenter: Default::default(),
         asks: Default::default(),
+        hwnd: None,
     })
 }
