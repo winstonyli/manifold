@@ -237,13 +237,16 @@ fn client_to_screen(hwnd: u64, point: (i32, i32)) -> Option<(i32, i32)> {
 
 impl App {
     /// Posts where the host windows should be now (`lift`, with its origin in screen pixels) to the window-call
-    /// thread. Cheap: no Win32 call here. The event loop's `Moved`, `Resized` and `ScaleFactorChanged` arms and
+    /// thread. The only Win32 call here is `ClientToScreen`, and only while lifted; the window calls are the thread's.
+    /// The event loop's `Moved`, `Resized` and `ScaleFactorChanged` arms and
     /// `render_frame` call it, so every disturbance re-places the window.
     pub(crate) fn place_native(&mut self) {
         let lift = lift(self, &self.egui_ctx);
         let client = lift.as_ref().map_or((0, 0), |l| l.origin_client_px);
-        let origin_screen_px =
-            self.page_input.native.app_hwnd.and_then(|app| client_to_screen(app, client)).unwrap_or(client);
+        let origin_screen_px = match (&lift, self.page_input.native.app_hwnd) {
+            (Some(_), Some(app)) => client_to_screen(app, client).unwrap_or(client),
+            _ => client,
+        };
         let host_foreground = match (self.page_input.native.owner, &lift) {
             (Owner::Host(h), Some(l)) if l.hwnd == h => Some(h),
             _ => None,

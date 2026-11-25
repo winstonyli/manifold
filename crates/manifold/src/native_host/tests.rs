@@ -277,3 +277,44 @@ fn place_native_posts_the_lift_and_without_a_window_keeps_client_coordinates() {
     app.place_native();
     assert!(app.page_input.native.last_desired().unwrap().lift.is_none(), "an inactive app parks");
 }
+
+#[test]
+fn the_mailbox_acts_on_the_newest_post_and_ends_when_dropped() {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let wait = Duration::from_secs(10);
+    let (calls_tx, calls) = channel();
+    let (gate_tx, gate) = channel::<()>();
+    let mut first = true;
+    let (mailbox, thread) = calls::Mailbox::start_with(move |call| {
+        calls_tx.send(call.clone()).unwrap();
+        if std::mem::take(&mut first) {
+            gate.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+    });
+    let thread = thread.expect("the thread started");
+    mailbox.post(desired(1, (5, 6), vec![]));
+    // The thread is inside its first call; these two arrive before it can take either, and the second replaces the first.
+    assert_eq!(calls.recv_timeout(wait).unwrap(), region(1, vec![]));
+    mailbox.post(desired(2, (5, 6), vec![]));
+    mailbox.post(desired(3, (5, 6), vec![]));
+    gate_tx.send(()).unwrap();
+    let mut seen = vec![];
+    while seen.last() != Some(&Call::Move { hwnd: 3, x: 5, y: 6 }) {
+        seen.push(calls.recv_timeout(wait).expect("the newest post is acted on"));
+    }
+    assert!(seen.iter().all(|c| !matches!(c, Call::Move { hwnd: 2, .. } | Call::Region { hwnd: 2, .. })), "{seen:?}");
+    // Dropping the mailbox ends the thread.
+    drop(mailbox);
+    let (done_tx, done) = channel();
+    std::thread::spawn(move || done_tx.send(thread.join().is_ok()));
+    assert_eq!(done.recv_timeout(wait), Ok(true), "the thread ended");
+    assert_eq!(calls.recv_timeout(Duration::from_millis(1)), Err(RecvTimeoutError::Disconnected));
+}
+
+#[test]
+fn no_thread_starts_without_an_app_window() {
+    let mut host = NativeHost::default();
+    host.post(desired(1, (5, 6), vec![]));
+    assert!(host.mailbox.is_none(), "no app_hwnd: no thread");
+    assert_eq!(host.last_desired(), Some(&desired(1, (5, 6), vec![])));
+}

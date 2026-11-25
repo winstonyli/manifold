@@ -137,14 +137,18 @@ pub(super) struct Mailbox(Arc<Shared>);
 impl Mailbox {
     /// Starts the thread for hosts owned by the app window `app`. It keeps that handle for its life.
     pub(super) fn start(app: u64) -> Self {
+        Self::start_with(move |call| run(app, call)).0
+    }
+
+    /// `start` with the call-maker given, and the thread's handle (`None` if it did not start): the test seam.
+    pub(super) fn start_with(run: impl FnMut(&Call) + Send + 'static) -> (Self, Option<std::thread::JoinHandle<()>>) {
         let shared = Arc::new(Shared::default());
         let thread = shared.clone();
-        if let Err(err) =
-            std::thread::Builder::new().name("native-window-calls".into()).spawn(move || serve(app, &thread))
-        {
+        let spawned = std::thread::Builder::new().name("native-window-calls".into()).spawn(move || serve(&thread, run));
+        if let Err(err) = &spawned {
             eprintln!("native host: the window-call thread did not start: {err}");
         }
-        Self(shared)
+        (Self(shared), spawned.ok())
     }
 
     /// Replaces what is waiting with `desired`: the thread acts on the newest only.
@@ -162,7 +166,7 @@ impl Drop for Mailbox {
 }
 
 /// The thread: waits for a post, plans the calls from the state it last reached, and makes them.
-fn serve(app: u64, shared: &Shared) {
+fn serve(shared: &Shared, mut run: impl FnMut(&Call)) {
     let mut prev = Desired::default();
     loop {
         let next = {
@@ -178,7 +182,7 @@ fn serve(app: u64, shared: &Shared) {
             }
         };
         for call in plan_calls(&prev, &next) {
-            run(app, &call);
+            run(&call);
         }
         prev = next;
     }
