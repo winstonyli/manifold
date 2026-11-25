@@ -175,8 +175,7 @@ if ($Permissive) {
     $form.Show()
     [System.Windows.Forms.Application]::DoEvents()
     if (-not (Take-Foreground $form)) {
-        $form.Close(); $form.Dispose()
-        Remove-Item -Recurse -Force $root -EA 0
+        # The finally below closes the form (Restore-Desktop) and removes the root.
         Write-Output 'SKIP could not take the foreground for -Permissive'
         exit 0
     }
