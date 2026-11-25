@@ -5,3 +5,7 @@
 *.stackdump
 .superpowers/
 /dist
+# Claude Code: settings and hooks are tracked, its own state is not
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
