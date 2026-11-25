@@ -258,7 +258,7 @@ pub fn send_input(
             }
         }
         // One wheel event per axis (the composition API takes a single delta), in wheel units (`WheelUnits`):
-        // pixels go through the page's CSS scale, which WebView2 picks itself (`RasterizationScale`). The deltas
+        // pixels go through the page's CSS scale, which the app sets (`Resize.dpi_scale` to `RasterizationScale`). The deltas
         // already follow Windows' wheel convention (winit passes `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` through), so
         // neither is negated; a zero axis sends nothing.
         InputEvent::Scroll { x, y, delta, modifiers: mods } => unsafe {

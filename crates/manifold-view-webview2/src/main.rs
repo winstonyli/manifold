@@ -35,8 +35,8 @@ use std::time::Duration;
 use manifold_view_protocol::wake::WakeEvent;
 use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, ViewToHost};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Environment,
-    ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2_8,
+    ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller3,
+    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2_8,
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
 use webview2_com::{
@@ -196,13 +196,21 @@ fn main() {
     // unusable: a respawn would fail the same way, so they end the host with a reason rather than a panic.
     let environment = create_environment()
         .unwrap_or_else(|e| exit_fatal(&mut control, &startup_failure("create its environment", &e)));
-    let (comp_controller, controller, webview, in_private) =
-        retry_while_busy(PROFILE_RELEASE_WAIT, PROFILE_RETRY_PAUSE, || {
-            create_composition_controller(environment.clone(), hwnd)
-        })
-        .unwrap_or_else(|e| exit_fatal(&mut control, &startup_failure("create its controller", &e)));
+    let (comp_controller, controller, webview, in_private) = retry_while_busy(
+        PROFILE_RELEASE_WAIT,
+        PROFILE_RETRY_PAUSE,
+        |until| wake.wait(until),
+        || create_composition_controller(environment.clone(), hwnd),
+    )
+    .unwrap_or_else(|e| exit_fatal(&mut control, &startup_failure("create its controller", &e)));
     unsafe {
         comp_controller.SetRootVisualTarget(&root_visual).expect("set composition root visual target");
+        // The app owns the page scale (`Resize.dpi_scale`); WebView2 must not re-pick it from the monitor.
+        controller
+            .cast::<ICoreWebView2Controller3>()
+            .expect("controller3")
+            .SetShouldDetectMonitorScaleChanges(false)
+            .expect("stop monitor scale detection");
     }
 
     resize_controller(&controller, &root_visual, DEFAULT_WIDTH, DEFAULT_HEIGHT);
@@ -359,8 +367,13 @@ fn main() {
                         let _ = webview.GoForward();
                     }
                 },
-                HostToView::Resize { width, height, .. } => {
+                HostToView::Resize { width, height, dpi_scale } => {
                     window::resize(hwnd, width, height);
+                    unsafe {
+                        let _ = controller
+                            .cast::<ICoreWebView2Controller3>()
+                            .and_then(|c| c.SetRasterizationScale(dpi_scale));
+                    }
                     resize_controller(&controller, &root_visual, width, height);
                     capture.resize(width, height);
                 }
@@ -646,10 +659,13 @@ fn is_busy(err: &webview2_com::Error) -> bool {
     matches!(err, webview2_com::Error::WindowsError(e) if e.code() == ERROR_BUSY)
 }
 
-/// Runs `attempt`, and again every `pause` while it fails with `is_busy`, for up to `wait`.
+/// Runs `attempt`, and again after each busy failure (`is_busy`) for up to `wait`. Between attempts `idle` is
+/// called with the time `pause` from now; it should dispatch window messages until then (an early return only
+/// retries sooner), so the host stays responsive while it waits.
 fn retry_while_busy<T>(
     wait: Duration,
     pause: Duration,
+    mut idle: impl FnMut(std::time::Instant),
     mut attempt: impl FnMut() -> webview2_com::Result<T>,
 ) -> webview2_com::Result<T> {
     let deadline = std::time::Instant::now() + wait;
@@ -657,7 +673,7 @@ fn retry_while_busy<T>(
         match attempt() {
             Err(e) if is_busy(&e) && std::time::Instant::now() < deadline => {
                 eprintln!("jar: profile still in use, trying again");
-                std::thread::sleep(pause);
+                idle(std::time::Instant::now() + pause);
             }
             done => return done,
         }
@@ -845,20 +861,46 @@ mod tests {
     #[test]
     fn a_busy_profile_is_tried_again_until_it_frees() {
         let mut tries = 0;
-        let got = retry_while_busy(Duration::from_secs(60), Duration::ZERO, || {
-            tries += 1;
-            if tries < 3 {
-                Err(error(ERROR_BUSY))
-            } else {
-                Ok(tries)
-            }
-        });
+        let got = retry_while_busy(
+            Duration::from_secs(60),
+            Duration::ZERO,
+            |_| {},
+            || {
+                tries += 1;
+                if tries < 3 {
+                    Err(error(ERROR_BUSY))
+                } else {
+                    Ok(tries)
+                }
+            },
+        );
         assert_eq!(got.ok(), Some(3));
     }
 
     #[test]
+    fn retry_idles_once_per_busy_error() {
+        let mut tries = 0;
+        let mut idles = 0;
+        let got = retry_while_busy(
+            Duration::from_secs(60),
+            Duration::ZERO,
+            |_| idles += 1,
+            || {
+                tries += 1;
+                if tries < 3 {
+                    Err(error(ERROR_BUSY))
+                } else {
+                    Ok(tries)
+                }
+            },
+        );
+        assert_eq!(got.ok(), Some(3));
+        assert_eq!(idles, 2);
+    }
+
+    #[test]
     fn a_profile_still_busy_at_the_deadline_gives_up_saying_so() {
-        let got = retry_while_busy(Duration::ZERO, Duration::ZERO, || Err::<(), _>(error(ERROR_BUSY)));
+        let got = retry_while_busy(Duration::ZERO, Duration::ZERO, |_| {}, || Err::<(), _>(error(ERROR_BUSY)));
         let reason = startup_failure("create its controller", &got.unwrap_err());
         assert!(reason.contains("0x800700aa") && reason.contains("still in use"), "{reason}");
         assert!(!reason.contains("damaged"), "{reason}");
@@ -867,10 +909,15 @@ mod tests {
     #[test]
     fn another_error_is_not_tried_again() {
         let mut tries = 0;
-        let got = retry_while_busy(Duration::from_secs(60), Duration::ZERO, || {
-            tries += 1;
-            Err::<(), _>(error(windows::Win32::Foundation::E_ACCESSDENIED))
-        });
+        let got = retry_while_busy(
+            Duration::from_secs(60),
+            Duration::ZERO,
+            |_| {},
+            || {
+                tries += 1;
+                Err::<(), _>(error(windows::Win32::Foundation::E_ACCESSDENIED))
+            },
+        );
         assert!(got.is_err());
         assert_eq!(tries, 1);
     }

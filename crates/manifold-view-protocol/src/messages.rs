@@ -210,8 +210,8 @@ impl ScrollDelta {
 /// offscreen surface directly in those pixels), and `manifold` composites
 /// that surface 1:1 into its content quad, so a physical offset into the
 /// on-screen content is already the correct value to send. WebView2 is the
-/// one engine that keeps its own separate CSS space (it picks a
-/// `RasterizationScale` from the host monitor's DPI, so the page's CSS
+/// one engine that keeps its own separate CSS space (it sets
+/// `RasterizationScale` from `Resize.dpi_scale`, so the page's CSS
 /// viewport is the surface divided by that) — `SendMouseInput` takes the
 /// raw surface coordinate regardless, and the one remaining script-based
 /// consumer there divides by `devicePixelRatio` itself.
