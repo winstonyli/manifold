@@ -111,12 +111,14 @@ App field group (App is at `APP_FIELDS_MAX`); the per-tab HWND lives in `ViewTab
 
 `lift(&App) -> Option<Lift { hwnd, origin_screen_px, holes_px }>` is pure and returns `Some` exactly when:
 - `focused_view_tab()` holds, no split is open, and the pane is not `pane_waits_for_frame`;
-- `app_active` holds (§3): a background or minimized app parks its host, so the host is off-screen exactly as today
-  whenever another application is in front;
+- `app_active` holds (§3): a background app parks its host, so the host is off-screen exactly as today
+  whenever another application is in front; a minimize moves no foreground (`app_active` stays true), Windows hides the
+  owned host itself, the 0x0 `place_native` from the `Resized` arm is a no-op on a hidden window, and the restore's
+  `Resized` re-places it;
 - the app is not headless (`--debug-commands` lifts when it holds a real foreground, as keylat's visible runs do);
 - the tab's host has reported its HWND (only the WebView2 host does).
 
-Every disturbance (tab switch, crash, split, transition, minimize) parks the window, with no per-case code.
+Every disturbance (tab switch, crash, split, transition) parks the window, with no per-case code.
 
 The origin comes from `content_panes_points` (the source `render_frame` uses for the quad), rounded once and converted
 with `ClientToScreen`. The size has one owner, the host, through `HostToView::Resize` (`content_size_px`,
@@ -169,8 +171,9 @@ missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with
 **Rule**, evaluated each frame in `native_host`:
 
 `owner = host if lift is Some and !app_wants_keyboard, else app`, where
-`app_wants_keyboard = shortcuts::text_field_has_keys(ctx) || modal_open()` (`modal_open` already counts asks;
-`text_field_has_keys` covers Ctrl+K, the address bar, find bar and rename fields). egui's
+`app_wants_keyboard = shortcuts::text_field_has_keys(ctx) || modal_open() || pending_focus.is_some()` (`modal_open`
+already counts asks; `text_field_has_keys` covers Ctrl+K, the address bar, find bar and rename fields; a pending focus
+request keeps the keyboard with the app until its field draws). egui's
 `egui_wants_keyboard_input` is not used: it is true for any focused widget (egui `context.rs:2986`), so a clicked
 button would hold the keyboard. *(Decided m1, 2026-11-22.)*
 
@@ -288,7 +291,7 @@ below.
    parked and lifted) and draws natively (the old capture rejected these styles,
    `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`), and so does the unowned headless form; parked hosts
    of other tabs leave Alt+Tab and minimize alone; after restore the first frame arrives within two frames. Branch: a
-   taskbar button keeps `hide_from_taskbar`.
+   taskbar button keeps `hide_from_taskbar`. The unowned headless form's taskbar check is Task 3's (plan Task 3 Step 4).
 2. **stop:** `SetForegroundWindow` works on a `WS_EX_NOACTIVATE` window from the window-call thread, and from the host
    to the app after keyboard-only input. Branches: with browser accelerators off, `AcceleratorKeyPressed` still fires
    for every `APP_CHORDS` entry, Escape and an Alt chord (else accelerators stay on and the handler marks WebView2's
