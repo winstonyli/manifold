@@ -153,7 +153,7 @@ Task S*n* runs the spec's spike *n*. Every spike runs on `spike/native` in workt
   - **no-go:** name the failed stop spike, set the spec to `status: superseded-by:` a new brainstorm for the in-process DComp fallback, and park the rest of this plan in PARKED with that trigger. Tasks 1 and 2 stay on `main`.
 - [x] For each non-default branch taken, revise the spec's design text and write its rules, names and tests into the Phase 3 task it changes (Phase 3 is written for the default branches only, each spike's pass outcome): taskbar (Task 3), `MoveFocus` trigger (Task 3), accelerators (Task 10), host-death foreground (Task 8), caption (Task 8), host modifier release (Tasks 3, 10), §5 (Task 8), gate desktop (Tasks 8, 11: the `Stage::on_input_desktop` modifier, since `run()` relaunches every `Stage::work` onto the private desktop), watchdog (Task 7).
 - [x] Bring the spikes' checks to main: `lift.ps1` and `g2checks.ps1` were already there, `s5-desk-probe.ps1` copied (2026-11-25); results in deb4730a, the watchdog and `on_input_desktop` designs with the copy in the next commit.
-- [ ] Delete the spike worktree `../manifold-native-spike` and branch `spike/native` (unmerged spike commits; on request).
+- [x] Deleted the spike worktree `../manifold-native-spike` and branch `spike/native` (tip 9f180a6f, 7 unmerged commits; 2026-11-25). Spike commit ids cited above are recoverable only until git prunes them.
 
 ---
 
