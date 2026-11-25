@@ -311,7 +311,7 @@ fn page_ask_reports_the_focused_shown_ask() {
 }
 
 /// `native` says whether the focused tab's host window is lifted, which one, where (the client origin the lift
-/// asked for), the page scale, and who holds the keyboard.
+/// asked for), the holes it cuts, the page scale, and who holds the keyboard.
 #[test]
 fn export_names_native_state() {
     let mut app = App::default();
@@ -319,7 +319,8 @@ fn export_names_native_state() {
     assert_eq!(
         state["native"],
         serde_json::json!({
-            "lifted": false, "hwnd": null, "origin_px": null, "ppp": 1.0, "keyboard_owner": "app", "app_hwnd": null
+            "lifted": false, "hwnd": null, "origin_px": null, "holes_px": null, "ppp": 1.0,
+            "keyboard_owner": "app", "app_hwnd": null
         })
     );
     let (id, _peer) = crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "u");
@@ -333,6 +334,7 @@ fn export_names_native_state() {
     assert_eq!(native["lifted"], true);
     assert_eq!(native["hwnd"], 0x77);
     assert_eq!(native["origin_px"], serde_json::json!([0, app.chrome_height_px()]));
+    assert_eq!(native["holes_px"], serde_json::json!([]), "no popup, no hole");
     app.page_input.native.owner = crate::native_host::Owner::Host(0x77);
     assert_eq!(app.export_state()["native"]["keyboard_owner"], "host");
 }

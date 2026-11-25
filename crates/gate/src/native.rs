@@ -289,6 +289,7 @@ fn popups_in_holes(host: u64, s: &State, n: &Native) -> io::Result<()> {
         check(&format!("ctrl-k: popup {px:?} lies in a hole of the host's region"), cut);
         if !cut {
             println!("INFO ctrl-k: popup {px:?}: {}", win::region_report(host, px));
+            println!("INFO ctrl-k: the export's holes_px (pane-relative): {}", s.native()["holes_px"]);
         }
     }
     let corner = [width - 3, height - 3, width - 2, height - 2];

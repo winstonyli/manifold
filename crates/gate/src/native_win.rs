@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, PtInRegion, RectInRegion,
+    ClientToScreen, CreateRectRgn, DeleteObject, GetRegionData, GetRgnBox, GetWindowRgn, PtInRegion, RectInRegion,
+    RGNDATAHEADER,
 };
 use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
@@ -311,11 +312,29 @@ pub(crate) fn region_report(h: u64, rect: [i32; 4]) -> String {
         let mut b: RECT = zeroed();
         let box_code = GetRgnBox(region, &mut b);
         let centre = PtInRegion(region, (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2) != 0;
+        let rects = region_rects(region);
         DeleteObject(region as _);
         format!(
-            "GetWindowRgn={code} box({box_code})=[{}, {}, {}, {}] rect centre in region: {centre}",
+            "GetWindowRgn={code} box({box_code})=[{}, {}, {}, {}] rect centre in region: {centre}; region rects {rects:?}",
             b.left, b.top, b.right, b.bottom
         )
+    }
+}
+
+/// The rectangles a GDI region is made of (`GetRegionData`: a header, then `nCount` RECTs; u32 storage keeps them
+/// aligned), empty when the call fails.
+fn region_rects(region: windows_sys::Win32::Graphics::Gdi::HRGN) -> Vec<[i32; 4]> {
+    // SAFETY: the buffer is the size the first call asks for, and the second call fills it with a header and
+    // `nCount` RECTs starting `dwSize` bytes in.
+    unsafe {
+        let size = GetRegionData(region, 0, std::ptr::null_mut());
+        let mut data = vec![0u32; (size as usize).div_ceil(4)];
+        if size == 0 || GetRegionData(region, size, data.as_mut_ptr().cast()) != size {
+            return Vec::new();
+        }
+        let header = &*data.as_ptr().cast::<RGNDATAHEADER>();
+        let first = data.as_ptr().cast::<u8>().add(header.dwSize as usize).cast::<RECT>();
+        (0..header.nCount as usize).map(|i| *first.add(i)).map(|r| [r.left, r.top, r.right, r.bottom]).collect()
     }
 }
 
@@ -335,6 +354,22 @@ pub(crate) fn rects_meet(a: [i32; 4], b: [i32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_rects_lists_a_pane_minus_a_hole() {
+        use windows_sys::Win32::Graphics::Gdi::{CombineRgn, RGN_DIFF};
+        // SAFETY: plain GDI calls on regions created and deleted here.
+        let rects = unsafe {
+            let pane = CreateRectRgn(0, 0, 10, 10);
+            let hole = CreateRectRgn(2, 2, 8, 8);
+            CombineRgn(pane, pane, hole, RGN_DIFF);
+            let rects = region_rects(pane);
+            DeleteObject(hole as _);
+            DeleteObject(pane as _);
+            rects
+        };
+        assert_eq!(rects, [[0, 0, 10, 2], [0, 2, 2, 8], [8, 2, 10, 8], [0, 8, 10, 10]]);
+    }
 
     #[test]
     fn a_popup_maps_into_the_hosts_pixels() {

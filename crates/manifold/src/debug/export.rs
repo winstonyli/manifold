@@ -80,8 +80,9 @@ impl App {
     }
 
     /// `export_state`'s `native`: whether the focused tab's host window is lifted (from the newest `Desired`, so a
-    /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), the page scale `ppp`, who holds the
-    /// keyboard (`keyboard_owner`: `"host"` or `"app"`) and the app window's `app_hwnd`.
+    /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), the `holes_px` it cuts (pane-relative
+    /// `[left, top, right, bottom]`), the page scale `ppp`, who holds the keyboard (`keyboard_owner`: `"host"` or
+    /// `"app"`) and the app window's `app_hwnd`.
     fn native_state(&self) -> Value {
         let native = &self.page_input.native;
         let lift = native.last_desired().and_then(|d| d.lift.as_ref());
@@ -89,6 +90,7 @@ impl App {
             "lifted": lift.is_some(),
             "hwnd": lift.map(|l| l.hwnd),
             "origin_px": lift.map(|l| [l.origin_client_px.0, l.origin_client_px.1]),
+            "holes_px": lift.map(|l| l.holes_px.iter().map(|h| [h.x, h.y, h.x + h.w, h.y + h.h]).collect::<Vec<_>>()),
             "ppp": self.ppp(),
             "keyboard_owner": match native.owner {
                 crate::native_host::Owner::App => "app",
