@@ -58,7 +58,7 @@ param(
     [switch]$PresentMon,
     [string]$ClientSize,
     [switch]$HostPixel,
-    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore')][string]$Check = 'trials',
+    [ValidateSet('trials', 'behave', 'accel', 'gate', 'frame', 'framect', 'ctlat', 'focus', 'placesteal', 's1', 'handover', 'altspace', 'caption', 'hold', 'restore', 'winkeys')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -260,6 +260,19 @@ public static class K {
   // --- S3: held keys, caption, restore ---
   public static void KeyDown(byte vk) { Key(vk, false); }
   public static void KeyUp(byte vk) { Key(vk, true); }
+  // --- c1: Windows-key chords from the page ---
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  public static bool Zoomed(IntPtr h) { return IsZoomed(h); }
+  // LWin down; gapMs later (a spin: the gap is the stimulus's own timing, not a wait for a condition) the second key
+  // down and up (none when vk is 0); LWin up. Returns the ms from LWin down to the first read of `app` as the foreground,
+  // or -1 when the second key went down before it.
+  public static double WinChord(byte vk, int gapMs, IntPtr app) {
+    double t0 = NowMs(), hand = -1; Key(0x5B, false);
+    do { if (hand < 0 && GetForegroundWindow() == app) hand = NowMs() - t0; } while (NowMs() - t0 < gapMs);
+    if (vk != 0) { Key(vk, false); Key(vk, true); }
+    Key(0x5B, true);
+    return hand;
+  }
   [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t);
   [DllImport("kernel32.dll")] static extern uint GetTickCount();
   // Unix milliseconds from the precise system clock (the clock of the app's and the page's timestamps).
@@ -440,7 +453,7 @@ t.push(l);document.title=t.slice(-6).join('|');fetch('/empty.txt?e='+encodeURICo
 addEventListener('keydown',e=>L('D',e),true);addEventListener('keyup',e=>L('U',e),true);addEventListener('mousedown',e=>L('M',e),true)
 addEventListener('focus',e=>L('F',e),true);addEventListener('blur',e=>L('B',e),true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg' }[$Check] + '.html'
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; behave = 'latm'; accel = 'lat3'; gate = 'latg'; frame = 'lat2'; framect = 'latc'; ctlat = 'lat2'; focus = 'lat2'; placesteal = 'latm'; s1 = 'latg'; handover = 'lat3'; altspace = 'lat3'; caption = 'latg'; hold = 'latk'; restore = 'latg'; winkeys = 'latk' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
@@ -1141,6 +1154,60 @@ function Check-restore {
     $appBack = [bool]@($s9 | Where-Object { $_.chrome -eq $Cchrome }).Count
     $hostBack = [bool]$s9[-1].hostVisible
     $appBack; $hostBack
+}
+# Windows-key chords from the page (spike c1): the host hands the foreground to the app on a Win keydown, so the shell's
+# Win+arrow lands on the app (b1: from the host it did nothing). The hand-over runs on LWin down, before the second key
+# exists, so Down (minimize) and Up (maximize) stand for every arrow. Each scenario starts from the app restored and the
+# host foreground (a click on the probe); WinChord sends the second key `gap` ms after LWin down, and the expected window
+# state must appear within 1.5 s. `down-hold` (gap 600) outlasts the 250 ms hand-back, which must wait while Win is held.
+# `up-app` is the control: the app takes the foreground from the host (a fresh edge, so the chord lands inside the 250 ms
+# before the hand-back). `tap` is LWin alone: the Start menu (its own process) opens, Escape closes it, and the foreground
+# must come back to the host. Every scenario also checks nothing stays held: the page's last Meta event is not a keydown
+# (the host marks it handled) and winit's last mods carry no W once Win is up.
+function Check-winkeys {
+    $hw = Find-Host 'winkeys'
+    $llog = Join-Path $env:TEMP 'manifold-lift.log'; $alog = Join-Path $env:TEMP 'manifold-accel.log'
+    $scen = @(
+        @('down-0', $true, 0x28, 0, { [K]::Iconic($h) }), @('down-100', $true, 0x28, 100, { [K]::Iconic($h) }),
+        @('down-hold', $true, 0x28, 600, { [K]::Iconic($h) }), @('up', $true, 0x26, 100, { [K]::Zoomed($h) }),
+        @('up-app', $false, 0x26, 100, { [K]::Zoomed($h) }), @('tap', $true, 0, 100, $null))
+    $proc = { param($f) $p = Get-Process -Id ([K]::Pid($f)) -EA 0; if ($p) { $p.ProcessName } else { '?' } }
+    $who = { param($f) if ($f -eq $h) { 'app' } elseif ($f -eq $hw) { 'host' } elseif ($f -eq [IntPtr]::Zero) { 'none' } else { "other $(& $proc $f) '$([K]::Title($f))'" } }
+    $start = { param($f) $f -ne [IntPtr]::Zero -and (& $proc $f) -in 'StartMenuExperienceHost', 'SearchHost', 'SearchApp' }
+    "winkeys: host $hw; app rect $([K]::Rect($h))"
+    foreach ($sc in $scen) {
+        $n, $fromHost, $vk, $gap, $want = $sc
+        # Restored and foreground, the host's page under the probe, then the host foreground by a click.
+        [K]::Show($h, 9)
+        $ready = Try-Until { [void][K]::Foreground($h); [K]::IsForeground($h) -and [K]::Holds($hw, $pt) -and -not [K]::Iconic($h) -and -not [K]::Zoomed($h) } 5
+        if ($ready) { [K]::Click($pt); $ready = Try-Until { [K]::IsForeground($hw) } 2 }
+        if ($ready -and -not $fromHost) { $ready = Try-Until { [void][K]::Foreground($h); [K]::IsForeground($h) } 1 }
+        if (-not $ready) { "winkeys ${n}: start state not reached (foreground $(& $who ([K]::FgHwnd())))"; $false; continue }
+        $l0 = Log-Mark $llog; $a0 = Log-Mark $alog; $t0 = [K]::NowMs()
+        $hand = [K]::WinChord([byte]$vk, $gap, $h)
+        $fgTap = $null
+        if ($want) { $got = Try-Until { & $want } 1.5 }
+        else {
+            # Start opens on LWin up; Escape goes only to Start, and Start must be gone after it.
+            $opened = Try-Until { & $start ([K]::FgHwnd()) } 3; $fgTap = & $who ([K]::FgHwnd())
+            if ($opened) { [K]::Chord([byte[]]@(), [byte]0x1B); [void](Try-Until { -not (& $start ([K]::FgHwnd())) } 2) }
+            $got = $opened -and (Try-Until { [K]::IsForeground($hw) } 3)
+        }
+        $state = "iconic $([K]::Iconic($h)) zoomed $([K]::Zoomed($h))"
+        # A handover line inside the chord span means the app-foreground control lost the race to the hand-back.
+        $early = @(Log-Since $llog $l0 | Where-Object { $_ -match 'handover app->host sfw True' }).Count
+        $hostLines = @(Log-Since $alog $a0 | Where-Object { $_ -match 'chord vk 0x5b -> owner' })
+        # winit's mods settle after Win up: wait for a W-free last line when any line carried W.
+        $mods = { @(Log-Since $llog $l0 | ForEach-Object { [regex]::Match($_, ' winit mods (\S+)').Groups[1].Value } | Where-Object { $_ }) }
+        [void](Try-Until { $m = @(& $mods); -not $m.Count -or $m[-1] -notmatch 'W' } 0.5)
+        $m = @(& $mods); $lastMods = if ($m.Count) { $m[-1] } else { 'none logged' }
+        $meta = @(Get-PageEvents | Where-Object { ($_.t -ge $t0 - 1 -or $script:pageSrc -eq 'title') -and $_.code -in 'MetaLeft', 'MetaRight' })
+        $true
+        $handTxt = if (-not $fromHost) { 'app foreground before Win down' } elseif ($hand -ge 0) { 'app foreground {0:N1} ms after Win down' -f $hand } else { "app not foreground by the second key (gap $gap ms)" }
+        Branch "win-$n" $got "gap $gap ms; $handTxt; host hand-over lines $($hostLines.Count); hand-backs in the span $early; $(if ($fgTap) { "during the tap: $fgTap; " })after: $state, foreground $(& $who ([K]::FgHwnd()))"
+        Branch "win-held-$n" (($meta.Count -gt 0 -and $meta[-1].k -eq 'D') -or $lastMods -match 'W') "page Meta events $($meta.Count) (last $(if ($meta.Count) { $meta[-1].k } else { '-' }), source $script:pageSrc); last winit mods $lastMods"
+    }
+    [K]::Show($h, 9)
 }
 # a3: does a hole land in the same composed frame as the popup it uncovers? One launch alternates (A B B A) the host
 # lifted with holes against not lifted (today's captured quad), opening the Ctrl+K popup $Trials times per arm and

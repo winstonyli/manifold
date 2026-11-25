@@ -164,7 +164,7 @@ missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with
 `egui_wants_keyboard_input` is not used: it is true for any focused widget (egui `context.rs:2986`), so a clicked
 button would hold the keyboard. *(Decided m1, 2026-11-22.)*
 
-While `app_active` holds, no mouse button is down and no size/move or menu loop runs (`GUI_INMOVESIZE | GUI_INMENUMODE`), an owner that
+While `app_active` holds, no mouse button or Windows key is held and no size/move or menu loop runs (`GUI_INMOVESIZE | GUI_INMENUMODE`), an owner that
 differs from the foreground window gets it:
 - **app → host:** the window-call thread calls `SetForegroundWindow(host)`;
 - **host → app:** the host calls `SetForegroundWindow(app)`. It does so on `HostToView::ForegroundToApp` from the
@@ -187,6 +187,9 @@ shape and drag-and-drop stay with the app window, as today, since the host is cl
 **Chords.** A new `AcceleratorKeyPressed` handler in the host (new `crates/manifold-view-webview2/src/accel.rs`):
 - a chord: `SetHandled(true)`, forwarded, and the foreground goes to the app;
 - Escape: forwarded and not handled, so the page and the app both get it, as today;
+- a Windows key down: handled, not forwarded, and the foreground goes to the app, since the shell applies Win+arrow
+  to the foreground window and the host is no window to snap (spike c1, 2026-11-24: Win+Down was lost from the host
+  0/8, and with this 4/4);
 - anything else: left to the page.
 
 A forwarded key is `ViewToHost::AppKey { key, modifiers, pressed, repeat }`. The app replays it into the next frame's egui
