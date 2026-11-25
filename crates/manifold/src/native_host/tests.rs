@@ -136,12 +136,15 @@ fn holes_cover_a_popup_with_its_shadow_and_skip_background_layers() {
     let rect = rects[1];
     let found = holes(&ctx, pane, ppp);
     assert_eq!(found.len(), 1, "one popup meets the pane; the Background layer and the one above get none: {found:?}");
+    // The shadow is offset, so its margin is negative on some sides (the default's top and left): the hole is the
+    // popup and its shadow together, never the shadow alone.
     let margin = ctx.global_style().visuals.popup_shadow.margin();
-    let want = egui::Rect::from_min_max(
-        egui::pos2(rect.min.x - margin.left, rect.min.y - margin.top) * ppp,
-        egui::pos2(rect.max.x + margin.right, rect.max.y + margin.bottom) * ppp,
-    )
-    .translate(egui::vec2(-(pane.x as f32), -(pane.y as f32)));
+    assert!(margin.left < 0.0 || margin.top < 0.0, "the default shadow is offset: {margin:?}");
+    let shadow = egui::Rect::from_min_max(
+        egui::pos2(rect.min.x - margin.left, rect.min.y - margin.top),
+        egui::pos2(rect.max.x + margin.right, rect.max.y + margin.bottom),
+    );
+    let want = (rect.union(shadow) * ppp).translate(egui::vec2(-(pane.x as f32), -(pane.y as f32)));
     let h = found[0];
     let got = egui::Rect::from_min_size(egui::pos2(h.x as f32, h.y as f32), egui::vec2(h.w as f32, h.h as f32));
     assert!(got.contains_rect(want), "the hole {got:?} covers the popup and its shadow {want:?}");

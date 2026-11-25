@@ -209,7 +209,7 @@ pub(crate) fn visible_areas(
 }
 
 /// The cut-outs, relative to the pane at `pane_px` (window pixels), where an egui layer above the background draws
-/// over it: each area's rect grown by the popup shadow's margin, scaled by `ppp`, rounded outward and clipped to the
+/// over it: each area's rect joined with its popup shadow (the margin's positive sides), scaled by `ppp`, rounded outward and clipped to the
 /// pane. Sorted, so an unchanged set compares equal frame to frame.
 pub(crate) fn holes(ctx: &egui::Context, pane_px: RectPx, ppp: f32) -> Vec<RectPx> {
     let margin = ctx.global_style().visuals.popup_shadow.margin();
@@ -220,9 +220,10 @@ pub(crate) fn holes(ctx: &egui::Context, pane_px: RectPx, ppp: f32) -> Vec<RectP
     let mut found: Vec<RectPx> = visible_areas(ctx, |order| order != egui::Order::Background)
         .into_iter()
         .filter_map(|(_, rect)| {
+            // The shadow's offset makes its margin negative on some sides; the popup itself is never shrunk.
             let grown = egui::Rect::from_min_max(
-                rect.min - egui::vec2(margin.left, margin.top),
-                rect.max + egui::vec2(margin.right, margin.bottom),
+                rect.min - egui::vec2(margin.left.max(0.0), margin.top.max(0.0)),
+                rect.max + egui::vec2(margin.right.max(0.0), margin.bottom.max(0.0)),
             );
             let clipped = (grown * ppp).intersect(pane);
             clipped.is_positive().then(|| RectPx {

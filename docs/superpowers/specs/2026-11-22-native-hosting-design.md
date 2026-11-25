@@ -147,7 +147,8 @@ from this frame's `run_egui_frame`), on each `app_active` edge (frames stop whil
 (outside its `!self.headless` block), `ScaleFactorChanged` and `Resized` arms. Placing on every frame and move lagged the title bar by over 5 ms in 0 of 12 steps (run `2026-11-20-t1-lift-behave3`, async arm).
 
 **Holes.** The area rect of every visible egui layer whose order is not `Background` and which meets the pane, grown by
-the popup shadow margin (`popup_shadow.margin()`), in window pixels. A hole lands one composition after the app's frame (a3), so a popup can
+the positive sides of the popup shadow margin (`popup_shadow.margin()`: the shadow is offset, so some sides are negative,
+and a hole never shrinks the rect), in window pixels. A hole lands one composition after the app's frame (a3), so a popup can
 appear a frame late with the page in its place; that one frame is accepted. `Background` painting inside the pane
 cannot get a hole; `!pane_waits_for_frame` rules out the loading spinner and a shown view the crash card. A page's HTML fullscreen fills the pane, as
 today. Native
