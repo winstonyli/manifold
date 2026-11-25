@@ -145,10 +145,9 @@ forwarded press (f2), and g3's posted clicks did not reproduce it; acceptance co
 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` on the UI thread, installed before one `GetForegroundWindow` read at startup and checked against it each frame, so a
 missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with no frame needed.
 - `on_window_focus(false)` runs on the true-to-false edge of `app_active`, not on winit `Focused(false)`. A page click,
-  which makes the host foreground 0.3-2.4 ms later, cancels nothing; leaving for another application still does. The
-  hook runs headless too; the gate's `focus-loss` stage gives its window the foreground and steals it, so it sees the
-  same edge. Off
-  Windows, `app_active` is winit's `Focused`.
+  which makes the host foreground 0.3-2.4 ms later, cancels nothing; leaving for another application still does.
+  Headless and off Windows, `app_active` is winit's `Focused` (spike 5: the gate's private desktop has no foreground
+  window).
 - Every click lands on the app (the host is click-through) and activates it natively; only a press forwarded to the
   page then moves the foreground to the host (f2). A click on an egui text field leaves the app foreground, so the
   field takes the next key.
@@ -178,8 +177,8 @@ not a chord: it sets no hold, and no hand-over runs while the button is down.
 
 The hand-over is proactive: switching to a lifted tab gives its host the keyboard without a click. Before handing to a
 host, the app releases its `keys_down` to the page over CDP, as `on_window_focus(false)` does, since the host's native
-key-ups cannot match them. The other way, a chord's key-up reaches the app natively once the foreground has moved; if spike 3 finds Chromium
-leaves a modifier the host saw go down natively held when the host loses the foreground, the host releases it to the page. WebView2 activates its host on a forwarded press
+key-ups cannot match them. The other way, a chord's key-up reaches the app natively once the foreground has moved; Chromium leaves no
+modifier held when the host loses the foreground (spike 3), so the host releases nothing. WebView2 activates its host on a forwarded press
 (f2); when the owner is the app, the rule returns the foreground to it the next frame. While the host holds the foreground the app sees no key
 events, so forwarded pointer events take their modifiers from `GetAsyncKeyState` (Ctrl+wheel, Shift+click). Cursor
 shape and drag-and-drop stay with the app window, as today, since the host is click-through.
@@ -216,7 +215,7 @@ require.
 The host sets `AreBrowserAcceleratorKeysEnabled(false)`: WebView2's own windows (Ctrl+S, O, U, N, H, J) cannot open,
 and F5, F12 and zoom act only through the app, as today. The CDP key path (`page_key`) is unchanged.
 
-If spike 3 shows the app's caption going inactive while its host is foreground, a subclass of the app's window answers
+The app's caption goes inactive while its host is foreground (spike 3), so a subclass of the app's window answers
 `WM_NCACTIVATE(FALSE)` as active while `app_active` holds.
 
 ### 4. Protocol
@@ -230,15 +229,16 @@ only WebView2 uses the new messages.
 On restore, Windows shows the owned host at its final place while the app window is still animating up from the
 taskbar. **No transitions** hides it: `DWMWA_TRANSITIONS_FORCEDISABLED` on the app window, so the app and the host
 appear and vanish together, with no constant, no timed state in `lift` and no race. manifold loses the OS minimize and
-restore animation. If spike 4 shows the host still appears early, the fallback is to hold `lift` at `None` for a
-measured settle time after `app_active` returns, so the captured quad shows through the animation.
+restore animation. Spike 4 confirmed it: with transitions off no host pixel shows before the app's chrome, and with
+them on the host shows over the fading chrome for about 160 ms. A minimize fires no foreground event, so `app_active`
+holds and Windows hides the owned hosts with the app.
 
 
 ### 6. Tests and checks
 
 - A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, keyboard_owner }`.
-- **Gate stage `native`**, non-headless on the gate's private desktop (spike 5 decides whether foreground and
-  `WindowFromPoint` work there; if not, it runs on the real desktop behind the foreground-run ask): a page click makes
+- **Gate stage `native`**, non-headless on the real desktop behind the foreground-run ask (spike 5: the gate's private
+  desktop has no foreground window and refuses `SendInput`): a page click makes
   the host foreground and the page receives it; Ctrl+K cuts a hole at the popup, hands the foreground to the app, and
   characters typed right after it reach the palette and not the page;
   minimize and restore show no host outside the pane; killing the host leaves nothing placed and the
@@ -259,14 +259,15 @@ measured settle time after `app_active` returns, so the captured quad shows thro
 | Final window form, wndproc cases, owner at spawn | `manifold-view-webview2/src/window.rs`, `main.rs` | Off-screen `WS_OVERLAPPEDWINDOW` window | `hide_from_taskbar` and its call (`window.rs:115`, `main.rs:309`) unless spike 1 finds a taskbar button; the "never foreground" comments (`main.rs:245-247`, `window.rs:52-59`); "off-screen" and `WS_OVERLAPPEDWINDOW` wording, re-grepped (`window.rs:1-18,42-49`, `main.rs:184,209,227`, `ask.rs:119`, `download.rs:3`, `popup.rs:6`); `create_hidden_window` renamed |
 | No deadlock through the owner | `process_manager.rs`, host `main.rs` | The bounded events channel; the sleep in `retry_while_busy` | `EVENTS_CAP`, its back-pressure comments (`view_io.rs:26-28`, `process_manager.rs:807`); `fake_fed`'s `SyncSender` |
 | `app_claims_chord` and `APP_CHORDS` | `manifold-view-protocol` | `claims_chord`'s matching in `shortcuts.rs` | The `mods`, `key` and `codes` columns of `Chord` |
-| `app_active` | `native_host`, `event_loop/frame.rs` | winit `Focused` as the Windows focus-loss trigger | The `Focused` arm's `on_window_focus` call on Windows |
+| `app_active` | `native_host`, `event_loop/frame.rs` | winit `Focused` as the Windows focus-loss trigger | The `Focused` arm's `on_window_focus` call on Windows when not headless |
 | Docs | PARKED "Native hosting" (status line points here), "Input fidelity gaps" (F-keys, repeat and real-focus parts; its `shortcuts.rs` `CHORDS` evidence), `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, the `Focused` trigger described in `crates/gate/src/focus.rs`'s header, `on_window_focus`'s doc comment and `2026-10-07-link-gestures-design.md` | Stale lines | Stale lines |
 
 ## Spikes before building
 
 The plan's first phase is these spikes, in order, ending in a recorded go/no-go; build tasks cover only the go path; the unbounded channel and the chord
 table stand alone and may land first. Items marked **stop** are go/no-go: if one fails, work stops and the design comes
-back for the in-process DComp fallback (s3). The rest pick a branch stated above.
+back for the in-process DComp fallback (s3). The rest pick a branch stated above. Outcomes are in "Spike results"
+below.
 1. **stop:** a host created owned, `WS_POPUP` and layered still captures (frame rate within 10% of today's, correct pixels,
    parked and lifted) and draws natively (the old capture rejected these styles,
    `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`), and so does the unowned headless form; parked hosts
@@ -288,3 +289,19 @@ back for the in-process DComp fallback (s3). The rest pick a branch stated above
    watchdog kills a host that stops pumping.
 
 Spikes 2 and 6 pass on 20 of 20 trials; a hang over 2 s fails.
+
+## Spike results
+
+Recorded 2026-11-25; detail and every run in the plan's Tasks S1-S6, rows in `docs/runs.md`.
+
+| Spike | Result | Branch taken |
+|---|---|---|
+| 1 (stop) | pass | default |
+| 2 (stop) | pass, 20/20 | default |
+| 3 | answered | caption answer needed; no modifier release |
+| 4 | answered | default (§5, transitions off) |
+| 5 | fail | real desktop; headless keeps `Focused` |
+| 6 | minimize freezes, exit passes | watchdog |
+
+**Verdict: go.** Spikes 2 and 3 added §3's Alt+Space and Windows-key rules. The watchdog's design is pending a
+decision (plan Task 7).
