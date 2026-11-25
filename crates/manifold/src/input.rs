@@ -95,6 +95,15 @@ pub(crate) fn translate_key_code(key: PhysicalKey) -> Option<KeyCode> {
         WinitKeyCode::ControlRight => KeyCode::ControlRight,
         WinitKeyCode::AltLeft => KeyCode::AltLeft,
         WinitKeyCode::AltRight => KeyCode::AltRight,
+        WinitKeyCode::F1 => KeyCode::F1,
+        WinitKeyCode::F2 => KeyCode::F2,
+        WinitKeyCode::F5 => KeyCode::F5,
+        WinitKeyCode::F12 => KeyCode::F12,
+        WinitKeyCode::Equal => KeyCode::Equal,
+        WinitKeyCode::Minus => KeyCode::Minus,
+        WinitKeyCode::NumpadAdd => KeyCode::NumpadAdd,
+        WinitKeyCode::NumpadSubtract => KeyCode::NumpadSubtract,
+        WinitKeyCode::Numpad0 => KeyCode::Numpad0,
         _ => return None,
     })
 }

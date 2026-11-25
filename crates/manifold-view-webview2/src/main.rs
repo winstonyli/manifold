@@ -475,6 +475,7 @@ fn main() {
                     };
                 }
                 HostToView::Answer { id, answer } => ask::answer(&webview, &asks, id, answer),
+                HostToView::ForegroundToApp => {}
                 HostToView::RestoreScroll { x, y } => {
                     let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                     let script = manifold_view_protocol::restore_scroll_script(x, y);

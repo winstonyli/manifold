@@ -27,10 +27,14 @@ mod key_code_tests {
     use super::*;
 
     #[test]
-    fn text_keys_are_letters_digits_and_space() {
+    fn text_keys_type_one_character() {
         let text: Vec<KeyCode> = KeyCode::ALL.iter().copied().filter(|k| k.produces_text()).collect();
-        assert_eq!(text.len(), 26 + 10 + 1, "{text:?}");
+        assert_eq!(text.len(), 26 + 10 + 1 + 5, "{text:?}");
         assert!(KeyCode::KeyQ.produces_text() && KeyCode::Digit7.produces_text() && KeyCode::Space.produces_text());
+        assert!([KeyCode::Equal, KeyCode::Minus, KeyCode::NumpadAdd, KeyCode::NumpadSubtract, KeyCode::Numpad0]
+            .iter()
+            .all(|k| k.produces_text()));
+        assert!(!KeyCode::F1.produces_text() && !KeyCode::F12.produces_text());
         assert!(
             !KeyCode::Enter.produces_text() && !KeyCode::ShiftLeft.produces_text() && !KeyCode::Tab.produces_text()
         );
@@ -260,11 +264,11 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 15;
+    const RECORDED_FOR_VERSION: u32 = 16;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xb6cd_22f7_419a_5b70;
-    const HOST_TO_VIEW_VARIANTS: usize = 23;
-    const VIEW_TO_HOST_VARIANTS: usize = 20;
+    const RECORDED_FINGERPRINT: u64 = 0x6c91_61ca_0401_f37b;
+    const HOST_TO_VIEW_VARIANTS: usize = 24;
+    const VIEW_TO_HOST_VARIANTS: usize = 22;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -296,6 +300,7 @@ mod wire_shape_tests {
             HostToView::SetSettings(_) => 20,
             HostToView::QueryPageText => 21,
             HostToView::Answer { .. } => 22,
+            HostToView::ForegroundToApp => 23,
         }
     }
 
@@ -322,6 +327,8 @@ mod wire_shape_tests {
             ViewToHost::Cursor { .. } => 17,
             ViewToHost::Ask { .. } => 18,
             ViewToHost::AskWithdrawn { .. } => 19,
+            ViewToHost::Window { .. } => 20,
+            ViewToHost::AppKey { .. } => 21,
         }
     }
 
@@ -422,6 +429,7 @@ mod wire_shape_tests {
             }),
             HostToView::QueryPageText,
             HostToView::Answer { id: 3, answer: Answer::Text("typed".into()) },
+            HostToView::ForegroundToApp,
         ]
     }
 
@@ -479,6 +487,8 @@ mod wire_shape_tests {
                 },
             },
             ViewToHost::AskWithdrawn { id: 4 },
+            ViewToHost::Window { hwnd: 0x1_0000_0042 },
+            ViewToHost::AppKey { key: KeyCode::F12, modifiers: modifiers::CONTROL, pressed: true, repeat: false },
         ]
     }
 

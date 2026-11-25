@@ -333,6 +333,7 @@ fn main() {
                     }
                 }
                 HostToView::Answer { id, answer } => ask::answer(&asks, id, answer),
+                HostToView::ForegroundToApp => {}
                 HostToView::RestoreScroll { x, y } => {
                     if let Some(frame) = browser.main_frame() {
                         frame.execute_java_script(

@@ -254,6 +254,10 @@ fn key_to_gdk_keyval(key: KeyCode) -> Option<u32> {
         KeyCode::ControlRight => GDK_KEY_Control_R,
         KeyCode::AltLeft => GDK_KEY_Alt_L,
         KeyCode::AltRight => GDK_KEY_Alt_R,
+        KeyCode::F1 => GDK_KEY_F1,
+        KeyCode::F2 => GDK_KEY_F2,
+        KeyCode::F5 => GDK_KEY_F5,
+        KeyCode::F12 => GDK_KEY_F12,
         // Text keys returned above; a new non-text key lands here until it gets its own arm.
         _ => GDK_KEY_VoidSymbol,
     };

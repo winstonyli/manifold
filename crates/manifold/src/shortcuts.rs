@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::model::{Anchor, NodeId};
+use manifold_view_protocol::{AppChord, KeyCode, APP_CHORDS};
 
 /// What a global shortcut does (`App::handle_global_shortcuts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,67 +76,120 @@ pub(crate) fn help_rows() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// One key chord: egui's modifiers and key (what `consume_key` matches),
-/// the winit codes the same press arrives as on its way to a page
-/// (`claims_chord`), and what it does.
+/// One global shortcut: the keys and modifiers it is pressed with (`APP_CHORDS`, which the view hosts share so a
+/// key the app owns never reaches a page) and what it does.
+#[derive(Clone, Copy)]
 pub(crate) struct Chord {
-    pub(crate) mods: egui::Modifiers,
-    pub(crate) key: egui::Key,
-    pub(crate) codes: &'static [WinitKeyCode],
+    pub(crate) entry: &'static AppChord,
     pub(crate) action: Shortcut,
 }
 
-const CTRL_SHIFT: egui::Modifiers = egui::Modifiers { shift: true, ..egui::Modifiers::CTRL };
-
-/// Every global shortcut, in the order they are tried. egui's matching
-/// ignores an extra Shift, so each `Ctrl+Shift+X` comes before its plain
-/// `Ctrl+X`, or the plain one would consume it. An action with two chords
-/// fires on the first that matches.
-#[rustfmt::skip] // One chord per line reads as the shortcut list it is.
+/// Every global shortcut, in the order they are tried (`APP_CHORDS` order: egui's matching ignores an extra
+/// Shift, so each `Ctrl+Shift+X` comes before its plain `Ctrl+X`, or the plain one would consume it). An action
+/// with two chords fires on the first that matches.
 pub(crate) const CHORDS: &[Chord] = {
-    use egui::Key as K;
-    use egui::Modifiers as M;
     use Shortcut as S;
-    use WinitKeyCode as W;
-    &[
-        Chord { mods: CTRL_SHIFT, key: K::T, codes: &[W::KeyT], action: S::ReopenTab },
-        Chord { mods: M::CTRL, key: K::T, codes: &[W::KeyT], action: S::NewTab },
-        Chord { mods: CTRL_SHIFT, key: K::W, codes: &[W::KeyW], action: S::CloseAllLevel },
-        Chord { mods: M::CTRL, key: K::W, codes: &[W::KeyW], action: S::CloseTab },
-        Chord { mods: M::CTRL, key: K::L, codes: &[W::KeyL], action: S::FocusAddress },
-        Chord { mods: M::CTRL, key: K::F, codes: &[W::KeyF], action: S::OpenFind },
-        // `Ctrl+=` is what most keyboards send for "zoom in" (`+` needs Shift): accept both.
-        Chord { mods: M::CTRL, key: K::Equals, codes: &[W::Equal], action: S::ZoomIn },
-        Chord { mods: M::CTRL, key: K::Plus, codes: &[W::NumpadAdd], action: S::ZoomIn },
-        Chord { mods: M::CTRL, key: K::Minus, codes: &[W::Minus, W::NumpadSubtract], action: S::ZoomOut },
-        Chord { mods: M::CTRL, key: K::Num0, codes: &[W::Digit0, W::Numpad0], action: S::ZoomReset },
-        Chord { mods: M::NONE, key: K::F12, codes: &[W::F12], action: S::OpenDevtools },
-        Chord { mods: CTRL_SHIFT, key: K::Tab, codes: &[W::Tab], action: S::PrevTab },
-        Chord { mods: M::CTRL, key: K::Tab, codes: &[W::Tab], action: S::NextTab },
-        Chord { mods: M::CTRL, key: K::K, codes: &[W::KeyK], action: S::QuickSwitch },
-        Chord { mods: CTRL_SHIFT, key: K::G, codes: &[W::KeyG], action: S::NewGroup },
-        Chord { mods: M::CTRL, key: K::G, codes: &[W::KeyG], action: S::ViewToggle },
-        Chord { mods: M::CTRL, key: K::P, codes: &[W::KeyP], action: S::PinToggle },
-        Chord { mods: M::CTRL, key: K::R, codes: &[W::KeyR], action: S::Reload },
-        Chord { mods: M::NONE, key: K::F5, codes: &[W::F5], action: S::Reload },
-        Chord { mods: M::NONE, key: K::F2, codes: &[W::F2], action: S::RenameGroup },
-        Chord { mods: M::CTRL, key: K::D, codes: &[W::KeyD], action: S::DuplicateTab },
-        Chord { mods: M::NONE, key: K::F1, codes: &[W::F1], action: S::ShortcutsHelp },
-        Chord { mods: M::ALT, key: K::ArrowLeft, codes: &[W::ArrowLeft], action: S::Back },
-        Chord { mods: M::ALT, key: K::ArrowRight, codes: &[W::ArrowRight], action: S::Forward },
-    ]
+    #[rustfmt::skip] // One action per `APP_CHORDS` row, in its order.
+    const ACTIONS: [Shortcut; APP_CHORDS.len()] = [
+        S::ReopenTab, S::NewTab, S::CloseAllLevel, S::CloseTab, S::FocusAddress, S::OpenFind,
+        S::ZoomIn, S::ZoomIn, S::ZoomOut, S::ZoomReset, S::OpenDevtools, S::PrevTab, S::NextTab,
+        S::QuickSwitch, S::NewGroup, S::ViewToggle, S::PinToggle, S::Reload, S::Reload,
+        S::RenameGroup, S::DuplicateTab, S::ShortcutsHelp, S::Back, S::Forward,
+    ];
+    let mut out = [Chord { entry: &APP_CHORDS[0], action: ACTIONS[0] }; APP_CHORDS.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = Chord { entry: &APP_CHORDS[i], action: ACTIONS[i] };
+        i += 1;
+    }
+    &{ out }
 };
 
-/// Whether `code` pressed with `modifiers` (the `manifold_view_protocol::modifiers` bits) is one of `CHORDS`, so
-/// the page must not get it as well. The held Ctrl, Alt and Super must be exactly the chord's; an extra Shift is
-/// ignored when the chord needs Ctrl or Alt (as egui's matching ignores it), and is a different chord otherwise.
-pub(crate) fn claims_chord(code: WinitKeyCode, modifiers: u8) -> bool {
-    use manifold_view_protocol::modifiers::{ALT, CONTROL, SHIFT, SUPER};
-    CHORDS.iter().any(|c| {
-        let wanted = if c.mods.ctrl { CONTROL } else { 0 } | if c.mods.alt { ALT } else { 0 };
-        let mask = if wanted != 0 { CONTROL | ALT | SUPER } else { CONTROL | ALT | SUPER | SHIFT };
-        c.codes.contains(&code) && modifiers & mask == wanted
+/// The egui key a protocol key is pressed as; `None` for the six modifier keys, which are modifiers and not keys.
+pub(crate) fn egui_key(key: KeyCode) -> Option<egui::Key> {
+    use egui::Key as E;
+    use KeyCode as K;
+    Some(match key {
+        K::KeyA => E::A,
+        K::KeyB => E::B,
+        K::KeyC => E::C,
+        K::KeyD => E::D,
+        K::KeyE => E::E,
+        K::KeyF => E::F,
+        K::KeyG => E::G,
+        K::KeyH => E::H,
+        K::KeyI => E::I,
+        K::KeyJ => E::J,
+        K::KeyK => E::K,
+        K::KeyL => E::L,
+        K::KeyM => E::M,
+        K::KeyN => E::N,
+        K::KeyO => E::O,
+        K::KeyP => E::P,
+        K::KeyQ => E::Q,
+        K::KeyR => E::R,
+        K::KeyS => E::S,
+        K::KeyT => E::T,
+        K::KeyU => E::U,
+        K::KeyV => E::V,
+        K::KeyW => E::W,
+        K::KeyX => E::X,
+        K::KeyY => E::Y,
+        K::KeyZ => E::Z,
+        K::Digit0 | K::Numpad0 => E::Num0,
+        K::Digit1 => E::Num1,
+        K::Digit2 => E::Num2,
+        K::Digit3 => E::Num3,
+        K::Digit4 => E::Num4,
+        K::Digit5 => E::Num5,
+        K::Digit6 => E::Num6,
+        K::Digit7 => E::Num7,
+        K::Digit8 => E::Num8,
+        K::Digit9 => E::Num9,
+        K::Enter => E::Enter,
+        K::Backspace => E::Backspace,
+        K::Tab => E::Tab,
+        K::Space => E::Space,
+        K::Escape => E::Escape,
+        K::Delete => E::Delete,
+        K::ArrowLeft => E::ArrowLeft,
+        K::ArrowRight => E::ArrowRight,
+        K::ArrowUp => E::ArrowUp,
+        K::ArrowDown => E::ArrowDown,
+        K::Home => E::Home,
+        K::End => E::End,
+        K::PageUp => E::PageUp,
+        K::PageDown => E::PageDown,
+        K::F1 => E::F1,
+        K::F2 => E::F2,
+        K::F5 => E::F5,
+        K::F12 => E::F12,
+        K::Equal => E::Equals,
+        K::Minus | K::NumpadSubtract => E::Minus,
+        K::NumpadAdd => E::Plus,
+        K::ShiftLeft | K::ShiftRight | K::ControlLeft | K::ControlRight | K::AltLeft | K::AltRight => return None,
     })
+}
+
+/// egui's modifiers for the protocol's `modifiers` bits. Control sets `ctrl` and `command` together, as egui-winit
+/// does off macOS. Super sets nothing: no chord uses it.
+pub(crate) fn egui_modifiers(bits: u8) -> egui::Modifiers {
+    use manifold_view_protocol::modifiers::{ALT, CONTROL, SHIFT};
+    let ctrl = bits & CONTROL != 0;
+    egui::Modifiers { alt: bits & ALT != 0, ctrl, shift: bits & SHIFT != 0, mac_cmd: false, command: ctrl }
+}
+
+/// The shortcuts this pass's key events fire, in `CHORDS` order, consuming the events that fired them. An
+/// action's second chord is tried only if its first didn't fire.
+pub(crate) fn fired_shortcuts(i: &mut egui::InputState) -> Vec<Shortcut> {
+    let mut fired = Vec::new();
+    for c in CHORDS {
+        let key = egui_key(c.entry.keys[0]).expect("a chord key is not a modifier");
+        if !fired.contains(&c.action) && i.consume_key(egui_modifiers(c.entry.modifiers), key) {
+            fired.push(c.action);
+        }
+    }
+    fired
 }
 
 /// Whether a text field had keyboard focus as this pass's input arrived (`text_field_has_keys`).
@@ -175,16 +229,7 @@ impl App {
     /// through as a plain `T` keypress the way an unhandled key would
     /// (see `window_event`'s `KeyboardInput` arm). Order and chords: `CHORDS`.
     pub(crate) fn handle_global_shortcuts(&mut self, ui: &mut egui::Ui) {
-        let fired: Vec<Shortcut> = ui.input_mut(|i| {
-            let mut fired = Vec::new();
-            for c in CHORDS {
-                // An action's second chord is tried only if its first didn't fire, as `a || b` did.
-                if !fired.contains(&c.action) && i.consume_key(c.mods, c.key) {
-                    fired.push(c.action);
-                }
-            }
-            fired
-        });
+        let fired = ui.input_mut(fired_shortcuts);
         for shortcut in fired {
             self.run_shortcut(shortcut);
         }
@@ -525,112 +570,89 @@ impl App {
 
 #[cfg(test)]
 mod chord_tests {
-    use manifold_view_protocol::modifiers::{CONTROL, SHIFT};
+    use manifold_view_protocol::app_claims_chord;
+    use manifold_view_protocol::modifiers::{ALT, CONTROL, SHIFT};
 
     use super::*;
 
     #[test]
     fn shortcut_chords_are_claimed_and_page_chords_are_not() {
-        assert!(claims_chord(WinitKeyCode::KeyW, CONTROL));
-        assert!(claims_chord(WinitKeyCode::KeyT, CONTROL | SHIFT));
-        assert!(claims_chord(WinitKeyCode::F5, 0));
-        assert!(!claims_chord(WinitKeyCode::KeyC, CONTROL), "copy is the page's");
-        assert!(!claims_chord(WinitKeyCode::KeyW, 0), "a plain W is typing");
-        assert!(!claims_chord(WinitKeyCode::F5, SHIFT));
+        assert!(app_claims_chord(KeyCode::KeyW, CONTROL));
+        assert!(app_claims_chord(KeyCode::KeyT, CONTROL | SHIFT));
+        assert!(app_claims_chord(KeyCode::F5, 0));
+        assert!(!app_claims_chord(KeyCode::KeyC, CONTROL), "copy is the page's");
+        assert!(!app_claims_chord(KeyCode::KeyW, 0), "a plain W is typing");
+        assert!(!app_claims_chord(KeyCode::F5, SHIFT));
     }
 
     #[test]
     fn alt_left_and_right_are_back_and_forward_and_claimed_only_with_alt() {
-        use manifold_view_protocol::modifiers::ALT;
-        let action = |key| CHORDS.iter().find(|c| c.key == key && c.mods == egui::Modifiers::ALT).map(|c| c.action);
-        assert_eq!(action(egui::Key::ArrowLeft), Some(Shortcut::Back));
-        assert_eq!(action(egui::Key::ArrowRight), Some(Shortcut::Forward));
-        for code in [WinitKeyCode::ArrowLeft, WinitKeyCode::ArrowRight] {
-            assert!(claims_chord(code, ALT));
-            assert!(claims_chord(code, ALT | SHIFT), "an extra Shift is ignored, as egui's matching ignores it");
-            assert!(!claims_chord(code, 0), "a plain arrow is the page's (and the graph's)");
-            assert!(!claims_chord(code, CONTROL), "Ctrl+arrow is a word jump");
-            assert!(!claims_chord(code, CONTROL | ALT));
-        }
-    }
-
-    /// `claims_chord` as it was before the table, kept verbatim as the reference.
-    fn claims_chord_before(code: WinitKeyCode, modifiers: u8) -> bool {
-        use WinitKeyCode::*;
-        if modifiers & manifold_view_protocol::modifiers::CONTROL != 0 {
-            matches!(
-                code,
-                KeyT | KeyW
-                    | KeyL
-                    | KeyF
-                    | KeyD
-                    | KeyP
-                    | KeyK
-                    | KeyG
-                    | KeyR
-                    | Tab
-                    | Equal
-                    | NumpadAdd
-                    | Minus
-                    | NumpadSubtract
-                    | Digit0
-                    | Numpad0
-            )
-        } else {
-            modifiers == 0 && matches!(code, F1 | F2 | F5 | F12)
-        }
-    }
-
-    #[test]
-    fn the_table_claims_exactly_the_chords_it_did_before() {
-        use WinitKeyCode::*;
-        let codes = [
-            KeyA,
-            KeyD,
-            KeyF,
-            KeyG,
-            KeyK,
-            KeyL,
-            KeyP,
-            KeyR,
-            KeyT,
-            KeyW,
-            KeyZ,
-            Tab,
-            Equal,
-            NumpadAdd,
-            Minus,
-            NumpadSubtract,
-            Digit0,
-            Digit1,
-            Numpad0,
-            F1,
-            F2,
-            F3,
-            F5,
-            F12,
-            Enter,
-            Escape,
-        ];
-        let m = CONTROL | SHIFT;
-        for code in codes {
-            for mods in [0, CONTROL, SHIFT, m] {
-                assert_eq!(claims_chord(code, mods), claims_chord_before(code, mods), "{code:?} {mods:#x}");
-            }
+        let action = |key| CHORDS.iter().find(|c| c.entry.keys == [key] && c.entry.modifiers == ALT).map(|c| c.action);
+        assert_eq!(action(KeyCode::ArrowLeft), Some(Shortcut::Back));
+        assert_eq!(action(KeyCode::ArrowRight), Some(Shortcut::Forward));
+        for code in [KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            assert!(app_claims_chord(code, ALT));
+            assert!(app_claims_chord(code, ALT | SHIFT), "an extra Shift is ignored, as egui's matching ignores it");
+            assert!(!app_claims_chord(code, 0), "a plain arrow is the page's (and the graph's)");
+            assert!(!app_claims_chord(code, CONTROL), "Ctrl+arrow is a word jump");
+            assert!(!app_claims_chord(code, CONTROL | ALT));
         }
     }
 
     #[test]
     fn every_ctrl_shift_chord_is_tried_before_its_plain_ctrl_twin() {
         for (i, c) in CHORDS.iter().enumerate() {
-            if c.mods.shift {
+            if c.entry.modifiers & SHIFT != 0 {
                 assert!(
-                    !CHORDS[..i].iter().any(|p| p.key == c.key && p.mods == egui::Modifiers::CTRL),
+                    !CHORDS[..i].iter().any(|p| p.entry.keys == c.entry.keys && p.entry.modifiers == CONTROL),
                     "{:?}: plain Ctrl would consume Ctrl+Shift first",
                     c.action
                 );
             }
         }
+    }
+
+    /// The pairing of `ACTIONS` with `APP_CHORDS` rows, at its ends and one row in each shape.
+    #[test]
+    fn actions_line_up_with_their_chords() {
+        let action = |key, mods| CHORDS.iter().find(|c| c.entry.keys.contains(&key) && c.entry.modifiers == mods);
+        assert_eq!(action(KeyCode::KeyT, CONTROL | SHIFT).map(|c| c.action), Some(Shortcut::ReopenTab));
+        assert_eq!(action(KeyCode::Numpad0, CONTROL).map(|c| c.action), Some(Shortcut::ZoomReset));
+        assert_eq!(action(KeyCode::NumpadAdd, CONTROL).map(|c| c.action), Some(Shortcut::ZoomIn));
+        assert_eq!(action(KeyCode::F5, 0).map(|c| c.action), Some(Shortcut::Reload));
+        assert_eq!(action(KeyCode::F1, 0).map(|c| c.action), Some(Shortcut::ShortcutsHelp));
+        assert_eq!(action(KeyCode::ArrowRight, ALT).map(|c| c.action), Some(Shortcut::Forward));
+    }
+
+    /// The shortcuts `fired_shortcuts` returns in a real egui pass fed `events`.
+    fn fired_in_pass(events: Vec<egui::Event>) -> Vec<Shortcut> {
+        let ctx = egui::Context::default();
+        let mut fired = Vec::new();
+        let raw = egui::RawInput { events, ..Default::default() };
+        ctx.run_ui(raw, |ui| fired = ui.input_mut(fired_shortcuts)).textures_delta.clear();
+        fired
+    }
+
+    #[test]
+    fn replaying_each_app_chord_fires_its_action() {
+        assert!(egui_modifiers(CONTROL).command, "Control sets `command` too, as egui-winit does off macOS");
+        assert_eq!(CHORDS.len(), APP_CHORDS.len());
+        for entry in APP_CHORDS {
+            let mut matching = CHORDS.iter().filter(|c| c.entry == entry);
+            let chord = matching.next().expect("every APP_CHORDS entry has a Chord");
+            assert!(matching.next().is_none(), "{entry:?} has two Chords");
+            for &k in entry.keys {
+                let event = egui::Event::Key {
+                    key: egui_key(k).unwrap(),
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui_modifiers(entry.modifiers),
+                };
+                assert_eq!(fired_in_pass(vec![event]), [chord.action], "{entry:?} {k:?}");
+            }
+        }
+        assert_eq!(egui_key(KeyCode::ShiftLeft), None);
     }
 
     /// Each action has one reference row, and an action shown with its pair has none of its own.

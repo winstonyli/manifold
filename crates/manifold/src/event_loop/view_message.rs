@@ -186,6 +186,8 @@ impl App {
                     tab.tab.withdraw_ask(id);
                 }
             }
+            // Task 6 handles these.
+            ViewToHost::Window { .. } | ViewToHost::AppKey { .. } => {}
             ViewToHost::AudioPlayingChanged { playing } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
                     tab.audio_playing = playing;

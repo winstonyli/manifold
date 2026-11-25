@@ -137,6 +137,15 @@ key_codes! {
     ControlRight 0xA3 "Control";
     AltLeft 0xA4 "Alt";
     AltRight 0xA5 "Alt";
+    F1 0x70 "F1";
+    F2 0x71 "F2";
+    F5 0x74 "F5";
+    F12 0x7B "F12";
+    Equal 0xBB "=";
+    Minus 0xBD "-";
+    NumpadAdd 0x6B "+";
+    NumpadSubtract 0x6D "-";
+    Numpad0 0x60 "0";
 }
 
 impl KeyCode {
@@ -151,10 +160,10 @@ impl KeyCode {
         }
     }
 
-    /// The key types a character of its own (letters, digits, space): its DOM
+    /// The key types a character of its own (letters, digits, space, `=`, `-`, numpad `+`, `-`, `0`): its DOM
     /// `key` is that one character. Engines send such keys without text and let
     /// `InputEvent::Char` insert it. A new key fails
-    /// `text_keys_are_letters_digits_and_space`; check the WebKit and Servo key
+    /// `text_keys_type_one_character`; check the WebKit and Servo key
     /// tables then.
     pub fn produces_text(self) -> bool {
         let mut chars = self.dom_key().chars();
@@ -370,6 +379,8 @@ pub enum HostToView {
     /// host reads an answer the ask does not admit (`Ask::admits`) as `Ask::default_answer`. Never refused or
     /// coalesced by the app's send queue.
     Answer { id: u32, answer: Answer },
+    /// Hand the keyboard focus back to the app's window (the host's own window has it and the user pressed a key that is not the page's).
+    ForegroundToApp,
 }
 
 /// The script every engine that reports `JsonBody`/`RedirectableContent` (all but CEF, which
@@ -828,6 +839,11 @@ pub enum ViewToHost {
     Ask { id: u32, ask: Ask },
     /// The engine took ask `id` back, or a navigation ended it: it will not take an answer.
     AskWithdrawn { id: u32 },
+    /// The host's top-level window handle (an `HWND` as a number), sent once after the window exists so the app can own it.
+    Window { hwnd: u64 },
+    /// A key chord of `APP_CHORDS` the host's window took while it had the keyboard (the app owns these, the page never
+    /// sees them); `modifiers` are the `modifiers` bits held, `repeat` an auto-repeat press.
+    AppKey { key: KeyCode, modifiers: u8, pressed: bool, repeat: bool },
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

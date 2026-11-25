@@ -530,6 +530,7 @@ fn main() {
                     );
                 }
                 HostToView::Answer { id, answer } => ask::answer(&asks, id, answer),
+                HostToView::ForegroundToApp => {}
                 HostToView::RestoreScroll { x, y } => {
                     webview.run_javascript(
                         &manifold_view_protocol::restore_scroll_script(x, y),

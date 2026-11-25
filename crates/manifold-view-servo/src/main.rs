@@ -208,6 +208,7 @@ fn main() {
                     });
                 }
                 HostToView::Answer { id, answer } => ask::answer(&mut asks, id, answer),
+                HostToView::ForegroundToApp => {}
                 HostToView::RestoreScroll { x, y } => {
                     webview.evaluate_javascript(manifold_view_protocol::restore_scroll_script(x, y), |_| {});
                 }
@@ -431,6 +432,10 @@ fn key_to_servo_key(key: HostKeyCode) -> Key {
         HostKeyCode::ShiftLeft | HostKeyCode::ShiftRight => Key::Named(NamedKey::Shift),
         HostKeyCode::ControlLeft | HostKeyCode::ControlRight => Key::Named(NamedKey::Control),
         HostKeyCode::AltLeft | HostKeyCode::AltRight => Key::Named(NamedKey::Alt),
+        HostKeyCode::F1 => Key::Named(NamedKey::F1),
+        HostKeyCode::F2 => Key::Named(NamedKey::F2),
+        HostKeyCode::F5 => Key::Named(NamedKey::F5),
+        HostKeyCode::F12 => Key::Named(NamedKey::F12),
         // Text keys returned above; a new non-text key lands here until it gets its own arm.
         _ => Key::Named(NamedKey::Unidentified),
     }

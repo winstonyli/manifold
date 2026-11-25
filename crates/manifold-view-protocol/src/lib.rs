@@ -1,5 +1,6 @@
 pub mod ask_table;
 pub mod channel;
+pub mod chords;
 pub mod downloads;
 pub mod frame_buffer;
 pub mod frame_sink;
@@ -18,6 +19,7 @@ pub mod wheel;
 
 pub use ask_table::AskTable;
 pub use channel::MessageChannel;
+pub use chords::{app_claims_chord, AppChord, APP_CHORDS};
 pub use frame_buffer::{frame_path, remove_frame_file, sweep_stale_frames_in, SharedFrameBuffer};
 pub use frame_sink::{copy_changed_rows, FrameSink};
 pub use host_env::{HostEnv, StartupMessages};
@@ -50,7 +52,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 13: `InputEvent::ReenterMove`, the first idle move after a clearer.
 /// 14: page asks (`Ask`, `AskWithdrawn`, `Answer`); `leave_guard` on `QueryPageState` and `PageState`.
 /// 15: `Ask::Dialog` carries `origin`, the calling frame's.
-pub const PROTOCOL_VERSION: u32 = 15;
+/// 16: nine `KeyCode`s (F1 F2 F5 F12, = -, numpad + - 0), `APP_CHORDS`, `Window`, `AppKey`, `ForegroundToApp`.
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

@@ -443,7 +443,10 @@ impl App {
         match state {
             ElementState::Pressed => {
                 let held_back = self.focused.is_some_and(|id| self.tab_shows_ask(id));
-                if !to_page || held_back || code.is_some_and(|c| crate::shortcuts::claims_chord(c, modifiers)) {
+                if !to_page
+                    || held_back
+                    || translate_key_code(key).is_some_and(|k| manifold_view_protocol::app_claims_chord(k, modifiers))
+                {
                     return;
                 }
                 let Some(node) = self.focused_tab_mut() else { return };
