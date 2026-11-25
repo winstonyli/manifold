@@ -97,14 +97,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 /// Whether a `ForegroundToApp` that arrives now may take the foreground back for the app: only while this host
-/// window (`own`) or no window holds it, so a late message never steals from another application. `foreground` and
-/// `own` are `HWND`s as numbers; 0 is no window.
+/// window (`own`) holds it (spec §3), so a late message never steals from another application. With no foreground
+/// window (0) the user may be switching to another application, and any process may take the foreground then, so it
+/// is left alone too. `foreground` and `own` are `HWND`s as numbers.
 pub(crate) fn may_return_foreground(foreground: isize, own: isize) -> bool {
-    foreground == 0 || foreground == own
+    foreground == own
 }
 
-/// Hands the foreground to `owner` (the app window) when `own`, this host window, or no window holds it: the one path
-/// for `ForegroundToApp` and for a chord taken in the host.
+/// Hands the foreground to `owner` (the app window) when `own`, this host window, holds it: the one path for
+/// `ForegroundToApp` and for a chord taken in the host.
 pub(crate) fn return_foreground(own: HWND, owner: HWND) {
     let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
     if may_return_foreground(foreground.0 as isize, own.0 as isize) {
@@ -184,7 +185,10 @@ mod tests {
     fn late_foreground_to_app_does_nothing_when_another_app_is_in_front() {
         let (own, other) = (0x10, 0x20);
         assert!(may_return_foreground(own, own), "the host window is in front: hand the keyboard back");
-        assert!(may_return_foreground(0, own), "nothing is in front");
+        assert!(
+            !may_return_foreground(0, own),
+            "nothing is in front: the user may be switching to another application"
+        );
         assert!(!may_return_foreground(other, own), "another application is in front: leave it be");
     }
 }
