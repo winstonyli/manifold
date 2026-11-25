@@ -1228,7 +1228,9 @@ function Check-winkeys {
 # windows synchronously). From the host foreground, suspends the lifted host's process (NtSuspendProcess; the `liftc`
 # control arm, the same exe, leaves it running), then posts minimize, restore and WM_CLOSE to the app, each with a 2 s
 # deadline (a first step posts the ping alone: does the suspend by itself stall the app?; build names ending in `e`,
-# `lifte` and `liftce`, skip minimize and restore, so exit is tested on its own). Minimize and restore are done when the
+# `lifte` and `liftce`, skip minimize and restore, so exit is tested on its own; names ending in `a`, `lifta` and
+# `liftca`, hand the foreground to the app first, so the minimize deactivates the app and only hides the owned host,
+# telling the two sends to the host apart). Minimize and restore are done when the
 # window state is reached and a WM_APP ping posted after them is logged
 # by the app ("ping"): a posted message is dispatched only once the thread is back in its loop, so a thread blocked inside
 # the minimize on the host fails its own step even when IsIconic already reads true. Exit is done when the process has
@@ -1239,7 +1241,7 @@ function Check-winkeys {
 # hosts, their WebView2 processes, tracked by pid and creation time) is then killed, and one left after that fails too.
 function Check-suspend {
     $hw = Find-Host 'suspend'; $hpid = [K]::Pid($hw); $llog = Join-Path $env:TEMP 'manifold-lift.log'
-    $ctl = $name -like 'liftc*'; $exitOnly = $name -like 'lift*e'
+    $ctl = $name -like 'liftc*'; $exitOnly = $name -like 'lift*e'; $appFront = $name -like 'lift*a'; $held = $false
     # Exit: CloseRequested within 2 s (the loop is free), then the process gone within the app's own exit waits plus 2 s
     # (QUIT_PULL_WAIT 1 s, SHUTDOWN_FLUSH 0.2 s; the control arm alone took 1.6-2.1 s, run 2026-11-24-s6-suspend-4).
     $exitBound = 3.2
@@ -1255,6 +1257,21 @@ function Check-suspend {
     $alive = { @(& $snap | Where-Object { ($born.ContainsKey($_.Id) -and [math]::Abs(($born[$_.Id] - $_.CreationDate).TotalSeconds) -lt 1) -or ($_.CreationDate -ge $since0 -and $born.ContainsKey($_.Parent) -and -not $born.ContainsKey($_.Id)) }) }
     "suspend: $(if ($ctl) { 'control, not suspended' } else { 'suspended' }); host pid $hpid hwnd $hw; tree $($born.Count) processes"
     if (-not (Try-Until { [K]::IsForeground($hw) } 2)) { "suspend: the host is not foreground ($([K]::Fg()))"; $false; return }
+    if ($appFront) {
+        # The app takes the foreground before the suspend, so the minimize deactivates the app, not the host; the host
+        # must stay lifted (its rect holds the probe), so Windows still hides it as an owned window. A left button held
+        # on the chrome just above the pane keeps it there: the hand-back waits while a button is held (input_held).
+        # SetForegroundWindow (run 2026-11-25-g2-appfront-4) and Ctrl+L (-4b; the host's page took the keydown) were
+        # both handed back within 250 ms. The button is released after the steps, in the finally.
+        $hr = [K]::Bounds($hw); $cp = New-Object K+POINT; $cp.X = $pt.X; $cp.Y = $hr.T - 6
+        [K]::Down($cp); $held = $true
+        $fg = Wait-Still { [K]::FgHwnd() } 0.5 5 'foreground settled'
+        $at = [K]::Holds($hw, $pt)   # the rect test Find-Host uses (WindowFromPoint read the app here in -4c, cause not checked)
+        $front = $fg -eq $h -and $at
+        Branch 'app-front' $front "foreground $(if ($fg -eq $h) { 'app' } elseif ($fg -eq $hw) { 'host' } else { "other $fg" }); host lifted at the probe $at"
+        $front
+        if (-not $front) { [K]::Up(); return }
+    }
     $logTime = { param($l) [double]($l -split ' ', 2)[0] }
     try {
         if (-not $ctl) { $st = [K]::Suspend($hpid, $false); Branch 'suspended' ($st -eq 0) ('NtSuspendProcess 0x{0:x}' -f $st); $st -eq 0 }
@@ -1289,6 +1306,7 @@ function Check-suspend {
         }
     } finally {
         if (-not $ctl) { [void][K]::Suspend($hpid, $true) }   # -1 when the host already went with the app
+        if ($held) { [K]::Up() }
     }
     $own = Try-Until { -not @(& $alive | Where-Object { $_.Id -in @([int]$p.Id, $hpid) }).Count } 5
     $own
