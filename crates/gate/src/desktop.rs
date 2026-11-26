@@ -5,21 +5,24 @@
 //! 50 times there and 0 of 50 on another desktop (2026-11-14). The instances' windows live there too, so none can take
 //! the user's focus.
 //!
-//! `relaunch` runs this gate command again on that desktop and returns its exit code; every process it starts
+//! `relaunch` runs this gate command again on a gate desktop and returns its exit code; every process it starts
 //! (instances, view hosts, scripts) inherits the desktop. A command already on it runs in place.
 //!
-//! The exception is a stage marked `on_input_desktop` (`main.rs`): a desktop that is not the input desktop has no
-//! foreground window and refuses `SendInput` (native hosting spike 5, `2026-11-24-s5-desk-probe`), so a stage that
-//! needs either runs where it was started. Such a stage takes the foreground: run it on request, hands-off.
+//! A stage marked `on_input_desktop` (`main.rs`) needs a foreground window or injected input, which a desktop that is
+//! not the input desktop refuses (native hosting spike 5, `2026-11-24-s5-desk-probe`). It runs on a desktop switched to
+//! the screen instead (`switched`): the user's own windows keep their focus and order, but the screen and the real
+//! keyboard and mouse are the test's while it runs, so it runs on request, hands-off.
+
+pub(crate) mod switched;
 
 use std::io;
 use std::process::ExitCode;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, SetHandleInformation, HANDLE_FLAG_INHERIT};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::Environment::GetCommandLineW;
 use windows_sys::Win32::System::StationsAndDesktops::{
-    CloseDesktop, CreateDesktopW, GetThreadDesktop, GetUserObjectInformationW, UOI_NAME,
+    CloseDesktop, CreateDesktopW, GetThreadDesktop, GetUserObjectInformationW, HDESK, UOI_NAME,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, GetCurrentThreadId, GetExitCodeProcess, WaitForSingleObject, INFINITE, PROCESS_INFORMATION,
@@ -29,32 +32,54 @@ use windows_sys::Win32::System::Threading::{
 /// The desktop stages run on.
 pub(crate) const GATE_DESKTOP: &str = "manifold-gate";
 
-/// The name of the calling thread's desktop, e.g. "Default".
-pub(crate) fn current() -> io::Result<String> {
-    // SAFETY: the handle from GetThreadDesktop needs no closing; the buffer is as long as the length passed.
-    unsafe {
-        let desk = GetThreadDesktop(GetCurrentThreadId());
-        if desk.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let mut buf = [0u16; 256];
-        let mut needed = 0;
-        if GetUserObjectInformationW(desk, UOI_NAME, buf.as_mut_ptr().cast(), size_of_val(&buf) as u32, &mut needed)
-            == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Ok(String::from_utf16_lossy(&buf[..len]))
-    }
+/// Which gate desktop `relaunch` runs a command on.
+#[derive(Clone, Copy)]
+pub(crate) enum On {
+    /// `GATE_DESKTOP`, out of the user's sight and reach.
+    Private,
+    /// `switched::DESKTOP`, made the input desktop for the run.
+    Switched,
 }
 
-/// Runs this process's own command line again on `GATE_DESKTOP` and returns the child's exit code, or `None` when
-/// this process is already on it. A failure to relaunch is printed and fails the command rather than running it where
-/// the user's keys reach it.
-pub(crate) fn relaunch() -> Option<ExitCode> {
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+/// The name of a desktop, e.g. "Default".
+fn name_of(desk: HDESK) -> io::Result<String> {
+    let mut buf = [0u16; 256];
+    let mut needed = 0;
+    // SAFETY: the buffer is as long as the length passed.
+    let ok = unsafe {
+        GetUserObjectInformationW(desk, UOI_NAME, buf.as_mut_ptr().cast(), size_of_val(&buf) as u32, &mut needed)
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Ok(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// The name of the calling thread's desktop.
+pub(crate) fn current() -> io::Result<String> {
+    // SAFETY: the handle from GetThreadDesktop needs no closing.
+    let desk = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    if desk.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    name_of(desk)
+}
+
+/// Runs this process's own command line again on the desktop `on` names and returns the child's exit code, or `None`
+/// when this process is already on it. A failure to relaunch is printed and fails the command rather than running it
+/// where the user's keys reach it.
+pub(crate) fn relaunch(on: On) -> Option<ExitCode> {
+    let name = match on {
+        On::Private => GATE_DESKTOP,
+        On::Switched => switched::DESKTOP,
+    };
     match current() {
-        Ok(name) if name == GATE_DESKTOP => return None,
+        Ok(n) if n == name => return None,
         Ok(_) => {}
         Err(e) => {
             eprintln!("gate: desktop name: {e}");
@@ -67,33 +92,87 @@ pub(crate) fn relaunch() -> Option<ExitCode> {
         let len = (0..).take_while(|&i| *p.add(i) != 0).count();
         std::slice::from_raw_parts(p, len).to_vec()
     };
-    match run_on(GATE_DESKTOP, cmdline) {
+    let code = match on {
+        On::Private => run_on(name, cmdline),
+        On::Switched => switched::run(cmdline),
+    };
+    match code {
         Ok(code) => Some(ExitCode::from(u8::try_from(code).unwrap_or(1))),
         Err(e) => {
-            eprintln!("gate: relaunching on the {GATE_DESKTOP} desktop: {e}");
+            eprintln!("gate: on the {name} desktop: {e}");
             Some(ExitCode::from(1))
         }
     }
 }
 
-/// Runs `cmdline` (UTF-16, no NUL) on desktop `name` of this window station, created if missing, with this process's
-/// standard handles, waits for it and returns its exit code.
-pub(crate) fn run_on(name: &str, mut cmdline: Vec<u16>) -> io::Result<u32> {
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let desk_name = wide(name);
-    cmdline.push(0);
-    // SAFETY: every pointer passed points at a live, NUL-terminated buffer or a zeroed struct of the right size; the
-    // desktop, process and thread handles are closed once the child has exited.
-    unsafe {
-        // Opens the desktop if it exists. GENERIC_ALL: the child needs to create windows and hook on it.
-        let desk =
-            CreateDesktopW(desk_name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null());
+/// A desktop of this window station, opened (created if missing) with every right, closed on drop.
+pub(crate) struct Desktop(pub(crate) HDESK);
+
+impl Desktop {
+    pub(crate) fn create(name: &str) -> io::Result<Self> {
+        let name = wide(name);
+        // SAFETY: a NUL-terminated name and null optional arguments. GENERIC_ALL: the child creates windows and hooks
+        // on it, and `switched` switches to it.
+        let desk = unsafe {
+            CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null())
+        };
         if desk.is_null() {
             return Err(io::Error::last_os_error());
         }
+        Ok(Self(desk))
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        // SAFETY: a handle this value owns.
+        unsafe { CloseDesktop(self.0) };
+    }
+}
+
+/// A process started on a desktop by `spawn_on`; its handles close on drop.
+pub(crate) struct Spawned {
+    pub(crate) process: HANDLE,
+    thread: HANDLE,
+    _desk: Desktop,
+}
+
+impl Spawned {
+    /// Waits for the process to exit and returns its exit code.
+    pub(crate) fn wait(self) -> io::Result<u32> {
+        let mut code = 1;
+        // SAFETY: a live process handle this value owns.
+        let got = unsafe {
+            WaitForSingleObject(self.process, INFINITE);
+            GetExitCodeProcess(self.process, &mut code)
+        };
+        if got == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(code)
+    }
+}
+
+impl Drop for Spawned {
+    fn drop(&mut self) {
+        // SAFETY: handles this value owns.
+        unsafe {
+            CloseHandle(self.thread);
+            CloseHandle(self.process);
+        }
+    }
+}
+
+/// Starts `cmdline` (UTF-16, no NUL) on desktop `name` of this window station, created if missing, with this
+/// process's standard handles.
+pub(crate) fn spawn_on(name: &str, mut cmdline: Vec<u16>) -> io::Result<Spawned> {
+    let desk = Desktop::create(name)?;
+    cmdline.push(0);
+    let station_desk = wide(&format!("WinSta0\\{name}"));
+    // SAFETY: every pointer passed points at a live, NUL-terminated buffer or a zeroed struct of the right size.
+    unsafe {
         let mut si: STARTUPINFOW = std::mem::zeroed();
         si.cb = size_of::<STARTUPINFOW>() as u32;
-        let station_desk = wide(&format!("WinSta0\\{name}"));
         si.lpDesktop = station_desk.as_ptr().cast_mut();
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
@@ -119,21 +198,15 @@ pub(crate) fn run_on(name: &str, mut cmdline: Vec<u16>) -> io::Result<u32> {
             &mut pi,
         );
         if ok == 0 {
-            let e = io::Error::from_raw_os_error(GetLastError() as i32);
-            CloseDesktop(desk);
-            return Err(e);
+            return Err(io::Error::from_raw_os_error(GetLastError() as i32));
         }
-        WaitForSingleObject(pi.hProcess, INFINITE);
-        let mut code = 1;
-        let got = GetExitCodeProcess(pi.hProcess, &mut code);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        CloseDesktop(desk);
-        if got == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(code)
+        Ok(Spawned { process: pi.hProcess, thread: pi.hThread, _desk: desk })
     }
+}
+
+/// Runs `cmdline` on desktop `name` (`spawn_on`), waits for it and returns its exit code.
+pub(crate) fn run_on(name: &str, cmdline: Vec<u16>) -> io::Result<u32> {
+    spawn_on(name, cmdline)?.wait()
 }
 
 #[cfg(test)]

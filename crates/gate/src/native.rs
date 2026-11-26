@@ -1,4 +1,4 @@
-//! `gate native`: native hosting (spec 2026-11-22-native-hosting) on the real desktop. The app runs as a real window
+//! `gate native`: native hosting (spec 2026-11-22-native-hosting) with real input. The app runs as a real window
 //! (`Instance::launch_visible`) with one WebView2 tab, which lifts over the page pane as an owned top-level window
 //! (`native_host`); the gate drives it with real input (`SendInput`) and reads the foreground, the host's rect and
 //! its clip region from Windows, and the app's side from `EXPORTSTATE`'s `native` and `palette_text` keys. The page
@@ -17,9 +17,9 @@
 //! - `suspend-minimize`: a frozen host cannot hold the app's minimize longer than the watchdog (spec §1), and the tab
 //!   is restarted behind a toast.
 //!
-//! WARNING: takes the OS foreground and types and clicks for real, a minute or two. It runs on the user's desktop
-//! (`on_input_desktop`; the gate's own has no foreground and refuses input), is not in `gate all`, and runs on request:
-//! don't touch the keyboard or mouse meanwhile. It uses WebView2 whatever `VIEWS` says. Input goes out only while the
+//! WARNING: takes the screen and the OS foreground and types and clicks for real, a minute or two. It runs on a desktop
+//! switched to the screen (`on_input_desktop`, `desktop::switched`; the gate's own has no foreground and refuses
+//! input), is not in `gate all`, and runs on request: real input meanwhile voids the run. It uses WebView2 whatever `VIEWS` says. Input goes out only while the
 //! foreground is the app or its host (`Rig::aimed`); otherwise the case stops with a failure.
 
 use std::cell::Cell;

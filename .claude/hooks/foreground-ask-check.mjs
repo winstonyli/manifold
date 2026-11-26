@@ -10,6 +10,7 @@ const runs = [
   "& .\\scripts\\lift.ps1",
   "scripts/foreground-watch.ps1 -Seconds 8",
   "cd x && ./scripts/foreground.ps1 -ProcessId 4",
+  "target/debug/gate.exe switched -- powershell -NoProfile -File scripts/keylat.ps1",
 ];
 const not = [
   "head -20 scripts/keylat.ps1",
@@ -18,6 +19,8 @@ const not = [
   "target/debug/gate.exe all LOG full",
   "cargo test -p gate native",
   "target/debug/gate.exe tier",
+  "target/debug/gate.exe desktop-watchdog 4 60",
+  "cargo test -p gate switched",
 ];
 let bad = 0;
 for (const c of runs) if (!foregroundRun(c)) (bad++, console.log(`MISSED: ${c}`));

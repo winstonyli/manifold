@@ -269,10 +269,12 @@ restore does) brings it back. Windows hides the owned hosts with the app.
 - A unit test on `lift` per condition. `EXPORTSTATE` gains `native: { lifted, hwnd, origin_px, ppp, keyboard_owner,
   app_hwnd }` and `palette_text` beside `address_bar_text`; their meaning is in `debug/export.rs`'s module doc, and the
   `native` stage and `scripts/lift.ps1` read them.
-- **Gate stage `native`**, non-headless on the real desktop behind the foreground-run ask (spike 5: the gate's private
-  desktop has no foreground window and refuses `SendInput`). A stage marked `on_input_desktop` in the gate's stage
-  table skips the relaunch onto the private desktop; `native` and `focus-loss` are those stages, neither is in
-  `gate all`, and each runs on request after asking. A page click makes
+- **Gate stage `native`**, non-headless behind the foreground-run ask. Spike 5 showed that the gate's private desktop
+  has no foreground window and refuses `SendInput`. A desktop the gate switches the screen to does have both (S5
+  follow-up, run `2026-11-25-a1-switch-spike`). So a stage marked `on_input_desktop` in the gate's stage table
+  relaunches onto that switched desktop (`gate::desktop::switched`, whose module doc covers the watchdog and the
+  real-input void) instead of the private one. `native` and `focus-loss` are those stages. Neither is in `gate all`,
+  and each runs on request after asking. A page click makes
   the host foreground and the page receives it; Ctrl+K cuts a hole at the popup, hands the foreground to the app, and
   characters typed right after it reach the palette and not the page;
   minimize and restore show no host outside the pane; killing the host leaves nothing placed and the
@@ -295,7 +297,7 @@ then: a killed host releases the blocked minimize, as resuming it does).
 | `app_claims_chord` and `APP_CHORDS` | `manifold-view-protocol` | `claims_chord`'s matching in `shortcuts.rs` | The `mods`, `key` and `codes` columns of `Chord` |
 | `app_active` | `native_host`, `event_loop/frame.rs` | winit `Focused` as the Windows focus-loss trigger | The `Focused` arm's `on_window_focus` call on Windows when not headless |
 | Watchdog | `native_host/watchdog.rs` | nothing (new) | nothing |
-| Stages on the input desktop | `gate/src/main.rs` (`Stage::on_input_desktop`) | `focus-loss`'s relaunch onto the private desktop | nothing |
+| Stages on the input desktop | `gate/src/main.rs` (`Stage::on_input_desktop`), `gate/src/desktop/switched.rs` (switched desktop, watchdog, real-input void) | `focus-loss`'s relaunch onto the private desktop, and running on the user's own desktop | nothing |
 | Docs | PARKED "Native hosting" (status line points here), "Input fidelity gaps" (what remains: F-keys but F1 F2 F5 F12, punctuation but `=` `-`, numpad but `+` `-` `0`, Insert, the repeat flag; evidence `manifold-view-protocol/src/chords.rs` `APP_CHORDS`), `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, the `Focused` trigger described in `crates/gate/src/focus.rs`'s header, `on_window_focus`'s doc comment and `2026-10-07-link-gestures-design.md` | Stale lines | Stale lines |
 
 ## Spikes before building

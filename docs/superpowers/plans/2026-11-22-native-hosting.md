@@ -46,7 +46,7 @@ status: active
 | `Window`, `AppKey`, `ForegroundToApp` | protocol, `view_message.rs`, host `main.rs` | nothing (new) | nothing |
 | `lift`, holes, window-call thread, `app_active`, keyboard owner | new `crates/manifold/src/native_host.rs` + `native_host/`; state in `PageInput.native` | winit `Focused` as the Windows focus-loss trigger | the `Focused` arm's `on_window_focus` call on Windows when not headless |
 | Watchdog | new `native_host/watchdog.rs` | nothing (new) | nothing |
-| Stages on the input desktop | `gate/src/main.rs` (`Stage::on_input_desktop`) | `focus-loss`'s relaunch onto the private desktop | nothing |
+| Stages on the input desktop | `gate/src/main.rs` (`Stage::on_input_desktop`), `gate/src/desktop/switched.rs` (switched desktop, watchdog, real-input void) | `focus-loss`'s relaunch onto the private desktop, and running on the user's own desktop | nothing |
 | Host chords | new `manifold-view-webview2/src/accel.rs` | WebView2's browser accelerators | nothing |
 | Painter guard; visible launch form; `native` stage | `gate/src/limits.rs`, `instance.rs`, new `native.rs`, `state.rs`, README | nothing | nothing (`launch_forms.rs:11` gains a pointer to `gate native`) |
 | Docs | PARKED "Native hosting" and "Input fidelity gaps", `docs/decisions/2026-11-04-taskbar-hiding-window-styles.md`, `gate/src/focus.rs` header, `on_window_focus` doc, `2026-10-07-link-gestures-design.md`, README's `gate focus-loss` paragraph (`README.md:216`), PARKED "Resizing shows a stretched old frame" (WebView2 now reads `dpi_scale`), spec (§2 `lift` signature at spec:112, its cfg(windows) sentence at spec:109, §6 EXPORTSTATE line at spec:250) | stale lines | stale lines |
@@ -288,7 +288,7 @@ Rules (spec §3):
 - [ ] **Step 1: Write the failing tests:** `another_app_in_front_parks_once` (a lift, then the hook reports another app: `Some(false)`, `app_active` false, the mailbox holds `Desired { lift: None, .. }`, `on_window_focus(false)` ran exactly once, and a second report runs it no more); `page_click_hands_to_own_host_without_an_edge`; `missed_event_heals_on_the_next_read` (through `note_foreground` alone: `last_foreground`, `app_active`, and `on_window_focus(false)` once); `foreground_on_an_unknown_window_is_app_lost`; `null_foreground_is_ignored`; `caption_stays_active_while_app_active` (`nc_active`: false/true → true, false/false → false, true/false → true); `headless_takes_app_active_from_focused` (headless, `Focused(false)` sets `app_active` false and runs `on_window_focus(false)` once, and `note_foreground` changes nothing).
 - [ ] **Step 2: Run** `cargo unit -j 8 -- native_host` → FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `cargo unit -j 8`, lint; then, after asking (it takes the foreground), `target/debug/gate.exe focus-loss` on the real desktop → `focus-loss: ok` with no `SKIP` (spike 5).
+- [ ] **Step 4: Run** `cargo unit -j 8`, lint; then, after asking (it takes the foreground), `target/debug/gate.exe focus-loss` (on the switched desktop) → `focus-loss: ok` with no `SKIP` (spike 5).
 - [ ] **Step 5: Commit** `native host: app_active from the foreground hook; no transitions`.
 
 ### Task 9: Keyboard owner and hand-over
@@ -355,7 +355,7 @@ Cases:
 
 - [ ] **Step 1: Write the failing tests** `painters_outside_an_area_stay_listed` with an empty list → `cargo unit -j 8 -- limits` FAIL; fill in the five → PASS. `window_calls_stay_on_the_call_thread` → PASS (Task 7 put them there).
 - [ ] **Step 2: Implement** `launch_visible` and the stage; `cargo unit -j 8 -- limits only_listed_stages` → PASS; `cargo build -j 8 -p manifold -p manifold-view-webview2 -p manifold-view-pdfium -p gate`.
-- [ ] **Step 3: Run**, after asking (it takes the foreground), `target/debug/gate.exe native` on the real desktop → `native: ok`.
+- [ ] **Step 3: Run**, after asking (it takes the foreground), `target/debug/gate.exe native` (on the switched desktop) → `native: ok`.
 - [ ] **Step 4: Commit** `gate: painter guard, visible launch form, native stage`.
 
 ### Task 12: Acceptance tooling, docs and acceptance runs

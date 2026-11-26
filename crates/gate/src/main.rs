@@ -134,9 +134,9 @@ mod windows_main {
         name: &'static str,
         usage: &'static str,
         run: Run,
-        /// Runs on the user's (input) desktop instead of `manifold-gate`: the stage needs the OS foreground or
-        /// injected input, which a desktop that is not the input desktop refuses (`desktop.rs`). It takes the
-        /// foreground, so it is not in `gate all` and runs on request, hands-off.
+        /// Runs on a desktop switched to the screen instead of `manifold-gate` (`desktop::switched`): the stage
+        /// needs the OS foreground or injected input, which a desktop that is not the input desktop refuses. It takes
+        /// the screen, so it is not in `gate all` and runs on request, hands-off.
         input_desktop: bool,
     }
 
@@ -178,6 +178,8 @@ mod windows_main {
         Stage::work("unresponsive", crate::stress::unresponsive),
         Stage::work("focus-loss", crate::focus::focus_loss).listed_as("").on_input_desktop(),
         Stage::work("native", crate::native::native).listed_as("").on_input_desktop(),
+        Stage::args("switched", "-- CMD [ARGS...]", crate::desktop::switched::switched),
+        Stage::args("desktop-watchdog", "PID SECONDS", crate::desktop::switched::watchdog),
         Stage::work("bad-url", crate::probes::bad_url),
         Stage::work("hostrate", crate::hostrate::hostrate),
         Stage::work("failed-spawn", crate::probes::failed_spawn),
@@ -243,15 +245,12 @@ mod windows_main {
         let name = args.next().unwrap_or_default();
         let rest: Vec<String> = args.collect();
         match STAGES.iter().find(|s| s.name == name) {
-            // A stage that launches manifold runs on the gate's own desktop, out of reach of the user's keys, unless it
-            // needs the input desktop (`Stage::input_desktop`).
+            // A stage that launches manifold runs on the gate's own desktop, out of reach of the user's keys, or on one
+            // switched to the screen when it needs the input desktop (`Stage::input_desktop`).
             Some(Stage { name, run: Run::Work(f), input_desktop, .. }) => {
-                let here = || run_stage(name, rest.first().map(PathBuf::from), true, *f);
-                if *input_desktop {
-                    here()
-                } else {
-                    crate::desktop::relaunch().unwrap_or_else(here)
-                }
+                let on = if *input_desktop { crate::desktop::On::Switched } else { crate::desktop::On::Private };
+                crate::desktop::relaunch(on)
+                    .unwrap_or_else(|| run_stage(name, rest.first().map(PathBuf::from), true, *f))
             }
             Some(Stage { run: Run::Args(f), .. }) => f(&rest),
             Some(Stage { run: Run::Bare(f), .. }) => f(),
@@ -428,7 +427,7 @@ mod windows_main {
         use super::*;
 
         #[test]
-        fn only_listed_stages_skip_the_private_desktop() {
+        fn only_listed_stages_run_on_the_switched_desktop() {
             let on_input: Vec<&str> = STAGES.iter().filter(|s| s.input_desktop).map(|s| s.name).collect();
             assert_eq!(on_input, ["focus-loss", "native"]);
         }
