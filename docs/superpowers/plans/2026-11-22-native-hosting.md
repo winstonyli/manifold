@@ -355,7 +355,8 @@ Cases:
 
 - [ ] **Step 1: Write the failing tests** `painters_outside_an_area_stay_listed` with an empty list → `cargo unit -j 8 -- limits` FAIL; fill in the five → PASS. `window_calls_stay_on_the_call_thread` → PASS (Task 7 put them there).
 - [ ] **Step 2: Implement** `launch_visible` and the stage; `cargo unit -j 8 -- limits only_listed_stages` → PASS; `cargo build -j 8 -p manifold -p manifold-view-webview2 -p manifold-view-pdfium -p gate`.
-- [ ] **Step 3: Run**, after asking (it takes the foreground), `target/debug/gate.exe native` (on the switched desktop) → `native: ok`.
+- [x] **Step 3: Run**, after asking (it takes the foreground), `target/debug/gate.exe native` (on the switched desktop) → `native: ok`.
+  - **Done 2026-11-25 at f1f8d870.** Run `2026-11-25-h1-native-switched`: all six cases, 41 PASS, no void, 23 s. Run `2026-11-25-h2-ctrl-k-x3`: `ctrl-k` three times, 54 PASS. On the user's own desktop, runs `gate-native` to `gate-native-5` had failed. Run 5's last failure, "ctrl-k: the page logs Ctrl's key-up", does not come back on the switched desktop. Inference, not proven: that failure came from the user's desktop (their own input or another window taking the foreground) rather than from the host. The real-input void would now catch the first of those causes. Run `2026-11-25-h1-void-check` showed the void working: a key press 2.3 s in handed the screen back at once and failed the run with "void: real input (key down)".
 - [ ] **Step 4: Commit** `gate: painter guard, visible launch form, native stage`.
 
 ### Task 12: Acceptance tooling, docs and acceptance runs
