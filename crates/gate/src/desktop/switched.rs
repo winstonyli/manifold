@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, LRESULT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM};
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, OpenInputDesktop, SetThreadDesktop, SwitchDesktop, DESKTOP_READOBJECTS, DESKTOP_SWITCHDESKTOP, HDESK,
 };
@@ -79,7 +79,12 @@ impl Drop for Back {
 /// during the run hands the screen back at once and fails the run as void once the child has ended.
 pub(crate) fn run(cmdline: Vec<u16>) -> io::Result<u32> {
     let desk = Desktop::create(DESKTOP)?;
-    let back = Back(Input::open(DESKTOP_SWITCHDESKTOP)?);
+    let home = Input::open(DESKTOP_SWITCHDESKTOP | DESKTOP_READOBJECTS)?;
+    // A second run would take the first one's test desktop for home and switch the screen back to it.
+    if name_of(home.0)? == DESKTOP {
+        return Err(io::Error::other("another switched run holds the screen; rerun once it has ended"));
+    }
+    let back = Back(home);
     arm_watchdog()?;
     let guard = InputGuard::start(desk.0)?;
     // SAFETY: a desktop handle opened with every right.
@@ -92,15 +97,20 @@ pub(crate) fn run(cmdline: Vec<u16>) -> io::Result<u32> {
     let child = spawn_on(DESKTOP, cmdline)?;
     let handles = [child.process, guard.event];
     // SAFETY: two live handles.
-    let woke = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
-    if woke == WAIT_OBJECT_0 + 1 {
+    if unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) } == WAIT_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    // Whichever handle woke the wait, the event decides: input and the child's exit can land together.
+    // SAFETY: a live event handle.
+    if unsafe { WaitForSingleObject(guard.event, 0) } == WAIT_OBJECT_0 {
         let at = started.elapsed().as_secs_f64();
+        let what = describe(FIRST_INPUT.load(Ordering::SeqCst));
         drop(back);
-        eprintln!("gate: real input {at:.1} s into the run: the screen is back; the run's cases fail from here");
+        eprintln!(
+            "gate: real input ({what}) {at:.1} s into the run: the screen is back; the run's cases fail from here"
+        );
         child.wait()?;
-        return Err(io::Error::other(format!(
-            "void: real keyboard or mouse input {at:.1} s into the run; rerun hands-off"
-        )));
+        return Err(io::Error::other(format!("void: real input ({what}) by {at:.1} s into the run; rerun hands-off")));
     }
     child.wait()
 }
@@ -208,6 +218,21 @@ fn quote(arg: &str) -> String {
 /// The event the hooks set on real input; 0 while no guard runs. A static because a hook procedure takes no context.
 static REAL_INPUT: AtomicUsize = AtomicUsize::new(0);
 
+/// The window message (`WM_KEYDOWN`, `WM_MOUSEMOVE`, ...) of the first real input event since the guard started; 0
+/// for none.
+static FIRST_INPUT: AtomicUsize = AtomicUsize::new(0);
+
+/// A message `FIRST_INPUT` holds, in words.
+fn describe(msg: usize) -> String {
+    match msg {
+        0x100 | 0x104 => "key down".into(),
+        0x101 | 0x105 => "key up".into(),
+        0x200 => "mouse move".into(),
+        0x201..=0x20e => format!("mouse button or wheel, message 0x{msg:x}"),
+        _ => format!("message 0x{msg:x}"),
+    }
+}
+
 /// Low-level keyboard and mouse hooks on a thread on the switched desktop: `event` is set by the first event Windows
 /// did not mark injected. Only one runs at a time (`run` is the only caller, once per process).
 struct InputGuard {
@@ -223,6 +248,7 @@ impl InputGuard {
         if event.is_null() {
             return Err(io::Error::last_os_error());
         }
+        FIRST_INPUT.store(0, Ordering::SeqCst);
         REAL_INPUT.store(event as usize, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         let desk = desk as usize;
@@ -278,7 +304,8 @@ unsafe fn hook_thread(desk: HDESK, tx: &mpsc::Sender<io::Result<u32>>) {
     }
 }
 
-fn real_input() {
+fn real_input(msg: WPARAM) {
+    let _ = FIRST_INPUT.compare_exchange(0, msg, Ordering::SeqCst, Ordering::SeqCst);
     let event = REAL_INPUT.load(Ordering::SeqCst);
     if event != 0 {
         // SAFETY: the guard closes the event only after its hooks are gone and the slot is cleared.
@@ -290,7 +317,7 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: for a WH_KEYBOARD_LL hook with code >= 0, `l` points at a KBDLLHOOKSTRUCT.
     unsafe {
         if code >= 0 && (*(l as *const KBDLLHOOKSTRUCT)).flags & LLKHF_INJECTED == 0 {
-            real_input();
+            real_input(w);
         }
         CallNextHookEx(std::ptr::null_mut(), code, w, l)
     }
@@ -300,7 +327,7 @@ unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: for a WH_MOUSE_LL hook with code >= 0, `l` points at an MSLLHOOKSTRUCT.
     unsafe {
         if code >= 0 && (*(l as *const MSLLHOOKSTRUCT)).flags & LLMHF_INJECTED == 0 {
-            real_input();
+            real_input(w);
         }
         CallNextHookEx(std::ptr::null_mut(), code, w, l)
     }
