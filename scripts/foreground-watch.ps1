@@ -227,6 +227,8 @@ Log "launched manifold pid $($p.Id) (engine $Engine, profile $root)"
 $cmdIn = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding $false))
 $cmdIn.AutoFlush = $true
 $cmdIn.WriteLine('WAITTABS')
+# The app starts on the graph, and only a framed tab lifts (native_host.rs `lift`), so -Behind opens the first tab.
+if ($Behind) { $cmdIn.WriteLine('GRAPHOPEN') }
 
 $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'
 [void]$pids.Add([uint32]$p.Id)
