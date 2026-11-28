@@ -52,7 +52,8 @@ function Check-place {
     "per-trial popup ${name}: " + (($open | ForEach-Object { '{0:N1}' -f $_ }) -join ' ')
 }
 # g3: steals. The foreground is polled by this script (K.Watch, a busy poll of GetForegroundWindow), never read from a
-# host log. One real page click with the app in front (the host may take the foreground: printed, not judged); then,
+# host log. Two real page clicks with the app in front, released at once and held 80 ms (the foreground changes are
+# printed, not judged); then,
 # with a topmost form of ours in front, three clicks posted to the app's queue: anything else taking the foreground
 # in 800 ms is a steal. Emits $false per steal and a final $true when there is none.
 function Check-steal {
@@ -63,8 +64,16 @@ function Check-steal {
     "steal: $name app $h, host $hw"
     Wait-Until { [K]::Foreground($h) } 10 'app foreground'
     Start-Sleep -Milliseconds 300
-    [K]::Click($pt); $a = [K]::Watch(400)
-    "  app in front, real page click: $(& $fmt $a)"
+    # Two real page clicks, timed from the press: one released at once (a script's click), one held 80 ms (a person's).
+    # A click edge read as a chord's starts the 250 ms hold, whose round trip shows as two more changes.
+    foreach ($hold in 0, 80) {
+        Wait-Until { [K]::Foreground($h) } 10 'app foreground'
+        Start-Sleep -Milliseconds 300
+        $a = [K]::ClickWatch($pt, $hold, 600)
+        "  real page click held $hold ms: $(& $fmt $a)"
+        Start-Sleep -Milliseconds 300
+        [void][K]::Foreground($h)
+    }
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $form = New-Object System.Windows.Forms.Form
     $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.ShowInTaskbar = $false

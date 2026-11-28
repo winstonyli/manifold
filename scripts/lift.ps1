@@ -191,6 +191,21 @@ public static class K {
     while ((Q() - t0) * 1000 / f < ms) { IntPtr g = GetForegroundWindow(); if (g != last) { sb.AppendFormat(" {0:F1}ms->{1}", (Q() - t0) * 1000.0 / f, g); last = g; } }
     return sb.ToString();
   }
+  // A real click held for holdMs, watched as Watch does but from the press: the foreground then, each change over
+  // the next ms milliseconds, and "up@<t>ms" where the button is released.
+  public static string ClickWatch(POINT p, int holdMs, int ms) {
+    SetCursorPos(p.X, p.Y);
+    long f; QueryPerformanceFrequency(out f); IntPtr last = GetForegroundWindow();
+    var sb = new StringBuilder(last.ToString());
+    long t0 = Q(); mouse_event(2, 0, 0, 0, UIntPtr.Zero); bool up = false;
+    while ((Q() - t0) * 1000 / f < ms) {
+      double t = (Q() - t0) * 1000.0 / f;
+      if (!up && t >= holdMs) { mouse_event(4, 0, 0, 0, UIntPtr.Zero); up = true; sb.AppendFormat(" up@{0:F1}ms", t); }
+      IntPtr g = GetForegroundWindow(); if (g != last) { sb.AppendFormat(" {0:F1}ms->{1}", (Q() - t0) * 1000.0 / f, g); last = g; }
+    }
+    if (!up) mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    return sb.ToString();
+  }
   // A click posted to the window's queue: no real input, so no foreground right from the input system.
   public static void PostClick(IntPtr h, POINT screen) {
     POINT c = screen; ScreenToClient(h, ref c); IntPtr l = (IntPtr)((c.Y << 16) | (c.X & 0xffff));
