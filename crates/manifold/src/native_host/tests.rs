@@ -1,12 +1,12 @@
 use super::calls::{plan_calls, Call, PARK};
-use super::keyboard::{edge_holds, handover, keyboard_owner, modifier_bits, modifiers_for, CHORD_HOLD};
+use super::keyboard::{handover, keyboard_owner, modifier_bits, modifiers_for};
 use super::watchdog::{probed, Silence};
 use super::*;
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
 use crate::process_manager::{FirstFrame, ViewKind};
 use crate::session_sync::tests::{live_tab, Peer};
 use manifold_view_protocol::host_env::HOST_WINDOW_CLASS;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HOST: u64 = 0x77;
 
@@ -27,19 +27,16 @@ fn app_key_replays_into_the_next_frame() {
     let event = app_key_event(KeyCode::KeyK, CONTROL, true, false).expect("K is a key");
     app.page_input.native.app_keys.push(event);
     let mut raw = egui::RawInput::default();
-    assert!(app.page_input.native.last_replayed.is_none());
     app.page_input.native.drain_app_keys(&mut raw);
     assert!(app.page_input.native.app_keys.is_empty());
-    assert!(app.page_input.native.last_replayed.is_some(), "replay, not receipt, stamps the time");
     assert!(app.menus.omni_popup.open.is_none());
     let mut output = ctx.run_ui(raw, |ui| app.handle_global_shortcuts(ui));
     output.textures_delta.clear();
     assert!(app.menus.omni_popup.open.is_some(), "Ctrl+K opened the quick switcher");
-    // An empty drain stamps nothing and adds nothing.
-    let before = app.page_input.native.last_replayed;
+    // An empty drain adds nothing.
     let mut raw = egui::RawInput::default();
     app.page_input.native.drain_app_keys(&mut raw);
-    assert!(raw.events.is_empty() && app.page_input.native.last_replayed == before);
+    assert!(raw.events.is_empty());
 }
 
 #[test]
@@ -479,10 +476,9 @@ fn foreground_requests(peer: &mut Peer) -> usize {
 #[test]
 fn owner_is_host_only_when_lifted_and_app_wants_no_keys() {
     let lifted = lift_at(HOST);
-    assert_eq!(keyboard_owner(Some(&lifted), false, false), Owner::Host(HOST));
-    assert_eq!(keyboard_owner(Some(&lifted), true, false), Owner::App, "a text field or modal wants the keys");
-    assert_eq!(keyboard_owner(Some(&lifted), false, true), Owner::App, "a hold keeps the app");
-    assert_eq!(keyboard_owner(None, false, false), Owner::App, "nothing lifted");
+    assert_eq!(keyboard_owner(Some(&lifted), false), Owner::Host(HOST));
+    assert_eq!(keyboard_owner(Some(&lifted), true), Owner::App, "a text field or modal wants the keys");
+    assert_eq!(keyboard_owner(None, false), Owner::App, "nothing lifted");
 
     let (mut app, ..) = lifted_app();
     seat(&mut app);
@@ -539,7 +535,7 @@ fn pending_focus_keeps_the_keyboard_with_the_app() {
 }
 
 #[test]
-fn no_handover_while_a_button_or_windows_key_is_held_or_sizing_or_inactive() {
+fn no_handover_while_a_button_or_shell_key_is_held_or_sizing_or_inactive() {
     let host = Owner::Host(HOST);
     assert_eq!(handover(host, APP, APP, true, false, false), Some(host), "app in front, host owns: to the host");
     assert_eq!(handover(host, HOST, APP, true, false, false), None, "already there");
@@ -549,62 +545,24 @@ fn no_handover_while_a_button_or_windows_key_is_held_or_sizing_or_inactive() {
     assert_eq!(handover(Owner::App, 0, APP, true, false, false), None, "no foreground known");
     for to in [host, Owner::App] {
         let front = if to == host { APP } else { HOST };
-        assert_eq!(handover(to, front, APP, true, true, false), None, "a button or the Windows key is held");
+        assert_eq!(handover(to, front, APP, true, true, false), None, "a button, the Windows key or Alt is held");
         assert_eq!(handover(to, front, APP, true, false, true), None, "a size/move or menu loop runs");
         assert_eq!(handover(to, front, APP, false, false, false), None, "another application is in front");
     }
 }
 
-/// A host foreground, then the app takes it back unasked, as a chord does; `key_before_edge` orders the chord's
-/// `AppKey` against the foreground edge.
-fn chord_edge(key_before_edge: bool) {
-    use manifold_view_protocol::{modifiers::CONTROL, KeyCode};
+/// An unrequested host-to-app edge (a page click or shell key) moves nothing to a host; the next frame decides.
+#[test]
+fn an_unrequested_edge_waits_for_a_frame() {
     let (mut app, ..) = lifted_app();
     seat(&mut app);
     app.note_foreground(HOST);
+    app.place_native();
     assert_eq!(owner_of(&app), Owner::Host(HOST));
-    assert_eq!(level(&app), None, "the host already holds the foreground");
-    let key = app_key_event(KeyCode::KeyK, CONTROL, true, false).unwrap();
-    if key_before_edge {
-        app.page_input.native.app_keys.push(key.clone());
-    }
     app.note_foreground(APP);
-    assert!(app.page_input.native.hold.is_some(), "an unrequested edge holds");
-    assert_eq!((owner_of(&app), level(&app)), (Owner::App, None));
-    if !key_before_edge {
-        app.page_input.native.app_keys.push(key);
-    }
+    assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), None), "the edge posts no level");
     app.place_native();
-    assert_eq!((owner_of(&app), level(&app)), (Owner::App, None), "the chord has not replayed");
-    app.page_input.native.drain_app_keys(&mut egui::RawInput::default());
-    assert!(app.page_input.native.hold.is_none(), "the replaying frame clears the hold");
-    app.place_native();
-    assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), Some(HOST)), "then the host gets it back");
-}
-
-#[test]
-fn unrequested_edge_holds_the_app_until_the_chord_replays() {
-    chord_edge(true);
-    chord_edge(false);
-}
-
-#[test]
-fn edge_holds_only_for_an_unrequested_buttonless_edge() {
-    assert!(edge_holds(false, false, false));
-    assert!(!edge_holds(true, false, false), "the app asked for it");
-    assert!(!edge_holds(false, true, false), "a chord replayed just now");
-    assert!(!edge_holds(false, false, true), "a page click activates the app natively");
-}
-
-#[test]
-fn hold_expires_after_250_ms() {
-    let mut native = NativeHost::default();
-    let t = Instant::now();
-    assert!(!native.holding(t));
-    native.hold = Some(t);
-    assert!(native.holding(t + CHORD_HOLD - Duration::from_millis(1)));
-    assert!(!native.holding(t + CHORD_HOLD));
-    assert_eq!(CHORD_HOLD, Duration::from_millis(250));
+    assert_eq!(level(&app), Some(HOST), "the frame does");
 }
 
 #[test]
@@ -657,9 +615,10 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     app.place_native();
     assert_eq!(foreground_requests(&mut pa), 0, "once per step");
     app.note_foreground(APP);
-    assert!(app.page_input.native.hold.is_none(), "the app asked for that edge");
+    app.place_native();
     assert_eq!(level(&app), Some(HOST2));
     app.note_foreground(HOST2);
+    app.place_native();
     assert_eq!(level(&app), Some(HOST2), "the request level stays while the host is wanted");
 
     // b -> a.
@@ -668,6 +627,7 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), None));
     assert_eq!(foreground_requests(&mut pb), 1);
     app.note_foreground(APP);
+    app.place_native();
     assert_eq!(level(&app), Some(HOST));
     app.note_foreground(HOST);
 
@@ -676,6 +636,7 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     app.place_native();
     assert_eq!(foreground_requests(&mut pa), 1);
     app.note_foreground(APP);
+    app.place_native();
     assert_eq!(level(&app), Some(HOST2));
 }
 
@@ -699,6 +660,7 @@ fn a_held_button_gates_the_foreground_level_until_it_lifts() {
     let (mut app, ..) = lifted_app();
     seat(&mut app);
     app.note_foreground(APP);
+    app.place_native();
     assert_eq!(level(&app), Some(HOST), "the app is in front and the host owns the keys: the level is up");
     egui_frame(&app, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0)), primary(true)]);
     assert!(app.button_down());

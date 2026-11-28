@@ -65,7 +65,8 @@ function Check-steal {
     Wait-Until { [K]::Foreground($h) } 10 'app foreground'
     Start-Sleep -Milliseconds 300
     # Two real page clicks, timed from the press: one released at once (a script's click), one held 80 ms (a person's).
-    # A click edge read as a chord's starts the 250 ms hold, whose round trip shows as two more changes.
+    # Before t1 a click edge read as a chord's started the 250 ms hold, whose round trip showed as two more changes
+    # (runs chord5); with the hold gone a click settles in two.
     foreach ($hold in 0, 80) {
         Wait-Until { [K]::Foreground($h) } 10 'app foreground'
         Start-Sleep -Milliseconds 300

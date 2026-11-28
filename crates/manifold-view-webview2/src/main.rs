@@ -572,7 +572,7 @@ fn main() {
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
         }
 
-        // Chords the host took (`accel.rs`): the app gets the key, then the foreground. Drained before sending, as a
+        // Chords the host took (`accel.rs`): the app gets the key; a Windows key also the foreground. Drained before sending, as a
         // send blocks.
         let accel_work: Vec<_> = pending_accel.borrow_mut().drain(..).collect();
         for action in accel_work {

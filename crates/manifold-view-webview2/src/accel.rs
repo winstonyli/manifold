@@ -1,9 +1,10 @@
 //! App chords through WebView2's `AcceleratorKeyPressed`: while the host window holds the foreground the page gets the
 //! keys, so a chord the app owns (`APP_CHORDS`) is taken here before the page sees it, sent to the app as
-//! `ViewToHost::AppKey`, and the foreground goes back to the app's window so the next keys reach it natively. A key
+//! `ViewToHost::AppKey`; the app's frame takes the foreground if the chord opened a field or modal (`ForegroundToApp`). A
+//! Windows key (`Shell`) hands the foreground back here, before the shell applies Win+arrow. A key
 //! is read as the app's egui reads it (`chord_key`): by the text it types on the current layout (`typed_text`), else
-//! by its scan code (`key_from_scan`). The handler only decides and queues; `main.rs` sends and hands back after its
-//! wait (as `popup.rs` queues).
+//! by its scan code (`key_from_scan`). The handler only decides and queues; `main.rs` sends, and hands back for a Windows
+//! key, after its wait (as `popup.rs` queues).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -135,7 +136,7 @@ pub enum Route {
     Page,
     /// The app also sees it (Escape); the page keeps it.
     Escape,
-    /// Handled here. `key` is sent to the app when there is one; `return_foreground` on a taken down.
+    /// Handled here. `key` is sent to the app when there is one; `return_foreground` on a taken Windows-key down.
     Taken { key: Option<KeyCode>, return_foreground: bool },
 }
 
@@ -160,9 +161,12 @@ impl Taken {
         }
         match classify(vk, key, modifiers) {
             Verdict::Chord | Verdict::Shell => {
-                let key = key.filter(|_| classify(vk, key, modifiers) == Verdict::Chord);
+                // A chord only tells the app, whose frame asks for the foreground if it opened a field or modal
+                // (`ForegroundToApp`); a Windows key hands it back here, before the shell applies Win+arrow.
+                let chord = classify(vk, key, modifiers) == Verdict::Chord;
+                let key = key.filter(|_| chord);
                 self.0.insert(vk, key);
-                Route::Taken { key, return_foreground: true }
+                Route::Taken { key, return_foreground: !chord }
             }
             // A down the page gets proves an earlier taken down's up was missed (it went to the app natively).
             Verdict::Escape => {
@@ -316,7 +320,7 @@ mod tests {
         let mut t = Taken::default();
         let k = Some(KeyCode::KeyK);
         let down = t.route(true, 0x4B, k, CONTROL);
-        assert_eq!(down, Route::Taken { key: k, return_foreground: true });
+        assert_eq!(down, Route::Taken { key: k, return_foreground: false });
         assert_eq!(t.route(false, 0x4B, k, 0), Route::Taken { key: k, return_foreground: false });
         // The up is consumed: a second one goes to the page.
         assert_eq!(t.route(false, 0x4B, k, 0), Route::Page);
@@ -329,7 +333,7 @@ mod tests {
 
         // A chord down taken whose up the app got natively: typing that key in the page later is not swallowed.
         let mut t = Taken::default();
-        assert_eq!(t.route(true, 0x4C, l, CONTROL), Route::Taken { key: l, return_foreground: true });
+        assert_eq!(t.route(true, 0x4C, l, CONTROL), Route::Taken { key: l, return_foreground: false });
         assert_eq!(t.route(true, 0x4C, l, 0), Route::Page);
         assert_eq!(t.route(false, 0x4C, l, 0), Route::Page);
 
@@ -347,7 +351,7 @@ mod tests {
         // release of the key it saw pressed.
         let mut t = Taken::default();
         let plus = Some(KeyCode::NumpadAdd);
-        assert_eq!(t.route(true, 0xBB, plus, CONTROL | SHIFT), Route::Taken { key: plus, return_foreground: true });
+        assert_eq!(t.route(true, 0xBB, plus, CONTROL | SHIFT), Route::Taken { key: plus, return_foreground: false });
         let up = t.route(false, 0xBB, Some(KeyCode::Equal), CONTROL);
         assert_eq!(up, Route::Taken { key: plus, return_foreground: false });
         // An up whose own reading names no key still releases the down's.

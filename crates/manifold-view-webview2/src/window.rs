@@ -105,7 +105,7 @@ pub(crate) fn may_return_foreground(foreground: isize, own: isize) -> bool {
 }
 
 /// Hands the foreground to `owner` (the app window) when `own`, this host window, holds it: the one path for
-/// `ForegroundToApp` and for a chord taken in the host.
+/// `ForegroundToApp` and for the Windows key taken in the host.
 pub(crate) fn return_foreground(own: HWND, owner: HWND) {
     let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
     if may_return_foreground(foreground.0 as isize, own.0 as isize) {

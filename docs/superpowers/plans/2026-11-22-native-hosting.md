@@ -13,6 +13,8 @@ status: active
 
 **Spec:** `docs/superpowers/specs/2026-11-22-native-hosting-design.md` (approved 2026-11-22, l1; i1 window-call thread, j1 unbounded events channel, No transitions for §5). Decided 2026-11-22: m1 (`app_wants_keyboard` is a text field, modal, or a pending focus request), o1 (keep `produces_text`), p1 (AppKey queues in `NativeHost.app_keys`).
 
+> Superseded in part 2026-11-28 (t1): Tasks 6, 8, 9 and 10 as written describe the chord hold (`hold`, `CHORD_HOLD`, `edge_holds`, `last_replayed`), `note_foreground` placing in `render_frame`, and a chord handing the foreground back from the host. The hold is gone, a chord only sends `AppKey` (the Windows key still hands back), and a foreground-hook edge places without moving anything to a host. Spec §3, "Only a rendered frame moves the foreground to a host", is the current design.
+
 ## Global Constraints
 
 - Phase 1 lands on `main`. Spikes run on throwaway branch `spike/native`, never merged. Phase 3 runs on branch `native-hosting` from `main` (README "Branches").

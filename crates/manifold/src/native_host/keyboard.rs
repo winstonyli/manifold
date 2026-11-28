@@ -3,26 +3,20 @@
 //! host in front (`ForegroundToApp`) or a level in the next `Desired` (`NativeHost::host_foreground`) for the
 //! window-call thread.
 
-use super::{Lift, NativeHost, Owner};
+use super::{Lift, Owner};
 use crate::App;
 use manifold_view_protocol::HostToView;
-use std::time::{Duration, Instant};
 
-/// How long a foreground edge the app did not ask for keeps the owner at the app, waiting for its chord's `AppKey` to
-/// replay (`NativeHost::hold`).
-pub(crate) const CHORD_HOLD: Duration = Duration::from_millis(250);
-
-/// The desired keyboard owner: the lifted host unless the app wants keys (`App::app_wants_keyboard`) or a hold keeps
-/// the app in front of a chord's frame.
-pub(crate) fn keyboard_owner(lift: Option<&Lift>, app_wants_keyboard: bool, held: bool) -> Owner {
+/// The desired keyboard owner: the lifted host unless the app wants keys (`App::app_wants_keyboard`).
+pub(crate) fn keyboard_owner(lift: Option<&Lift>, app_wants_keyboard: bool) -> Owner {
     match lift {
-        Some(lift) if !app_wants_keyboard && !held => Owner::Host(lift.hwnd),
+        Some(lift) if !app_wants_keyboard => Owner::Host(lift.hwnd),
         _ => Owner::App,
     }
 }
 
 /// The window the foreground must move to for `owner`, `None` when it is already there or must not move now: another
-/// application is in front, a mouse button or Windows key is held, or a size/move or menu loop runs. `foreground` is
+/// application is in front, a mouse button, Windows key or Alt is held, or a size/move or menu loop runs. `foreground` is
 /// the app (`app`), one of its hosts, or 0 before any is known.
 pub(crate) fn handover(
     owner: Owner,
@@ -42,12 +36,6 @@ pub(crate) fn handover(
         Owner::App | Owner::Host(_) if host_in_front => Some(Owner::App),
         _ => None,
     }
-}
-
-/// Whether a foreground edge from a host to the app starts a hold: it was not asked for, no chord was replayed in the
-/// last `CHORD_HOLD` (its frame has run), and no button is down (a page click activates the app natively).
-pub(crate) fn edge_holds(requested_app: bool, replayed_recently: bool, button_down: bool) -> bool {
-    !requested_app && !replayed_recently && !button_down
 }
 
 /// The modifiers a page input carries: the keys' real state while a host holds the keyboard (the app sees no key
@@ -75,13 +63,6 @@ pub(crate) fn modifier_bits(down: impl Fn(u16) -> bool) -> u8 {
     .fold(0, |bits, (_, bit)| bits | bit)
 }
 
-impl NativeHost {
-    /// Whether a hold started by an unrequested edge still keeps the owner at the app at `now`.
-    pub(crate) fn holding(&self, now: Instant) -> bool {
-        self.hold.is_some_and(|t| now.saturating_duration_since(t) < CHORD_HOLD)
-    }
-}
-
 impl App {
     /// Whether the app's own widgets want this frame's keys (`m1`): a text field, a modal, the Ctrl+K palette (its
     /// Escape and arrows work even after its field loses focus), or a focus request whose field has not drawn yet.
@@ -100,11 +81,12 @@ impl App {
     }
 
     /// The hand-over target for `owner` (`handover`) and whether a guard blocks the foreground now: another
-    /// application in front, a button or the Windows key held (the shell applies Win+arrow to the foreground window
-    /// when the arrow goes down), or a size/move or menu loop. While blocked `place_native` posts no level either.
+    /// application in front, a button, the Windows key (the shell applies Win+arrow to the foreground window when the
+    /// arrow goes down) or Alt held (a host's Alt+Space or Alt+F4 hand-back, `PostToOwner`, must reach its menu loop
+    /// first), or a size/move or menu loop. While blocked `place_native` posts no level either.
     pub(crate) fn plan_handover(&self, owner: Owner) -> (Option<Owner>, bool) {
         let native = &self.page_input.native;
-        let held = self.button_down() || os::windows_key_down();
+        let held = self.button_down() || os::shell_keys_down();
         let modal = os::in_modal_loop();
         let blocked = !native.app_active || held || modal;
         let to = native
@@ -136,18 +118,11 @@ impl App {
         }
     }
 
-    /// The foreground went from a host to the app (`note_foreground`): the app's own request is answered; otherwise a
-    /// chord may have sent it, so the owner stays at the app until the chord's key replays.
+    /// The foreground went from a host to the app (`note_foreground`): the app's own request is answered. Any move
+    /// back to a host waits for a frame, which this asks for (the loop may be idle).
     pub(crate) fn host_to_app_edge(&mut self) {
-        let button = self.button_down();
-        let native = &mut self.page_input.native;
-        let replayed = native.last_replayed.is_some_and(|t| t.elapsed() < CHORD_HOLD);
-        if edge_holds(native.requested_app.is_some(), replayed, button) {
-            native.hold = Some(Instant::now());
-            // The loop may be idle when the hold ends; the owner is only re-read by a frame.
-            self.egui_ctx.request_repaint_after(CHORD_HOLD);
-        }
         self.page_input.native.requested_app = None;
+        self.wake_for_input();
     }
 
     /// The modifiers a page input carries now (`modifiers_for`).
@@ -163,7 +138,7 @@ impl App {
 #[cfg(all(windows, not(test)))]
 mod os {
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RWIN},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN},
         WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE},
     };
 
@@ -176,8 +151,8 @@ mod os {
         [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(down)
     }
 
-    pub(super) fn windows_key_down() -> bool {
-        down(VK_LWIN) || down(VK_RWIN)
+    pub(super) fn shell_keys_down() -> bool {
+        down(VK_LWIN) || down(VK_RWIN) || down(VK_MENU)
     }
 
     pub(super) fn async_modifiers() -> u8 {
@@ -200,7 +175,7 @@ mod os {
     pub(super) fn buttons_down() -> bool {
         false
     }
-    pub(super) fn windows_key_down() -> bool {
+    pub(super) fn shell_keys_down() -> bool {
         false
     }
     pub(super) fn async_modifiers() -> u8 {

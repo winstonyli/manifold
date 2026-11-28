@@ -1,7 +1,8 @@
 //! Whether the app holds the foreground (spec §3): `app_active`, true while the foreground window is the app or one
-//! of its own hosts. A foreground hook (`install`) posts each change as `UserEvent::Foreground`, `render_frame`
-//! re-reads it each frame so a missed event heals, and `note_foreground` is the one place that reacts. Headless and
-//! off Windows, `app_active` is winit's `Focused` (`on_focused`).
+//! of its own hosts. A foreground hook (`install`) posts each change as `UserEvent::Foreground` to `note_foreground`,
+//! and `frame_native` re-reads it each frame so a missed event heals; both read it through `observe_foreground`, the
+//! one place that reacts. Only `frame_native`'s placing moves the foreground to a host. Headless and off Windows,
+//! `app_active` is winit's `Focused` (`on_focused`).
 
 use crate::App;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,12 +41,18 @@ impl App {
     /// Reacts to the foreground window being `hwnd`, from the hook's event or the per-frame read: the only writer of
     /// `last_foreground` and the only place a foreground change acts. On the edge to another application it runs
     /// `on_window_focus(false)`; on a host-to-app edge it settles the hand-over (`host_to_app_edge`); it always
-    /// places the hosts, so a background app, which draws no frames, parks its host. Headless it does nothing
-    /// (`on_focused`).
+    /// places the hosts (`place_native_on_edge`, which moves nothing to a host), so a background app, which draws no
+    /// frames, parks its host. Headless it does nothing (`on_focused`).
     pub(crate) fn note_foreground(&mut self, hwnd: u64) {
         if self.headless {
             return;
         }
+        self.observe_foreground(hwnd);
+        self.place_native_on_edge();
+    }
+
+    /// `note_foreground`'s reading of the foreground, without the placing: `frame_native` places after it itself.
+    fn observe_foreground(&mut self, hwnd: u64) {
         let before = self.page_input.native.last_foreground;
         if hwnd != 0 {
             self.page_input.native.last_foreground = hwnd;
@@ -67,16 +74,14 @@ impl App {
                 }
             }
         }
-        self.place_native();
     }
 
     /// The per-frame step: re-read the foreground and place, or just place headless.
     pub(crate) fn frame_native(&mut self) {
-        if self.headless {
-            self.place_native();
-        } else {
-            self.note_foreground(foreground_window());
+        if !self.headless {
+            self.observe_foreground(foreground_window());
         }
+        self.place_native();
     }
 
     /// winit's `Focused`: `app_active` itself headless and off Windows (the gate's private desktop has no

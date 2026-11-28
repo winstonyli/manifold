@@ -49,7 +49,8 @@ Settled in the brainstorm and its spikes.
 
 **Searched:** removed runtime style changes, a chord reply mode, a capability tag, a second chord table, a host
 writer thread (the unbounded channel cuts the same cycle), a "not minimized" condition and a 0x0 write (`app_active`
-covers both), and winit `Focused` as the Windows focus-loss trigger. Kept against later cut proposals: the window-call thread, the chord hold, `ForegroundToApp` and `Window` as messages.
+covers both), and winit `Focused` as the Windows focus-loss trigger. Kept against later cut proposals: the window-call thread, `ForegroundToApp` and `Window` as messages. The chord hold
+was cut 2026-11-28 (t1, §3 "Only a rendered frame moves the foreground to a host").
 
 ### 1. The host window
 
@@ -158,7 +159,7 @@ windows (rfd dialogs, IME candidates, drag images) are top-level and sit above t
 
 **Invariant.** The foreground moves only between the app and its own hosts, and only from whichever holds it. Both
 hand-over paths are asynchronous, so each re-reads the foreground just before acting: the host acts on
-`ForegroundToApp` or a chord only while it is itself the foreground, and the window-call thread only while the
+`ForegroundToApp` or a Windows key only while it is itself the foreground, and the window-call thread only while the
 foreground's root owner is the app; a late request with another application in front does nothing. The
 2026-10-07 steal is unproven: `window.rs` blames an in-host activation, which `WS_EX_NOACTIVATE` does not stop on a
 forwarded press (f2), and g3's posted clicks did not reproduce it; acceptance covers it (§6).
@@ -186,17 +187,21 @@ request keeps the keyboard with the app until its field draws). egui's
 `egui_wants_keyboard_input` is not used: it is true for any focused widget (egui `context.rs:2986`), so a clicked
 button would hold the keyboard. *(Decided m1, 2026-11-22.)*
 
-While `app_active` holds, no mouse button or Windows key is held and no size/move or menu loop runs (`GUI_INMOVESIZE | GUI_INMENUMODE`), an owner that
-differs from the foreground window gets it:
+While `app_active` holds, no mouse button, Windows key or Alt is held and no size/move or menu loop runs
+(`GUI_INMOVESIZE | GUI_INMENUMODE`), an owner that differs from the foreground window gets it:
 - **app → host:** the window-call thread calls `SetForegroundWindow(host)`;
 - **host → app:** the host calls `SetForegroundWindow(app)`. It does so on `HostToView::ForegroundToApp` from the
-  app, and on its own on a chord (below), after sending the chord's AppKey. A move from one host to another
-  (Ctrl+Tab) goes through the app and takes a frame.
+  app, and on its own on a shell key (below). A move from one host to another (Ctrl+Tab) goes through the app and
+  takes a frame.
 
-A foreground edge from a host to the app that the app did not ask for, with no mouse button down, holds the owner at
-the app until that host's next AppKey has been replayed and its frame has run, or 250 ms, so the rule cannot hand the
-foreground back before the chord acts. An edge with a button down is a page click activating the app natively (above),
-not a chord: it sets no hold, and no hand-over runs while the button is down.
+Only a rendered frame moves the foreground to a host. A foreground edge (the hook's `note_foreground`) places the hosts
+and may ask a host for the foreground back, but moves nothing host-ward: an edge the app did not ask for comes from a
+page click activating the app natively (above) or a shell key, and the frame after it has seen the press or key that
+caused it. Alt joins the guard so a host's Alt+Space or Alt+F4 hand-back reaches its menu loop before the rule could
+move the foreground back. *(Decided t1, 2026-11-28: replaces a 250 ms hold on unrequested edges, runs
+`2026-11-28-o1spike-chord4` and `-chord5`: Alt+Space's menu stays open 4/4 with Alt held 80 ms or released at once;
+Ctrl+= and Ctrl+0 cause no foreground change, against two; a page click released at once settles in 2 changes by
+31 ms, against 4 ending at the hold's 280 ms; a chord reaches the app 1-4 ms later, 3.7-9.1 ms against 2.6-4.9.)*
 
 The hand-over is proactive: switching to a lifted tab gives its host the keyboard without a click. Before handing to a
 host, the app releases its `keys_down` to the page over CDP, as `on_window_focus(false)` does, since the host's native
@@ -207,19 +212,21 @@ events, so forwarded pointer events take their modifiers from `GetAsyncKeyState`
 shape and drag-and-drop stay with the app window, as today, since the host is click-through.
 
 **Chords.** A new `AcceleratorKeyPressed` handler in the host (new `crates/manifold-view-webview2/src/accel.rs`):
-- a chord: `SetHandled(true)`, forwarded, and the foreground goes to the app;
+- a chord: `SetHandled(true)` and forwarded; the foreground stays with the host until the app's frame asks for it;
 - Escape: forwarded and not handled, so the page and the app both get it, as today;
+- a shell key (Alt+Space, Alt+F4): the host's `WM_SYSCOMMAND` goes to the owner with the foreground (`window.rs`);
 - a Windows key down: handled, not forwarded, and the foreground goes to the app, since the shell applies Win+arrow
   to the foreground window and the host is no window to snap (spike c1, 2026-11-24: Win+Down was lost from the host
   0/8, and with this 4/4);
 - anything else: left to the page.
 
 A forwarded key is `ViewToHost::AppKey { key, modifiers, pressed, repeat }`. The app replays it into the next frame's egui
-input as `egui::Event::Key`, so `handle_global_shortcuts` and each Escape handler run unchanged. Because a chord returns
-the foreground to the app, keys typed right after Ctrl+K arrive at the app natively, with their text, and reach the
-palette; after a chord that opens no text field (Ctrl+R), the rule hands the foreground back to the host next frame,
-and keys typed in between reach the page through `page_key`, as today. In any hand-over a key goes to whichever
-window holds the foreground, so none is lost.
+input as `egui::Event::Key`, so `handle_global_shortcuts` and each Escape handler run unchanged. A chord that opens a
+text field or modal (Ctrl+K, Ctrl+L) makes the app want the keyboard in the frame that replays it, so that frame asks
+the host for the foreground (`ForegroundToApp`), and keys typed after it arrive at the app natively, with their text,
+and reach the field; a key typed before the hand-over completes reaches the page (one letter typed 0 ms after the
+chord, none from 10 ms, runs above). A chord that opens nothing (Ctrl+R, Ctrl+=) never moves the foreground. In any
+hand-over a key goes to whichever window holds the foreground, so none is lost.
 
 AppKey is a message rather than a posted `WM_KEYDOWN`: winit reads modifiers and text from its thread's keyboard
 state, which a post does not carry.

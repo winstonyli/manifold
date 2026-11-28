@@ -21,7 +21,6 @@ use crate::shortcuts::{egui_key, egui_modifiers};
 use crate::store::model::NodeId;
 use crate::App;
 use manifold_view_protocol::KeyCode;
-use std::time::Instant;
 
 /// A rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +69,6 @@ pub(crate) struct NativeHost {
     /// Chords a host sent that the app claims (`ViewToHost::AppKey`), as egui events for the next frame
     /// (`drain_app_keys`).
     pub(crate) app_keys: Vec<egui::Event>,
-    /// When `drain_app_keys` last replayed a key (replay, not receipt).
-    pub(crate) last_replayed: Option<Instant>,
     /// The window that was in the foreground at the last `note_foreground`.
     pub(crate) last_foreground: u64,
     /// Whether the app window is the active one; true until a foreground change says otherwise.
@@ -85,9 +82,6 @@ pub(crate) struct NativeHost {
     /// The host this app asked to give the foreground back (`ForegroundToApp`), once per step and per host in front:
     /// cleared on the host-to-app edge, or the frame a hand-over to the app is no longer wanted.
     pub(crate) requested_app: Option<u64>,
-    /// When a foreground edge from a host the app did not ask for happened: the owner stays `App` for `CHORD_HOLD` or
-    /// until `drain_app_keys` replays a key, so the rule cannot hand the foreground back before the chord acts.
-    pub(crate) hold: Option<Instant>,
     /// The newest `Desired` posted (`last_desired`).
     last: Option<Desired>,
     /// The window-call thread's mailbox, started by the first post that has something to do; dropping it ends the
@@ -100,13 +94,11 @@ impl Default for NativeHost {
         Self {
             app_hwnd: None,
             app_keys: Vec::new(),
-            last_replayed: None,
             last_foreground: 0,
             app_active: true,
             owner: Owner::App,
             host_foreground: None,
             requested_app: None,
-            hold: None,
             last: None,
             mailbox: None,
         }
@@ -122,13 +114,8 @@ impl NativeHost {
     /// Moves the keys hosts sent into this frame's input. Only the foreground host sends chords, and the event loop
     /// runs no arm mid-frame, so by the next arm the frame that took these has run.
     pub(crate) fn drain_app_keys(&mut self, raw: &mut egui::RawInput) {
-        if self.app_keys.is_empty() {
-            return;
-        }
+        // The shortcut runs in this frame, so its `place_native` already sees its text field or modal.
         raw.events.append(&mut self.app_keys);
-        self.last_replayed = Some(Instant::now());
-        // The shortcut runs in this frame, so the next `place_native` already sees its text field or modal.
-        self.hold = None;
     }
 
     /// Hands the window-call thread what the app wants now (a one-slot mailbox: the newest wins), and keeps it for
@@ -262,18 +249,30 @@ impl App {
     /// thread's. The event loop's `Moved`, `Resized` and `ScaleFactorChanged` arms and
     /// `render_frame` call it, so every disturbance re-places the window.
     pub(crate) fn place_native(&mut self) {
+        self.place(true);
+    }
+
+    /// `place_native` from the foreground hook's edge (`note_foreground`): places and parks, and asks a host for the
+    /// foreground back, but moves nothing to a host. That waits for a frame, which has seen the press or key that
+    /// caused the edge (spec §3, "Only a rendered frame moves the foreground to a host").
+    pub(crate) fn place_native_on_edge(&mut self) {
+        self.place(false);
+    }
+
+    fn place(&mut self, host_ward: bool) {
         let lift = lift(self, &self.egui_ctx);
         let client = lift.as_ref().map_or((0, 0), |l| l.origin_client_px);
         let origin_screen_px = match (&lift, self.page_input.native.app_hwnd) {
             (Some(_), Some(app)) => client_to_screen(app, client).unwrap_or(client),
             _ => client,
         };
-        let held = self.page_input.native.holding(Instant::now());
-        let owner = keyboard::keyboard_owner(lift.as_ref(), self.app_wants_keyboard(), held);
+        let owner = keyboard::keyboard_owner(lift.as_ref(), self.app_wants_keyboard());
         let native = &mut self.page_input.native;
         native.owner = owner;
         native.host_foreground = native.host_foreground.filter(|&h| owner == Owner::Host(h));
         let (to, blocked) = self.plan_handover(owner);
+        let to = to.filter(|t| host_ward || *t == Owner::App);
+        let blocked = blocked || !host_ward;
         if to != Some(Owner::App) {
             self.page_input.native.requested_app = None;
         }
