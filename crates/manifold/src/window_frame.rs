@@ -114,5 +114,128 @@ pub(crate) fn interactive() -> Vec<Rect> {
     INTERACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The temp bool the close button sets; `App::take_close_request` reads it.
+const CLOSE_ID: &str = "close_window";
+
+/// Minimize, maximize (restore when maximized) and close, drawn at the window's top-right on every view: an
+/// `egui::Area` above the foreground layers, so no popup or scrim covers them. Clicks (pointer, keyboard or accesskit)
+/// minimize or maximize the window directly; close sets the `close_window` temp bool for the event loop.
+pub(crate) fn caption_buttons(ctx: &egui::Context, window: Option<&winit::window::Window>) {
+    use egui_phosphor::light as icon;
+    let screen = ctx.content_rect().size();
+    let rects = button_rects(screen, 1.0);
+    let maximized = window.is_some_and(|w| w.is_maximized());
+    let maximize_name = if maximized { "Restore window" } else { "Maximize window" };
+    let glyphs = [icon::MINUS, if maximized { icon::COPY } else { icon::SQUARE }, icon::X];
+    let names = ["Minimize window", maximize_name, "Close window"];
+    egui::Area::new(egui::Id::new("caption_buttons")).order(egui::Order::Tooltip).fixed_pos(rects[0].min).show(
+        ctx,
+        |ui| {
+            for (i, rect) in rects.into_iter().enumerate() {
+                let response = ui.allocate_rect(rect, egui::Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, names[i]));
+                // On Windows the maximize button is also hovered through the native snap-layout hit test, which egui
+                // never sees: Task 4 adds `|| (i == 1 && win32::max_hovered())` here, under `cfg(windows)`.
+                let hovered = response.hovered();
+                let visuals = ui.visuals();
+                let mut color = visuals.text_color();
+                if hovered {
+                    let fill = if i == 2 { CLOSE_RED } else { visuals.widgets.hovered.weak_bg_fill };
+                    ui.painter().rect_filled(rect, 0.0, fill);
+                    if i == 2 {
+                        color = egui::Color32::WHITE;
+                    }
+                }
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    glyphs[i],
+                    egui::FontId::proportional(16.0),
+                    color,
+                );
+                if response.clicked() {
+                    match (i, window) {
+                        (0, Some(w)) => w.set_minimized(true),
+                        (1, Some(w)) => w.set_maximized(!w.is_maximized()),
+                        (2, _) => ctx.data_mut(|d| {
+                            d.insert_temp(egui::Id::new(CLOSE_ID), true);
+                        }),
+                        _ => {}
+                    }
+                }
+            }
+        },
+    );
+}
+
+/// Windows 11's close-button hover red.
+const CLOSE_RED: egui::Color32 = egui::Color32::from_rgb(196, 43, 28);
+
+impl crate::App {
+    /// Whether the close button was clicked since the last call.
+    pub(crate) fn take_close_request(&self) -> bool {
+        self.egui_ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(CLOSE_ID))).unwrap_or(false)
+    }
+}
+
+/// The last caption press, for double-click detection: the window manager's drag grab swallows the release, so
+/// egui's own `button_double_clicked` never fires.
+#[cfg(not(windows))]
+static LAST_CAPTION_PRESS: Mutex<Option<(std::time::Instant, Pos2)>> = Mutex::new(None);
+
+/// Linux: a press on the band drags the window (a second one within the double-click time and slop toggles
+/// maximized), a press on an edge resizes it, and the edge shows its resize cursor. After `update_interactive`.
+#[cfg(not(windows))]
+pub(crate) fn linux_pointer(ctx: &egui::Context, window: &winit::window::Window, out: &mut egui::PlatformOutput) {
+    use crate::click_count::{MULTI_CLICK_SLOP, MULTI_CLICK_TIME};
+    let scale = ctx.pixels_per_point();
+    let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    let pos = pos * scale;
+    let size = window.inner_size();
+    let h = hit(vec2(size.width as f32, size.height as f32), scale, window.is_maximized(), &interactive(), pos);
+    if let Hit::Edge(d) = h {
+        out.cursor_icon = resize_cursor(d);
+    }
+    if !ctx.input(|i| i.pointer.primary_pressed()) {
+        return;
+    }
+    match h {
+        Hit::Caption => {
+            let now = std::time::Instant::now();
+            let mut last = LAST_CAPTION_PRESS.lock().unwrap_or_else(|e| e.into_inner());
+            let again = last.take().is_some_and(|(t, p)| {
+                now.duration_since(t) <= MULTI_CLICK_TIME
+                    && (p.x - pos.x).abs() as f64 <= MULTI_CLICK_SLOP
+                    && (p.y - pos.y).abs() as f64 <= MULTI_CLICK_SLOP
+            });
+            if again {
+                window.set_maximized(!window.is_maximized());
+            } else {
+                *last = Some((now, pos));
+                let _ = window.drag_window();
+            }
+        }
+        Hit::Edge(d) => {
+            let _ = window.drag_resize_window(d);
+        }
+        Hit::Client | Hit::Maximize => {}
+    }
+}
+
+#[cfg(not(windows))]
+fn resize_cursor(d: ResizeDirection) -> egui::CursorIcon {
+    use egui::CursorIcon::*;
+    match d {
+        ResizeDirection::North => ResizeNorth,
+        ResizeDirection::NorthEast => ResizeNorthEast,
+        ResizeDirection::East => ResizeEast,
+        ResizeDirection::SouthEast => ResizeSouthEast,
+        ResizeDirection::South => ResizeSouth,
+        ResizeDirection::SouthWest => ResizeSouthWest,
+        ResizeDirection::West => ResizeWest,
+        ResizeDirection::NorthWest => ResizeNorthWest,
+    }
+}
+
 #[cfg(test)]
 mod tests;

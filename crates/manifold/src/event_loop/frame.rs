@@ -77,6 +77,10 @@ impl App {
                 let ctx = self.egui_ctx.clone();
                 let mut output = ctx.run_ui(raw_input, |ui| self.build_ui(ui));
                 crate::window_frame::update_interactive(&ctx);
+                #[cfg(not(windows))]
+                if !self.headless {
+                    crate::window_frame::linux_pointer(&ctx, window.as_ref(), &mut output.platform_output);
+                }
                 crate::identity::finish_icon_frame(&ctx);
                 // Before the hide below, so a cancel reaches a tab this frame stopped showing while it is shown.
                 self.settle_press();

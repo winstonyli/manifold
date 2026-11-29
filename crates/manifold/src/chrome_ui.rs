@@ -142,6 +142,8 @@ impl App {
             && self.menus.trail_menu.is_none()
             && ui.input(|i| i.key_pressed(egui::Key::Escape));
         self.build_ui_inner(ui);
+        // Every view, above every popup and scrim.
+        crate::window_frame::caption_buttons(ui.ctx(), self.window.as_deref());
         // A page menu no host drew this frame (the view changed under it) must not wait for the next host to appear.
         let drawn = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("trail_menu_frame")));
         if drawn != Some(ui.ctx().cumulative_frame_nr()) {

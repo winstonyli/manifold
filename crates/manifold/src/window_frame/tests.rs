@@ -2,6 +2,7 @@ use egui::{pos2, vec2, Rect};
 use winit::window::ResizeDirection::*;
 
 use super::*;
+use crate::App;
 
 const S: f32 = 1.5;
 
@@ -129,4 +130,116 @@ fn toolbar_reserves_buttons() {
     });
     assert_eq!(rects.len(), 1, "{rects:?}");
     assert!(rects[0].max.x <= 800.0 - 3.0 * BUTTON_WIDTH_POINTS, "{rects:?}");
+}
+
+fn screen_input() -> egui::RawInput {
+    egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), ..Default::default() }
+}
+
+/// Two passes of `App::build_ui` (the first lays out, the second records last pass's widgets); the second's output.
+fn two_passes(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
+    let mut output = ctx.run_ui(screen_input(), |ui| app.build_ui(ui));
+    output.textures_delta.clear();
+    let mut output = ctx.run_ui(screen_input(), |ui| app.build_ui(ui));
+    output.textures_delta.clear();
+    output
+}
+
+#[test]
+fn overflowing_label_row_adds_no_rect() {
+    let rects = toolbar_rects(|ui| {
+        for i in 0..60 {
+            ui.label(format!("a long label number {i}"));
+        }
+    });
+    // Whatever egui adds for the overflow (a scroll bar), the band must still drag at x = 300.
+    assert!(
+        !rects.iter().any(|r| r.x_range().contains(300.0) && r.y_range().contains(CHROME_HEIGHT_POINTS / 2.0)),
+        "{rects:?}"
+    );
+    eprintln!("overflowing label row rects: {rects:?}");
+}
+
+#[test]
+fn caption_button_names_are_unique() {
+    let mut app = App::default();
+    let ctx = crate::theme::testutil::ctx(true);
+    ctx.enable_accesskit();
+    let output = two_passes(&mut app, &ctx);
+    let update = output.platform_output.accesskit_update.expect("accesskit update");
+    for name in ["Minimize window", "Maximize window", "Close window"] {
+        let n = update.nodes.iter().filter(|(_, node)| node.label() == Some(name)).count();
+        assert_eq!(n, 1, "{name}");
+    }
+}
+
+#[test]
+fn buttons_above_foreground_area() {
+    let ctx = crate::theme::testutil::ctx(true);
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(screen_input(), |ui| {
+            egui::Area::new(egui::Id::new("cover")).order(egui::Order::Foreground).fixed_pos(pos2(0.0, 0.0)).show(
+                ui.ctx(),
+                |ui| {
+                    ui.allocate_exact_size(vec2(800.0, CHROME_HEIGHT_POINTS), egui::Sense::click());
+                },
+            );
+            caption_buttons(ui.ctx(), None);
+        });
+        output.textures_delta.clear();
+    }
+    let close = button_rects(vec2(800.0, 600.0), 1.0)[2].center();
+    let layer = ctx.layer_id_at(close).expect("a layer at the close button");
+    assert_eq!(layer.id, egui::Id::new("caption_buttons"));
+}
+
+/// Two passes of every view that fills the band, then a point on the band's centre line is still `Caption`.
+#[test]
+fn every_view_leaves_a_caption_gap() {
+    use crate::session_sync::tests::{add_group, add_note, live_tab};
+    let band_y = CHROME_HEIGHT_POINTS / 2.0;
+    let gap = |app: &mut App, what: &str| {
+        let ctx = crate::theme::testutil::ctx(true);
+        two_passes(app, &ctx);
+        let interactive = interactive_rects(&ctx);
+        let found = (0..800)
+            .any(|x| hit(vec2(800.0, 600.0), 1.0, false, &interactive, pos2(x as f32 + 0.5, band_y)) == Hit::Caption);
+        assert!(found, "{what}: {interactive:?}");
+    };
+    let mut app = App::default();
+    gap(&mut app, "graph, empty");
+    add_note(&mut app, "a note");
+    add_group(&mut app, "a group");
+    gap(&mut app, "graph, with cards");
+    app.view_mode = crate::ViewMode::Settings;
+    gap(&mut app, "settings");
+    let mut app = App::default();
+    let (tab, _peer) = live_tab(&mut app, crate::ViewKind::Servo, "https://a.test/");
+    app.focused = Some(tab);
+    app.view_mode = crate::ViewMode::Item;
+    gap(&mut app, "tab view");
+}
+
+#[test]
+fn clicking_close_requests_close() {
+    let app = App::default();
+    let ctx = app.egui_ctx.clone();
+    let close = button_rects(vec2(800.0, 600.0), 1.0)[2].center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: close,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput { events, ..screen_input() };
+        ctx.run_ui(input, |ui| caption_buttons(ui.ctx(), None)).textures_delta.clear();
+    };
+    frame(vec![]);
+    frame(vec![egui::Event::PointerMoved(close)]);
+    assert!(!app.take_close_request());
+    frame(vec![button(true)]);
+    frame(vec![button(false)]);
+    assert!(app.take_close_request());
+    assert!(!app.take_close_request(), "taken once");
 }

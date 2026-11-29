@@ -341,6 +341,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.drain_tab_events();
                 // Ends a finished `Transition` first, on this frame's time.
                 let egui_output = tracing::info_span!("egui").in_scope(|| self.run_egui_frame());
+                // The close button; `draw_asked_frame` (headless) comes through here too.
+                if self.take_close_request() {
+                    event_loop.exit();
+                }
                 // egui asks for the next frame itself while something it
                 // draws is animating.
                 let repaint_in =
