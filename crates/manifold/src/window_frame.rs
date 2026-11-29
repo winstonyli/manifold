@@ -1,0 +1,89 @@
+//! The custom window frame's geometry: where the caption buttons sit and what a point in the window means (client,
+//! caption, the maximize button, or a resize edge). Pure and platform-neutral, so the Windows `WM_NCHITTEST` subclass
+//! and the Linux drag code call the same `hit`. See the custom decorations spec, "Home" and "The hit test".
+
+#![allow(dead_code, reason = "the Windows subclass, the drawing and the Linux drag code use these in later tasks")]
+
+use egui::{pos2, vec2, Pos2, Rect, Vec2};
+use winit::window::ResizeDirection;
+
+use crate::theme::CHROME_HEIGHT_POINTS;
+
+/// Windows 11's caption button width.
+pub(crate) const BUTTON_WIDTH_POINTS: f32 = 46.0;
+
+/// What a point in the window means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hit {
+    Client,
+    Caption,
+    Maximize,
+    Edge(ResizeDirection),
+}
+
+/// Minimize, maximize and close, left to right, flush with the window's right edge (physical px).
+pub(crate) fn button_rects(size: Vec2, scale: f32) -> [Rect; 3] {
+    let (w, h) = (BUTTON_WIDTH_POINTS * scale, CHROME_HEIGHT_POINTS * scale);
+    std::array::from_fn(|i| Rect::from_min_size(pos2(size.x - w * (3 - i) as f32, 0.0), vec2(w, h)))
+}
+
+/// The resize border's thickness in physical px: the system's sizing frame at the window's DPI on Windows, a fixed
+/// 6 pt elsewhere.
+pub(crate) fn resize_border(scale: f32) -> f32 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CXSIZEFRAME};
+        let dpi = (96.0 * scale).round() as u32;
+        // SAFETY: a plain metrics query with no pointers.
+        let metric = |index| unsafe { GetSystemMetricsForDpi(index, dpi) };
+        (metric(SM_CXSIZEFRAME) + metric(SM_CXPADDEDBORDER)) as f32
+    }
+    #[cfg(not(windows))]
+    {
+        6.0 * scale
+    }
+}
+
+/// What `point` (physical px, client coordinates; y < 0 is the top edge) is. In order: a resize edge (not maximized;
+/// the top edge alone gives way to an `interactive` rect), the buttons, the caption band, else client.
+pub(crate) fn hit(size: Vec2, scale: f32, maximized: bool, interactive: &[Rect], point: Pos2) -> Hit {
+    if !maximized {
+        let border = resize_border(scale);
+        let west = point.x < border;
+        let east = point.x >= size.x - border;
+        let south = point.y >= size.y - border;
+        let north = point.y < border && !interactive.iter().any(|r| r.contains(point));
+        use ResizeDirection::*;
+        let edge = match (north, south, west, east) {
+            (true, _, true, _) => Some(NorthWest),
+            (true, _, _, true) => Some(NorthEast),
+            (_, true, true, _) => Some(SouthWest),
+            (_, true, _, true) => Some(SouthEast),
+            (true, ..) => Some(North),
+            (_, true, ..) => Some(South),
+            (_, _, true, _) => Some(West),
+            (_, _, _, true) => Some(East),
+            _ => None,
+        };
+        if let Some(direction) = edge {
+            return Hit::Edge(direction);
+        }
+    }
+    let [minimize, maximize, close] = button_rects(size, scale);
+    if maximize.contains(point) {
+        return Hit::Maximize;
+    }
+    if minimize.contains(point) || close.contains(point) {
+        return Hit::Client;
+    }
+    let in_band = point.y >= 0.0 && point.y < CHROME_HEIGHT_POINTS * scale;
+    if in_band && !interactive.iter().any(|r| r.contains(point)) {
+        Hit::Caption
+    } else {
+        Hit::Client
+    }
+}
+
+#[cfg(test)]
+mod tests;

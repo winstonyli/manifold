@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Custom window decorations Implementation Plan

@@ -80,6 +80,7 @@ mod view_install;
 mod view_modes;
 mod viewport;
 mod virtual_source;
+mod window_frame;
 mod worker;
 mod zoom_chip;
 
