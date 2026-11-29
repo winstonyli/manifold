@@ -114,6 +114,11 @@ pub(crate) fn interactive() -> Vec<Rect> {
     INTERACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The caption buttons' area id: one owner, for the drawing and for `EXPORTSTATE`, which must not list it as a popup.
+pub(crate) fn caption_id() -> egui::Id {
+    egui::Id::new("caption_buttons")
+}
+
 /// The temp bool the close button sets; `App::take_close_request` reads it.
 const CLOSE_ID: &str = "close_window";
 
@@ -128,44 +133,41 @@ pub(crate) fn caption_buttons(ctx: &egui::Context, window: Option<&winit::window
     let maximize_name = if maximized { "Restore window" } else { "Maximize window" };
     let glyphs = [icon::MINUS, if maximized { icon::COPY } else { icon::SQUARE }, icon::X];
     let names = ["Minimize window", maximize_name, "Close window"];
-    egui::Area::new(egui::Id::new("caption_buttons")).order(egui::Order::Tooltip).fixed_pos(rects[0].min).show(
-        ctx,
-        |ui| {
-            for (i, rect) in rects.into_iter().enumerate() {
-                let response = ui.allocate_rect(rect, egui::Sense::click());
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, names[i]));
-                // On Windows the maximize button is also hovered through the native snap-layout hit test, which egui
-                // never sees: Task 4 adds `|| (i == 1 && win32::max_hovered())` here, under `cfg(windows)`.
-                let hovered = response.hovered();
-                let visuals = ui.visuals();
-                let mut color = visuals.text_color();
-                if hovered {
-                    let fill = if i == 2 { CLOSE_RED } else { visuals.widgets.hovered.weak_bg_fill };
-                    ui.painter().rect_filled(rect, 0.0, fill);
-                    if i == 2 {
-                        color = egui::Color32::WHITE;
-                    }
-                }
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    glyphs[i],
-                    egui::FontId::proportional(16.0),
-                    color,
-                );
-                if response.clicked() {
-                    match (i, window) {
-                        (0, Some(w)) => w.set_minimized(true),
-                        (1, Some(w)) => w.set_maximized(!w.is_maximized()),
-                        (2, _) => ctx.data_mut(|d| {
-                            d.insert_temp(egui::Id::new(CLOSE_ID), true);
-                        }),
-                        _ => {}
-                    }
+    egui::Area::new(caption_id()).order(egui::Order::Tooltip).fixed_pos(rects[0].min).show(ctx, |ui| {
+        for (i, rect) in rects.into_iter().enumerate() {
+            let response = ui.allocate_rect(rect, egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, names[i]));
+            // On Windows the maximize button is also hovered through the native snap-layout hit test, which egui
+            // never sees: Task 4 adds `|| (i == 1 && win32::max_hovered())` here, under `cfg(windows)`.
+            let hovered = response.hovered();
+            let visuals = ui.visuals();
+            let mut color = visuals.text_color();
+            if hovered {
+                let fill = if i == 2 { CLOSE_RED } else { visuals.widgets.hovered.weak_bg_fill };
+                ui.painter().rect_filled(rect, 0.0, fill);
+                if i == 2 {
+                    color = egui::Color32::WHITE;
                 }
             }
-        },
-    );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                glyphs[i],
+                egui::FontId::proportional(16.0),
+                color,
+            );
+            if response.clicked() {
+                match (i, window) {
+                    (0, Some(w)) => w.set_minimized(true),
+                    (1, Some(w)) => w.set_maximized(!w.is_maximized()),
+                    (2, _) => ctx.data_mut(|d| {
+                        d.insert_temp(egui::Id::new(CLOSE_ID), true);
+                    }),
+                    _ => {}
+                }
+            }
+        }
+    });
 }
 
 /// Windows 11's close-button hover red.

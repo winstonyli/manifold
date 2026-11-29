@@ -157,7 +157,6 @@ fn overflowing_label_row_adds_no_rect() {
         !rects.iter().any(|r| r.x_range().contains(300.0) && r.y_range().contains(CHROME_HEIGHT_POINTS / 2.0)),
         "{rects:?}"
     );
-    eprintln!("overflowing label row rects: {rects:?}");
 }
 
 #[test]
@@ -242,4 +241,17 @@ fn clicking_close_requests_close() {
     frame(vec![button(false)]);
     assert!(app.take_close_request());
     assert!(!app.take_close_request(), "taken once");
+}
+
+#[test]
+fn caption_buttons_are_not_a_popup_in_the_export() {
+    let mut app = App::default();
+    let ctx = app.egui_ctx.clone();
+    for _ in 0..2 {
+        ctx.run_ui(screen_input(), |ui| app.build_ui(ui)).textures_delta.clear();
+    }
+    let drawn = crate::native_host::visible_areas(&ctx, |o| o == egui::Order::Tooltip);
+    assert!(drawn.iter().any(|(l, _)| l.id == caption_id()), "the buttons were drawn: {drawn:?}");
+    let popups = app.export_state()["popups"].to_string();
+    assert!(!popups.contains("caption_buttons") && !popups.contains(&format!("{:?}", caption_id())), "{popups}");
 }
