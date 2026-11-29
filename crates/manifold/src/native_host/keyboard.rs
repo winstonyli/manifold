@@ -63,6 +63,13 @@ pub(crate) fn modifier_bits(down: impl Fn(u16) -> bool) -> u8 {
     .fold(0, |bits, (_, bit)| bits | bit)
 }
 
+/// Whether `down` reports a key held that blocks a hand-over (`plan_handover`): the Windows key (`VK_LWIN`,
+/// `VK_RWIN`) or Alt (`VK_MENU`). The pure half of `os::shell_keys_down`, as `modifier_bits` is of `async_modifiers`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "only the Windows read calls it"))]
+pub(crate) fn shell_keys_held(down: impl Fn(u16) -> bool) -> bool {
+    [0x5B, 0x5C, 0x12].into_iter().any(down)
+}
+
 impl App {
     /// Whether the app's own widgets want this frame's keys (`m1`): a text field, a modal, the Ctrl+K palette (its
     /// Escape and arrows work even after its field loses focus), or a focus request whose field has not drawn yet.
@@ -138,7 +145,7 @@ impl App {
 #[cfg(all(windows, not(test)))]
 mod os {
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
         WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE},
     };
 
@@ -152,7 +159,7 @@ mod os {
     }
 
     pub(super) fn shell_keys_down() -> bool {
-        down(VK_LWIN) || down(VK_RWIN) || down(VK_MENU)
+        super::shell_keys_held(down)
     }
 
     pub(super) fn async_modifiers() -> u8 {

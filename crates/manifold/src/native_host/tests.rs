@@ -1,5 +1,5 @@
 use super::calls::{plan_calls, Call, PARK};
-use super::keyboard::{handover, keyboard_owner, modifier_bits, modifiers_for};
+use super::keyboard::{handover, keyboard_owner, modifier_bits, modifiers_for, shell_keys_held};
 use super::watchdog::{probed, Silence};
 use super::*;
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
@@ -701,4 +701,16 @@ fn modifier_bits_map_virtual_keys() {
     assert_eq!(held(&[0x5B, 0x5C]), SUPER);
     assert_eq!(held(&[0x10, 0x11, 0x12, 0x5C]), SHIFT | CONTROL | ALT | SUPER);
     assert_eq!(held(&[0x41]), 0, "a letter is no modifier");
+}
+
+#[test]
+fn shell_keys_are_the_windows_keys_and_alt() {
+    let held = |keys: &[u16]| shell_keys_held(|vk| keys.contains(&vk));
+    for vk in [0x5B, 0x5C, 0x12] {
+        assert!(held(&[vk]), "{vk:#x} blocks a hand-over");
+    }
+    for vk in [0x10, 0x11, 0x01, 0x41] {
+        assert!(!held(&[vk]), "{vk:#x} (Shift, Ctrl, a button, a letter) is no shell key");
+    }
+    assert!(!held(&[]));
 }
