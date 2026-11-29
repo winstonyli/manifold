@@ -17,7 +17,9 @@ pub(crate) fn keyboard_owner(lift: Option<&Lift>, app_wants_keyboard: bool) -> O
 
 /// The window the foreground must move to for `owner`, `None` when it is already there or must not move now: another
 /// application is in front, a mouse button, Windows key or Alt is held, or a size/move or menu loop runs. `foreground` is
-/// the app (`app`), one of its hosts, or 0 before any is known.
+/// the app (`app`), another window the app owns (a host, registered or not), or 0 before any is known. An unregistered
+/// host in front asks for `Owner::App`, which `apply_handover` cannot send yet: it retries each frame until the host's
+/// `Window` registers it.
 pub(crate) fn handover(
     owner: Owner,
     foreground: u64,

@@ -209,10 +209,10 @@ fn foreground_is_requested_on_every_post_while_wanted() {
 }
 
 #[test]
-fn foreground_call_needs_the_app_in_front() {
-    assert!(calls::may_hand_over(0xA, 0xA), "the app, or a host it owns, is in front");
-    assert!(!calls::may_hand_over(0xB, 0xA), "another application is");
-    assert!(!calls::may_hand_over(0, 0xA), "no window is");
+fn ours_is_what_the_app_owns() {
+    assert!(active::app_owns(0xA, 0xA), "the app, or a window it owns, is in front");
+    assert!(!active::app_owns(0xB, 0xA), "another application is");
+    assert!(!active::app_owns(0, 0xA), "no window is");
 }
 
 #[test]
@@ -322,6 +322,17 @@ fn no_thread_starts_without_an_app_window() {
 
 const APP: u64 = 0x10;
 const OTHER: u64 = 0x999;
+const APP_FG: Foreground = Foreground { hwnd: APP, root_owner: APP };
+
+/// A foreground window the app owns (a host).
+fn owned(hwnd: u64) -> Foreground {
+    Foreground { hwnd, root_owner: APP }
+}
+
+/// A foreground window of another application.
+fn other(hwnd: u64) -> Foreground {
+    Foreground { hwnd, root_owner: hwnd }
+}
 
 /// A press on the page left on the app, as `on_window_focus(false)` clears it: the probe for "it ran".
 fn arm_focus_probe(app: &mut App, id: NodeId) {
@@ -334,13 +345,14 @@ fn focus_probe_ran(app: &App) -> bool {
 
 #[test]
 fn foreground_edge_names_only_changes() {
-    assert_eq!(foreground_edge(APP, &[HOST], true, OTHER), Some(false));
-    assert_eq!(foreground_edge(APP, &[HOST], false, APP), Some(true));
-    assert_eq!(foreground_edge(APP, &[HOST], false, HOST), Some(true));
-    assert_eq!(foreground_edge(APP, &[HOST], true, HOST), None, "a page click hands to the host: no edge");
-    assert_eq!(foreground_edge(APP, &[HOST], true, APP), None);
-    assert_eq!(foreground_edge(APP, &[HOST], false, OTHER), None);
-    assert_eq!(foreground_edge(APP, &[HOST], false, 0), None);
+    assert_eq!(foreground_edge(APP, true, other(OTHER)), Some(false));
+    assert_eq!(foreground_edge(APP, false, APP_FG), Some(true));
+    assert_eq!(foreground_edge(APP, false, owned(HOST)), Some(true));
+    assert_eq!(foreground_edge(APP, true, owned(HOST)), None, "a page click hands to the host: no edge");
+    assert_eq!(foreground_edge(APP, true, APP_FG), None);
+    assert_eq!(foreground_edge(APP, false, other(OTHER)), None);
+    assert_eq!(foreground_edge(APP, false, Foreground::default()), None);
+    assert_eq!(foreground_edge(APP, true, Foreground { hwnd: HOST + 3, root_owner: 0 }), None, "gone before the read");
 }
 
 #[test]
@@ -350,12 +362,12 @@ fn another_app_in_front_parks_once() {
     assert!(app.page_input.native.last_desired().unwrap().lift.is_some(), "lifted before");
     app.page_input.native.app_hwnd = Some(APP);
     arm_focus_probe(&mut app, id);
-    app.note_foreground(OTHER);
+    app.note_foreground(other(OTHER));
     assert!(!app.page_input.native.app_active);
     assert!(app.page_input.native.last_desired().unwrap().lift.is_none(), "parked");
     assert!(focus_probe_ran(&app));
     arm_focus_probe(&mut app, id);
-    app.note_foreground(OTHER);
+    app.note_foreground(other(OTHER));
     assert!(!focus_probe_ran(&app), "a second report runs on_window_focus no more");
 }
 
@@ -365,7 +377,7 @@ fn page_click_hands_to_own_host_without_an_edge() {
     app.focused = None; // nothing lifts, so no window-call thread starts on the made-up handle
     app.page_input.native.app_hwnd = Some(APP);
     arm_focus_probe(&mut app, id);
-    app.note_foreground(HOST);
+    app.note_foreground(owned(HOST));
     assert!(app.page_input.native.app_active);
     assert_eq!(app.page_input.native.last_foreground, HOST);
     assert!(!focus_probe_ran(&app), "a page click cancels nothing");
@@ -377,20 +389,23 @@ fn missed_event_heals_on_the_next_read() {
     app.focused = None;
     app.page_input.native.app_hwnd = Some(APP);
     arm_focus_probe(&mut app, id);
-    app.note_foreground(OTHER);
+    app.note_foreground(other(OTHER));
     assert_eq!(app.page_input.native.last_foreground, OTHER);
     assert!(!app.page_input.native.app_active && focus_probe_ran(&app));
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     assert!(app.page_input.native.app_active, "the app is back in front");
 }
 
 #[test]
-fn foreground_on_an_unknown_window_is_app_lost() {
+fn foreground_on_an_unregistered_owned_window_keeps_app_active() {
+    // A Ctrl+click's new tab: its host takes the foreground before its `Window` message registers it.
     let (mut app, ..) = lifted_app();
     app.focused = None;
     app.page_input.native.app_hwnd = Some(APP);
-    app.note_foreground(HOST + 1);
-    assert!(!app.page_input.native.app_active, "a window that is neither the app nor a known host");
+    app.note_foreground(owned(HOST + 1));
+    assert!(app.page_input.native.app_active, "a window the app owns, registered or not");
+    app.note_foreground(other(HOST + 2));
+    assert!(!app.page_input.native.app_active, "a window another application owns");
 }
 
 #[test]
@@ -398,9 +413,9 @@ fn null_foreground_is_ignored() {
     let (mut app, ..) = lifted_app();
     app.focused = None;
     app.page_input.native.app_hwnd = Some(APP);
-    app.note_foreground(OTHER);
+    app.note_foreground(other(OTHER));
     assert!(!app.page_input.native.app_active);
-    app.note_foreground(0);
+    app.note_foreground(Foreground::default());
     assert!(!app.page_input.native.app_active, "a null foreground does not bring the app back");
     assert_eq!(app.page_input.native.last_foreground, OTHER);
 }
@@ -422,7 +437,7 @@ fn headless_takes_app_active_from_focused() {
     app.on_focused(false);
     assert!(!app.page_input.native.app_active);
     assert!(focus_probe_ran(&app));
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     assert!(!app.page_input.native.app_active, "note_foreground changes nothing headless");
     app.on_focused(true);
     assert!(app.page_input.native.app_active);
@@ -434,11 +449,11 @@ fn only_gaining_the_foreground_wakes_the_loop() {
     app.focused = None;
     app.page_input.native.app_hwnd = Some(APP);
     app.pacing.last_activity = Instant::now() - Duration::from_secs(3600);
-    app.note_foreground(OTHER);
+    app.note_foreground(other(OTHER));
     assert!(stale(&app), "losing the foreground is no activity");
-    app.note_foreground(OTHER + 1);
+    app.note_foreground(other(OTHER + 1));
     assert!(stale(&app), "another app to another app: no edge, no activity");
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     assert!(!stale(&app), "gaining the foreground wakes the loop");
 }
 
@@ -556,10 +571,10 @@ fn no_handover_while_a_button_or_shell_key_is_held_or_sizing_or_inactive() {
 fn an_unrequested_edge_waits_for_a_frame() {
     let (mut app, ..) = lifted_app();
     seat(&mut app);
-    app.note_foreground(HOST);
+    app.note_foreground(owned(HOST));
     app.place_native();
     assert_eq!(owner_of(&app), Owner::Host(HOST));
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), None), "the edge posts no level");
     app.place_native();
     assert_eq!(level(&app), Some(HOST), "the frame does");
@@ -602,7 +617,7 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     let tab = app.nodes.get_mut(&b).and_then(|n| n.as_tab_mut()).unwrap();
     tab.tab.first_frame = FirstFrame::Framed;
     tab.tab.hwnd = Some(HOST2);
-    app.note_foreground(HOST);
+    app.note_foreground(owned(HOST));
     assert_eq!(owner_of(&app), Owner::Host(HOST));
     foreground_requests(&mut pa);
     foreground_requests(&mut pb);
@@ -614,10 +629,10 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     assert_eq!(foreground_requests(&mut pa), 1, "a is asked to give the foreground up");
     app.place_native();
     assert_eq!(foreground_requests(&mut pa), 0, "once per step");
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     app.place_native();
     assert_eq!(level(&app), Some(HOST2));
-    app.note_foreground(HOST2);
+    app.note_foreground(owned(HOST2));
     app.place_native();
     assert_eq!(level(&app), Some(HOST2), "the request level stays while the host is wanted");
 
@@ -626,16 +641,16 @@ fn rapid_ctrl_tab_hands_over_once_per_step() {
     app.place_native();
     assert_eq!((owner_of(&app), level(&app)), (Owner::Host(HOST), None));
     assert_eq!(foreground_requests(&mut pb), 1);
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     app.place_native();
     assert_eq!(level(&app), Some(HOST));
-    app.note_foreground(HOST);
+    app.note_foreground(owned(HOST));
 
     // a -> b again.
     app.focused = Some(b);
     app.place_native();
     assert_eq!(foreground_requests(&mut pa), 1);
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     app.place_native();
     assert_eq!(level(&app), Some(HOST2));
 }
@@ -659,7 +674,7 @@ fn primary(pressed: bool) -> egui::Event {
 fn a_held_button_gates_the_foreground_level_until_it_lifts() {
     let (mut app, ..) = lifted_app();
     seat(&mut app);
-    app.note_foreground(APP);
+    app.note_foreground(APP_FG);
     app.place_native();
     assert_eq!(level(&app), Some(HOST), "the app is in front and the host owns the keys: the level is up");
     egui_frame(&app, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0)), primary(true)]);
@@ -680,9 +695,9 @@ fn a_foreground_request_follows_the_host_in_front() {
     let tab = app.nodes.get_mut(&b).and_then(|n| n.as_tab_mut()).unwrap();
     tab.tab.hwnd = Some(HOST2);
     app.menus.shortcuts_help_open = true; // a modal: the app wants the keyboard
-    app.note_foreground(HOST);
+    app.note_foreground(owned(HOST));
     assert_eq!(foreground_requests(&mut pa), 1);
-    app.note_foreground(HOST2); // another host took the foreground before the app got it
+    app.note_foreground(owned(HOST2)); // another host took the foreground before the app got it
     assert_eq!(foreground_requests(&mut pb), 1, "asked again, at the host now in front");
     app.place_native();
     assert_eq!((foreground_requests(&mut pa), foreground_requests(&mut pb)), (0, 0), "and only once");

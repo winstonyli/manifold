@@ -13,7 +13,7 @@ pub(crate) enum UserEvent {
     /// An engine reader handed over a message (`view_wake`): apply it now. Posted at most once until handled.
     ViewMessage,
     /// The foreground window changed (`native_host::install`'s hook): `note_foreground`.
-    Foreground(u64),
+    Foreground(crate::native_host::Foreground),
 }
 
 impl From<egui_winit::accesskit_winit::Event> for UserEvent {
@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn a_view_wake_is_not_activity_but_a_command_is() {
         assert!(!is_activity(&UserEvent::ViewMessage));
-        assert!(!is_activity(&UserEvent::Foreground(1)));
+        assert!(!is_activity(&UserEvent::Foreground(Default::default())));
         assert!(is_activity(&UserEvent::Debug(DebugJob::quit())));
     }
 

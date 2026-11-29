@@ -231,7 +231,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         match event {
             UserEvent::ViewMessage => self.on_view_wake(),
-            UserEvent::Foreground(hwnd) => self.note_foreground(hwnd),
+            UserEvent::Foreground(foreground) => self.note_foreground(foreground),
             UserEvent::Accessibility(event) => {
                 use egui_winit::accesskit_winit::WindowEvent as A11y;
                 match event.window_event {

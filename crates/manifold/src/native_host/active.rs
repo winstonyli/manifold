@@ -1,8 +1,8 @@
-//! Whether the app holds the foreground (spec §3): `app_active`, true while the foreground window is the app or one
-//! of its own hosts. A foreground hook (`install`) posts each change as `UserEvent::Foreground` to `note_foreground`,
-//! and `frame_native` re-reads it each frame so a missed event heals; both read it through `observe_foreground`, the
-//! one place that reacts. Only `frame_native`'s placing moves the foreground to a host. Headless and off Windows,
-//! `app_active` is winit's `Focused` (`on_focused`).
+//! Whether the app holds the foreground (spec §3): `app_active`, true while the foreground window is one the app
+//! owns (`app_owns`: the app, its hosts, registered or not, and its dialogs). A foreground hook (`install`) posts each
+//! change as `UserEvent::Foreground` to `note_foreground`, and `frame_native` re-reads it each frame so a missed event
+//! heals; both read it through `observe_foreground`, the one place that reacts. Only `frame_native`'s placing moves the
+//! foreground to a host. Headless and off Windows, `app_active` is winit's `Focused` (`on_focused`).
 
 use crate::App;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,13 +10,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// `app_active` as the app window's subclass proc reads it (it has no `&App`). Written by `set_active` only.
 static APP_ACTIVE: AtomicBool = AtomicBool::new(true);
 
-/// The new `app_active` when `foreground` changes it, else `None`: the foreground is ours when it is the app or one
-/// of its `hosts`; a null foreground (mid hand-over) is no change.
-pub(crate) fn foreground_edge(app: u64, hosts: &[u64], was_active: bool, foreground: u64) -> Option<bool> {
-    if foreground == 0 {
+/// A foreground window as the hook or a read saw it: its handle and its root owner (`GA_ROOTOWNER`), read when the hook
+/// runs, which is after the change: a window already gone by then reads a root owner of 0. Both 0 when there is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Foreground {
+    pub(crate) hwnd: u64,
+    pub(crate) root_owner: u64,
+}
+
+/// Whether the app window `app` owns a window whose root owner is `root_owner`: the app itself and every window it
+/// owns, a host before its `Window` message registers it included. The one test of "ours", for `app_active` and the
+/// window-call thread's hand-over guard.
+pub(crate) fn app_owns(root_owner: u64, app: u64) -> bool {
+    root_owner == app
+}
+
+/// The new `app_active` when `foreground` changes it, else `None`: the foreground is ours when the app owns it
+/// (`app_owns`); a null foreground (mid hand-over), or one gone before its owner was read, is no change.
+pub(crate) fn foreground_edge(app: u64, was_active: bool, foreground: Foreground) -> Option<bool> {
+    if foreground.hwnd == 0 || foreground.root_owner == 0 {
         return None;
     }
-    let ours = foreground == app || hosts.contains(&foreground);
+    let ours = app_owns(foreground.root_owner, app);
     (ours != was_active).then_some(ours)
 }
 
@@ -33,36 +48,32 @@ impl App {
         APP_ACTIVE.store(active, Ordering::Relaxed);
     }
 
-    /// Every host window's handle this app has received (`ViewTab.hwnd`).
-    fn host_hwnds(&self) -> Vec<u64> {
-        self.nodes.values().filter_map(|n| n.as_tab()?.tab.hwnd).collect()
-    }
-
-    /// Reacts to the foreground window being `hwnd`, from the hook's event or the per-frame read: the only writer of
+    /// Reacts to the foreground window being `foreground`, from the hook's event or the per-frame read: the only writer of
     /// `last_foreground` and the only place a foreground change acts. On the edge to another application it runs
     /// `on_window_focus(false)`; on a host-to-app edge it settles the hand-over (`host_to_app_edge`); it always
     /// places the hosts (`place_native_on_edge`, which moves nothing to a host), so a background app, which draws no
     /// frames, parks its host. Headless it does nothing (`on_focused`).
-    pub(crate) fn note_foreground(&mut self, hwnd: u64) {
+    pub(crate) fn note_foreground(&mut self, foreground: Foreground) {
         if self.headless {
             return;
         }
-        self.observe_foreground(hwnd);
+        self.observe_foreground(foreground);
         self.place_native_on_edge();
     }
 
     /// `note_foreground`'s reading of the foreground, without the placing: `frame_native` places after it itself.
-    fn observe_foreground(&mut self, hwnd: u64) {
+    fn observe_foreground(&mut self, foreground: Foreground) {
+        let hwnd = foreground.hwnd;
         let before = self.page_input.native.last_foreground;
         if hwnd != 0 {
             self.page_input.native.last_foreground = hwnd;
         }
         if let Some(app) = self.page_input.native.app_hwnd {
-            let hosts = self.host_hwnds();
-            if hwnd == app && hosts.contains(&before) {
+            // `app_active` still says whether `before` was ours: every non-null foreground sets both.
+            if hwnd == app && before != 0 && before != app && self.page_input.native.app_active {
                 self.host_to_app_edge();
             }
-            if let Some(active) = foreground_edge(app, &hosts, self.page_input.native.app_active, hwnd) {
+            if let Some(active) = foreground_edge(app, self.page_input.native.app_active, foreground) {
                 tracing::trace!(target: "foreground", label = format!("app_active {active} (foreground {hwnd:#x})").as_str());
                 self.set_active(active);
                 if active {
@@ -95,17 +106,27 @@ impl App {
     }
 }
 
-/// The foreground window, 0 when there is none (or off Windows).
-fn foreground_window() -> u64 {
+/// The foreground window now, with its root owner; both 0 when there is none (or off Windows).
+pub(crate) fn foreground_window() -> Foreground {
     #[cfg(windows)]
     {
         // SAFETY: a plain Win32 call with no arguments.
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as u64 }
+        foreground_of(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as u64)
     }
     #[cfg(not(windows))]
     {
-        0
+        Foreground::default()
     }
+}
+
+/// `hwnd` with its root owner (`GA_ROOTOWNER`); a window that has gone reads 0 for it.
+#[cfg(windows)]
+fn foreground_of(hwnd: u64) -> Foreground {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOTOWNER};
+    // SAFETY: a plain Win32 call on a handle that may have gone (it then returns null, and `foreground_edge` reads that as
+    // no change).
+    let root_owner = if hwnd == 0 { 0 } else { unsafe { GetAncestor(hwnd as _, GA_ROOTOWNER) as u64 } };
+    Foreground { hwnd, root_owner }
 }
 
 /// Redraws the app's caption after `app_active` fell: the system's `WM_NCACTIVATE(FALSE)` was answered active while it
@@ -131,7 +152,7 @@ pub(crate) use hook::install;
 /// Windows only: the foreground hook, the caption subclass and the DWM attribute, all on the UI thread.
 #[cfg(windows)]
 mod hook {
-    use super::{nc_active, APP_ACTIVE};
+    use super::{app_owns, foreground_of, nc_active, Foreground, APP_ACTIVE};
     use crate::event_loop::UserEvent;
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::{
@@ -141,8 +162,8 @@ mod hook {
             Accessibility::SetWinEventHook,
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetAncestor, GetClassNameW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, GA_ROOTOWNER, WINDOWPOS,
-                WINEVENT_OUTOFCONTEXT, WM_NCACTIVATE, WM_WINDOWPOSCHANGED,
+                GetClassNameW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, WINDOWPOS, WINEVENT_OUTOFCONTEXT,
+                WM_NCACTIVATE, WM_WINDOWPOSCHANGED,
             },
         },
     };
@@ -159,20 +180,21 @@ mod hook {
     static APP: OnceLock<u64> = OnceLock::new();
 
     /// A foreground window for the `foreground` trace: handle, class, process and whether the app owns it.
-    fn describe(hwnd: HWND) -> String {
-        if hwnd.is_null() {
+    fn describe(foreground: Foreground) -> String {
+        if foreground.hwnd == 0 {
             return "none".to_string();
         }
+        let hwnd = foreground.hwnd as HWND;
         let mut name = [0u16; 64];
         let mut pid = 0u32;
         // SAFETY: plain Win32 calls on a window that may have gone (they then fail) and buffers that outlive them.
-        let (len, root) = unsafe {
+        let len = unsafe {
             GetWindowThreadProcessId(hwnd, &mut pid);
-            (GetClassNameW(hwnd, name.as_mut_ptr(), 64), GetAncestor(hwnd, GA_ROOTOWNER) as u64)
+            GetClassNameW(hwnd, name.as_mut_ptr(), 64)
         };
         let class = String::from_utf16_lossy(&name[..len.max(0) as usize]);
-        let owned = APP.get().is_some_and(|&app| root == app);
-        format!("{:#x} class={class} pid={pid} app_owned={owned}", hwnd as u64)
+        let owned = APP.get().is_some_and(|&app| app_owns(foreground.root_owner, app));
+        format!("{:#x} class={class} pid={pid} app_owned={owned}", foreground.hwnd)
     }
 
     unsafe extern "system" fn on_foreground(
@@ -184,11 +206,13 @@ mod hook {
         _thread: u32,
         _time: u32,
     ) {
+        // The root owner is read here, while the window exists: a host can be gone by the time the event loop runs.
+        let foreground = foreground_of(hwnd as u64);
         if tracing::enabled!(target: "foreground", tracing::Level::TRACE) {
-            tracing::trace!(target: "foreground", label = format!("hook {}", describe(hwnd)).as_str());
+            tracing::trace!(target: "foreground", label = format!("hook {}", describe(foreground)).as_str());
         }
         if let Some(proxy) = PROXY.get().and_then(|p| p.lock().ok()) {
-            let _ = proxy.send_event(UserEvent::Foreground(hwnd as u64));
+            let _ = proxy.send_event(UserEvent::Foreground(foreground));
         }
     }
 

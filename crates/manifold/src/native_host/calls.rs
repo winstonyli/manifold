@@ -27,7 +27,7 @@ pub(crate) enum Call {
     Move { hwnd: u64, x: i32, y: i32 },
     /// Clips `hwnd` to a `size` pane minus `holes` (pane-relative), a null region when there are none.
     Region { hwnd: u64, holes: Vec<RectPx>, size: (u32, u32) },
-    /// Asks for `hwnd` to be the foreground window, if the foreground is still the app's (`may_hand_over`).
+    /// Asks for `hwnd` to be the foreground window, if the foreground is still the app's (`app_owns`).
     Foreground { hwnd: u64 },
 }
 
@@ -58,21 +58,12 @@ pub(crate) fn plan_calls(prev: &Desired, next: &Desired) -> Vec<Call> {
     calls
 }
 
-/// Whether a hand-over to a host may go ahead: the foreground window's root owner (`GA_ROOTOWNER`) is the app, which
-/// holds for the app itself and for any host it owns, so a late request with another application in front does
-/// nothing.
-pub(crate) fn may_hand_over(foreground_root_owner: u64, app: u64) -> bool {
-    foreground_root_owner == app
-}
-
 /// Makes one call on the app window `app`'s hosts. Never fails the caller: a window that has gone, or a call the
 /// system refuses, is a no-op.
 #[cfg(windows)]
 pub(crate) fn run(app: u64, call: &Call) {
     use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetForegroundWindow, SetForegroundWindow, SetWindowPos, GA_ROOTOWNER,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SetWindowPos};
     // SAFETY: plain Win32 calls on window handles that may have gone (the calls then fail and are ignored) and on
     // regions created and, unless `SetWindowRgn` takes them, deleted here.
     unsafe {
@@ -97,12 +88,12 @@ pub(crate) fn run(app: u64, call: &Call) {
                 }
             }
             Call::Foreground { hwnd } => {
-                let foreground = GetForegroundWindow();
-                if foreground as usize as u64 == *hwnd {
+                // A late request with another application in front does nothing.
+                let foreground = super::active::foreground_window();
+                if foreground.hwnd == *hwnd {
                     return;
                 }
-                let root = GetAncestor(foreground, GA_ROOTOWNER);
-                if may_hand_over(root as usize as u64, app) {
+                if super::active::app_owns(foreground.root_owner, app) {
                     SetForegroundWindow(*hwnd as _);
                 }
             }

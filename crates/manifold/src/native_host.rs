@@ -14,6 +14,7 @@ pub(crate) mod watchdog;
 
 #[cfg(windows)]
 pub(crate) use active::install;
+pub(crate) use active::Foreground;
 #[cfg(test)]
 use active::{foreground_edge, nc_active};
 

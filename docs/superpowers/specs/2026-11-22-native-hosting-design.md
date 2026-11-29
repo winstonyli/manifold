@@ -164,7 +164,7 @@ foreground's root owner is the app; a late request with another application in f
 2026-10-07 steal is unproven: `window.rs` blames an in-host activation, which `WS_EX_NOACTIVATE` does not stop on a
 forwarded press (f2), and g3's posted clicks did not reproduce it; acceptance covers it (§6).
 
-**Signal.** `app_active`: the foreground window is the app or a host whose `Window` this app received, kept by an out-of-context
+**Signal.** `app_active`: the foreground window's root owner (`GA_ROOTOWNER`) is the app (`app_owns`), whether or not a host's `Window` has registered it (a Ctrl+click's new host takes the foreground before it registers, run `2026-11-29-ad2-ctrlclick-trace-3`), kept by an out-of-context
 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` on the UI thread, installed before one `GetForegroundWindow` read at startup and checked against it each frame, so a
 missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with no frame needed.
 - `on_window_focus(false)` runs on the true-to-false edge of `app_active`, not on winit `Focused(false)`. A page click,
