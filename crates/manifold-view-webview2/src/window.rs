@@ -10,8 +10,10 @@
 //! (`SW_SHOWNOACTIVATE`), `WS_EX_LAYERED | WS_EX_TRANSPARENT` (click-through, fully opaque) and `WS_EX_NOACTIVATE`,
 //! created at (-32000, -32000), and owned by the app's window when there is one: an owned popup has no taskbar
 //! button (spike 1) and is lifted and hidden with its owner. The window procedure gives it its behaviour: the control
-//! takes logical focus when the window gets the OS focus, DPI changes are not applied (the app sizes the host), and
-//! close requests go to the owner, so no key or menu closes only the host.
+//! takes logical focus when the window gets the OS focus, each move is passed on to the control
+//! (`NotifyParentWindowPositionChanged`, which places IME candidates and dialogs against the window's real screen
+//! position, not where it was created), DPI changes are not applied (the app sizes the host), and close requests go to
+//! the owner, so no key or menu closes only the host.
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
@@ -23,7 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowLongPtrW, PostMessageW, RegisterClassW,
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
     CS_VREDRAW, GWLP_USERDATA, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_CLOSE,
-    WM_DPICHANGED, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_DPICHANGED, WM_MOVE, WM_MOVING, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 /// The window class, registered from `HOST_WINDOW_CLASS` (which the app's watchdog matches) as a runtime wide string
@@ -37,6 +40,8 @@ fn class_name() -> windows::core::HSTRING {
 pub(crate) enum WndAction {
     /// Give the control logical focus (`WM_SETFOCUS`).
     MoveFocus,
+    /// Tell the control the window moved, then `DefWindowProc` (`WM_MOVE`, `WM_MOVING`).
+    NotifyMoved,
     /// Handled, result 0, nothing else happens.
     Swallow,
     /// Hand the message to the owner, after making it the foreground when this window is.
@@ -49,6 +54,7 @@ pub(crate) enum WndAction {
 pub(crate) fn wndproc_action(msg: u32, has_owner: bool) -> WndAction {
     match msg {
         WM_SETFOCUS => WndAction::MoveFocus,
+        WM_MOVE | WM_MOVING => WndAction::NotifyMoved,
         WM_DPICHANGED => WndAction::Swallow,
         WM_CLOSE | WM_SYSCOMMAND if has_owner => WndAction::PostToOwner,
         WM_CLOSE | WM_SYSCOMMAND => WndAction::Swallow,
@@ -79,6 +85,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WndAction::MoveFocus => {
                 let _ = state.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 LRESULT(0)
+            }
+            WndAction::NotifyMoved => {
+                let _ = state.controller.NotifyParentWindowPositionChanged();
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WndAction::Swallow => LRESULT(0),
             WndAction::PostToOwner => {
@@ -167,10 +177,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wndproc_routes_focus_dpi_and_close() {
+    fn wndproc_routes_focus_moves_dpi_and_close() {
         for has_owner in [false, true] {
             assert_eq!(wndproc_action(WM_SETFOCUS, has_owner), WndAction::MoveFocus);
             assert_eq!(wndproc_action(WM_DPICHANGED, has_owner), WndAction::Swallow);
+            assert_eq!(wndproc_action(WM_MOVE, has_owner), WndAction::NotifyMoved);
+            assert_eq!(wndproc_action(WM_MOVING, has_owner), WndAction::NotifyMoved);
             let close = if has_owner { WndAction::PostToOwner } else { WndAction::Swallow };
             assert_eq!(wndproc_action(WM_CLOSE, has_owner), close);
             assert_eq!(wndproc_action(WM_SYSCOMMAND, has_owner), close);

@@ -266,6 +266,11 @@ fn main() {
 
     // The window procedure needs the controller (`WM_SETFOCUS` moves focus into it) and the owner (close requests).
     window::install(hwnd, Box::new(window::WindowState { controller: controller.clone(), owner }));
+    // A move before `install` reached only `DefWindowProc`, so the control may hold a stale position; from here each
+    // move is passed on (`WndAction::NotifyMoved`).
+    unsafe {
+        let _ = controller.NotifyParentWindowPositionChanged();
+    }
 
     // Gives the webview logical focus programmatically, once at startup: a native click focuses a plain `<input>`
     // on its own, and `Char` events type into it, with no per-dispatch `MoveFocus`. Headless and parked hosts never
