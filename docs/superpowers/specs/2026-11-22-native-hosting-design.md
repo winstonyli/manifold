@@ -251,8 +251,8 @@ require.
 The host sets `AreBrowserAcceleratorKeysEnabled(false)`: WebView2's own windows (Ctrl+S, O, U, N, H, J) cannot open,
 and F5, F12 and zoom act only through the app, as today. The CDP key path (`page_key`) is unchanged.
 
-The app's caption goes inactive while its host is foreground (spike 3), so a subclass of the app's window answers
-`WM_NCACTIVATE(FALSE)` as active while `app_active` holds.
+The app's caption goes inactive while its host is foreground (spike 3); the app now draws its own caption, with
+focus taken from `app_active` (see `2026-11-29-custom-decorations-design.md`).
 
 ### 4. Protocol
 
@@ -324,7 +324,7 @@ below.
    window-opening ones handled); `MoveFocus` runs on every host foreground edge (else `WM_ACTIVATE`); what activates
    the host on a forwarded press (f2); the foreground hook reports the host; Alt+F4 and Alt+Space reach the owner
    through the wndproc; the app retakes the foreground when its foreground host dies.
-3. The app's caption while its host is foreground (else the `WM_NCACTIVATE` answer); no key stays held in the page or
+3. The app's caption while its host is foreground (own caption, see custom-decorations); no key stays held in the page or
    in winit across a hand-over either way (Ctrl held across the hand-back, then a click).
 4. Restore under no transitions shows no host before the app (§5); the foreground hook fires before Windows hides
    the host on minimize.
