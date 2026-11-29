@@ -69,14 +69,9 @@ pub(crate) fn confirm_dialog(ui: &mut egui::Ui, opts: DialogOptions) -> Option<b
             if let Some(value) = text {
                 ui.add_space(6.0);
                 let id = egui::Id::new((area_id, "field"));
-                let mut edit = egui::TextEdit::singleline(value).id(id).desired_width(f32::INFINITY).show(ui);
+                let edit = egui::TextEdit::singleline(value).id(id).desired_width(f32::INFINITY).show(ui);
                 if just_opened {
-                    edit.response.request_focus();
-                    let end = egui::text::CCursor::new(edit.galley.text().chars().count());
-                    edit.state
-                        .cursor
-                        .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
-                    edit.state.store(ui.ctx(), id);
+                    crate::theme::focus_selecting_all(ui.ctx(), &edit.response, edit.galley.text().chars().count());
                 }
             }
             ui.add_space(8.0);

@@ -87,7 +87,8 @@ impl App {
             ui.add(field_edit_inset(&mut bar.text, left, right).desired_width(width).hint_text(hint))
         });
         if take_focus(&mut self.pending_focus, FocusTarget::Omni(host)) {
-            response.request_focus();
+            let chars = self.bar_mut(host).text.chars().count();
+            crate::theme::focus_selecting_all(ui.ctx(), &response, chars);
         }
         // Egui's own focus, not `response.has_focus()`: that is also false while the OS window is unfocused, yet the
         // field keeps its edit, so switching windows mid-edit would close the dropdown and resync the typed text

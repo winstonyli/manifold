@@ -70,7 +70,6 @@ impl App {
                 self.page_input.native.drain_app_keys(&mut raw_input);
                 if self.omni.focused {
                     if let Some(text) = self.debug.debug_address_bar_typing.take() {
-                        raw_input.events.push(debug_key_event(egui::Key::A, egui::Modifiers::COMMAND));
                         raw_input.events.push(egui::Event::Text(text));
                     }
                 }

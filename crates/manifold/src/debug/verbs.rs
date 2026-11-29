@@ -290,7 +290,8 @@ pub(super) const VERBS: &[Verb] = &[
     pointer_row("WHEEL x y dx dy", "Turn the mouse wheel at (x, y) by (dx, dy) notches (fractions too; positive dy scrolls up)", |rest| {
         wheel(rest, |dx, dy| MouseScrollDelta::LineDelta(dx as f32, dy as f32))
     }),
-    // A click on the address bar, then select-all and typing: focus is requested now, and the text is typed as egui
+    // A click on the address bar and typing over its text: focus is requested now (it selects the text,
+    // `theme::focus_selecting_all`), and the text is typed as egui
     // `Text` input in the first frame the bar has it (see `debug_address_bar_typing`).
     row("ADDRESSBAR text", "Set the address bar's text and focus (Tab view only)", |rest| with_str(rest, |app, text| {
         if app.showing_tab_view() {

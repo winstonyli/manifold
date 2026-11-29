@@ -354,3 +354,20 @@ fn an_address_bar_focus_request_waits_out_the_graph_bar() {
     assert_eq!(app.pending_focus, None, "the Item bar took it");
     assert!(ctx.memory(|m| m.focused()).is_some());
 }
+
+/// Ctrl+L selects the address bar's text, so typing replaces the url, as a browser's does (it used to append:
+/// "...latk.htmljuv", run `2026-11-28-r3-pagetyped2`).
+#[test]
+fn a_ctrl_l_focus_selects_the_url_so_typing_replaces_it() {
+    let mut app = App::default();
+    let ctx = crate::theme::testutil::ctx(true);
+    app.omni_set_text(Host::Item, "http://example.com/");
+    app.pending_focus = Some(FocusTarget::Omni(Host::Item));
+    for events in [vec![], vec![egui::Event::Text("juv".into())]] {
+        let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            app.omni_ui(ui, Host::Item, 200.0);
+        });
+        output.textures_delta.clear();
+    }
+    assert_eq!(app.omni.text, "juv");
+}

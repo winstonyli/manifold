@@ -553,12 +553,7 @@ fn draw_row_edit(ui: &mut egui::Ui, node: NodeId, edit: &mut RowEdit, rect: egui
             .vertical_align(egui::Align::Center),
     );
     if std::mem::take(&mut edit.focus) {
-        response.request_focus();
-        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-            let end = egui::text::CCursor::new(edit.buffer.chars().count());
-            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
-            state.store(ui.ctx(), id);
-        }
+        crate::theme::focus_selecting_all(ui.ctx(), &response, edit.buffer.chars().count());
     } else if response.lost_focus() {
         edits.push(if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             JsonEdit::CancelEdit

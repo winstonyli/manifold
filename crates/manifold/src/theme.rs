@@ -644,6 +644,17 @@ pub(crate) fn field_edit_inset(text: &mut dyn egui::TextBuffer, left: i8, right:
         .vertical_align(egui::Align::Center)
 }
 
+/// Focuses the text field `response` (drawn this frame) with all `chars` of its text selected, so typing replaces it,
+/// as a browser's Ctrl+L does: every field that takes focus from a shortcut or on opening.
+pub(crate) fn focus_selecting_all(ctx: &egui::Context, response: &egui::Response, chars: usize) {
+    response.request_focus();
+    if let Some(mut state) = egui::TextEdit::load_state(ctx, response.id) {
+        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(chars));
+        state.cursor.set_char_range(Some(all));
+        state.store(ctx, response.id);
+    }
+}
+
 /// Runs `add` with the approved mockup's field look: a soft raised fill and a hairline hover-step border
 /// with `RADIUS_CHIP` corners, so a text field reads as an inset box rather than bare text on the bar.
 pub(crate) fn toolbar_field<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
