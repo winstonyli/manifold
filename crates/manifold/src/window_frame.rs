@@ -150,7 +150,8 @@ pub(crate) fn caption_buttons(ctx: &egui::Context, window: Option<&winit::window
     let area = egui::Area::new(caption_id()).order(egui::Order::Tooltip).fixed_pos(span.min);
     area.default_size(span.size()).constrain(false).show(ctx, |ui| {
         for (i, rect) in rects.into_iter().enumerate() {
-            let response = ui.allocate_rect(rect, egui::Sense::click());
+            // Not focusable: Tab must not land on buttons that show no focus ring.
+            let response = ui.allocate_rect(rect, egui::Sense::CLICK);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, names[i]));
             // On Windows the maximize button is also hovered through the native snap-layout hit test, which egui
             // never sees.

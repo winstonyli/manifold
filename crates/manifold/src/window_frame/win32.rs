@@ -19,7 +19,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             GetClientRect, IsZoomed, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
             HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, SC_MAXIMIZE, SC_RESTORE, WM_NCHITTEST,
-            WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+            WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
         },
     },
 };
@@ -77,7 +77,8 @@ fn set_hovered(hwnd: HWND, hovered: bool) {
         // SAFETY: a plain Win32 call on the subclassed window with a local that outlives the call.
         unsafe { TrackMouseEvent(&mut track) };
     }
-    // SAFETY: a plain Win32 call on the subclassed window; winit raises `RedrawRequested` from the resulting `WM_PAINT`.
+    // SAFETY: a plain Win32 call on the subclassed window; winit raises `RedrawRequested` from the resulting
+    // `WM_PAINT`.
     unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
 }
 
@@ -114,8 +115,9 @@ unsafe extern "system" fn frame_proc(
             // SAFETY: forwards the subclass proc's own arguments.
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }
-        WM_NCLBUTTONDOWN if wparam == HTMAXBUTTON as WPARAM => {
-            // Swallowed, so the system draws no classic button; the release below is the click.
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wparam == HTMAXBUTTON as WPARAM => {
+            // Swallowed, so the system draws no classic button; the release below is the click. A fast second click
+            // arrives as a double click, which must press too.
             MAX_PRESSED.store(true, Ordering::Relaxed);
             0
         }
@@ -147,7 +149,9 @@ pub(crate) fn install(app: u64) {
     // SAFETY: plain Win32 calls on the app's own window and a local that outlives the call; the subclass proc is an
     // `extern "system"` fn that lives for the whole process.
     unsafe {
-        SetWindowSubclass(app as _, Some(frame_proc), SUBCLASS_ID, 0);
+        if SetWindowSubclass(app as _, Some(frame_proc), SUBCLASS_ID, 0) == 0 {
+            eprintln!("the window frame subclass was not installed; the window keeps the system caption");
+        }
         DwmSetWindowAttribute(app as _, TRANSITIONS_FORCEDISABLED, (&raw const on).cast(), 4);
     }
 }

@@ -185,14 +185,19 @@ pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
 
 /// The visible egui layers whose order `keep` accepts, each with its area rect (points): what covers the page
 /// (`holes`) and what `EXPORTSTATE` reports (`popups`), one enumeration for both. A layer with no area (painter-only)
-/// is not listed.
+/// is not listed. The caption buttons (`window_frame::caption_id`) are permanent chrome, neither a hole nor a popup,
+/// and are left out.
 pub(crate) fn visible_areas(
     ctx: &egui::Context,
     keep: impl Fn(egui::Order) -> bool,
 ) -> Vec<(egui::LayerId, egui::Rect)> {
     ctx.memory(|m| {
         let layers = m.areas().visible_layer_ids();
-        layers.into_iter().filter(|layer| keep(layer.order)).filter_map(|l| m.area_rect(l.id).map(|r| (l, r))).collect()
+        layers
+            .into_iter()
+            .filter(|layer| keep(layer.order) && layer.id != crate::window_frame::caption_id())
+            .filter_map(|l| m.area_rect(l.id).map(|r| (l, r)))
+            .collect()
     })
 }
 

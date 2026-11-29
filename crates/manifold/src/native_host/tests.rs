@@ -721,3 +721,18 @@ fn shell_keys_are_the_windows_keys_and_alt() {
     }
     assert!(!held(&[]));
 }
+
+#[test]
+fn the_caption_buttons_cut_no_hole_in_a_lifted_page() {
+    let (mut app, ..) = lifted_app();
+    let ctx = app.egui_ctx.clone();
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.build_ui(ui)).textures_delta.clear();
+    }
+    let lifted = lift_of(&app).expect("lifts");
+    assert!(lifted.holes_px.is_empty(), "{:?}", lifted.holes_px);
+}

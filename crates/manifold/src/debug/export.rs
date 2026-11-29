@@ -476,8 +476,6 @@ impl App {
         let keep = |order| matches!(order, egui::Order::Foreground | egui::Order::Tooltip);
         let mut layers: Vec<_> = crate::native_host::visible_areas(&self.egui_ctx, keep)
             .into_iter()
-            // The caption buttons are permanent chrome, not a popup (a gate would count them as dropdown rows).
-            .filter(|(layer, _)| layer.id != crate::window_frame::caption_id())
             .map(|(layer, rect)| {
                 serde_json::json!({
                     "id": format!("{:?}", layer.id),
