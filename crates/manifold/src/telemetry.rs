@@ -5,7 +5,9 @@
 //!
 //! The spans: `frame` (one `RedrawRequested`), with `egui` (the UI pass) and `render` (draw and present) inside it.
 //! The events: `input` (an OS or scripted input arrived, `event_loop`), `repaint` (egui asked for another frame at
-//! once, named by the call that asked), and a script's `MARK label`.
+//! once, named by the call that asked), a script's `MARK label`, and on Windows `foreground` (each foreground window
+//! the hook reports, with its class, process and whether the app owns it, and each `app_active` edge) and `caption`
+//! (the app window's `WM_NCACTIVATE` answers, its window moves and sizes, and winit's `Resized`).
 
 use std::io::Write as _;
 use std::sync::{Mutex, OnceLock};

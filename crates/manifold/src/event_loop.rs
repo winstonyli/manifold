@@ -415,6 +415,7 @@ impl App {
     }
 
     fn on_resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
+        tracing::trace!(target: "caption", label = format!("Resized {}x{}", size.width, size.height).as_str());
         if let Some(gpu) = &mut self.gpu {
             gpu.resize(size.width, size.height);
         }

@@ -63,6 +63,7 @@ impl App {
                 self.host_to_app_edge();
             }
             if let Some(active) = foreground_edge(app, &hosts, self.page_input.native.app_active, hwnd) {
+                tracing::trace!(target: "foreground", label = format!("app_active {active} (foreground {hwnd:#x})").as_str());
                 self.set_active(active);
                 if active {
                     // winit's `Focused(true)` usually follows, but a hand-over from a host may not raise it.
@@ -139,7 +140,10 @@ mod hook {
         UI::{
             Accessibility::SetWinEventHook,
             Shell::{DefSubclassProc, SetWindowSubclass},
-            WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WM_NCACTIVATE},
+            WindowsAndMessaging::{
+                GetAncestor, GetClassNameW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, GA_ROOTOWNER, WINDOWPOS,
+                WINEVENT_OUTOFCONTEXT, WM_NCACTIVATE, WM_WINDOWPOSCHANGED,
+            },
         },
     };
     use winit::event_loop::EventLoopProxy;
@@ -151,6 +155,26 @@ mod hook {
     const TRANSITIONS_FORCEDISABLED: u32 = 3;
     const SUBCLASS_ID: usize = 1;
 
+    /// The app window, for `describe` (set once by `install`).
+    static APP: OnceLock<u64> = OnceLock::new();
+
+    /// A foreground window for the `foreground` trace: handle, class, process and whether the app owns it.
+    fn describe(hwnd: HWND) -> String {
+        if hwnd.is_null() {
+            return "none".to_string();
+        }
+        let mut name = [0u16; 64];
+        let mut pid = 0u32;
+        // SAFETY: plain Win32 calls on a window that may have gone (they then fail) and buffers that outlive them.
+        let (len, root) = unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            (GetClassNameW(hwnd, name.as_mut_ptr(), 64), GetAncestor(hwnd, GA_ROOTOWNER) as u64)
+        };
+        let class = String::from_utf16_lossy(&name[..len.max(0) as usize]);
+        let owned = APP.get().is_some_and(|&app| root == app);
+        format!("{:#x} class={class} pid={pid} app_owned={owned}", hwnd as u64)
+    }
+
     unsafe extern "system" fn on_foreground(
         _hook: *mut core::ffi::c_void,
         _event: u32,
@@ -160,6 +184,9 @@ mod hook {
         _thread: u32,
         _time: u32,
     ) {
+        if tracing::enabled!(target: "foreground", tracing::Level::TRACE) {
+            tracing::trace!(target: "foreground", label = format!("hook {}", describe(hwnd)).as_str());
+        }
         if let Some(proxy) = PROXY.get().and_then(|p| p.lock().ok()) {
             let _ = proxy.send_event(UserEvent::Foreground(hwnd as u64));
         }
@@ -174,10 +201,19 @@ mod hook {
         _data: usize,
     ) -> LRESULT {
         let wparam = if msg == WM_NCACTIVATE {
-            nc_active(wparam != 0, APP_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)) as WPARAM
+            let answer = nc_active(wparam != 0, APP_ACTIVE.load(std::sync::atomic::Ordering::Relaxed));
+            let label = format!("WM_NCACTIVATE asked {} answered {answer}", wparam != 0);
+            tracing::trace!(target: "caption", label = label.as_str());
+            answer as WPARAM
         } else {
             wparam
         };
+        if msg == WM_WINDOWPOSCHANGED && tracing::enabled!(target: "caption", tracing::Level::TRACE) {
+            // SAFETY: the system's `WM_WINDOWPOSCHANGED` carries a `WINDOWPOS` that lives for the call.
+            let pos = unsafe { &*(lparam as *const WINDOWPOS) };
+            let label = format!("window at {},{} size {}x{} flags {:#x}", pos.x, pos.y, pos.cx, pos.cy, pos.flags);
+            tracing::trace!(target: "caption", label = label.as_str());
+        }
         // SAFETY: forwards the subclass proc's own arguments.
         unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
@@ -188,6 +224,7 @@ mod hook {
         if PROXY.set(Mutex::new(proxy)).is_err() {
             return;
         }
+        let _ = APP.set(app);
         let on = 1i32;
         // SAFETY: plain Win32 calls on the app's own window and a local that outlives the call; the hook and the
         // subclass procs are `extern "system"` fns that live for the whole process.
