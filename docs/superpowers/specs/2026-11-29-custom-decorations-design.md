@@ -1,5 +1,5 @@
 ---
-status: draft
+status: done
 ---
 
 # Custom window decorations (y2, approach ac1)

@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 
 # Custom window decorations Implementation Plan
