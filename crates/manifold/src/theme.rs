@@ -624,7 +624,17 @@ pub(crate) fn toolbar_panel(id: &'static str, ui: &mut egui::Ui, content: impl F
             // Borderless buttons: the raised fill alone separates them from the bar (approved toolbar mockup). A
             // field's look is `toolbar_field`'s.
             ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-            egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, content);
+            // A press on the row's empty space drags the window, so the row must not scroll by dragging, nor select
+            // label text; its right end is the caption buttons'.
+            ui.style_mut().interaction.selectable_labels = false;
+            egui::ScrollArea::horizontal()
+                .auto_shrink([false, false])
+                .scroll_source(egui::scroll_area::ScrollSource {
+                    drag: egui::scroll_area::DragScroll::Never,
+                    ..Default::default()
+                })
+                .max_width((ui.available_width() - 3.0 * crate::window_frame::BUTTON_WIDTH_POINTS).max(0.0))
+                .show(ui, content);
         });
 }
 

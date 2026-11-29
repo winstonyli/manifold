@@ -4,6 +4,8 @@
 
 #![allow(dead_code, reason = "the Windows subclass, the drawing and the Linux drag code use these in later tasks")]
 
+use std::sync::Mutex;
+
 use egui::{pos2, vec2, Pos2, Rect, Vec2};
 use winit::window::ResizeDirection;
 
@@ -83,6 +85,33 @@ pub(crate) fn hit(size: Vec2, scale: f32, maximized: bool, interactive: &[Rect],
     } else {
         Hit::Client
     }
+}
+
+/// The last pass's widgets that sense a click or a drag and reach into the caption band, in physical px: where a
+/// press must not drag the window. After `run_ui`, `prev_pass` is the pass just finished. `interact_rect` is already
+/// clipped to its layer's visible area.
+pub(crate) fn interactive_rects(ctx: &egui::Context) -> Vec<Rect> {
+    let band = Rect::from_min_max(pos2(f32::MIN, 0.0), pos2(f32::MAX, CHROME_HEIGHT_POINTS));
+    let scale = ctx.pixels_per_point();
+    crate::identity::widget_rects(ctx)
+        .into_iter()
+        .filter(|w| w.sense.senses_click() || w.sense.senses_drag())
+        .map(|w| crate::identity::to_global(ctx, w.layer_id, w.interact_rect))
+        .filter(|r| r.intersects(band))
+        .map(|r| Rect::from_min_max(r.min * scale, r.max * scale))
+        .collect()
+}
+
+static INTERACTIVE: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
+
+/// Stores the finished pass's `interactive_rects` for the hit test, which runs on the window's own message path.
+pub(crate) fn update_interactive(ctx: &egui::Context) {
+    *INTERACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = interactive_rects(ctx);
+}
+
+/// The rects `update_interactive` last stored.
+pub(crate) fn interactive() -> Vec<Rect> {
+    INTERACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[cfg(test)]

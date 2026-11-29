@@ -150,11 +150,7 @@ pub(crate) fn controls_in(ctx: &egui::Context, update: &egui::accesskit::TreeUpd
             Some(by.join(" "))
         }
     };
-    let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
-    // Copied out first: `to_global` locks the context, which `viewport` holds.
-    let widgets: Vec<egui::WidgetRect> = ctx
-        .viewport(|v| layers.iter().rev().flat_map(|layer| v.prev_pass.widgets.get_layer(*layer)).copied().collect());
-    widgets
+    widget_rects(ctx)
         .into_iter()
         .filter(|w| w.interact_rect.is_positive())
         .filter_map(|w| {
@@ -170,6 +166,13 @@ pub(crate) fn controls_in(ctx: &egui::Context, update: &egui::accesskit::TreeUpd
             })
         })
         .collect()
+}
+
+/// Every widget of the pass `ctx` just finished, frontmost layer first. Copied out of `ctx.viewport`, because
+/// `to_global` locks the context, which `viewport` holds.
+pub(crate) fn widget_rects(ctx: &egui::Context) -> Vec<egui::WidgetRect> {
+    let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
+    ctx.viewport(|v| layers.iter().rev().flat_map(|layer| v.prev_pass.widgets.get_layer(*layer)).copied().collect())
 }
 
 /// The icons drawn so far this frame and in the last finished one.

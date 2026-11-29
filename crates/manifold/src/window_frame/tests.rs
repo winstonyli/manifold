@@ -79,3 +79,54 @@ fn band_wide_scrim_leaves_buttons() {
     assert_eq!(at(button_rects(size(), S)[1].center().x, 30.0), Hit::Maximize);
     assert_eq!(at(300.0, 30.0), Hit::Client);
 }
+
+/// `interactive_rects` after the second of two passes (the first lays the widgets out, the second records them) of
+/// a `toolbar_panel` row on an 800x600 screen at 1 px per point.
+fn toolbar_rects(mut content: impl FnMut(&mut egui::Ui)) -> Vec<Rect> {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let input = || egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(input(), |ui| crate::theme::toolbar_panel("test_row", ui, |ui| content(ui)));
+        output.textures_delta.clear();
+    }
+    interactive_rects(&ctx)
+}
+
+#[test]
+fn label_in_toolbar_adds_no_rect() {
+    assert_eq!(toolbar_rects(|ui| drop(ui.label("Title"))), []);
+}
+
+#[test]
+fn button_adds_its_rect() {
+    let rects = toolbar_rects(|ui| drop(ui.button("x")));
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert!(rects[0].min.y >= 0.0 && rects[0].max.y <= CHROME_HEIGHT_POINTS, "{rects:?}");
+}
+
+#[test]
+fn clipped_widget_frees_band() {
+    let rects = toolbar_rects(|ui| {
+        ui.horizontal(|ui| {
+            for _ in 0..40 {
+                drop(ui.button("button"));
+            }
+        });
+    });
+    let limit = 800.0 - 3.0 * BUTTON_WIDTH_POINTS;
+    assert!(!rects.is_empty());
+    assert!(rects.iter().all(|r| r.max.x <= limit + 0.5), "{rects:?} vs {limit}");
+}
+
+#[test]
+fn toolbar_reserves_buttons() {
+    let rects = toolbar_rects(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| drop(ui.button("r")));
+    });
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert!(rects[0].max.x <= 800.0 - 3.0 * BUTTON_WIDTH_POINTS, "{rects:?}");
+}
