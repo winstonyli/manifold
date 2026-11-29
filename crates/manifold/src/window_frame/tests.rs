@@ -294,3 +294,26 @@ fn hit_codes_match_the_edges_they_name() {
         assert_eq!(code(Hit::Edge(direction)), expected, "{direction:?}");
     }
 }
+
+/// The caption Area is exactly the buttons' span on every frame and at every size, so it covers none of the toolbar.
+#[test]
+fn caption_area_is_exactly_the_buttons_span() {
+    let ctx = crate::theme::testutil::ctx(true);
+    for width in [1280.0, 1600.0, 1000.0] {
+        let screen = vec2(width, 800.0);
+        let input =
+            || egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), screen)), ..Default::default() };
+        let mut interactive = Vec::new();
+        for _ in 0..3 {
+            ctx.run_ui(input(), |ui| caption_buttons(ui.ctx(), None)).textures_delta.clear();
+            interactive = interactive_rects(&ctx);
+        }
+        let [minimize, _, close] = button_rects(screen, 1.0);
+        let span = minimize.union(close);
+        assert_eq!(ctx.memory(|m| m.area_rect(caption_id())), Some(span), "area at {width}");
+        let left_of_buttons = pos2(minimize.min.x - 100.0, CHROME_HEIGHT_POINTS / 2.0);
+        let layer = ctx.layer_id_at(left_of_buttons);
+        assert!(layer.is_none_or(|l| l.id != caption_id()), "caption layer 100 pt left of the buttons at {width}");
+        assert!(interactive.iter().all(|r| span.contains_rect(*r)), "{interactive:?} outside {span:?} at {width}");
+    }
+}

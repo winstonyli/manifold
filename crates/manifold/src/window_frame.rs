@@ -144,7 +144,11 @@ pub(crate) fn caption_buttons(ctx: &egui::Context, window: Option<&winit::window
     let mut names = ["Minimize window"; 3];
     names[MAXIMIZE] = maximize_name;
     names[CLOSE] = "Close window";
-    egui::Area::new(caption_id()).order(egui::Order::Tooltip).fixed_pos(rects[0].min).show(ctx, |ui| {
+    // Exactly the buttons' span: egui sizes a new Area at `default_area_size` (600 pt) and `constrain` shifts it left
+    // to fit, which would widen it over the toolbar and swallow its pointer.
+    let span = rects[MINIMIZE].union(rects[CLOSE]);
+    let area = egui::Area::new(caption_id()).order(egui::Order::Tooltip).fixed_pos(span.min);
+    area.default_size(span.size()).constrain(false).show(ctx, |ui| {
         for (i, rect) in rects.into_iter().enumerate() {
             let response = ui.allocate_rect(rect, egui::Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, names[i]));
