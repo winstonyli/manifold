@@ -56,7 +56,7 @@ param(
     [int]$Trials = 25,
     [switch]$PresentMon,
     [string]$ClientSize,
-    [ValidateSet('trials', 'frame', 'ct', 'framect', 'place', 'steal', 'placesteal')][string]$Check = 'trials',
+    [ValidateSet('trials', 'frame', 'ct', 'framect', 'place', 'steal', 'placesteal', 'ctrlclick')][string]$Check = 'trials',
     [ValidatePattern('^\d+/\d+$')][string]$Verdict
 )
 $ErrorActionPreference = 'Stop'
@@ -221,6 +221,8 @@ public static class K {
     uint fl = (vk >= 0x21 && vk <= 0x28 || vk == 0x5B ? 1u : 0u) | (up ? 2u : 0u); // arrows, paging keys and the Windows key are extended
     keybd_event(vk, (byte)MapVirtualKey(vk, 0), fl, UIntPtr.Zero);
   }
+  public static void KeyDown(byte vk) { Key(vk, false); }
+  public static void KeyUp(byte vk) { Key(vk, true); }
   public static void Chord(byte[] mods, byte vk) {
     foreach (var m in mods) Key(m, false);
     Key(vk, false); Key(vk, true);
@@ -332,7 +334,14 @@ Set-Content -Encoding ascii "$work\latc.html" @'
 <script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()
 let d=0;addEventListener('mousedown',()=>{document.title='down '+(++d)},true)</script>
 '@
-$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; frame = 'lat2'; ct = 'latc'; framect = 'latc'; place = 'latm'; steal = 'latm'; placesteal = 'latm' }[$Check] + '.html'
+# ctrlclick: lat2 plus a link in the top-left corner, away from the probe (centre-x at 3/4 height).
+Set-Content -Encoding ascii "$work\latk.html" @'
+<!doctype html><meta charset=utf-8><body style="margin:0;background:#000;overflow:hidden">
+<input id=i style="position:fixed;inset:0;width:100%;height:100%;opacity:0;border:0" autofocus>
+<a id=k href="lat2.html" style="position:fixed;left:0;top:0;width:200px;height:60px;background:#0f0;z-index:1">link</a>
+<script>let n=0;i.oninput=()=>{i.value='';document.body.style.background=(++n%2)?'#fff':'#000'};i.focus()</script>
+'@
+$page = 'http://127.0.0.1:8123/' + @{ trials = 'lat2'; frame = 'lat2'; ct = 'latc'; framect = 'latc'; place = 'latm'; steal = 'latm'; placesteal = 'latm'; ctrlclick = 'latk' }[$Check] + '.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
 $startup = @('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER')
 
@@ -433,6 +442,37 @@ function Check-ct {
 }
 . (Join-Path $PSScriptRoot g2checks.ps1)
 function Check-framect { Check-frame; Check-ct }
+# Ctrl+click on a link in the lifted page (latk's top-left link) opens a new tab: the foreground over the click (K.Watch,
+# from the press), the tab count before and after, then a clean exit (stdin EOF) so MANIFOLD_TRACE flushes, and the
+# trace's `foreground` and `caption` events from 1 s before the click on. Prints; no verdict.
+function Check-ctrlclick {
+    $s = Get-State; $hw = Get-LiftedHost $s
+    if (-not $hw) { throw 'ctrlclick: needs a lifted page (a build with native hosting)' }
+    # Ours, not Foreground: taking the foreground back from the lifted host would add hand-overs to the trace.
+    Wait-Until { [K]::Ours($h) } 10 'app or its host foreground'
+    $n0 = @($s.cards).Count
+    $ppp = [double]$s.native.ppp; $hr = [K]::Bounds($hw)
+    $c = New-Object K+POINT; $c.X = [int]($hr.L + 100 * $ppp); $c.Y = [int]($hr.T + 30 * $ppp)
+    "$name cards $n0; host $hw at $($hr.L),$($hr.T) ($($hr.R - $hr.L)x$($hr.B - $hr.T)); link at $($c.X),$($c.Y); app $([K]::Where($h))"
+    $cmdIn.WriteLine('MARK ctrlclick')
+    Start-Sleep -Milliseconds 300
+    [K]::KeyDown(0x11)
+    $w = [K]::ClickWatch($c, 40, 1500)
+    [K]::KeyUp(0x11)
+    "foreground over the click: $w"
+    $got = Try-Until { @((Get-State).cards).Count -gt $n0 } 5
+    $s2 = Get-State
+    "cards after $(@($s2.cards).Count) (grew $got); app $([K]::Where($h)); foreground $([K]::Fg())"
+    $cmdIn.Close(); $script:cmdIn = $null
+    if (-not $p.WaitForExit(20000)) { throw 'ctrlclick: the app did not exit 20 s after stdin closed' }
+    $f = Join-Path $work "trace-$name.json"
+    $rows = @(Get-Content $f | Where-Object { $_ -match '"cat":"(foreground|caption|mark)"' } | ForEach-Object { $_.TrimEnd(',') | ConvertFrom-Json })
+    $m = @($rows | Where-Object { $_.cat -eq 'mark' -and $_.name -eq 'ctrlclick' })
+    $t0 = if ($m.Count) { [double]$m[0].ts } else { 0 }
+    if ($env:RUN_DIR) { Copy-Item $f (Join-Path $env:RUN_DIR "trace-$name.json") }
+    "trace events from 1 s before the click (ms from the MARK):"
+    foreach ($r in $rows) { if ([double]$r.ts -ge $t0 - 1e6) { '  {0,8:N1} {1,-10} {2}' -f (([double]$r.ts - $t0) / 1000), $r.cat, $r.name } }
+}
 function Median($v) { $s = @($v | Sort-Object); if ($s.Count) { $s[[int](($s.Count - 1) / 2)] } }
 # Waits until $read returns the same value for $hold seconds in a row; returns that value. (Not $sec: the condition
 # runs inside Wait-Until, whose own $sec would shadow it.)
@@ -488,6 +528,8 @@ try {
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = $exes[$name]; $psi.Arguments = $launchArgs -join ' '; $psi.UseShellExecute = $false
             $psi.RedirectStandardInput = $true
+            # A ctrlclick launch writes a trace (the child inherits the variable); the check closes stdin so it flushes.
+            if ($Check -eq 'ctrlclick') { $psi.EnvironmentVariables['MANIFOLD_TRACE'] = Join-Path $work "trace-$name.json" }
             $p = [System.Diagnostics.Process]::Start($psi)
             # Our own writer over the pipe, UTF-8 without a BOM (the default one follows the console code page).
             $cmdIn = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding $false))
@@ -546,7 +588,7 @@ try {
             $ok = @($r[0] | Where-Object { -not [double]::IsNaN($_) })
             '{0} launch: n={1} ok={2} median {3:N1} ms, mean poll {4:N2} ms; {5}' -f $name, $r[0].Count, $ok.Count, (Median $ok), $polls[0], [K]::Where($h)
         } finally {
-            & taskkill /PID $p.Id /T /F | Out-Null
+            if (-not $p.HasExited) { & taskkill /PID $p.Id /T /F | Out-Null }
         }
     }
     $cpu2 = [int](Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2).CounterSamples[-1].CookedValue
