@@ -225,8 +225,8 @@ fn every_view_leaves_a_caption_gap() {
     let (tab, _peer) = live_tab(&mut app, crate::ViewKind::Servo, "https://a.test/");
     app.focused = Some(tab);
     app.view_mode = crate::ViewMode::Item;
-    // KNOWN GAP: the tab strip fills the band (10 px of caption between it and the buttons), so only a point is required
-    // here; reported in final-fix-report.md.
+    // KNOWN GAP (PARKED "Tab view leaves a 10 px caption"): the address field fills the band, so only a point is
+    // required here.
     gap(&mut app, "tab view", 1);
 }
 
