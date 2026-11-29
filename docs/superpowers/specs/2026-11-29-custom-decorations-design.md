@@ -12,7 +12,7 @@ The OS caption goes. Minimize, maximize and close sit at the right end of the ex
 
 - One top row: the toolbar row of whichever view is showing, with the three caption buttons at its right end. No title text.
 - Native window behaviour stays native on Windows: drag from empty toolbar space, double-click to maximize, resize from every edge and corner, Aero Snap (drag to an edge), Win+arrow keys, the Windows 11 snap-layouts flyout on hovering maximize, Alt+Space and right-click system menu, the drop shadow, and no minimize/maximize animation (`DWMWA_TRANSITIONS_FORCEDISABLED`, unchanged).
-- The window edge never shows a stale focus colour (see Decide, border).
+- The window edge never shows a stale focus colour (see The border).
 - Linux (WebKit build) gets drag, double-click maximize and edge resize through winit's own calls, from the same hit test.
 
 ## Non-goals
@@ -83,7 +83,7 @@ On Linux all three are ordinary egui buttons, and `Maximize` is treated as `Clie
 
 ### The border
 
-Set by the subclass's owner through `DwmSetWindowAttribute(DWMWA_BORDER_COLOR)` (see Decide, border, for when and to what), so it no longer follows the non-client state. On Windows 10 the call fails and is ignored.
+Removed (decided ai1): `window_frame/windows.rs` sets `DWMWA_BORDER_COLOR` to `DWMWA_COLOR_NONE` once, when it installs the subclass (winit's `set_border_color(None)`), and never again; the shadow alone outlines the window. The ai1 spike (runs `2026-11-29-ai1-border-a`, `-b`, `-c`, `2026-11-29-ai1-shadow-a`, `-c`) found with it no accent or grey line focused, after Alt+Tab away and back, or after a Ctrl+click; the same 12 px shadow as with the default border (sampled with the window shown, then minimized); and clean maximized edges. The window's top pixel row (above the client, from the shadow shift) then shows the shadow through it, not a line. If the border is missed, both alternatives held in the spike: an explicit colour stays through Alt+Tab, and `WM_NCACTIVATE(TRUE)` on the rise of `app_active` restores the accent. On Windows 10 the call fails and is ignored.
 
 ### Keys
 
@@ -118,7 +118,3 @@ On a primary press: `Caption` calls `drag_window`; a double-click on `Caption` t
 ## Left to the builder
 
 - The resize border width per DPI on Linux, the button glyphs and hover fills within `theme`'s palette.
-
-## Decide (for the user)
-
-- Border colour: remove it (`DWMWA_COLOR_NONE`, set once at creation; the shadow alone outlines the window) or drive it from `app_active` in `observe_foreground` (accent when active, grey when not).
