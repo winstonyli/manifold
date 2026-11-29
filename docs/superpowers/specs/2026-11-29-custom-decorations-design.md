@@ -51,7 +51,7 @@ Searched: the deletion pass tried (1) no stored map, asking egui at hit-test tim
 
 ### Home
 
-`crates/manifold/src/window_frame.rs` (the buttons, the stored rects and `hit`, all platforms) and `window_frame/windows.rs` (the subclass and the border). The app window's subclass, with its install and the `DWMWA_TRANSITIONS_FORCEDISABLED` call beside it, moves here from `native_host/active.rs`'s `hook::install`; the foreground hook stays where it is.
+`crates/manifold/src/window_frame.rs` (the buttons, the stored rects and `hit`, all platforms) and `window_frame/win32.rs` (the subclass). The app window's subclass, with its install and the `DWMWA_TRANSITIONS_FORCEDISABLED` call beside it, moves here from `native_host/active.rs`'s `hook::install`; the foreground hook stays where it is.
 
 ### What is stored
 
@@ -83,7 +83,7 @@ On Linux all three are ordinary egui buttons, and `Maximize` is treated as `Clie
 
 ### The border
 
-Removed (decided ai1): `window_frame/windows.rs` sets `DWMWA_BORDER_COLOR` to `DWMWA_COLOR_NONE` once, when it installs the subclass (winit's `set_border_color(None)`), and never again; the shadow alone outlines the window. The ai1 spike (runs `2026-11-29-ai1-border-a`, `-b`, `-c`, `2026-11-29-ai1-shadow-a`, `-c`) found with it no accent or grey line focused, after Alt+Tab away and back, or after a Ctrl+click; the same 12 px shadow as with the default border (sampled with the window shown, then minimized); and clean maximized edges. The window's top pixel row (above the client, from the shadow shift) then shows the shadow through it, not a line. If the border is missed, both alternatives held in the spike: an explicit colour stays through Alt+Tab, and `WM_NCACTIVATE(TRUE)` on the rise of `app_active` restores the accent. On Windows 10 the call fails and is ignored.
+Removed (decided ai1): the window is created with winit's `with_border_color(None)` (`DWMWA_BORDER_COLOR` = `DWMWA_COLOR_NONE`), set once and never again; the shadow alone outlines the window. The ai1 spike (runs `2026-11-29-ai1-border-a`, `-b`, `-c`, `2026-11-29-ai1-shadow-a`, `-c`) found with it no accent or grey line focused, after Alt+Tab away and back, or after a Ctrl+click; the same 12 px shadow as with the default border (sampled with the window shown, then minimized); and clean maximized edges. The window's top pixel row (above the client, from the shadow shift) then shows the shadow through it, not a line. If the border is missed, both alternatives held in the spike: an explicit colour stays through Alt+Tab, and `WM_NCACTIVATE(TRUE)` on the rise of `app_active` restores the accent. On Windows 10 the call fails and is ignored.
 
 ### Keys
 
@@ -105,7 +105,7 @@ On a primary press: `Caption` calls `drag_window`; a double-click on `Caption` t
 | Change | Target | Replaces | Deletes |
 |---|---|---|---|
 | Buttons, stored rects, `hit`, `button_rects` | `window_frame.rs` | the OS caption | — |
-| App-window subclass, border | `window_frame/windows.rs` | `caption_proc` in `native_host/active.rs` | `nc_active`, `refresh_caption`, `APP_ACTIVE` |
+| App-window subclass | `window_frame/win32.rs` | `caption_proc` in `native_host/active.rs` | `nc_active`, `refresh_caption`, `APP_ACTIVE` |
 | Button width reserve, no drag-to-scroll | `theme::toolbar_panel` | — | — |
 | Undecorated plus shadow | `event_loop.rs` `resumed` | the decorated window | the headless-only `with_decorations(false)` |
 
