@@ -369,10 +369,8 @@ const WINDOW_CALLS: [&str; 13] = [
 
 /// Calls outside `native_host/calls.rs` that are not a UI-thread call into a host window, each with why. The list
 /// only shrinks: a listed file with no call left fails.
-const WINDOW_CALLS_ALLOWED: &[(&str, &str)] = &[
-    ("manifold/src/native_host/active.rs", "WM_NCACTIVATE to the app's own window (its caption), not a host"),
-    ("manifold/src/native_host/watchdog.rs", "WM_NULL probe on the watchdog's own thread, SMTO_ABORTIFHUNG"),
-];
+const WINDOW_CALLS_ALLOWED: &[(&str, &str)] =
+    &[("manifold/src/native_host/watchdog.rs", "WM_NULL probe on the watchdog's own thread, SMTO_ABORTIFHUNG")];
 
 /// The production lines of `source` (before an inline `mod tests {`) that name a `WINDOW_CALLS` entry in code: a
 /// whole-line comment and a trailing `//` comment are ignored.

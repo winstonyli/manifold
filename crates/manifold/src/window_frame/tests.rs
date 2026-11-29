@@ -255,3 +255,42 @@ fn caption_buttons_are_not_a_popup_in_the_export() {
     let popups = app.export_state()["popups"].to_string();
     assert!(!popups.contains("caption_buttons") && !popups.contains(&format!("{:?}", caption_id())), "{popups}");
 }
+
+#[test]
+fn take_press_toggles_only_its_own_press() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let flag = AtomicBool::new(false);
+    assert!(!take_press(&flag, true), "no press, no click");
+    flag.store(true, Relaxed);
+    assert!(take_press(&flag, true), "pressed and released on the button");
+    assert!(!flag.load(Relaxed), "the click clears the press");
+    flag.store(true, Relaxed);
+    assert!(!take_press(&flag, false), "released elsewhere is no click");
+    assert!(!flag.load(Relaxed), "and clears the press");
+    flag.store(true, Relaxed);
+    flag.store(false, Relaxed); // WM_NCMOUSELEAVE
+    assert!(!take_press(&flag, true), "a leave cancels the press");
+}
+
+#[cfg(windows)]
+#[test]
+fn hit_codes_match_the_edges_they_name() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let code = |h| win32::hit_code(h);
+    assert_eq!(code(Hit::Client), HTCLIENT);
+    assert_eq!(code(Hit::Caption), HTCAPTION);
+    assert_eq!(code(Hit::Maximize), HTMAXBUTTON);
+    let edges = [
+        (North, HTTOP),
+        (South, HTBOTTOM),
+        (West, HTLEFT),
+        (East, HTRIGHT),
+        (NorthWest, HTTOPLEFT),
+        (NorthEast, HTTOPRIGHT),
+        (SouthWest, HTBOTTOMLEFT),
+        (SouthEast, HTBOTTOMRIGHT),
+    ];
+    for (direction, expected) in edges {
+        assert_eq!(code(Hit::Edge(direction)), expected, "{direction:?}");
+    }
+}

@@ -444,7 +444,7 @@ function Check-ct {
 function Check-framect { Check-frame; Check-ct }
 # Ctrl+click on a link in the lifted page (latk's top-left link) opens a new tab: the foreground over the click (K.Watch,
 # from the press), the tab count before and after, then a clean exit (stdin EOF) so MANIFOLD_TRACE flushes, and the
-# trace's `foreground` and `caption` events from 1 s before the click on. Prints; no verdict.
+# trace's `foreground` events from 1 s before the click on. Prints; no verdict.
 function Check-ctrlclick {
     $s = Get-State; $hw = Get-LiftedHost $s
     if (-not $hw) { throw 'ctrlclick: needs a lifted page (a build with native hosting)' }
@@ -466,7 +466,7 @@ function Check-ctrlclick {
     $cmdIn.Close(); $script:cmdIn = $null
     if (-not $p.WaitForExit(20000)) { throw 'ctrlclick: the app did not exit 20 s after stdin closed' }
     $f = Join-Path $work "trace-$name.json"
-    $rows = @(Get-Content $f | Where-Object { $_ -match '"cat":"(foreground|caption|mark)"' } | ForEach-Object { $_.TrimEnd(',') | ConvertFrom-Json })
+    $rows = @(Get-Content $f | Where-Object { $_ -match '"cat":"(foreground|mark)"' } | ForEach-Object { $_.TrimEnd(',') | ConvertFrom-Json })
     $m = @($rows | Where-Object { $_.cat -eq 'mark' -and $_.name -eq 'ctrlclick' })
     $t0 = if ($m.Count) { [double]$m[0].ts } else { 0 }
     if ($env:RUN_DIR) { Copy-Item $f (Join-Path $env:RUN_DIR "trace-$name.json") }

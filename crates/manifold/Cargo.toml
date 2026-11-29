@@ -58,8 +58,7 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_System_Com",
 ] }
-# Forces the native titlebar dark regardless of the OS theme setting (see
-# `apply_dark_titlebar`'s own doc comment in theme.rs), plus the uses below.
+# The uses below.
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -73,7 +72,7 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_HiDpi",
     # `GetAsyncKeyState` (`native_host::keyboard`): buttons and modifier keys a foreground host hides from winit.
     "Win32_UI_Input_KeyboardAndMouse",
-    # `SetWindowSubclass`/`DefSubclassProc`: the caption answers `WM_NCACTIVATE` as active while a host is foreground.
+    # `SetWindowSubclass`/`DefSubclassProc` (`window_frame::win32`): the frame subclass.
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     # `OpenProcess`/`WaitForSingleObject` (`jar.rs`) and `GetProcessTimes` (`telemetry.rs`). The view-host job is

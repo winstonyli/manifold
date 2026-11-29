@@ -1,5 +1,5 @@
 //! The app's look: palette, egui style and fonts, shared popup/dialog
-//! frames, the toolbar panel and chip widgets, and the dark title bar.
+//! frames, the toolbar panel and chip widgets, and the window's theme.
 
 use super::*;
 
@@ -446,7 +446,7 @@ pub(crate) fn apply_theme_choice(ctx: &egui::Context, choice: ThemeChoice) {
 }
 
 /// True on the first call and whenever `now` differs from the last one seen: the frame loop's cue to re-apply what
-/// follows the theme (title bar, `manifold://` pages).
+/// follows the theme (the window's system parts, `manifold://` pages).
 pub(crate) fn theme_changed(last: &mut Option<egui::Theme>, now: egui::Theme) -> bool {
     last.replace(now) != Some(now)
 }
@@ -574,10 +574,9 @@ pub(crate) fn heading_text(visuals: &egui::Visuals, text: impl Into<String>) -> 
     egui::RichText::new(text).font(egui::FontId::new(17.0, bold_family())).color(palette(visuals).text)
 }
 
-/// The native window's theme for the setting (`None` follows the system). winit owns the title bar and re-applies it
-/// on system changes, so a fixed choice is set here rather than through DWM, which winit would reset. A full
-/// custom-drawn title bar was considered and deferred: it would mean reimplementing drag, minimize, maximize and
-/// close hit-testing.
+/// The native window's theme for the setting (`None` follows the system). winit owns the theme of the window's system
+/// parts (its menus and dialogs) and re-applies it on system changes, so a fixed choice is set here rather than
+/// through DWM, which winit would reset.
 pub(crate) fn window_theme(choice: ThemeChoice) -> Option<winit::window::Theme> {
     match choice {
         ThemeChoice::System => None,

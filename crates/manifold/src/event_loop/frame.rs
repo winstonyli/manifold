@@ -341,7 +341,7 @@ impl App {
 
 impl App {
     /// Applies a theme choice everywhere it lands at once: egui's preference, and the native window's (which owns
-    /// the title bar). Under `System` the window re-reports its own theme, so egui's input is refreshed at once.
+    /// the theme of the window's system parts). Under `System` the window re-reports its own theme, so egui's input is refreshed at once.
     pub(crate) fn choose_theme(&mut self, choice: ThemeChoice) {
         self.settings.value.theme = choice;
         apply_theme_choice(&self.egui_ctx, choice);

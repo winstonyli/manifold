@@ -5,10 +5,6 @@
 //! foreground to a host. Headless and off Windows, `app_active` is winit's `Focused` (`on_focused`).
 
 use crate::App;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// `app_active` as the app window's subclass proc reads it (it has no `&App`). Written by `set_active` only.
-static APP_ACTIVE: AtomicBool = AtomicBool::new(true);
 
 /// A foreground window as the hook or a read saw it: its handle and its root owner (`GA_ROOTOWNER`), read when the hook
 /// runs, which is after the change: a window already gone by then reads a root owner of 0. Both 0 when there is none.
@@ -35,17 +31,9 @@ pub(crate) fn foreground_edge(app: u64, was_active: bool, foreground: Foreground
     (ours != was_active).then_some(ours)
 }
 
-/// The `wParam` the caption's `WM_NCACTIVATE` is answered with: active while a host holds the foreground, inactive
-/// once another application does.
-#[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows caption subclass calls it"))]
-pub(crate) fn nc_active(asked_active: bool, app_active: bool) -> bool {
-    asked_active || app_active
-}
-
 impl App {
     fn set_active(&mut self, active: bool) {
         self.page_input.native.app_active = active;
-        APP_ACTIVE.store(active, Ordering::Relaxed);
     }
 
     /// Reacts to the foreground window being `foreground`, from the hook's event or the per-frame read: the only writer of
@@ -82,7 +70,6 @@ impl App {
                 }
                 if !active {
                     self.on_window_focus(false);
-                    refresh_caption(app);
                 }
             }
         }
@@ -129,41 +116,21 @@ fn foreground_of(hwnd: u64) -> Foreground {
     Foreground { hwnd, root_owner }
 }
 
-/// Redraws the app's caption after `app_active` fell: the system's `WM_NCACTIVATE(FALSE)` was answered active while it
-/// still held (`nc_active`), and no other message comes.
-fn refresh_caption(app: u64) {
-    #[cfg(windows)]
-    // SAFETY: a plain Win32 call to the app's own window from its UI thread.
-    unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
-            app as _,
-            windows_sys::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE,
-            0,
-            0,
-        );
-    }
-    #[cfg(not(windows))]
-    let _ = app;
-}
-
 #[cfg(windows)]
 pub(crate) use hook::install;
 
-/// Windows only: the foreground hook, the caption subclass and the DWM attribute, all on the UI thread.
+/// Windows only: the foreground hook, on the UI thread.
 #[cfg(windows)]
 mod hook {
-    use super::{app_owns, foreground_of, nc_active, Foreground, APP_ACTIVE};
+    use super::{app_owns, foreground_of, Foreground};
     use crate::event_loop::UserEvent;
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Dwm::DwmSetWindowAttribute,
+        Foundation::HWND,
         UI::{
             Accessibility::SetWinEventHook,
-            Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetClassNameW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, WINDOWPOS, WINEVENT_OUTOFCONTEXT,
-                WM_NCACTIVATE, WM_WINDOWPOSCHANGED,
+                GetClassNameW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
             },
         },
     };
@@ -171,10 +138,6 @@ mod hook {
 
     /// winit's proxy is `Send` but not `Sync` (as at `pacing.rs`'s wake), so the hook callback locks it.
     static PROXY: OnceLock<Mutex<EventLoopProxy<UserEvent>>> = OnceLock::new();
-
-    /// `DWMWA_TRANSITIONS_FORCEDISABLED`: no minimize/restore animation, which would play over a lifted host.
-    const TRANSITIONS_FORCEDISABLED: u32 = 3;
-    const SUBCLASS_ID: usize = 1;
 
     /// The app window, for `describe` (set once by `install`).
     static APP: OnceLock<u64> = OnceLock::new();
@@ -216,42 +179,14 @@ mod hook {
         }
     }
 
-    unsafe extern "system" fn caption_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-        _id: usize,
-        _data: usize,
-    ) -> LRESULT {
-        let wparam = if msg == WM_NCACTIVATE {
-            let answer = nc_active(wparam != 0, APP_ACTIVE.load(std::sync::atomic::Ordering::Relaxed));
-            let label = format!("WM_NCACTIVATE asked {} answered {answer}", wparam != 0);
-            tracing::trace!(target: "caption", label = label.as_str());
-            answer as WPARAM
-        } else {
-            wparam
-        };
-        if msg == WM_WINDOWPOSCHANGED && tracing::enabled!(target: "caption", tracing::Level::TRACE) {
-            // SAFETY: the system's `WM_WINDOWPOSCHANGED` carries a `WINDOWPOS` that lives for the call.
-            let pos = unsafe { &*(lparam as *const WINDOWPOS) };
-            let label = format!("window at {},{} size {}x{} flags {:#x}", pos.x, pos.y, pos.cx, pos.cy, pos.flags);
-            tracing::trace!(target: "caption", label = label.as_str());
-        }
-        // SAFETY: forwards the subclass proc's own arguments.
-        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
-    }
-
-    /// Installs the foreground hook (it lives as long as the process), the caption subclass and the DWM attribute on
-    /// the app window `app`. Called once from `resumed` on the UI thread, when not headless.
+    /// Installs the foreground hook (it lives as long as the process) for the app window `app`. Called once from
+    /// `resumed` on the UI thread, when not headless.
     pub(crate) fn install(app: u64, proxy: EventLoopProxy<UserEvent>) {
         if PROXY.set(Mutex::new(proxy)).is_err() {
             return;
         }
         let _ = APP.set(app);
-        let on = 1i32;
-        // SAFETY: plain Win32 calls on the app's own window and a local that outlives the call; the hook and the
-        // subclass procs are `extern "system"` fns that live for the whole process.
+        // SAFETY: a plain Win32 call; the hook proc is an `extern "system"` fn that lives for the whole process.
         unsafe {
             SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
@@ -262,8 +197,6 @@ mod hook {
                 0,
                 WINEVENT_OUTOFCONTEXT,
             );
-            SetWindowSubclass(app as _, Some(caption_proc), SUBCLASS_ID, 0);
-            DwmSetWindowAttribute(app as _, TRANSITIONS_FORCEDISABLED, (&raw const on).cast(), 4);
         }
     }
 }

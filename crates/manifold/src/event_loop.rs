@@ -43,7 +43,11 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.is_some() {
             return;
         }
-        let mut attrs = Window::default_attributes().with_title("manifold").with_window_icon(load_app_icon());
+        // Undecorated: the app draws its own caption buttons (`window_frame`).
+        let mut attrs = Window::default_attributes()
+            .with_title("manifold")
+            .with_window_icon(load_app_icon())
+            .with_decorations(false);
         if self.headless {
             // NOT `.with_visible(false)`: found live that a genuinely
             // invisible window's swapchain never successfully acquires a
@@ -61,16 +65,20 @@ impl ApplicationHandler<UserEvent> for App {
             // `with_active(false)`: shown with `SW_SHOWNOACTIVATE` rather than winit's
             // default `SW_SHOW`, which activated it and, whenever Windows allowed it, took
             // the OS foreground from the user's own app (scripts/foreground-watch.ps1).
-            attrs = attrs
-                .with_position(winit::dpi::PhysicalPosition::new(-32000, -32000))
-                .with_decorations(false)
-                .with_active(false);
+            attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(-32000, -32000)).with_active(false);
             // A Windows-only window attribute; elsewhere the headless window shows in the task list.
             #[cfg(windows)]
             {
                 attrs = attrs.with_skip_taskbar(true);
             }
         } else {
+            // The shadow stays on the undecorated window, and the DWM border (a 1 px accent line) goes: the system
+            // draws no border of its own here. Ignored before Windows 11.
+            #[cfg(windows)]
+            {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attrs = attrs.with_undecorated_shadow(true).with_border_color(None);
+            }
             // Restore the window to where the user last left it -- see
             // `Settings::window_width`'s own doc comment for why this is
             // `LogicalSize`, not `PhysicalSize`: winit/Windows converts a
@@ -121,8 +129,11 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(app) = self.page_input.native.owner_hwnd(self.headless) {
             crate::native_host::watchdog::start(app);
             #[cfg(windows)]
-            if let Some(proxy) = self.event_proxy.clone() {
-                crate::native_host::install(app, proxy);
+            {
+                if let Some(proxy) = self.event_proxy.clone() {
+                    crate::native_host::install(app, proxy);
+                }
+                crate::window_frame::win32::install(app);
             }
         }
         self.window = Some(window);
@@ -419,7 +430,6 @@ impl App {
     }
 
     fn on_resized(&mut self, size: winit::dpi::PhysicalSize<u32>) {
-        tracing::trace!(target: "caption", label = format!("Resized {}x{}", size.width, size.height).as_str());
         if let Some(gpu) = &mut self.gpu {
             gpu.resize(size.width, size.height);
         }

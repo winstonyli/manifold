@@ -12,11 +12,11 @@ mod calls;
 mod keyboard;
 pub(crate) mod watchdog;
 
+#[cfg(test)]
+use active::foreground_edge;
 #[cfg(windows)]
 pub(crate) use active::install;
 pub(crate) use active::Foreground;
-#[cfg(test)]
-use active::{foreground_edge, nc_active};
 
 use crate::shortcuts::{egui_key, egui_modifiers};
 use crate::store::model::NodeId;

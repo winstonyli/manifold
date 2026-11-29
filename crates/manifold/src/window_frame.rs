@@ -2,14 +2,21 @@
 //! caption, the maximize button, or a resize edge). Pure and platform-neutral, so the Windows `WM_NCHITTEST` subclass
 //! and the Linux drag code call the same `hit`. See the custom decorations spec, "Home" and "The hit test".
 
-#![allow(dead_code, reason = "the Windows subclass, the drawing and the Linux drag code use these in later tasks")]
-
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use egui::{pos2, vec2, Pos2, Rect, Vec2};
 use winit::window::ResizeDirection;
 
 use crate::theme::CHROME_HEIGHT_POINTS;
+
+#[cfg(windows)]
+pub(crate) mod win32;
+
+/// The caption buttons' indices in `button_rects`.
+const MINIMIZE: usize = 0;
+const MAXIMIZE: usize = 1;
+const CLOSE: usize = 2;
 
 /// Windows 11's caption button width.
 pub(crate) const BUTTON_WIDTH_POINTS: f32 = 46.0;
@@ -131,21 +138,28 @@ pub(crate) fn caption_buttons(ctx: &egui::Context, window: Option<&winit::window
     let rects = button_rects(screen, 1.0);
     let maximized = window.is_some_and(|w| w.is_maximized());
     let maximize_name = if maximized { "Restore window" } else { "Maximize window" };
-    let glyphs = [icon::MINUS, if maximized { icon::COPY } else { icon::SQUARE }, icon::X];
-    let names = ["Minimize window", maximize_name, "Close window"];
+    let mut glyphs = [icon::MINUS; 3];
+    glyphs[MAXIMIZE] = if maximized { icon::COPY } else { icon::SQUARE };
+    glyphs[CLOSE] = icon::X;
+    let mut names = ["Minimize window"; 3];
+    names[MAXIMIZE] = maximize_name;
+    names[CLOSE] = "Close window";
     egui::Area::new(caption_id()).order(egui::Order::Tooltip).fixed_pos(rects[0].min).show(ctx, |ui| {
         for (i, rect) in rects.into_iter().enumerate() {
             let response = ui.allocate_rect(rect, egui::Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, names[i]));
             // On Windows the maximize button is also hovered through the native snap-layout hit test, which egui
-            // never sees: Task 4 adds `|| (i == 1 && win32::max_hovered())` here, under `cfg(windows)`.
+            // never sees.
+            #[cfg(windows)]
+            let hovered = response.hovered() || (i == MAXIMIZE && win32::max_hovered());
+            #[cfg(not(windows))]
             let hovered = response.hovered();
             let visuals = ui.visuals();
             let mut color = visuals.text_color();
             if hovered {
-                let fill = if i == 2 { CLOSE_RED } else { visuals.widgets.hovered.weak_bg_fill };
+                let fill = if i == CLOSE { CLOSE_RED } else { visuals.widgets.hovered.weak_bg_fill };
                 ui.painter().rect_filled(rect, 0.0, fill);
-                if i == 2 {
+                if i == CLOSE {
                     color = egui::Color32::WHITE;
                 }
             }
@@ -158,9 +172,9 @@ pub(crate) fn caption_buttons(ctx: &egui::Context, window: Option<&winit::window
             );
             if response.clicked() {
                 match (i, window) {
-                    (0, Some(w)) => w.set_minimized(true),
-                    (1, Some(w)) => w.set_maximized(!w.is_maximized()),
-                    (2, _) => ctx.data_mut(|d| {
+                    (MINIMIZE, Some(w)) => w.set_minimized(true),
+                    (MAXIMIZE, Some(w)) => w.set_maximized(!w.is_maximized()),
+                    (CLOSE, _) => ctx.data_mut(|d| {
                         d.insert_temp(egui::Id::new(CLOSE_ID), true);
                     }),
                     _ => {}
@@ -178,6 +192,13 @@ impl crate::App {
     pub(crate) fn take_close_request(&self) -> bool {
         self.egui_ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(CLOSE_ID))).unwrap_or(false)
     }
+}
+
+/// A release of the maximize button's native press: whether it is a click. Clears `pressed` either way, so a press
+/// ends with its first release; a leave clears it first (`store(false)`) and cancels the click.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows frame subclass calls it"))]
+fn take_press(pressed: &AtomicBool, over_max: bool) -> bool {
+    pressed.swap(false, Ordering::Relaxed) && over_max
 }
 
 /// The last caption press, for double-click detection: the window manager's drag grab swallows the release, so

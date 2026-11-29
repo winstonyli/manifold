@@ -421,14 +421,6 @@ fn null_foreground_is_ignored() {
 }
 
 #[test]
-fn caption_stays_active_while_app_active() {
-    assert!(nc_active(false, true));
-    assert!(!nc_active(false, false));
-    assert!(nc_active(true, false));
-    assert!(nc_active(true, true));
-}
-
-#[test]
 fn headless_takes_app_active_from_focused() {
     let (mut app, id, _peer) = lifted_app();
     app.headless = true;
