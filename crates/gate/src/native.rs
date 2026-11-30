@@ -7,8 +7,8 @@
 //!
 //! - `page-click`: a click on the page gives the host the foreground and the page logs it.
 //! - `ctrl-k`: the palette's popup rects lie in holes of the host's real region, the foreground is the app's and typed
-//!   characters land in the palette; a Ctrl held through the hand-over to the app reaches the page as a key-up, not as
-//!   a Ctrl on the next click, and not on the app's next keystroke.
+//!   characters land in the palette; a Ctrl held through the hand-over to the app stays held on neither side: not on
+//!   the page's next click, and not on the app's next keystroke.
 //! - `minimize-restore`: no host rect strays outside the pane; after the restore the host has the foreground again and
 //!   a typed character reaches the page.
 //! - `ctrl-l-type`: Ctrl+L and, once the hand-over to the app has completed (foreground, keyboard owner, egui focus),
@@ -336,29 +336,16 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     );
     check("ctrl-k: the host has the foreground again", win::within(REACT, || win::is_foreground(host)));
 
-    // Ctrl pressed at the host and held through the chord's hand-over to the app: its key-up arrives at the app.
+    // Ctrl pressed at the host and held through the chord's hand-over to the app: its key-up arrives at the app, not
+    // the page (spec §3, decided t1). What must hold is that no Ctrl stays held on either side (spec's stop check 3):
+    // the page's next click carries none (Chromium drops held modifiers when its host loses the foreground) and
+    // neither does the app's next keystroke.
     let held = rig.log.len();
     rig.aimed()?;
     let mut ctrl = Held::press(CTRL)?;
     win::tap_char('k')?;
     check("ctrl-k: the chord handed the foreground to the app", win::within(REACT, || win::is_foreground(n.app)));
     ctrl.release()?;
-    let ctrl_up =
-        check("ctrl-k: the page logs Ctrl's key-up", win::within(REACT, || rig.log.saw(held, "U ControlLeft")));
-    if !ctrl_up {
-        let fg = if win::is_foreground(n.app) {
-            "app"
-        } else if win::is_foreground(host) {
-            "host"
-        } else {
-            "other"
-        };
-        let palette = rig.state()?.0["palette_text"].clone();
-        println!(
-            "INFO ctrl-k: after Ctrl up, foreground {fg}, palette_text {palette}; page log {:?}",
-            rig.log.since(held)
-        );
-    }
     rig.tap(ESCAPE)?;
     rig.click_page("ctrl-k")?;
     check("ctrl-k: the click after it reaches the page", win::within(REACT, || rig.log.saw(held, "M c")));
@@ -368,9 +355,6 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     rig.type_text("q")?;
     let after = rig.text_until("address_bar_text", REACT, |t| t.ends_with('q'))?;
     check(&format!("ctrl-k: the next app keystroke has no Ctrl (address_bar_text {after:?})"), after.ends_with('q'));
-    if !ctrl_up {
-        println!("INFO ctrl-k: the page log by the case's end {:?}", rig.log.since(held));
-    }
     Ok(())
 }
 

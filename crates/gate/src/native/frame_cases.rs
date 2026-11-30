@@ -168,10 +168,16 @@ pub(super) fn switch_away(rig: &mut Rig) -> io::Result<()> {
     let host = rig.native()?.hwnd;
     // The app may hand the foreground straight on to its host (the keyboard hand-over), so either counts.
     win::take_foreground(app)?;
-    check(
+    let back = check(
         "switch-away: the app (or its host) is the foreground again",
         win::within(REACT, || win::is_foreground(app) || win::is_foreground(host)),
     );
+    if !back {
+        println!(
+            "INFO switch-away: in front is {}; the app is {app:#x}, its host {host:#x}",
+            win::describe(win::foreground())
+        );
+    }
     check("switch-away: the app reports active again", app_active(rig, true)?);
     drop(other);
     host_fits(rig, "switch-away")
