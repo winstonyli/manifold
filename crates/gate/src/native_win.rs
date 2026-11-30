@@ -1,6 +1,6 @@
 //! The gate's window calls (`gate native`, `gate frame`): real input by `SendInput`, the foreground, a window's
-//! rect and clip region, and the frame's messages (`nc_hit_test`, `post_nc_button`). Every coordinate is physical px (the stage makes the process per-monitor aware first,
-//! `per_monitor_aware`). Handles travel as `u64`, the form `EXPORTSTATE`'s `native` key carries them in. An input call
+//! rect and clip region, and the frame's messages (`nc_hit_test`, `post_nc_button`). Every coordinate is physical px
+//! (the stage makes the process per-monitor aware first, `per_monitor_aware`). Handles travel as `u64`, the form `EXPORTSTATE`'s `native` key carries them in. An input call
 //! that Windows does not take returns an error, so a case stops instead of typing into the user's desktop.
 
 use std::io;
@@ -241,6 +241,7 @@ pub(crate) fn is_visible(h: u64) -> bool {
     unsafe { IsWindowVisible(hwnd(h)) != 0 }
 }
 
+/// Whether `h` is maximized (`IsZoomed`).
 pub(crate) fn is_zoomed(h: u64) -> bool {
     // SAFETY: a plain call.
     unsafe { IsZoomed(hwnd(h)) != 0 }

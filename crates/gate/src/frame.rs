@@ -7,15 +7,18 @@
 //!
 //! - Restored: each resize edge and corner answers its `HT*` code (1 px inside the client edge; the top edge at a
 //!   caption-band point clear of every control), the band answers `HTCAPTION`, a toolbar control and the minimize and
-//!   close buttons `HTCLIENT`, the maximize button `HTMAXBUTTON`.
+//!   close buttons `HTCLIENT`, the maximize button `HTMAXBUTTON`; a point well inside the client edge `HTCLIENT`, and
+//!   the top edge over a toolbar control `HTCLIENT` (it gives way to an interactive rect).
 //! - A posted `WM_NCLBUTTONDOWN` and `WM_NCLBUTTONUP` on the maximize button maximize the window.
 //! - Maximized: no resize edges (the top edge is `HTCAPTION`, the left edge `HTCLIENT`).
 //! - A posted `WM_NCLBUTTONDBLCLK` and `WM_NCLBUTTONUP` on the maximize button restore it.
 //!
-//! Not checked: the DWM border colour (`DWMWA_BORDER_COLOR`, set to none by `window_frame/win32.rs`): `DwmGetWindowAttribute`
-//! answers `E_INVALIDARG` for it on every window (2026-11-29), so it cannot be read back from outside.
+//! Not checked: the DWM border colour (`DWMWA_BORDER_COLOR`, set to none by `window_frame/win32.rs`):
+//! `DwmGetWindowAttribute` answers `E_INVALIDARG` for it on every window (2026-11-29), so it cannot be read back from
+//! outside.
 //!
-//! Button rects are the export's `controls` entries "Minimize window", "Maximize window" (named "Restore window" while maximized) and "Close window".
+//! Button rects are the export's `controls` entries "Minimize window", "Maximize window" (named "Restore window"
+//! while maximized) and "Close window".
 
 use std::io;
 use std::path::Path;
@@ -78,6 +81,8 @@ struct Geometry {
     band: [i32; 2],
     /// The middle of a toolbar control, and of the three caption buttons.
     toolbar: [i32; 2],
+    /// One px below the top of that control, inside the top resize strip the control's rect still claims.
+    toolbar_top: [i32; 2],
     minimize: [i32; 2],
     maximize: [i32; 2],
     close: [i32; 2],
@@ -105,6 +110,8 @@ impl Geometry {
             .find(|c| c.1 && c.2[3] <= bar && c.2[2] <= min[0] && !c.0.ends_with(" window"))
             .map(|c| c.2)
             .ok_or_else(|| bad("no focusable toolbar control in the band"))?;
+        // `controls` (EXPORTSTATE) is assumed to cover what the app's `interactive()` senses: a sensing widget missing
+        // from it could land on the chosen point.
         let occupied: Vec<[f64; 2]> =
             controls.iter().filter(|c| c.2[1] < bar && c.2[3] > 0.0).map(|c| [c.2[0], c.2[2]]).collect();
         let x = band_gap_x(&occupied, 0.0, f64::from(client[2] - client[0]), 4.0)
@@ -114,6 +121,7 @@ impl Geometry {
             client,
             band,
             toolbar: centre(toolbar),
+            toolbar_top: [centre(toolbar)[0], (origin_y + toolbar[1]).round() as i32 + 1],
             minimize: centre(min),
             maximize: centre(max),
             close: centre(close),
@@ -181,6 +189,8 @@ fn run(inst: &mut Instance, app: u64) -> io::Result<()> {
     hit(app, "bottom-right corner is HTBOTTOMRIGHT", HTBOTTOMRIGHT, [r - 2, b - 2])?;
     hit(app, "top edge at a band point is HTTOP", HTTOP, [g.band[0], t + 1])?;
     hit(app, "top-left corner is HTTOPLEFT", HTTOPLEFT, [l + 1, t + 1])?;
+    hit(app, "a point 12 px inside the left edge is HTCLIENT", HTCLIENT, [l + 12, mid_y])?;
+    hit(app, "the top edge over a toolbar control is HTCLIENT, not HTTOP", HTCLIENT, g.toolbar_top)?;
     hit(app, "band point is HTCAPTION", HTCAPTION, g.band)?;
     hit(app, "toolbar control is HTCLIENT", HTCLIENT, g.toolbar)?;
     hit(app, "maximize button is HTMAXBUTTON", HTMAXBUTTON, g.maximize)?;
@@ -192,6 +202,7 @@ fn run(inst: &mut Instance, app: u64) -> io::Result<()> {
     win::post_nc_button(app, WM_NCLBUTTONUP, HTMAXBUTTON, x, y)?;
     let zoomed = win::within(REACT, || win::is_zoomed(app));
     if !check("frame: a press and release on the maximize button maximize the window", zoomed) {
+        println!("INFO frame: the maximized and restore checks were skipped (the window did not maximize)");
         return Ok(());
     }
 
