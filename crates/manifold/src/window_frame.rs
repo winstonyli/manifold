@@ -21,6 +21,10 @@ const CLOSE: usize = 2;
 /// Windows 11's caption button width.
 pub(crate) const BUTTON_WIDTH_POINTS: f32 = 46.0;
 
+/// Empty band every toolbar row leaves before the caption buttons, so the window can be dragged from any view
+/// (`theme::toolbar_panel`; a field that takes the free width, like Tab view's address bar, stops short of it).
+pub(crate) const CAPTION_GAP_POINTS: f32 = 48.0;
+
 /// What a point in the window means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hit {

@@ -106,7 +106,7 @@ On a primary press: `Caption` calls `drag_window`; a double-click on `Caption` t
 |---|---|---|---|
 | Buttons, stored rects, `hit`, `button_rects` | `window_frame.rs` | the OS caption | — |
 | App-window subclass | `window_frame/win32.rs` | `caption_proc` in `native_host/active.rs` | `nc_active`, `refresh_caption`, `APP_ACTIVE` |
-| Button width reserve, no drag-to-scroll | `theme::toolbar_panel` | — | — |
+| Button width reserve plus a 48 pt drag gap (`window_frame::CAPTION_GAP_POINTS`), no drag-to-scroll | `theme::toolbar_panel` | — | — |
 | Undecorated plus shadow | `event_loop.rs` `resumed` | the decorated window | the headless-only `with_decorations(false)` |
 
 ## Checks

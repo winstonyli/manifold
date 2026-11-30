@@ -199,7 +199,7 @@ fn every_view_leaves_a_caption_gap() {
     let band_y = CHROME_HEIGHT_POINTS / 2.0;
     let gap = |app: &mut App, what: &str, min: i32| {
         let ctx = crate::theme::testutil::ctx(true);
-        // The default window size: at 800 pt the toolbar alone leaves no 40 pt gap.
+        // The default window size.
         let input =
             egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size())), ..Default::default() };
         for _ in 0..2 {
@@ -215,19 +215,18 @@ fn every_view_leaves_a_caption_gap() {
         assert!(longest >= min, "{what}: longest caption run {longest} px: {interactive:?}");
     };
     let mut app = App::default();
-    gap(&mut app, "graph, empty", 40);
+    gap(&mut app, "graph, empty", super::CAPTION_GAP_POINTS as i32);
     add_note(&mut app, "a note");
     add_group(&mut app, "a group");
-    gap(&mut app, "graph, with cards", 40);
+    gap(&mut app, "graph, with cards", super::CAPTION_GAP_POINTS as i32);
     app.view_mode = crate::ViewMode::Settings;
-    gap(&mut app, "settings", 40);
+    gap(&mut app, "settings", super::CAPTION_GAP_POINTS as i32);
     let mut app = App::default();
     let (tab, _peer) = live_tab(&mut app, crate::ViewKind::Servo, "https://a.test/");
     app.focused = Some(tab);
     app.view_mode = crate::ViewMode::Item;
-    // KNOWN GAP (PARKED "Tab view leaves a 10 px caption"): the address field fills the band, so only a point is
-    // required here.
-    gap(&mut app, "tab view", 1);
+    // The address field takes the free width; `toolbar_panel` stops it short of the gap.
+    gap(&mut app, "tab view", super::CAPTION_GAP_POINTS as i32);
 }
 
 #[test]
