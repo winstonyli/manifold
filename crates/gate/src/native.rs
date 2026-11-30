@@ -174,13 +174,14 @@ impl Rig {
 
     /// Fails unless the foreground is the app or its host: input goes only to our own windows, never the user's.
     fn aimed(&self) -> io::Result<()> {
-        let fg = win::foreground();
         if win::is_foreground(self.app) || win::is_foreground(self.host) {
             return Ok(());
         }
         Err(io::Error::other(format!(
-            "foreground is {fg:#x}, not the app {:#x} or its host {:#x}; input withheld",
-            self.app, self.host
+            "foreground is {}, not the app {:#x} or its host {:#x}; input withheld",
+            win::describe(win::foreground()),
+            self.app,
+            self.host
         )))
     }
 
@@ -409,7 +410,7 @@ fn minimize_restore(rig: &mut Rig) -> io::Result<()> {
         sample();
         false
     });
-    println!("INFO minimize-restore: the foreground after the minimize is {}", win::foreground_description());
+    println!("INFO minimize-restore: the foreground after the minimize is {}", win::describe(win::foreground()));
     if !win::restore_and_activate(app)? {
         skip("minimize-restore: could not restore and activate the app");
         return Ok(());
@@ -489,7 +490,7 @@ fn suspend_minimize(rig: &mut Rig) -> io::Result<()> {
     let began = Instant::now();
     let iconic = win::within(worst, || win::is_iconic(app));
     check(&format!("suspend-minimize: the app is minimized within {worst:?} ({:?})", began.elapsed()), iconic);
-    println!("INFO suspend-minimize: the foreground after the minimize is {}", win::foreground_description());
+    println!("INFO suspend-minimize: the foreground after the minimize is {}", win::describe(win::foreground()));
     let gone = win::within(REACT + REACT, || procs::creation_time(pid) != Some(frozen.created));
     check("suspend-minimize: the frozen host is gone", gone);
     if !win::restore_and_activate(app)? {

@@ -411,13 +411,15 @@ pub(crate) fn restore_and_activate(h: u64) -> io::Result<bool> {
     take_foreground(h)
 }
 
-/// The foreground window as `{handle} "{title}"`, for the record.
-pub(crate) fn foreground_description() -> String {
-    let h = foreground();
+/// Window `h` as `{handle} "{title}" class {class} pid {pid} {image}`, for the record: enough to name a window that
+/// is gone by the time anyone looks.
+pub(crate) fn describe(h: u64) -> String {
     let mut title = [0u16; 256];
     // SAFETY: a plain call into a local buffer of the length given.
     let len = unsafe { GetWindowTextW(hwnd(h), title.as_mut_ptr(), title.len() as i32) }.max(0) as usize;
-    format!("{h:#x} {:?}", String::from_utf16_lossy(&title[..len]))
+    let pid = pid_of(h).unwrap_or(0);
+    let image = crate::procs::snapshot().into_iter().find(|p| p.pid == pid).map_or_else(|| "?".into(), |p| p.name);
+    format!("{h:#x} {:?} class {:?} pid {pid} {image}", String::from_utf16_lossy(&title[..len]), class_name(h))
 }
 
 /// The id of the process that owns `h`.
@@ -549,5 +551,10 @@ mod tests {
         assert!(!is_foreground(0));
         assert!(rects_meet([0, 0, 10, 10], [9, 9, 20, 20]));
         assert!(!rects_meet([0, 0, 10, 10], [10, 0, 20, 10]));
+    }
+
+    #[test]
+    fn describe_names_a_gone_window_without_failing() {
+        assert_eq!(describe(0), r#"0x0 "" class "" pid 0 ?"#);
     }
 }
