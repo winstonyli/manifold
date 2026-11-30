@@ -17,7 +17,7 @@ use std::io;
 use std::process::{Child, Command};
 use std::time::Duration;
 
-use super::{host_strays, Rig, REACT};
+use super::{host_strays, skip_no_foreground, Rig, REACT};
 use crate::check::{check, skip};
 use crate::frame::Geometry;
 use crate::native_win as win;
@@ -159,7 +159,7 @@ pub(super) fn switch_away(rig: &mut Rig) -> io::Result<()> {
     }
     aimed_or(rig, window)?;
     if !win::take_foreground(window)? {
-        skip("switch-away: could not give charmap.exe the foreground");
+        skip_no_foreground("switch-away: charmap.exe");
         return Ok(());
     }
     check("switch-away: the app reports inactive while charmap is in front", app_active(rig, false)?);

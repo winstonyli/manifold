@@ -165,7 +165,7 @@ impl Rig {
         }
         (rig.app, rig.host) = (n.app, n.hwnd);
         if !win::take_foreground(rig.app)? {
-            skip(&format!("{case}: could not give the app the foreground"));
+            skip_no_foreground(&format!("{case}: the app"));
             quit(&mut rig.inst, case);
             return Ok(None);
         }
@@ -372,6 +372,18 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
         println!("INFO ctrl-k: the page log by the case's end {:?}", rig.log.since(held));
     }
     Ok(())
+}
+
+/// Skips `what` for want of the foreground, saying what held it and which desktop the screen showed, so a refusal
+/// explains itself (run `2026-11-30-decorations-b2-gate-native` skipped every case with no clue why).
+fn skip_no_foreground(what: &str) {
+    skip(&format!("{what}: could not get the foreground"));
+    println!(
+        "INFO {what}: in front is {}; the screen shows desktop {:?}, the gate runs on {:?}",
+        win::describe(win::foreground()),
+        crate::desktop::switched::input_name(),
+        crate::desktop::current().unwrap_or_else(|e| format!("({e})"))
+    );
 }
 
 /// Whether the host window shows where it should not: it is visible (not hidden, not parked) while the app is

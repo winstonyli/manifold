@@ -63,6 +63,12 @@ impl Drop for Input {
     }
 }
 
+/// The name of the desktop the screen shows now, or the error that hid it (no input desktop while the machine is
+/// locked or on the secure desktop).
+pub(crate) fn input_name() -> String {
+    Input::open(DESKTOP_READOBJECTS).and_then(|desk| super::name_of(desk.0)).unwrap_or_else(|e| format!("({e})"))
+}
+
 /// Switches the screen back to the desktop it holds when dropped.
 struct Back(Input);
 
@@ -359,5 +365,12 @@ mod tests {
         assert!(!watch(pid, 60, || armed = true).unwrap());
         assert!(armed);
         assert!(started.elapsed().as_secs() < 30);
+    }
+
+    /// The screen's desktop is named, or the reason it can't be is (a locked machine has no readable input desktop).
+    #[test]
+    fn input_name_names_the_screens_desktop_or_why_not() {
+        let name = input_name();
+        assert!(name == "Default" || name.starts_with('('), "{name}");
     }
 }
