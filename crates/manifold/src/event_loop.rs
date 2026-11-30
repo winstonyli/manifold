@@ -72,12 +72,11 @@ impl ApplicationHandler<UserEvent> for App {
                 attrs = attrs.with_skip_taskbar(true);
             }
         } else {
-            // The shadow stays on the undecorated window, and the DWM border (a 1 px accent line) goes: the system
-            // draws no border of its own here. Ignored before Windows 11.
+            // The shadow stays on the undecorated window; `window_frame::win32::install` removes the DWM border.
             #[cfg(windows)]
             {
                 use winit::platform::windows::WindowAttributesExtWindows;
-                attrs = attrs.with_undecorated_shadow(true).with_border_color(None);
+                attrs = attrs.with_undecorated_shadow(true);
             }
             // Restore the window to where the user last left it -- see
             // `Settings::window_width`'s own doc comment for why this is
@@ -115,6 +114,11 @@ impl ApplicationHandler<UserEvent> for App {
             if let Some(proxy) = self.event_proxy.clone() {
                 egui_state.init_accesskit(event_loop, window.as_ref(), proxy);
             }
+            // Before the first show, so the window never appears with the system border or caption behaviour.
+            #[cfg(windows)]
+            if let Some(app) = crate::native_host::hwnd_of(&window) {
+                crate::window_frame::win32::install(app);
+            }
             window.set_visible(true);
         }
         // Debug commands find controls by name in the accesskit tree (`App::debug.controls`), screen reader or not.
@@ -133,7 +137,6 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(proxy) = self.event_proxy.clone() {
                     crate::native_host::install(app, proxy);
                 }
-                crate::window_frame::win32::install(app);
             }
         }
         self.window = Some(window);

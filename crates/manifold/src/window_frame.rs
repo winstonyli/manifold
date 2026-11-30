@@ -40,6 +40,14 @@ pub(crate) fn button_rects(size: Vec2, scale: f32) -> [Rect; 3] {
     std::array::from_fn(|i| Rect::from_min_size(pos2(size.x - w * (3 - i) as f32, 0.0), vec2(w, h)))
 }
 
+/// Whether the app window's DWM border was removed (`win32::border_none`); false off Windows, which has none.
+pub(crate) fn border_none() -> bool {
+    #[cfg(windows)]
+    return win32::border_none();
+    #[cfg(not(windows))]
+    false
+}
+
 /// The resize border's thickness in physical px: the system's sizing frame at the window's DPI on Windows, a fixed
 /// 6 pt elsewhere.
 pub(crate) fn resize_border(scale: f32) -> f32 {

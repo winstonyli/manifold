@@ -320,7 +320,7 @@ fn export_names_native_state() {
         state["native"],
         serde_json::json!({
             "lifted": false, "hwnd": null, "origin_px": null, "holes_px": null, "ppp": 1.0,
-            "keyboard_owner": "app", "app_hwnd": null, "app_active": true
+            "keyboard_owner": "app", "app_hwnd": null, "app_active": true, "border_none": false
         })
     );
     let (id, _peer) = crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "u");

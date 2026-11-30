@@ -9,7 +9,7 @@ use egui::{pos2, vec2};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
-        Dwm::DwmSetWindowAttribute,
+        Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE},
         Gdi::{InvalidateRect, ScreenToClient},
     },
     UI::{
@@ -35,6 +35,15 @@ const SUBCLASS_ID: usize = 1;
 static MAX_HOVERED: AtomicBool = AtomicBool::new(false);
 /// A press landed on the maximize button and has not been released or left yet.
 static MAX_PRESSED: AtomicBool = AtomicBool::new(false);
+/// Windows accepted `install`'s `DWMWA_BORDER_COLOR` = `DWMWA_COLOR_NONE` (false before `install`, and on Windows 10,
+/// which lacks the attribute).
+static BORDER_NONE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app window's DWM border was removed, for `EXPORTSTATE`'s `native.border_none` (the attribute can't be
+/// read back, so the set call's result stands in for it).
+pub(crate) fn border_none() -> bool {
+    BORDER_NONE.load(Ordering::Relaxed)
+}
 
 /// Whether the pointer is over the maximize button, as the frame subclass last saw it.
 pub(crate) fn max_hovered() -> bool {
@@ -142,16 +151,20 @@ unsafe extern "system" fn frame_proc(
     }
 }
 
-/// Installs the frame subclass and the DWM transitions attribute on the app window `app`. Called once from `resumed`
-/// on the UI thread, when not headless.
+/// Installs the frame subclass and the DWM attributes on the app window `app`: no minimize/restore animation, and no
+/// DWM border (a 1 px accent line that follows the system's stale active state; the shadow alone outlines the
+/// window). Called once from `resumed` on the UI thread, when not headless, before the window is first shown.
 pub(crate) fn install(app: u64) {
     let on = 1i32;
-    // SAFETY: plain Win32 calls on the app's own window and a local that outlives the call; the subclass proc is an
+    let none = DWMWA_COLOR_NONE;
+    // SAFETY: plain Win32 calls on the app's own window and locals that outlive the calls; the subclass proc is an
     // `extern "system"` fn that lives for the whole process.
     unsafe {
         if SetWindowSubclass(app as _, Some(frame_proc), SUBCLASS_ID, 0) == 0 {
             eprintln!("the window frame subclass was not installed; the window keeps the system caption");
         }
         DwmSetWindowAttribute(app as _, TRANSITIONS_FORCEDISABLED, (&raw const on).cast(), 4);
+        let border = DwmSetWindowAttribute(app as _, DWMWA_BORDER_COLOR as u32, (&raw const none).cast(), 4);
+        BORDER_NONE.store(border >= 0, Ordering::Relaxed);
     }
 }

@@ -13,9 +13,10 @@
 //! - Maximized: no resize edges (the top edge is `HTCAPTION`, the left edge `HTCLIENT`).
 //! - A posted `WM_NCLBUTTONDBLCLK` and `WM_NCLBUTTONUP` on the maximize button restore it.
 //!
-//! Not checked: the DWM border colour (`DWMWA_BORDER_COLOR`, set to none by `window_frame/win32.rs`):
-//! `DwmGetWindowAttribute` answers `E_INVALIDARG` for it on every window (2026-11-29), so it cannot be read back from
-//! outside.
+//! - The DWM border is removed: the export's `native.border_none`, the result of the app's own `DWMWA_BORDER_COLOR`
+//!   set call (`DwmGetWindowAttribute` answers `E_INVALIDARG` for that attribute on every window, 2026-11-29, so it
+//!   cannot be read back). It needs Windows 11, so this check fails on Windows 10. How the edge looks stays a check
+//!   by hand.
 //!
 //! Button rects are the export's `controls` entries "Minimize window", "Maximize window" (named "Restore window"
 //! while maximized) and "Close window".
@@ -172,7 +173,12 @@ pub(crate) fn frame(ctx: &mut Ctx) -> io::Result<()> {
 }
 
 fn run(inst: &mut Instance, app: u64) -> io::Result<()> {
-    let g = Geometry::of(app, &fresh(inst, "frame-restored")?)?;
+    let restored = fresh(inst, "frame-restored")?;
+    let border = restored.native()["border_none"].as_bool();
+    if !check("frame: the DWM border is removed (native.border_none)", border == Some(true)) {
+        println!("INFO frame: native.border_none is {border:?} (false on Windows 10, which lacks the attribute)");
+    }
+    let g = Geometry::of(app, &restored)?;
     let [l, t, r, b] = g.client;
     let (mid_x, mid_y) = ((l + r) / 2, (t + b) / 2);
     println!(
