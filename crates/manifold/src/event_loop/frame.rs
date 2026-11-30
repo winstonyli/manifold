@@ -77,15 +77,15 @@ impl App {
                 let ctx = self.egui_ctx.clone();
                 let mut output = ctx.run_ui(raw_input, |ui| self.build_ui(ui));
                 crate::window_frame::update_interactive(&ctx);
-                #[cfg(not(windows))]
-                if !self.headless {
-                    crate::window_frame::linux_pointer(&ctx, window.as_ref(), &mut output.platform_output);
-                }
                 crate::identity::finish_icon_frame(&ctx);
                 // Before the hide below, so a cancel reaches a tab this frame stopped showing while it is shown.
                 self.settle_press();
                 self.sync_tab_visibility(self.is_minimized(), std::time::Instant::now());
                 self.sync_page_pointer(&mut output.platform_output);
+                #[cfg(not(windows))]
+                if !self.headless {
+                    crate::window_frame::linux_cursor(&ctx, window.as_ref(), &mut output.platform_output);
+                }
                 if let Some(update) = &output.platform_output.accesskit_update {
                     self.debug.controls = crate::identity::controls_in(&ctx, update);
                 }

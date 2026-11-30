@@ -287,6 +287,10 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(not(windows))]
+        if self.frame_press_taken(&event) {
+            return;
+        }
         let consumed_by_egui = match (&mut self.egui_state, &self.window) {
             (Some(state), Some(window)) => state.on_window_event(window.as_ref(), &event).consumed,
             _ => false,

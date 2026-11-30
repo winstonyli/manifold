@@ -19,6 +19,22 @@ pub(crate) struct Press {
 }
 
 impl App {
+    /// Linux: whether `event` is a left press the window frame took (a drag or a resize the window manager now owns), so
+    /// neither egui nor the page may see it; the grab takes the release.
+    #[cfg(not(windows))]
+    pub(super) fn frame_press_taken(&self, event: &WindowEvent) -> bool {
+        let WindowEvent::MouseInput { state: ElementState::Pressed, button: winit::event::MouseButton::Left, .. } =
+            event
+        else {
+            return false;
+        };
+        let (x, y) = self.page_input.cursor_pos;
+        match (&self.window, self.headless) {
+            (Some(window), false) => crate::window_frame::linux_press(window.as_ref(), egui::pos2(x as f32, y as f32)),
+            _ => false,
+        }
+    }
+
     /// Whether the pointer at `(x, y)` (physical window pixels) is over the primary pane's content: inside the window
     /// (the size `viewport.rs` reads), below the chrome and, while a split is open, left of its divider.
     pub(super) fn pointer_in_content(&self, x: f64, y: f64) -> bool {

@@ -352,3 +352,23 @@ fn tab_never_focuses_a_caption_button() {
         assert!(focused.is_none_or(|f| !buttons.contains(&f)), "Tab press {press} focused a caption button");
     }
 }
+
+#[test]
+fn frame_press_decides_drag_resize_and_double_click() {
+    use crate::click_count::MULTI_CLICK_TIME;
+    use std::time::{Duration, Instant};
+    let size = vec2(800.0, 600.0);
+    let band = pos2(400.0, CHROME_HEIGHT_POINTS / 2.0);
+    let t0 = Instant::now();
+    let mut last = None;
+    let mut press = |interactive: &[Rect], p, t| frame_press(size, 1.0, false, interactive, p, t, &mut last);
+    assert_eq!(press(&[], band, t0), Some(FrameAction::Drag));
+    assert_eq!(press(&[], band, t0 + Duration::from_millis(100)), Some(FrameAction::ToggleMaximize));
+    assert_eq!(press(&[], band, t0 + Duration::from_millis(150)), Some(FrameAction::Drag));
+    assert_eq!(press(&[], pos2(799.0, 300.0), t0), Some(FrameAction::Resize(East)));
+    assert_eq!(press(&[], pos2(400.0, 300.0), t0), None);
+    let r = Rect::from_min_size(pos2(380.0, 10.0), vec2(40.0, 20.0));
+    assert_eq!(press(&[r], band, t0), None);
+    let later = t0 + MULTI_CLICK_TIME + Duration::from_millis(200);
+    assert_eq!(press(&[], band, later), Some(FrameAction::Drag));
+}

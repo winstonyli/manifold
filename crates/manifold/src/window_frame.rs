@@ -206,47 +206,90 @@ fn take_press(pressed: &AtomicBool, over_max: bool) -> bool {
     pressed.swap(false, Ordering::Relaxed) && over_max
 }
 
-/// The last caption press, for double-click detection: the window manager's drag grab swallows the release, so
-/// egui's own `button_double_clicked` never fires.
+/// What a press on the frame starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(windows, allow(dead_code, reason = "only the Linux press path acts on it"))]
+pub(crate) enum FrameAction {
+    Drag,
+    Resize(ResizeDirection),
+    ToggleMaximize,
+}
+
+/// What a left press at `pos_px` (physical px) does to the frame, `None` when it belongs to the client or the maximize
+/// button. A caption press drags; a second within the double-click time and slop of the last one toggles maximized
+/// (the window manager's drag grab swallows the release, so egui's own double click never fires). `last` holds the
+/// previous caption press.
+#[cfg_attr(windows, allow(dead_code, reason = "only the Linux press path calls it outside tests"))]
+pub(crate) fn frame_press(
+    size_px: Vec2,
+    scale: f32,
+    maximized: bool,
+    interactive: &[Rect],
+    pos_px: Pos2,
+    now: std::time::Instant,
+    last: &mut Option<(std::time::Instant, Pos2)>,
+) -> Option<FrameAction> {
+    use crate::click_count::{MULTI_CLICK_SLOP, MULTI_CLICK_TIME};
+    match hit(size_px, scale, maximized, interactive, pos_px) {
+        Hit::Caption => {
+            let again = last.take().is_some_and(|(t, p)| {
+                now.duration_since(t) <= MULTI_CLICK_TIME
+                    && (p.x - pos_px.x).abs() as f64 <= MULTI_CLICK_SLOP
+                    && (p.y - pos_px.y).abs() as f64 <= MULTI_CLICK_SLOP
+            });
+            if again {
+                Some(FrameAction::ToggleMaximize)
+            } else {
+                *last = Some((now, pos_px));
+                Some(FrameAction::Drag)
+            }
+        }
+        Hit::Edge(d) => Some(FrameAction::Resize(d)),
+        Hit::Client | Hit::Maximize => None,
+    }
+}
+
+/// The last caption press, for `frame_press`'s double-click detection.
 #[cfg(not(windows))]
 static LAST_CAPTION_PRESS: Mutex<Option<(std::time::Instant, Pos2)>> = Mutex::new(None);
 
-/// Linux: a press on the band drags the window (a second one within the double-click time and slop toggles
-/// maximized), a press on an edge resizes it, and the edge shows its resize cursor. After `update_interactive`.
+/// Linux: a left press at `pos_px` on the band or an edge starts the window manager's drag or resize; whether it took
+/// the press. Called before egui or the page sees the event, so neither also acts on it.
 #[cfg(not(windows))]
-pub(crate) fn linux_pointer(ctx: &egui::Context, window: &winit::window::Window, out: &mut egui::PlatformOutput) {
-    use crate::click_count::{MULTI_CLICK_SLOP, MULTI_CLICK_TIME};
-    let scale = ctx.pixels_per_point();
-    let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
-    let pos = pos * scale;
+pub(crate) fn linux_press(window: &winit::window::Window, pos_px: Pos2) -> bool {
     let size = window.inner_size();
-    let h = hit(vec2(size.width as f32, size.height as f32), scale, window.is_maximized(), &interactive(), pos);
-    if let Hit::Edge(d) = h {
-        out.cursor_icon = resize_cursor(d);
-    }
-    if !ctx.input(|i| i.pointer.primary_pressed()) {
-        return;
-    }
-    match h {
-        Hit::Caption => {
-            let now = std::time::Instant::now();
-            let mut last = LAST_CAPTION_PRESS.lock().unwrap_or_else(|e| e.into_inner());
-            let again = last.take().is_some_and(|(t, p)| {
-                now.duration_since(t) <= MULTI_CLICK_TIME
-                    && (p.x - pos.x).abs() as f64 <= MULTI_CLICK_SLOP
-                    && (p.y - pos.y).abs() as f64 <= MULTI_CLICK_SLOP
-            });
-            if again {
-                window.set_maximized(!window.is_maximized());
-            } else {
-                *last = Some((now, pos));
-                let _ = window.drag_window();
-            }
+    let mut last = LAST_CAPTION_PRESS.lock().unwrap_or_else(|e| e.into_inner());
+    let action = frame_press(
+        vec2(size.width as f32, size.height as f32),
+        window.scale_factor() as f32,
+        window.is_maximized(),
+        &interactive(),
+        pos_px,
+        std::time::Instant::now(),
+        &mut last,
+    );
+    match action {
+        Some(FrameAction::Drag) => {
+            let _ = window.drag_window();
         }
-        Hit::Edge(d) => {
+        Some(FrameAction::Resize(d)) => {
             let _ = window.drag_resize_window(d);
         }
-        Hit::Client | Hit::Maximize => {}
+        Some(FrameAction::ToggleMaximize) => window.set_maximized(!window.is_maximized()),
+        None => {}
+    }
+    action.is_some()
+}
+
+/// Linux: the resize cursor on an edge. After the page's pointer sync, so it wins over the page's cursor.
+#[cfg(not(windows))]
+pub(crate) fn linux_cursor(ctx: &egui::Context, window: &winit::window::Window, out: &mut egui::PlatformOutput) {
+    let scale = ctx.pixels_per_point();
+    let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    let size = window.inner_size();
+    let size = vec2(size.width as f32, size.height as f32);
+    if let Hit::Edge(d) = hit(size, scale, window.is_maximized(), &interactive(), pos * scale) {
+        out.cursor_icon = resize_cursor(d);
     }
 }
 
