@@ -316,10 +316,13 @@ fn popups_in_holes(host: u64, s: &State, n: &Native) -> io::Result<()> {
 fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     let host = rig.click_page("ctrl-k")?;
     let mark = rig.log.len();
+    let at_chord = win::keyboard_report();
     rig.chord('k')?;
     let s = rig.wait_state(REACT, |s| !s.0["palette_text"].is_null() && !s.popup_rects().is_empty())?;
     let n = Native::of(&s)?;
-    check("ctrl-k: the palette opened", !s.0["palette_text"].is_null());
+    if !check("ctrl-k: the palette opened", !s.0["palette_text"].is_null()) {
+        println!("INFO ctrl-k: at the chord, {at_chord}; page log {:?}", rig.log.since(mark));
+    }
     check("ctrl-k: the page stays lifted", n.lifted);
     popups_in_holes(host, &s, &n)?;
     check("ctrl-k: the foreground is the app's", win::within(REACT, || win::is_foreground(n.app)));
