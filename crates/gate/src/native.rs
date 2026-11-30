@@ -148,7 +148,7 @@ struct Rig {
 }
 
 impl Rig {
-    /// Launches the app on a fresh profile with the page open and lifted, and gives the app the foreground. `None`
+    /// Launches the app on a fresh profile with the page open and lifted, and gives the app (or its host) the foreground. `None`
     /// (after a skip) when Windows refuses the foreground.
     fn start(exe: &Path, work: &Path, case: &str) -> io::Result<Option<Rig>> {
         let log = PageLog::start()?;
@@ -164,7 +164,12 @@ impl Rig {
             return Err(io::Error::other("the page never lifted"));
         }
         (rig.app, rig.host) = (n.app, n.hwnd);
-        if !win::take_foreground(rig.app)? {
+        // The app hands the foreground straight on to its lifted host (spec §3, the proactive hand-over), so either
+        // counts; asking for the app alone skipped every case when the hand-over beat the poll (runs
+        // `2026-11-30-decorations-b2-gate-native`, `-e1-ctrlk-2`).
+        let (app, host) = (rig.app, rig.host);
+        win::take_foreground(app)?;
+        if !win::within(REACT, || win::is_foreground(app) || win::is_foreground(host)) {
             skip_no_foreground(&format!("{case}: the app"));
             quit(&mut rig.inst, case);
             return Ok(None);
