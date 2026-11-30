@@ -30,6 +30,8 @@ const STEPS: i32 = 10;
 const FOLLOW: Duration = Duration::from_millis(500);
 /// How long the shell may take to show the snap-layouts flyout.
 const FLYOUT: Duration = Duration::from_secs(3);
+/// How far from the maximize button the flyout's rect may lie (px).
+const FLYOUT_REACH: i32 = 400;
 /// The processes the flyout may belong to (lower case image names).
 const SHELL: [&str; 4] = ["explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "shellhost.exe"];
 
@@ -90,7 +92,11 @@ pub(super) fn drag(rig: &mut Rig) -> io::Result<()> {
     let ok = win::within(REACT, || moved(by));
     check(&format!("drag: the window moved by {by:?} (+-{TOLERANCE} px)"), ok);
     if !ok {
-        println!("INFO drag: the window rect went from {before:?} to {:?}", win::window_rect(app));
+        println!(
+            "INFO drag: the window rect went from {before:?} to {:?}; work area {:?}",
+            win::window_rect(app),
+            win::work_area_of(app)
+        );
     }
     host_fits(rig, "drag")
 }
@@ -99,14 +105,25 @@ pub(super) fn edge_resize(rig: &mut Rig) -> io::Result<()> {
     rig.aimed()?;
     let [_, t, r, b] = win::client_rect_on_screen(rig.app).ok_or_else(|| io::Error::other("the app has no client"))?;
     let (app, by) = (rig.app, [120, 0]);
+    let from = [r - 2, (t + b) / 2];
+    let root = win::root_at(from[0], from[1]);
+    if root != app {
+        let found = format!("window {root:#x} class {:?}", win::class_name(root));
+        skip(&format!("edge-resize: the window under the press point {from:?} is {found}, not the app"));
+        return Ok(());
+    }
     let before = rect_of(app)?;
     let wider =
         |travel: [i32; 2]| win::window_rect(app).is_some_and(|w| near(w[2] - w[0], before[2] - before[0] + travel[0]));
-    drag_pointer(rig, [r - 2, (t + b) / 2], by, wider)?;
+    drag_pointer(rig, from, by, wider)?;
     let ok = win::within(REACT, || wider(by));
     check(&format!("edge-resize: the window grew by {} px (+-{TOLERANCE} px)", by[0]), ok);
     if !ok {
-        println!("INFO edge-resize: the window rect went from {before:?} to {:?}", win::window_rect(app));
+        println!(
+            "INFO edge-resize: the window rect went from {before:?} to {:?}; work area {:?}",
+            win::window_rect(app),
+            win::work_area_of(app)
+        );
     }
     host_fits(rig, "edge-resize")
 }
@@ -165,7 +182,10 @@ pub(super) fn alt_tab(rig: &mut Rig) -> io::Result<()> {
         skip("alt-tab: could not give charmap.exe the foreground");
         return Ok(());
     }
-    check("alt-tab: the app reports inactive while charmap is in front", app_active(rig, false)?);
+    check(
+        "alt-tab: the app reports inactive while charmap is in front (first half: app_active stayed true)",
+        app_active(rig, false)?,
+    );
     // Input goes out only while the one window in front is the one this case started.
     if !win::is_foreground(window) {
         let fg = win::foreground();
@@ -177,41 +197,75 @@ pub(super) fn alt_tab(rig: &mut Rig) -> io::Result<()> {
     let host = rig.native()?.hwnd;
     let app = rig.app;
     check(
-        "alt-tab: the app (or its host) is the foreground again",
+        "alt-tab: the app (or its host) is the foreground again after Alt+Tab (second half)",
         win::within(REACT, || win::is_foreground(app) || win::is_foreground(host)),
     );
-    check("alt-tab: the app reports active", app_active(rig, true)?);
+    check(
+        "alt-tab: the app reports active again after Alt+Tab (second half: app_active stayed false)",
+        app_active(rig, true)?,
+    );
     drop(other);
     Ok(())
 }
 
-pub(super) fn snap_flyout(rig: &mut Rig) -> io::Result<()> {
-    rig.aimed()?;
-    let g = Geometry::of(rig.app, &rig.state()?)?;
-    let before: HashSet<u64> = win::visible_top_levels().into_iter().collect();
-    let _back = win::PointerBack::save();
-    win::pointer_onto(g.maximize[0], g.maximize[1], rig.app)?;
+/// Whether a window at `rect` lies near `point`: within `FLYOUT_REACH` px of it on every side.
+fn near_point(rect: [i32; 4], point: [i32; 2]) -> bool {
+    rect[0] - FLYOUT_REACH <= point[0]
+        && point[0] <= rect[2] + FLYOUT_REACH
+        && rect[1] - FLYOUT_REACH <= point[1]
+        && point[1] <= rect[3] + FLYOUT_REACH
+}
+
+/// Waits up to `FLYOUT` for a window that was not in `before`, owned by the shell and lying near `button`; prints
+/// every new window's class, owner and rect.
+fn shell_window_near(before: &HashSet<u64>, button: [i32; 2]) -> bool {
     let mut seen: Vec<u64> = Vec::new();
     let mut images: HashMap<u32, String> = HashMap::new();
-    let owner = |pid: u32, images: &mut HashMap<u32, String>| {
+    let mut owner = |pid: u32| {
         if !images.contains_key(&pid) {
             images.extend(procs::snapshot().into_iter().map(|p| (p.pid, p.name)));
         }
         images.get(&pid).cloned().unwrap_or_default()
     };
-    let shown = win::within(FLYOUT, || {
+    let found = win::within(FLYOUT, || {
         for h in win::visible_top_levels() {
             if !before.contains(&h) && !seen.contains(&h) {
                 seen.push(h);
             }
         }
-        seen.iter().any(|h| win::pid_of(*h).is_some_and(|pid| is_shell(&owner(pid, &mut images))))
+        seen.iter().any(|h| {
+            let near = win::window_rect(*h).is_some_and(|r| near_point(r, button));
+            near && win::pid_of(*h).is_some_and(|pid| is_shell(&owner(pid)))
+        })
     });
     for h in &seen {
-        let image = win::pid_of(*h).map(|pid| owner(pid, &mut images));
-        println!("INFO snap-flyout: new window {h:#x} class {:?} owner {image:?}", win::class_name(*h));
+        let image = win::pid_of(*h).map(&mut owner);
+        println!(
+            "INFO snap-flyout: new window {h:#x} class {:?} owner {image:?} rect {:?}",
+            win::class_name(*h),
+            win::window_rect(*h)
+        );
     }
-    check("snap-flyout: a shell window appears within 3 s of resting on the maximize button", shown);
+    found
+}
+
+pub(super) fn snap_flyout(rig: &mut Rig) -> io::Result<()> {
+    rig.aimed()?;
+    let g = Geometry::of(rig.app, &rig.state()?)?;
+    let _back = win::PointerBack::save();
+    // The control arm: resting on a band point away from the buttons must show no such window, else a shell window
+    // near the button proves nothing about the hover.
+    let before: HashSet<u64> = win::visible_top_levels().into_iter().collect();
+    win::pointer_onto(g.band[0], g.band[1], rig.app)?;
+    if shell_window_near(&before, g.maximize) {
+        skip("snap-flyout: shell windows appear without the hover");
+        return Ok(());
+    }
+    rig.aimed()?;
+    let before: HashSet<u64> = win::visible_top_levels().into_iter().collect();
+    win::pointer_onto(g.maximize[0], g.maximize[1], rig.app)?;
+    let shown = shell_window_near(&before, g.maximize);
+    check("snap-flyout: a shell window appears near the maximize button within 3 s of resting on it", shown);
     Ok(())
 }
 
@@ -229,6 +283,12 @@ mod tests {
     #[test]
     fn near_allows_the_tolerance_and_no_more() {
         assert!(near(124, 120) && near(116, 120) && !near(125, 120) && !near(115, 120));
+    }
+
+    #[test]
+    fn a_window_is_near_a_point_within_the_reach() {
+        assert!(near_point([900, 300, 1200, 500], [1000, 280]));
+        assert!(near_point([0, 0, 10, 10], [409, 5]) && !near_point([0, 0, 10, 10], [411, 5]));
     }
 
     #[test]

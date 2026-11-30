@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, CreateRectRgn, DeleteObject, GetRegionData, GetRgnBox, GetWindowRgn, PtInRegion, RectInRegion,
-    RGNDATAHEADER,
+    ClientToScreen, CreateRectRgn, DeleteObject, GetMonitorInfoW, GetRegionData, GetRgnBox, GetWindowRgn,
+    MonitorFromWindow, PtInRegion, RectInRegion, MONITORINFO, MONITOR_DEFAULTTONEAREST, RGNDATAHEADER,
 };
 use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
@@ -145,11 +145,30 @@ pub(crate) fn ctrl_chord(c: char) -> io::Result<()> {
     ctrl.release()
 }
 
+/// The top-level window under screen `(x, y)` (0 for none).
+pub(crate) fn root_at(x: i32, y: i32) -> u64 {
+    // SAFETY: plain calls.
+    unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) as usize as u64 }
+}
+
+/// The work area `[left, top, right, bottom]` of the monitor nearest window `h`, screen px.
+pub(crate) fn work_area_of(h: u64) -> Option<[i32; 4]> {
+    // SAFETY: plain calls into a local whose `cbSize` is set as the API needs.
+    unsafe {
+        let mut info: MONITORINFO = zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let monitor = MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST);
+        (GetMonitorInfoW(monitor, &mut info) != 0).then(|| {
+            let r = info.rcWork;
+            [r.left, r.top, r.right, r.bottom]
+        })
+    }
+}
+
 /// An error unless the top-level window under screen `(x, y)` is `expect_root`: pointer input goes only to our own
 /// windows, never the user's.
 fn root_is(x: i32, y: i32, expect_root: u64) -> io::Result<()> {
-    // SAFETY: plain calls.
-    let under = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) } as usize as u64;
+    let under = root_at(x, y);
     if expect_root == 0 || under != expect_root {
         return Err(io::Error::other(format!("window {under:#x} is at ({x}, {y}), not {expect_root:#x}: no input")));
     }
