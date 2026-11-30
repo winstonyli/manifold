@@ -74,22 +74,23 @@ fn band_gap_x(occupied: &[[f64; 2]], lo: f64, hi: f64, pad: f64) -> Option<f64> 
 }
 
 /// The frame's points for one export, screen px.
-struct Geometry {
+pub(crate) struct Geometry {
     /// The client rect `[left, top, right, bottom]`.
-    client: [i32; 4],
+    pub(crate) client: [i32; 4],
     /// A caption-band point clear of every control and of the caption buttons.
-    band: [i32; 2],
+    pub(crate) band: [i32; 2],
     /// The middle of a toolbar control, and of the three caption buttons.
-    toolbar: [i32; 2],
+    pub(crate) toolbar: [i32; 2],
     /// One px below the top of that control, inside the top resize strip the control's rect still claims.
-    toolbar_top: [i32; 2],
-    minimize: [i32; 2],
-    maximize: [i32; 2],
-    close: [i32; 2],
+    pub(crate) toolbar_top: [i32; 2],
+    pub(crate) minimize: [i32; 2],
+    pub(crate) maximize: [i32; 2],
+    pub(crate) close: [i32; 2],
 }
 
 impl Geometry {
-    fn of(app: u64, s: &State) -> io::Result<Geometry> {
+    /// `app`'s points from the export `s` (`gate native` reuses them for its real input).
+    pub(crate) fn of(app: u64, s: &State) -> io::Result<Geometry> {
         let bad = |what: &str| io::Error::other(format!("frame: {what}"));
         let ppp = s.native()["ppp"].as_f64().filter(|p| *p > 0.0).ok_or_else(|| bad("the export has no ppp"))?;
         let client = win::client_rect_on_screen(app).ok_or_else(|| bad("the app window has no client rect"))?;

@@ -15,7 +15,8 @@
 //!   0.8, where a probe grabs a link's end.
 //! - `trail`: per tab, `NavHistory::export` plus the chips' enablement (`App::trail_state`).
 //! - `native`: the focused tab's host window: `lifted`, its `hwnd` and `origin_px` (client pixels), the page scale
-//!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`) and the app window's `app_hwnd` (`App::native_state`).
+//!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`), the app window's `app_hwnd` and `app_active` (whether the app
+//!   holds the foreground, what the caption buttons draw from; `App::native_state`).
 //!
 //! The file is replaced atomically (`store::atomic::replace`), so a test may read it as soon as it exists.
 
@@ -82,7 +83,7 @@ impl App {
     /// `export_state`'s `native`: whether the focused tab's host window is lifted (from the newest `Desired`, so a
     /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), the `holes_px` it cuts (pane-relative
     /// `[left, top, right, bottom]`), the page scale `ppp`, who holds the keyboard (`keyboard_owner`: `"host"` or
-    /// `"app"`) and the app window's `app_hwnd`.
+    /// `"app"`), the app window's `app_hwnd` and `app_active` (the app holds the foreground).
     fn native_state(&self) -> Value {
         let native = &self.page_input.native;
         let lift = native.last_desired().and_then(|d| d.lift.as_ref());
@@ -97,6 +98,7 @@ impl App {
                 crate::native_host::Owner::Host(_) => "host",
             },
             "app_hwnd": native.app_hwnd,
+            "app_active": native.app_active,
         })
     }
 

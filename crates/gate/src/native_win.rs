@@ -19,13 +19,14 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
+    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_DOWN, VK_ESCAPE, VK_F24, VK_LCONTROL,
+    VK_LMENU, VK_LWIN, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW,
-    SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT, SMTO_ABORTIFHUNG, SW_MINIMIZE,
-    SW_RESTORE, WM_NCHITTEST,
+    EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
+    SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
+    SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_NCHITTEST,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -115,6 +116,12 @@ impl Drop for Held {
 /// The left Ctrl key.
 pub(crate) const CTRL: u16 = VK_LCONTROL;
 pub(crate) const ESCAPE: u16 = VK_ESCAPE;
+/// The left Windows key, the left Alt key, Tab and the arrows.
+pub(crate) const WIN: u16 = VK_LWIN;
+pub(crate) const ALT: u16 = VK_LMENU;
+pub(crate) const TAB: u16 = VK_TAB;
+pub(crate) const UP: u16 = VK_UP;
+pub(crate) const DOWN: u16 = VK_DOWN;
 
 /// A tap of virtual key `vk`.
 pub(crate) fn tap(vk: u16) -> io::Result<()> {
@@ -138,15 +145,85 @@ pub(crate) fn ctrl_chord(c: char) -> io::Result<()> {
     ctrl.release()
 }
 
+/// An error unless the top-level window under screen `(x, y)` is `expect_root`: pointer input goes only to our own
+/// windows, never the user's.
+fn root_is(x: i32, y: i32, expect_root: u64) -> io::Result<()> {
+    // SAFETY: plain calls.
+    let under = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) } as usize as u64;
+    if expect_root == 0 || under != expect_root {
+        return Err(io::Error::other(format!("window {under:#x} is at ({x}, {y}), not {expect_root:#x}: no input")));
+    }
+    Ok(())
+}
+
+/// The pointer's place when saved, put back on drop (a case that moves the pointer leaves it where the user had it).
+pub(crate) struct PointerBack(Option<POINT>);
+
+impl PointerBack {
+    pub(crate) fn save() -> PointerBack {
+        let mut at = POINT { x: 0, y: 0 };
+        // SAFETY: a plain call into a local.
+        PointerBack((unsafe { GetCursorPos(&mut at) } != 0).then_some(at))
+    }
+}
+
+impl Drop for PointerBack {
+    fn drop(&mut self) {
+        if let Some(at) = self.0 {
+            // SAFETY: a plain call.
+            unsafe { SetCursorPos(at.x, at.y) };
+        }
+    }
+}
+
+/// Moves the pointer to screen `(x, y)` (no click); an error when Windows refuses.
+pub(crate) fn pointer_to(x: i32, y: i32) -> io::Result<()> {
+    // SAFETY: a plain call.
+    if unsafe { SetCursorPos(x, y) } == 0 {
+        return Err(io::Error::other("SetCursorPos refused"));
+    }
+    Ok(())
+}
+
+/// `pointer_to`, only when the top-level window under `(x, y)` is `expect_root`.
+pub(crate) fn pointer_onto(x: i32, y: i32, expect_root: u64) -> io::Result<()> {
+    root_is(x, y, expect_root)?;
+    pointer_to(x, y)
+}
+
+/// The left button held down: its release is sent by `release` or, on any other way out, by the drop.
+pub(crate) struct LeftDown(bool);
+
+impl LeftDown {
+    pub(crate) fn release(&mut self) -> io::Result<()> {
+        if self.0 {
+            self.0 = false;
+            send_mouse(MOUSEEVENTF_LEFTUP)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for LeftDown {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
+/// Moves the pointer to `(x, y)` and presses the left button, only when the top-level window under that point is
+/// `expect_root`. The release is owed from the moment the press is tried (a refused press sends a harmless release).
+pub(crate) fn left_down(x: i32, y: i32, expect_root: u64) -> io::Result<LeftDown> {
+    pointer_onto(x, y, expect_root)?;
+    let down = LeftDown(true);
+    send_mouse(MOUSEEVENTF_LEFTDOWN)?;
+    Ok(down)
+}
+
 /// A left click with the pointer at screen `(x, y)`, sent only when the top-level window under that point is
 /// `expect_root` (else an error and no click); the pointer goes back where the user had it. The left-up is sent even
 /// when the left-down was refused, so the button is never left held.
 pub(crate) fn click(x: i32, y: i32, expect_root: u64) -> io::Result<()> {
-    // SAFETY: plain calls.
-    let under = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) } as usize as u64;
-    if expect_root == 0 || under != expect_root {
-        return Err(io::Error::other(format!("window {under:#x} is at ({x}, {y}), not {expect_root:#x}: no click")));
-    }
+    root_is(x, y, expect_root)?;
     let mut before = POINT { x: 0, y: 0 };
     // SAFETY: plain calls into a local.
     let (had, moved) = unsafe { (GetCursorPos(&mut before) != 0, SetCursorPos(x, y) != 0) };
@@ -245,6 +322,30 @@ pub(crate) fn is_visible(h: u64) -> bool {
 pub(crate) fn is_zoomed(h: u64) -> bool {
     // SAFETY: a plain call.
     unsafe { IsZoomed(hwnd(h)) != 0 }
+}
+
+/// The visible top-level windows, in z-order.
+pub(crate) fn visible_top_levels() -> Vec<u64> {
+    unsafe extern "system" fn each(h: HWND, found: isize) -> i32 {
+        // SAFETY: `found` is the address of the `Vec` below, alive for the whole `EnumWindows` call.
+        let found = unsafe { &mut *(found as *mut Vec<u64>) };
+        if unsafe { IsWindowVisible(h) } != 0 {
+            found.push(h as usize as u64);
+        }
+        1
+    }
+    let mut found: Vec<u64> = Vec::new();
+    // SAFETY: the callback only pushes into `found`, which outlives the call.
+    unsafe { EnumWindows(Some(each), &mut found as *mut Vec<u64> as isize) };
+    found
+}
+
+/// The window's class name (empty when the window has gone).
+pub(crate) fn class_name(h: u64) -> String {
+    let mut name = [0u16; 256];
+    // SAFETY: a plain call into a local buffer of the length given.
+    let len = unsafe { GetClassNameW(hwnd(h), name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    String::from_utf16_lossy(&name[..len])
 }
 
 /// A screen point as a mouse message's `lParam`: 16-bit signed halves.
