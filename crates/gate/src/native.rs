@@ -148,8 +148,8 @@ struct Rig {
 }
 
 impl Rig {
-    /// Launches the app on a fresh profile with the page open and lifted, and gives the app (or its host) the foreground. `None`
-    /// (after a skip) when Windows refuses the foreground.
+    /// Launches the app on a fresh profile with the page open and lifted, and gives the app (or its host) the
+    /// foreground. `None` (after a skip) when Windows refuses the foreground.
     fn start(exe: &Path, work: &Path, case: &str) -> io::Result<Option<Rig>> {
         let log = PageLog::start()?;
         let profile = work.join(format!("appdata-{case}"));
