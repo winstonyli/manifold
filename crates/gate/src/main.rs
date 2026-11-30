@@ -27,6 +27,8 @@ mod desktop;
 mod download;
 #[cfg(windows)]
 mod focus;
+#[cfg(windows)]
+mod frame;
 mod fresh;
 #[cfg(windows)]
 mod hostrate;
@@ -168,6 +170,7 @@ mod windows_main {
         Stage::args("all", "LOG [full|light|ui]", |a| crate::all::all(a.first().map(PathBuf::from), a.get(1).cloned())),
         Stage::work("launch-forms", crate::launch_forms::launch_forms),
         Stage::work("layout", crate::layout::layout),
+        Stage::work("frame", crate::frame::frame),
         Stage::work("link", crate::link::link),
         Stage::work("smoke", crate::smoke::smoke),
         Stage::work("two", crate::two::two),

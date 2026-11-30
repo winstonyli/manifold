@@ -1,5 +1,5 @@
-//! The window and input calls of `gate native` (`native.rs`): real input by `SendInput`, the foreground, a window's
-//! rect and clip region. Every coordinate is physical px (the stage makes the process per-monitor aware first,
+//! The gate's window calls (`gate native`, `gate frame`): real input by `SendInput`, the foreground, a window's
+//! rect and clip region, and the frame's messages (`nc_hit_test`, `post_nc_button`). Every coordinate is physical px (the stage makes the process per-monitor aware first,
 //! `per_monitor_aware`). Handles travel as `u64`, the form `EXPORTSTATE`'s `native` key carries them in. An input call
 //! that Windows does not take returns an error, so a case stops instead of typing into the user's desktop.
 
@@ -23,8 +23,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindowAsync,
-    WindowFromPoint, GA_ROOT, SW_MINIMIZE, SW_RESTORE,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW,
+    SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT, SMTO_ABORTIFHUNG, SW_MINIMIZE,
+    SW_RESTORE, WM_NCHITTEST,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -240,6 +241,39 @@ pub(crate) fn is_visible(h: u64) -> bool {
     unsafe { IsWindowVisible(hwnd(h)) != 0 }
 }
 
+pub(crate) fn is_zoomed(h: u64) -> bool {
+    // SAFETY: a plain call.
+    unsafe { IsZoomed(hwnd(h)) != 0 }
+}
+
+/// A screen point as a mouse message's `lParam`: 16-bit signed halves.
+pub(crate) fn point_lparam(x: i32, y: i32) -> isize {
+    ((y as i16 as u16 as isize) << 16) | (x as i16 as u16 as isize)
+}
+
+/// What `WM_NCHITTEST` at screen `(x, y)` answers (an `HT*` code), sent with a 2 s timeout so a hung window is an
+/// error. Works across desktops of one window station, so the gate's own desktop needs no input.
+pub(crate) fn nc_hit_test(h: u64, x: i32, y: i32) -> io::Result<u32> {
+    let mut result = 0usize;
+    // SAFETY: a plain call into a local.
+    let ok = unsafe {
+        SendMessageTimeoutW(hwnd(h), WM_NCHITTEST, 0, point_lparam(x, y), SMTO_ABORTIFHUNG, 2000, &mut result)
+    };
+    if ok == 0 {
+        return Err(io::Error::other(format!("WM_NCHITTEST at ({x}, {y}) to {h:#x} timed out or failed")));
+    }
+    Ok(result as u32)
+}
+
+/// Posts a non-client mouse message `msg` (`WM_NCLBUTTON*`) with hit code `ht` at screen `(x, y)`.
+pub(crate) fn post_nc_button(h: u64, msg: u32, ht: u32, x: i32, y: i32) -> io::Result<()> {
+    // SAFETY: a plain call.
+    if unsafe { PostMessageW(hwnd(h), msg, ht as usize, point_lparam(x, y)) } == 0 {
+        return Err(io::Error::other(format!("PostMessageW({msg:#x}) to {h:#x} failed")));
+    }
+    Ok(())
+}
+
 pub(crate) fn is_iconic(h: u64) -> bool {
     // SAFETY: a plain call.
     unsafe { IsIconic(hwnd(h)) != 0 }
@@ -374,6 +408,15 @@ mod tests {
     #[test]
     fn a_popup_maps_into_the_hosts_pixels() {
         assert_eq!(popup_in_host_px([10.0, 20.5, 30.2, 40.0], 1.5, [5, 6]), [10, 24, 41, 54]);
+    }
+
+    #[test]
+    fn a_point_packs_into_an_lparam_and_back() {
+        let l = point_lparam(100, 200);
+        assert_eq!((l & 0xffff, (l >> 16) & 0xffff), (100, 200));
+        let l = point_lparam(-5, -7);
+        assert_eq!((l & 0xffff) as i16, -5);
+        assert_eq!(((l >> 16) & 0xffff) as i16, -7);
     }
 
     #[test]

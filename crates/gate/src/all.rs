@@ -260,6 +260,7 @@ const STEPS: &[Step] = &[
     Step { stage: "loads", env: &[("VIEWS", "webview2")], ..step("loads", Mode::Light) },
     Step { stage: "loads", env: &[("VIEWS", "servo")], engine: Some("servo"), ..step("loads-servo", Mode::Ui) },
     step("layout", Mode::Ui),
+    step("frame", Mode::Ui),
     step("kill-check", Mode::Full),
     Step { stage: "kill-check", env: &[("VIEWS", "cef")], engine: Some("cef"), ..step("kill-check-cef", Mode::Full) },
     Step { env: &[("SKIP_RUNS", "cef")], ..step("jar", Mode::Full) },
@@ -493,7 +494,8 @@ mod tests {
                 "trail-servo",
                 "sleep-servo",
                 "loads-servo",
-                "layout"
+                "layout",
+                "frame"
             ]
         );
     }

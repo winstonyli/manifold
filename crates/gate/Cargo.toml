@@ -18,7 +18,7 @@ sha2.workspace = true
 image.workspace = true
 
 # Windows-only: DPAPI for the jar probe (`jar.rs`; `Win32_Security_Cryptography` enables `Win32_Security` itself),
-# the CPU-time sample and local time (`all.rs`), and the window and input calls of `gate native` (`native_win.rs`).
+# the CPU-time sample and local time (`all.rs`), and the gate's window calls (`gate native`, `gate frame`; `native_win.rs`).
 # The instance job is `manifold_view_protocol::job`.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
