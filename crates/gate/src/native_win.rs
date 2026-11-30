@@ -19,8 +19,7 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_DOWN, VK_ESCAPE, VK_F24, VK_LCONTROL,
-    VK_LMENU, VK_LWIN, VK_TAB, VK_UP,
+    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect,
@@ -116,12 +115,6 @@ impl Drop for Held {
 /// The left Ctrl key.
 pub(crate) const CTRL: u16 = VK_LCONTROL;
 pub(crate) const ESCAPE: u16 = VK_ESCAPE;
-/// The left Windows key, the left Alt key, Tab and the arrows.
-pub(crate) const WIN: u16 = VK_LWIN;
-pub(crate) const ALT: u16 = VK_LMENU;
-pub(crate) const TAB: u16 = VK_TAB;
-pub(crate) const UP: u16 = VK_UP;
-pub(crate) const DOWN: u16 = VK_DOWN;
 
 /// A tap of virtual key `vk`.
 pub(crate) fn tap(vk: u16) -> io::Result<()> {

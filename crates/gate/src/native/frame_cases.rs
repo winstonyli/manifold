@@ -1,17 +1,18 @@
 //! `gate native`'s cases for the app's custom window frame (custom decorations spec, "The hit test", "Behaviour that
-//! stays native"): the same points `gate frame` probes by message, here driven with the real pointer and keys. Every
-//! input goes out only while the foreground is ours (`Rig::aimed`; `alt-tab` aims at the one window it started), every
-//! wait is a deadline on an observable condition, and the pointer and every held key go back on any way out.
+//! stays native"): the same points `gate frame` probes by message, here driven with the real pointer. Every input goes
+//! out only while the foreground is ours (`Rig::aimed`; `switch-away` also counts the one window it started), every
+//! wait is a deadline on an observable condition, and the pointer and the button go back on any way out.
 //!
 //! - `drag`: a press on a caption-band point clear of every control, moved by (+120, +80), moves the window by that.
 //! - `edge-resize`: a press just inside the right edge, moved by +120, widens the window by that.
-//! - `win-arrows`: Win+Up maximizes, Win+Down restores.
-//! - `alt-tab`: with another window (`charmap.exe`) in front the app reports inactive; Alt+Tab brings the app back
-//!   and it reports active.
-//! - `snap-flyout`: the pointer resting on the maximize button makes the shell show a window (Windows 11's
-//!   snap-layouts flyout), whose class and owner are printed.
+//! - `switch-away`: with another window (`charmap.exe`) given the foreground the app reports inactive (`app_active`,
+//!   which the caption draws from); given the foreground back, the app or its host is in front, the app reports
+//!   active, and the page is still lifted in its pane.
+//!
+//! Not here: Win+arrows, Alt+Tab and the snap-layouts flyout are handled by the shell (Explorer), which does not run on
+//! the desktop the gate creates, so they stay checks by hand (run `2026-11-29-decorations-x1-gate-native`: Win+Up did
+//! nothing and no flyout appeared).
 
-use std::collections::{HashMap, HashSet};
 use std::io;
 use std::process::{Child, Command};
 use std::time::Duration;
@@ -19,8 +20,7 @@ use std::time::Duration;
 use super::{host_strays, Rig, REACT};
 use crate::check::{check, skip};
 use crate::frame::Geometry;
-use crate::native_win::{self as win, Held};
-use crate::procs;
+use crate::native_win as win;
 
 /// How far the window may be from where the pointer's travel puts it (px).
 const TOLERANCE: i32 = 4;
@@ -28,12 +28,6 @@ const TOLERANCE: i32 = 4;
 const STEPS: i32 = 10;
 /// How long the window may take to follow one step of the pointer (not a verdict: the end state is checked).
 const FOLLOW: Duration = Duration::from_millis(500);
-/// How long the shell may take to show the snap-layouts flyout.
-const FLYOUT: Duration = Duration::from_secs(3);
-/// How far from the maximize button the flyout's rect may lie (px).
-const FLYOUT_REACH: i32 = 400;
-/// The processes the flyout may belong to (lower case image names).
-const SHELL: [&str; 4] = ["explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "shellhost.exe"];
 
 /// The `n` points from `from` to `from + by`, each one step along.
 fn path(from: [i32; 2], by: [i32; 2], n: i32) -> Vec<[i32; 2]> {
@@ -42,10 +36,6 @@ fn path(from: [i32; 2], by: [i32; 2], n: i32) -> Vec<[i32; 2]> {
 
 fn near(got: i32, want: i32) -> bool {
     (got - want).abs() <= TOLERANCE
-}
-
-fn is_shell(image: &str) -> bool {
-    SHELL.contains(&image)
 }
 
 fn rect_of(h: u64) -> io::Result<[i32; 4]> {
@@ -128,25 +118,6 @@ pub(super) fn edge_resize(rig: &mut Rig) -> io::Result<()> {
     host_fits(rig, "edge-resize")
 }
 
-/// Win+`vk`, with the Win key let go again on every way out.
-fn win_chord(rig: &Rig, vk: u16) -> io::Result<()> {
-    rig.aimed()?;
-    let mut key = Held::press(win::WIN)?;
-    win::tap(vk)?;
-    key.release()
-}
-
-pub(super) fn win_arrows(rig: &mut Rig) -> io::Result<()> {
-    let app = rig.app;
-    win_chord(rig, win::UP)?;
-    let zoomed = check("win-arrows: Win+Up maximizes", win::within(REACT, || win::is_zoomed(app)));
-    if zoomed {
-        win_chord(rig, win::DOWN)?;
-        check("win-arrows: Win+Down restores", win::within(REACT, || !win::is_zoomed(app)));
-    }
-    Ok(())
-}
-
 /// A process the case started, killed and reaped when dropped.
 struct Spawned(Child);
 
@@ -163,7 +134,16 @@ fn app_active(rig: &mut Rig, want: bool) -> io::Result<bool> {
     Ok(s.native()["app_active"].as_bool() == Some(want))
 }
 
-pub(super) fn alt_tab(rig: &mut Rig) -> io::Result<()> {
+/// Fails unless the foreground is one of the case's windows: the app, its host or `other` (which takes the foreground
+/// when it starts). `take_foreground`'s key tap goes to whichever is in front.
+fn aimed_or(rig: &Rig, other: u64) -> io::Result<()> {
+    if win::is_foreground(other) {
+        return Ok(());
+    }
+    rig.aimed()
+}
+
+pub(super) fn switch_away(rig: &mut Rig) -> io::Result<()> {
     let windir = std::env::var_os("WINDIR").ok_or_else(|| io::Error::other("WINDIR is not set"))?;
     rig.aimed()?;
     let other = Spawned(Command::new(std::path::Path::new(&windir).join("System32").join("charmap.exe")).spawn()?);
@@ -174,99 +154,27 @@ pub(super) fn alt_tab(rig: &mut Rig) -> io::Result<()> {
         window != 0
     });
     if window == 0 {
-        skip("alt-tab: charmap.exe showed no window");
+        skip("switch-away: charmap.exe showed no window");
         return Ok(());
     }
-    rig.aimed()?;
+    aimed_or(rig, window)?;
     if !win::take_foreground(window)? {
-        skip("alt-tab: could not give charmap.exe the foreground");
+        skip("switch-away: could not give charmap.exe the foreground");
         return Ok(());
     }
-    check(
-        "alt-tab: the app reports inactive while charmap is in front (first half: app_active stayed true)",
-        app_active(rig, false)?,
-    );
-    // Input goes out only while the one window in front is the one this case started.
-    if !win::is_foreground(window) {
-        let fg = win::foreground();
-        return Err(io::Error::other(format!("foreground is {fg:#x}, not charmap {window:#x}: input withheld")));
-    }
-    let mut alt = Held::press(win::ALT)?;
-    win::tap(win::TAB)?;
-    alt.release()?;
-    let host = rig.native()?.hwnd;
+    check("switch-away: the app reports inactive while charmap is in front", app_active(rig, false)?);
+    aimed_or(rig, window)?;
     let app = rig.app;
+    let host = rig.native()?.hwnd;
+    // The app may hand the foreground straight on to its host (the keyboard hand-over), so either counts.
+    win::take_foreground(app)?;
     check(
-        "alt-tab: the app (or its host) is the foreground again after Alt+Tab (second half)",
+        "switch-away: the app (or its host) is the foreground again",
         win::within(REACT, || win::is_foreground(app) || win::is_foreground(host)),
     );
-    check(
-        "alt-tab: the app reports active again after Alt+Tab (second half: app_active stayed false)",
-        app_active(rig, true)?,
-    );
+    check("switch-away: the app reports active again", app_active(rig, true)?);
     drop(other);
-    Ok(())
-}
-
-/// Whether a window at `rect` lies near `point`: within `FLYOUT_REACH` px of it on every side.
-fn near_point(rect: [i32; 4], point: [i32; 2]) -> bool {
-    rect[0] - FLYOUT_REACH <= point[0]
-        && point[0] <= rect[2] + FLYOUT_REACH
-        && rect[1] - FLYOUT_REACH <= point[1]
-        && point[1] <= rect[3] + FLYOUT_REACH
-}
-
-/// Waits up to `FLYOUT` for a window that was not in `before`, owned by the shell and lying near `button`; prints
-/// every new window's class, owner and rect.
-fn shell_window_near(before: &HashSet<u64>, button: [i32; 2]) -> bool {
-    let mut seen: Vec<u64> = Vec::new();
-    let mut images: HashMap<u32, String> = HashMap::new();
-    let mut owner = |pid: u32| {
-        if !images.contains_key(&pid) {
-            images.extend(procs::snapshot().into_iter().map(|p| (p.pid, p.name)));
-        }
-        images.get(&pid).cloned().unwrap_or_default()
-    };
-    let found = win::within(FLYOUT, || {
-        for h in win::visible_top_levels() {
-            if !before.contains(&h) && !seen.contains(&h) {
-                seen.push(h);
-            }
-        }
-        seen.iter().any(|h| {
-            let near = win::window_rect(*h).is_some_and(|r| near_point(r, button));
-            near && win::pid_of(*h).is_some_and(|pid| is_shell(&owner(pid)))
-        })
-    });
-    for h in &seen {
-        let image = win::pid_of(*h).map(&mut owner);
-        println!(
-            "INFO snap-flyout: new window {h:#x} class {:?} owner {image:?} rect {:?}",
-            win::class_name(*h),
-            win::window_rect(*h)
-        );
-    }
-    found
-}
-
-pub(super) fn snap_flyout(rig: &mut Rig) -> io::Result<()> {
-    rig.aimed()?;
-    let g = Geometry::of(rig.app, &rig.state()?)?;
-    let _back = win::PointerBack::save();
-    // The control arm: resting on a band point away from the buttons must show no such window, else a shell window
-    // near the button proves nothing about the hover.
-    let before: HashSet<u64> = win::visible_top_levels().into_iter().collect();
-    win::pointer_onto(g.band[0], g.band[1], rig.app)?;
-    if shell_window_near(&before, g.maximize) {
-        skip("snap-flyout: shell windows appear without the hover");
-        return Ok(());
-    }
-    rig.aimed()?;
-    let before: HashSet<u64> = win::visible_top_levels().into_iter().collect();
-    win::pointer_onto(g.maximize[0], g.maximize[1], rig.app)?;
-    let shown = shell_window_near(&before, g.maximize);
-    check("snap-flyout: a shell window appears near the maximize button within 3 s of resting on it", shown);
-    Ok(())
+    host_fits(rig, "switch-away")
 }
 
 #[cfg(test)]
@@ -283,16 +191,5 @@ mod tests {
     #[test]
     fn near_allows_the_tolerance_and_no_more() {
         assert!(near(124, 120) && near(116, 120) && !near(125, 120) && !near(115, 120));
-    }
-
-    #[test]
-    fn a_window_is_near_a_point_within_the_reach() {
-        assert!(near_point([900, 300, 1200, 500], [1000, 280]));
-        assert!(near_point([0, 0, 10, 10], [409, 5]) && !near_point([0, 0, 10, 10], [411, 5]));
-    }
-
-    #[test]
-    fn only_the_shell_owns_the_flyout() {
-        assert!(is_shell("explorer.exe") && !is_shell("charmap.exe"));
     }
 }

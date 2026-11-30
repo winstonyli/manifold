@@ -16,10 +16,10 @@
 //! - `kill-host`: a killed host is unlifted, its window gone, the app has the foreground and the address bar works.
 //! - `suspend-minimize`: a frozen host cannot hold the app's minimize longer than the watchdog (spec §1), and the tab
 //!   is restarted behind a toast.
-//! - `drag`, `edge-resize`, `win-arrows`, `alt-tab`, `snap-flyout`: the custom window frame with the real pointer and
-//!   keys (`native/frame_cases.rs`): a press on the caption band moves the window, a press on the right edge widens
-//!   it, Win+Up and Win+Down maximize and restore, Alt+Tab from another window returns to the app (which reports
-//!   active), and resting on the maximize button makes the shell show its flyout.
+//! - `drag`, `edge-resize`, `switch-away`: the custom window frame with the real pointer (`native/frame_cases.rs`): a
+//!   press on the caption band moves the window, a press on the right edge widens it, and the app reports inactive
+//!   while another window is in front and active again once it is back. Win+arrows, Alt+Tab and the snap-layouts
+//!   flyout are the shell's, which the gate's desktop does not run; they stay checks by hand.
 //!
 //! WARNING: takes the screen and the OS foreground and types and clicks for real, a minute or two. It runs on a desktop
 //! switched to the screen (`on_input_desktop`, `desktop::switched`; the gate's own has no foreground and refuses
@@ -49,7 +49,8 @@ mod frame_cases;
 /// import the app); `limits::the_gate_unresponsive_after_is_the_apps` keeps the two equal.
 pub(crate) const UNRESPONSIVE_AFTER_SECS: u64 = 2;
 
-const CASES: &str = "page-click ctrl-k minimize-restore ctrl-l-type kill-host suspend-minimize drag edge-resize win-arrows alt-tab snap-flyout";
+const CASES: &str =
+    "page-click ctrl-k minimize-restore ctrl-l-type kill-host suspend-minimize drag edge-resize switch-away";
 /// How long a reaction to input may take (the hand-over's own waits are a fraction of it).
 const REACT: Duration = Duration::from_secs(2);
 
@@ -530,9 +531,7 @@ pub(crate) fn native(ctx: &mut Ctx) -> io::Result<()> {
                 "suspend-minimize" => suspend_minimize,
                 "drag" => frame_cases::drag,
                 "edge-resize" => frame_cases::edge_resize,
-                "win-arrows" => frame_cases::win_arrows,
-                "alt-tab" => frame_cases::alt_tab,
-                "snap-flyout" => frame_cases::snap_flyout,
+                "switch-away" => frame_cases::switch_away,
                 other => return Err(io::Error::other(format!("unknown case {other}"))),
             };
             let Some(mut rig) = Rig::start(exe, work, case)? else { return Ok(()) };
