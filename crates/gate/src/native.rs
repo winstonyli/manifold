@@ -318,9 +318,13 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     check("ctrl-k: the page stays lifted", n.lifted);
     popups_in_holes(host, &s, &n)?;
     check("ctrl-k: the foreground is the app's", win::within(REACT, || win::is_foreground(n.app)));
+    let before = win::keyboard_report();
     rig.type_text("abc")?;
     let typed = rig.text_until("palette_text", REACT, |t| t == "abc")?;
-    check_eq("ctrl-k: typed characters land in the palette (palette_text)", "abc".to_owned(), typed);
+    if !check_eq("ctrl-k: typed characters land in the palette (palette_text)", "abc".to_owned(), typed) {
+        println!("INFO ctrl-k: before typing, {before}");
+        println!("INFO ctrl-k: after, {}; page log {:?}", win::keyboard_report(), rig.log.since(mark));
+    }
     check("ctrl-k: and none reaches the page", !rig.log.saw(mark, "D KeyA") && !rig.log.saw(mark, "D KeyB"));
 
     // The first Escape clears the text (`omni_escape`), the second closes the palette and hands the keyboard back.

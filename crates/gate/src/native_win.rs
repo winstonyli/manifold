@@ -22,10 +22,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
-    SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
-    SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_NCHITTEST,
+    EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+    PostMessageW, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
+    GUITHREADINFO, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_NCHITTEST,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -420,6 +420,26 @@ pub(crate) fn describe(h: u64) -> String {
     let pid = pid_of(h).unwrap_or(0);
     let image = crate::procs::snapshot().into_iter().find(|p| p.pid == pid).map_or_else(|| "?".into(), |p| p.name);
     format!("{h:#x} {:?} class {:?} pid {pid} {image}", String::from_utf16_lossy(&title[..len]), class_name(h))
+}
+
+/// Where the foreground thread's keyboard input goes (`GetGUIThreadInfo`): its active and focus windows, which the
+/// foreground window alone does not tell (a thread can be foreground with focus on another of its windows, or none).
+pub(crate) fn keyboard_report() -> String {
+    // SAFETY: a zeroed `GUITHREADINFO` with its size set is what the call fills in.
+    let info = unsafe {
+        let mut info: GUITHREADINFO = zeroed();
+        info.cbSize = size_of::<GUITHREADINFO>() as u32;
+        (GetGUIThreadInfo(0, &mut info) != 0).then_some(info)
+    };
+    match info {
+        Some(i) => format!(
+            "foreground thread: active {}, focus {}, flags {:#x}",
+            describe(i.hwndActive as u64),
+            describe(i.hwndFocus as u64),
+            i.flags
+        ),
+        None => format!("GetGUIThreadInfo failed: {}", io::Error::last_os_error()),
+    }
 }
 
 /// The id of the process that owns `h`.
