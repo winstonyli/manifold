@@ -4,7 +4,7 @@
 //! decorations spec, "The hit test", "The caption buttons" and "The border". It also keeps a click on a lifted page
 //! from activating the app (`WM_MOUSEACTIVATE`, `native_host::click_stays_with_host`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use egui::{pos2, vec2};
 use windows_sys::Win32::{
@@ -37,6 +37,10 @@ const SUBCLASS_ID: usize = 1;
 static MAX_HOVERED: AtomicBool = AtomicBool::new(false);
 /// A press landed on the maximize button and has not been released or left yet.
 static MAX_PRESSED: AtomicBool = AtomicBool::new(false);
+/// The screen point of the last `WM_NCHITTEST`, packed (`x` high, `y` low), for `WM_MOUSEACTIVATE`: the system hit-tests
+/// a click at its own point just before asking whether it activates, while the cursor may have moved on since (the
+/// gate's injected click puts it back at once, so `GetCursorPos` reads the old place).
+static LAST_HIT: AtomicU64 = AtomicU64::new(0);
 /// Windows accepted `install`'s `DWMWA_BORDER_COLOR` = `DWMWA_COLOR_NONE` (false before `install`, and on Windows 10,
 /// which lacks the attribute).
 static BORDER_NONE: AtomicBool = AtomicBool::new(false);
@@ -104,6 +108,7 @@ unsafe extern "system" fn frame_proc(
     match msg {
         WM_NCHITTEST => {
             let mut point = screen_point(lparam);
+            LAST_HIT.store(((point.x as u32 as u64) << 32) | point.y as u32 as u64, Ordering::Relaxed);
             let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             // SAFETY: plain Win32 calls on the subclassed window with locals that outlive them.
             let (scale, maximized) = unsafe {
@@ -148,7 +153,17 @@ unsafe extern "system" fn frame_proc(
             // SAFETY: forwards the subclass proc's own arguments.
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }
-        WM_MOUSEACTIVATE if crate::native_host::click_stays_with_host(hwnd as u64) => MA_NOACTIVATE as LRESULT,
+        WM_MOUSEACTIVATE => {
+            let hit = LAST_HIT.load(Ordering::Relaxed);
+            let point = ((hit >> 32) as u32 as i32, hit as u32 as i32);
+            let stays = crate::native_host::click_stays_with_host(hwnd as u64, point);
+            tracing::trace!(target: "foreground", label = format!("mouse activate at {point:?} stays {stays}").as_str());
+            if stays {
+                return MA_NOACTIVATE as LRESULT;
+            }
+            // SAFETY: forwards the subclass proc's own arguments.
+            unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        }
         // SAFETY: forwards the subclass proc's own arguments.
         _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
     }

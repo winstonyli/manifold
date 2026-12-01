@@ -116,38 +116,38 @@ fn foreground_of(hwnd: u64) -> Foreground {
     Foreground { hwnd, root_owner }
 }
 
-/// Whether a click the app window `app` is about to be activated by belongs to the host in front: the foreground is a
-/// window the app owns and the pointer is on its visible part (its window rect, less the holes its region cuts for app
+/// Whether a click at screen point `point` that is about to activate the app window `app` belongs to the host in front:
+/// the foreground is a window the app owns and the point is on its visible part (its window rect, less the holes its region cuts for app
 /// popups). Only a click-through host passes such a click to the app, which forwards it to the page; activating the app
 /// would take the foreground from the host mid-click and split the next keys between them (PARKED, gate native's lost
 /// keys). The frame subclass answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` when this holds.
 #[cfg(windows)]
-pub(crate) fn click_stays_with_host(app: u64) -> bool {
+pub(crate) fn click_stays_with_host(app: u64, point: (i32, i32)) -> bool {
     use windows_sys::Win32::{
-        Foundation::{POINT, RECT},
+        Foundation::RECT,
         Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, RGN_ERROR},
-        UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect},
+        UI::WindowsAndMessaging::GetWindowRect,
     };
     let foreground = foreground_window();
     if foreground.hwnd == 0 || foreground.hwnd == app || !app_owns(foreground.root_owner, app) {
         return false;
     }
-    let mut cursor = POINT { x: 0, y: 0 };
+    let (x, y) = point;
     let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: plain Win32 calls on a window that may have gone (they then fail, and the click activates as usual) with
     // locals that outlive them; the region is created and deleted here.
     unsafe {
-        if GetCursorPos(&mut cursor) == 0 || GetWindowRect(foreground.hwnd as _, &mut rect) == 0 {
+        if GetWindowRect(foreground.hwnd as _, &mut rect) == 0 {
             return false;
         }
-        let in_rect = (rect.left..rect.right).contains(&cursor.x) && (rect.top..rect.bottom).contains(&cursor.y);
+        let in_rect = (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y);
         if !in_rect {
             return false;
         }
         let region = CreateRectRgn(0, 0, 0, 0);
         // No region (`RGN_ERROR`) means the whole rect shows; region coordinates are relative to the window rect.
         let visible = GetWindowRgn(foreground.hwnd as _, region) == RGN_ERROR
-            || PtInRegion(region, cursor.x - rect.left, cursor.y - rect.top) != 0;
+            || PtInRegion(region, x - rect.left, y - rect.top) != 0;
         DeleteObject(region as _);
         visible
     }
