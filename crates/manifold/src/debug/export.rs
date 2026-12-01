@@ -86,8 +86,9 @@ impl App {
     /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), the `holes_px` it cuts (pane-relative
     /// `[left, top, right, bottom]`), the page scale `ppp`, who holds the keyboard (`keyboard_owner`: `"host"` or
     /// `"app"`), the app window's `app_hwnd` and `app_active` (the foreground hook's value,
-    /// `native_host/active.rs`: used by the lift, the keyboard hand-over and `raw_input.focused`), and `border_none`
-    /// (Windows accepted removing the DWM border, `window_frame::border_none`).
+    /// `native_host/active.rs`: used by the lift, the keyboard hand-over and `raw_input.focused`), `host_to_app_edges`
+    /// (foreground moves from a host to the app so far) and `border_none` (Windows accepted removing the DWM border,
+    /// `window_frame::border_none`).
     fn native_state(&self) -> Value {
         let native = &self.page_input.native;
         let lift = native.last_desired().and_then(|d| d.lift.as_ref());
@@ -103,6 +104,7 @@ impl App {
             },
             "app_hwnd": native.app_hwnd,
             "app_active": native.app_active,
+            "host_to_app_edges": native.host_to_app_edges,
             "border_none": crate::window_frame::border_none(),
         })
     }

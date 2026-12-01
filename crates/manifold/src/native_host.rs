@@ -14,9 +14,9 @@ pub(crate) mod watchdog;
 
 #[cfg(test)]
 use active::foreground_edge;
-#[cfg(windows)]
-pub(crate) use active::install;
 pub(crate) use active::Foreground;
+#[cfg(windows)]
+pub(crate) use active::{click_stays_with_host, install};
 
 use crate::shortcuts::{egui_key, egui_modifiers};
 use crate::store::model::NodeId;
@@ -83,6 +83,9 @@ pub(crate) struct NativeHost {
     /// The host this app asked to give the foreground back (`ForegroundToApp`), once per step and per host in front:
     /// cleared on the host-to-app edge, or the frame a hand-over to the app is no longer wanted.
     pub(crate) requested_app: Option<u64>,
+    /// Host-to-app foreground edges seen (`host_to_app_edge`), for `EXPORTSTATE`: the gate checks a page click adds
+    /// none (`click_stays_with_host`).
+    pub(crate) host_to_app_edges: u32,
     /// The newest `Desired` posted (`last_desired`).
     last: Option<Desired>,
     /// The window-call thread's mailbox, started by the first post that has something to do; dropping it ends the
@@ -100,6 +103,7 @@ impl Default for NativeHost {
             owner: Owner::App,
             host_foreground: None,
             requested_app: None,
+            host_to_app_edges: 0,
             last: None,
             mailbox: None,
         }

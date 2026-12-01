@@ -308,7 +308,12 @@ impl ApplicationHandler<UserEvent> for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(focused) => self.on_focused(focused),
+            WindowEvent::Focused(focused) => {
+                if focused {
+                    self.reconcile_modifiers_on_focus();
+                }
+                self.on_focused(focused);
+            }
             WindowEvent::ScaleFactorChanged { .. } => self.on_scale_factor_changed(),
             WindowEvent::Resized(size) => self.on_resized(size),
             WindowEvent::Moved(position) => {

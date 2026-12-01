@@ -72,7 +72,42 @@ pub(crate) fn shell_keys_held(down: impl Fn(u16) -> bool) -> bool {
     [0x5B, 0x5C, 0x12].into_iter().any(down)
 }
 
+/// The modifier keys' virtual-key codes: Shift, Ctrl and Alt (each generic, left and right) and both Windows keys.
+const MODIFIER_KEYS: [u16; 11] = [0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x5B, 0x5C];
+
+/// Sets each modifier key's down bit (0x80) in a `GetKeyboardState` table to what `down` reports, leaving the other
+/// keys and the toggle bit alone; whether any changed. The pure half of `os::reconcile_modifier_keys`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "only the Windows read calls it"))]
+pub(crate) fn reconcile_modifier_keys(state: &mut [u8; 256], down: impl Fn(u16) -> bool) -> bool {
+    let mut changed = false;
+    for vk in MODIFIER_KEYS {
+        let entry = &mut state[vk as usize];
+        let want = if down(vk) { *entry | 0x80 } else { *entry & !0x80 };
+        changed |= want != *entry;
+        *entry = want;
+    }
+    changed
+}
+
 impl App {
+    /// The app gained focus: a modifier's press or release may have gone to a host while it held the foreground, which
+    /// leaves the app thread's key state (what winit's modifiers and `WM_CHAR` translation read) disagreeing with the
+    /// keyboard: Ctrl stuck down turns the next letters into control characters and shortcuts. Corrects that state to
+    /// the physical keys (`os::reconcile_modifier_keys`) and, when it changed, tells egui and the page input. Headless
+    /// input is synthetic and never splits, so it is left alone.
+    pub(crate) fn reconcile_modifiers_on_focus(&mut self) {
+        if self.headless {
+            return;
+        }
+        let Some(bits) = os::reconcile_modifier_keys() else { return };
+        tracing::trace!(target: "input", label = format!("modifiers reconciled {bits:#x}").as_str());
+        self.page_input.key_modifiers = bits;
+        if let (Some(state), Some(window)) = (&mut self.egui_state, &self.window) {
+            let modifiers = crate::input::bits_to_winit_modifiers(bits).into();
+            let _ = state.on_window_event(window.as_ref(), &winit::event::WindowEvent::ModifiersChanged(modifiers));
+        }
+    }
+
     /// Whether the app's own widgets want this frame's keys (`m1`): a text field, a modal, the Ctrl+K palette (its
     /// Escape and arrows work even after its field loses focus), or a focus request whose field has not drawn yet.
     /// Not egui's `wants_keyboard_input`, which any focused button satisfies.
@@ -131,6 +166,7 @@ impl App {
     /// back to a host waits for a frame, which this asks for (the loop may be idle).
     pub(crate) fn host_to_app_edge(&mut self) {
         self.page_input.native.requested_app = None;
+        self.page_input.native.host_to_app_edges += 1;
         self.wake_for_input();
     }
 
@@ -147,7 +183,9 @@ impl App {
 #[cfg(all(windows, not(test)))]
 mod os {
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetKeyboardState, SetKeyboardState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+        },
         WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE},
     };
 
@@ -166,6 +204,20 @@ mod os {
 
     pub(super) fn async_modifiers() -> u8 {
         super::modifier_bits(down)
+    }
+
+    /// Corrects the UI thread's modifier key state to the physical keys (`GetKeyboardState`, `SetKeyboardState`);
+    /// the modifier bits held when anything changed.
+    pub(super) fn reconcile_modifier_keys() -> Option<u8> {
+        let mut state = [0u8; 256];
+        // SAFETY: the table is the 256 bytes both calls take.
+        unsafe {
+            if GetKeyboardState(state.as_mut_ptr()) == 0 || !super::reconcile_modifier_keys(&mut state, down) {
+                return None;
+            }
+            SetKeyboardState(state.as_ptr());
+        }
+        Some(super::modifier_bits(down))
     }
 
     /// Whether the foreground thread is in a size/move or menu loop (`GetGUIThreadInfo(0)`).
@@ -189,6 +241,9 @@ mod os {
     }
     pub(super) fn async_modifiers() -> u8 {
         0
+    }
+    pub(super) fn reconcile_modifier_keys() -> Option<u8> {
+        None
     }
     pub(super) fn in_modal_loop() -> bool {
         false

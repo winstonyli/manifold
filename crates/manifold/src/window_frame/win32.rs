@@ -1,7 +1,8 @@
 //! Windows: the app window's frame subclass. It answers `WM_NCHITTEST` from the shared `hit`, so the system drags,
 //! resizes, snaps and shows the snap-layouts flyout on the undecorated window, and it drives the maximize button's
 //! non-client hover and click, which egui never sees. Also turns the minimize/restore animation off. See the custom
-//! decorations spec, "The hit test", "The caption buttons" and "The border".
+//! decorations spec, "The hit test", "The caption buttons" and "The border". It also keeps a click on a lifted page
+//! from activating the app (`WM_MOUSEACTIVATE`, `native_host::click_stays_with_host`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,8 +19,9 @@ use windows_sys::Win32::{
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::{
             GetClientRect, IsZoomed, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
-            HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, SC_MAXIMIZE, SC_RESTORE, WM_NCHITTEST,
-            WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+            HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MA_NOACTIVATE, SC_MAXIMIZE, SC_RESTORE,
+            WM_MOUSEACTIVATE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+            WM_NCMOUSEMOVE, WM_SYSCOMMAND,
         },
     },
 };
@@ -146,6 +148,7 @@ unsafe extern "system" fn frame_proc(
             // SAFETY: forwards the subclass proc's own arguments.
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }
+        WM_MOUSEACTIVATE if crate::native_host::click_stays_with_host(hwnd as u64) => MA_NOACTIVATE as LRESULT,
         // SAFETY: forwards the subclass proc's own arguments.
         _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
     }

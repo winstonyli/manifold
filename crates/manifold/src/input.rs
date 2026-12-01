@@ -44,6 +44,19 @@ pub(crate) fn winit_modifiers_to_bits(state: ModifiersState) -> u8 {
     bits
 }
 
+/// The inverse of `winit_modifiers_to_bits`.
+pub(crate) fn bits_to_winit_modifiers(bits: u8) -> ModifiersState {
+    [
+        (modifiers::SHIFT, ModifiersState::SHIFT),
+        (modifiers::CONTROL, ModifiersState::CONTROL),
+        (modifiers::ALT, ModifiersState::ALT),
+        (modifiers::SUPER, ModifiersState::SUPER),
+    ]
+    .into_iter()
+    .filter(|&(bit, _)| bits & bit != 0)
+    .fold(ModifiersState::empty(), |state, (_, flag)| state | flag)
+}
+
 /// Translates winit's cross-platform physical key into our own
 /// engine-agnostic `manifold_view_protocol::KeyCode` — deliberately not forwarding
 /// winit's `KeyCode` directly over IPC (not meant to be a stable wire

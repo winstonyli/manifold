@@ -116,6 +116,7 @@ struct Native {
     origin_px: [i32; 2],
     ppp: f64,
     app: u64,
+    host_to_app_edges: u64,
 }
 
 impl Native {
@@ -125,13 +126,14 @@ impl Native {
         let lifted = n["lifted"].as_bool().ok_or_else(|| bad("lifted"))?;
         let ppp = n["ppp"].as_f64().filter(|p| *p > 0.0).ok_or_else(|| bad("ppp"))?;
         let app = n["app_hwnd"].as_u64().unwrap_or(0);
+        let host_to_app_edges = n["host_to_app_edges"].as_u64().ok_or_else(|| bad("host_to_app_edges"))?;
         let (mut hwnd, mut origin_px) = (0, [0, 0]);
         if lifted {
             hwnd = n["hwnd"].as_u64().ok_or_else(|| bad("hwnd"))?;
             let origin = |i: usize| n["origin_px"][i].as_i64().map(|v| v as i32).ok_or_else(|| bad("origin_px"));
             origin_px = [origin(0)?, origin(1)?];
         }
-        Ok(Native { lifted, hwnd, origin_px, ppp, app })
+        Ok(Native { lifted, hwnd, origin_px, ppp, app, host_to_app_edges })
     }
 }
 
@@ -267,12 +269,25 @@ impl Rig {
     }
 
     /// Clicks the middle of the host window; an error unless the host then has the foreground. Returns its handle.
+    /// Clicks the page's centre and waits for the host to hold the foreground. When it already did, checks the click
+    /// never took it away: activating the app mid-click splits the next keys between app and host
+    /// (`click_stays_with_host`). Once the page logged the click the app has handled it, so a bounce has counted.
     fn click_page(&mut self, case: &str) -> io::Result<u64> {
         self.aimed()?;
-        let host = self.native()?.hwnd;
+        let before = self.native()?;
+        let host = before.hwnd;
+        let host_in_front = win::is_foreground(host);
+        let mark = self.log.len();
         win::click_window_centre(host, self.app)?;
         if !win::within(REACT, || win::is_foreground(host)) {
             return Err(io::Error::other(format!("{case}: the click did not give the host the foreground")));
+        }
+        if host_in_front {
+            let logged = win::within(REACT, || self.log.saw(mark, "M c"));
+            let edges = self.native()?.host_to_app_edges;
+            check(&format!("{case}: the page click left the foreground on the host"), {
+                logged && edges == before.host_to_app_edges
+            });
         }
         Ok(host)
     }

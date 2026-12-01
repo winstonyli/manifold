@@ -1,5 +1,7 @@
 use super::calls::{plan_calls, Call, PARK};
-use super::keyboard::{handover, keyboard_owner, modifier_bits, modifiers_for, shell_keys_held};
+use super::keyboard::{
+    handover, keyboard_owner, modifier_bits, modifiers_for, reconcile_modifier_keys, shell_keys_held,
+};
 use super::watchdog::{probed, Silence};
 use super::*;
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
@@ -708,6 +710,21 @@ fn modifier_bits_map_virtual_keys() {
     assert_eq!(held(&[0x5B, 0x5C]), SUPER);
     assert_eq!(held(&[0x10, 0x11, 0x12, 0x5C]), SHIFT | CONTROL | ALT | SUPER);
     assert_eq!(held(&[0x41]), 0, "a letter is no modifier");
+}
+
+#[test]
+fn reconcile_sets_modifier_keys_to_the_physical_state() {
+    // The page click's bounce left Ctrl's release with the host: the app's table says Ctrl (generic and left) is down.
+    let mut state = [0u8; 256];
+    state[0x11] = 0x80;
+    state[0xA2] = 0x81; // down, toggled
+    state[0x41] = 0x80; // a letter, not ours to touch
+    assert!(reconcile_modifier_keys(&mut state, |_| false), "a stuck Ctrl is corrected");
+    assert_eq!((state[0x11], state[0xA2], state[0x41]), (0, 0x01, 0x80), "down bits cleared, toggle and letter kept");
+    assert!(!reconcile_modifier_keys(&mut state, |_| false), "nothing left to correct");
+    // The press went to the host instead: the keyboard holds Shift, the table does not.
+    assert!(reconcile_modifier_keys(&mut state, |vk| vk == 0x10 || vk == 0xA0));
+    assert_eq!((state[0x10], state[0xA0], state[0xA1]), (0x80, 0x80, 0));
 }
 
 #[test]
