@@ -173,7 +173,14 @@ missed event heals. The hook posts a `UserEvent`, so its edge acts at once, with
   window).
 - Every click lands on the app (the host is click-through) and activates it natively; only a press forwarded to the
   page then moves the foreground to the host (f2). A click on an egui text field leaves the app foreground, so the
-  field takes the next key.
+  field takes the next key. The exception is a click on the visible part of a host that already holds the foreground:
+  the frame subclass answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` (`click_stays_with_host`, at the click's own
+  `WM_NCHITTEST` point), so the foreground never leaves the host. Activating there bounced the foreground to the app
+  and back in about 20 ms, and keys typed inside the bounce split between the app and host threads, leaving Ctrl stuck
+  down in one (runs `2026-11-30-decorations-j1-ctrll-2`, `-3`). Any split that still happens is healed on focus gain:
+  the app sets each modifier key's thread state to the physical keyboard (`SetKeyboardState`) and tells egui
+  (`reconcile_modifiers_on_focus`). *(Decided k1, 2026-11-30; runs `-n1-verify`, `-o1-verify`: typed keys 50 of 50,
+  no bounce after a page click in 25 runs.)*
 - egui's `raw_input.focused` becomes `forced || app_active`, keeping the headless and `--debug-commands` forcing
   (`frame.rs:62-64`), so the app's text fields take keys the frame the foreground comes back. egui's own
   `Focused(false)` handling clears held keys and modifiers, not widget focus (egui 0.36 `input_state`), so widget focus stays.
@@ -196,7 +203,7 @@ While `app_active` holds, no mouse button, Windows key or Alt is held and no siz
 
 Only a rendered frame moves the foreground to a host. A foreground edge (the hook's `note_foreground`) places the hosts
 and may ask a host for the foreground back, but moves nothing host-ward: an edge the app did not ask for comes from a
-page click activating the app natively (above) or a shell key, and the frame after it has seen the press or key that
+click activating the app natively (above: with no host in front, or in a popup's hole) or a shell key, and the frame after it has seen the press or key that
 caused it. Alt joins the guard so a host's Alt+Space or Alt+F4 hand-back reaches its menu loop before the rule could
 move the foreground back. *(Decided t1, 2026-11-28: replaces a 250 ms hold on unrequested edges, runs
 `2026-11-28-o1spike-chord4` and `-chord5`: Alt+Space's menu stays open 4/4 with Alt held 80 ms or released at once;
