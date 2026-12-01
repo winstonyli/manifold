@@ -99,7 +99,7 @@ fn lifted_rect_is_the_single_pane_quad() {
     assert_eq!(lifted.origin_client_px, ((quad.min.x * ppp).round() as i32, (quad.min.y * ppp).round() as i32));
     assert_eq!(lifted.size_px, ((quad.width() * ppp).round() as u32, (quad.height() * ppp).round() as u32));
     assert_eq!(lifted.origin_client_px.1 as u32, app.chrome_height_px());
-    assert_eq!(lifted.size_px, app.content_size_px());
+    assert_eq!(Some(lifted.size_px), app.content_size_px());
 }
 
 /// Runs one egui frame with an area per `(name, order, pos)` (points) and returns their rects.

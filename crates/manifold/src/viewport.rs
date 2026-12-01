@@ -115,12 +115,9 @@ impl App {
     /// applied to chrome height. `send_resize_to` is the only caller, and
     /// both `focused` and `split_tab` get resent through it whenever this
     /// value would change for either of them (window resize, or a split
-    /// opening/closing) -- see those call sites.
-    pub(crate) fn content_size_px(&self) -> (u32, u32) {
-        let full = self.window_size_px();
-        let height = full.height.saturating_sub(self.chrome_height_px());
-        let width = if self.split_tab.is_some() { full.width / 2 } else { full.width };
-        (width, height)
+    /// opening/closing) -- see those call sites. `None` while the pane has no area (`pane_px`).
+    pub(crate) fn content_size_px(&self) -> Option<(u32, u32)> {
+        pane_px(self.window_size_px(), self.chrome_height_px(), self.split_tab.is_some())
     }
 
     /// The on-screen boundary (physical pixels, x) between the primary and
@@ -137,8 +134,10 @@ impl App {
         Some(width as f64 / 2.0)
     }
 
+    /// Sends nothing while the pane has no area: an engine resized to it crashes (WebView2's capture reads a null
+    /// texture in `d3d11.dll`), and the next size with an area is sent when it comes.
     pub(crate) fn send_resize_to(&mut self, tab_id: NodeId) {
-        let (width, height) = self.content_size_px();
+        let Some((width, height)) = self.content_size_px() else { return };
         let dpi_scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
         if let Some(node) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             node.tab.send(&HostToView::Resize { width, height, dpi_scale });
@@ -226,8 +225,36 @@ impl App {
     }
 }
 
+/// The pane's size (physical pixels) in a window of `full` with `chrome_px` of chrome above it, halved across a split;
+/// `None` when it has no area. A minimized window has none: it reports 0x0 with OS decorations and the 160x28 iconic
+/// rect without them, less than the chrome (run `2026-11-30-decorations-f2-full`).
+fn pane_px(full: winit::dpi::PhysicalSize<u32>, chrome_px: u32, split: bool) -> Option<(u32, u32)> {
+    let height = full.height.saturating_sub(chrome_px);
+    let width = if split { full.width / 2 } else { full.width };
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::pane_px;
+    use winit::dpi::PhysicalSize;
+
+    #[test]
+    fn a_minimized_window_has_no_pane() {
+        assert_eq!(pane_px(PhysicalSize::new(160, 28), 38, false), None);
+        assert_eq!(pane_px(PhysicalSize::new(0, 0), 38, false), None);
+        assert_eq!(pane_px(PhysicalSize::new(1, 600), 0, true), None);
+        assert_eq!(pane_px(PhysicalSize::new(800, 600), 38, false), Some((800, 562)));
+        assert_eq!(pane_px(PhysicalSize::new(800, 600), 38, true), Some((400, 562)));
+    }
+
+    /// An engine is resized only through `send_resize_to`, which never sends a pane with no area.
+    #[test]
+    fn resizes_are_sent_in_one_place() {
+        let offenders = crate::src_scan::offenders(&["send(&HostToView::Resize"], "viewport.rs");
+        assert_eq!(offenders, Vec::<String>::new(), "resize an engine with App::send_resize_to()");
+    }
+
     /// The no-window default size is read in one place (`App::window_size_px`).
     #[test]
     fn the_default_window_size_is_stated_once() {

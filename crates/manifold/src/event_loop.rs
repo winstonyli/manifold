@@ -440,12 +440,8 @@ impl App {
         if let Some(gpu) = &mut self.gpu {
             gpu.resize(size.width, size.height);
         }
-        // A minimized window reports 0x0; resizing a page to that
-        // crashed the WebView2 engine ("Tab crashed, restarted" on
-        // restore). The restore's own `Resized` sends the real size.
-        if size.width > 0 && size.height > 0 {
-            self.resize_panes();
-        }
+        // A minimized window's size leaves the pane no area, which `send_resize_to` does not send.
+        self.resize_panes();
         self.place_native();
         // Not saved in headless mode -- see `Settings::window_width`'s
         // own doc comment for why that would corrupt a real saved
@@ -453,8 +449,9 @@ impl App {
         // Converted to logical points here (dividing out `ppp`) --
         // see that same doc comment for why saving raw physical
         // pixels compounded into runaway window growth across
-        // launches on a mixed-DPI multi-monitor setup.
-        if !self.headless && size.width > 0 && size.height > 0 {
+        // launches on a mixed-DPI multi-monitor setup. A minimized window's size (0x0, or the 160x28 iconic rect
+        // without OS decorations) is not the window's.
+        if !self.headless && !self.is_minimized() && size.width > 0 && size.height > 0 {
             let ppp = self.ppp();
             self.settings.value.window_width = Some((size.width as f64 / ppp).round() as u32);
             self.settings.value.window_height = Some((size.height as f64 / ppp).round() as u32);

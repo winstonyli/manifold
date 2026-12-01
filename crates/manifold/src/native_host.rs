@@ -165,7 +165,7 @@ pub(crate) fn hwnd_of(window: &winit::window::Window) -> Option<u64> {
 }
 
 /// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, no split is open,
-/// the app is active and not headless, and the tab's host has reported its window. The pane is the single-pane quad
+/// the app is active and not headless, the tab's host has reported its window, and the pane has an area. The pane is the single-pane quad
 /// (`content_panes_points`), rounded as `content_size_px` rounds. Pure: it reads `app` and `ctx` and calls nothing.
 pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
     if app.headless || !app.page_input.native.app_active || app.split_tab.is_some() {
@@ -173,7 +173,7 @@ pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
     }
     let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id))?;
     let hwnd = app.nodes.get(&id)?.as_tab()?.tab.hwnd?;
-    let (width, height) = app.content_size_px();
+    let (width, height) = app.content_size_px()?;
     let pane = RectPx { x: 0, y: app.chrome_height_px() as i32, w: width as i32, h: height as i32 };
     Some(Lift {
         hwnd,
