@@ -116,6 +116,7 @@ A press the frame takes never reaches egui, so open menus would stay open, where
 ## Checks
 
 - Unit (`window_frame`): each edge and corner; no edges when maximized; the top edge over the band; maximize is `Maximize`, minimize and close `Client`; band minus an interactive rect is `Caption` and the rect is `Client`; outside the band is `Client`; a band-wide scrim rect leaves the buttons as they are; a toolbar label and the toolbar's `ScrollArea` (in a row that doesn't overflow; an overflowing row's scroll bar senses, by design) add no click or drag rect to the band; a point in close's (or a toolbar widget's) top resize strip is not `Edge`; maximized, `size` is the client's, so the buttons sit at the work area's right edge; a `Foreground` Area over the band leaves the buttons on top; a widget clipped out of the row leaves its part `Caption`; a frame press is a click outside a popup for one pass that clicks no widget, even a full-window one, and leaves no pointer position; a held pass keeps a field's focus and restores the focus option, an unheld one drops focus.
+- Gate (`gate frame`): a posted press and a posted double click on the maximize button each close the shortcuts popup opened before them.
 - By hand (the user, Windows): drag, double-click, every edge, Aero Snap, Win+arrows, the snap-layouts flyout and the maximize hover, Alt+Space, the border after Alt+Tab and Ctrl+click.
 - A `lift.ps1` frame check (foreground run, on request): a drag on the band moves the window; a drag on the right edge widens it.
 

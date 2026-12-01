@@ -9,9 +9,11 @@
 //!   caption-band point clear of every control), the band answers `HTCAPTION`, a toolbar control and the minimize and
 //!   close buttons `HTCLIENT`, the maximize button `HTMAXBUTTON`; a point well inside the client edge `HTCLIENT`, and
 //!   the top edge over a toolbar control `HTCLIENT` (it gives way to an interactive rect).
-//! - A posted `WM_NCLBUTTONDOWN` and `WM_NCLBUTTONUP` on the maximize button maximize the window.
+//! - A posted `WM_NCLBUTTONDOWN` and `WM_NCLBUTTONUP` on the maximize button maximize the window, and close the
+//!   shortcuts popup opened just before (a press the frame takes is a click outside every popup).
 //! - Maximized: no resize edges (the top edge is `HTCAPTION`, the left edge `HTCLIENT`).
-//! - A posted `WM_NCLBUTTONDBLCLK` and `WM_NCLBUTTONUP` on the maximize button restore it.
+//! - A posted `WM_NCLBUTTONDBLCLK` and `WM_NCLBUTTONUP` on the maximize button restore it, and close the shortcuts
+//!   popup the same way.
 //!
 //! - The DWM border is removed: the export's `native.border_none`, the result of the app's own `DWMWA_BORDER_COLOR`
 //!   set call (`DwmGetWindowAttribute` answers `E_INVALIDARG` for that attribute on every window, 2026-11-29, so it
@@ -155,6 +157,28 @@ fn fresh(inst: &mut Instance, name: &str) -> io::Result<State> {
     inst.export_state(name)
 }
 
+/// The ids of the popups `s` shows (`EXPORTSTATE`'s `popups`).
+fn popup_ids(s: &State) -> Vec<String> {
+    s.0["popups"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_str().map(str::to_owned)).collect()
+}
+
+/// Opens the shortcuts popup and checks it shows; the popups showing before it, for `closed_by_press`.
+fn open_popup(inst: &mut Instance, label: &str) -> io::Result<Vec<String>> {
+    let before = popup_ids(&fresh(inst, "frame-popup-before")?);
+    inst.send("TOGGLESHORTCUTSHELP")?;
+    let shown = popup_ids(&fresh(inst, "frame-popup-open")?);
+    check(&format!("frame: {label}: the shortcuts popup opens"), shown.len() > before.len());
+    Ok(before)
+}
+
+/// Checks the press closed the popup `open_popup` opened: only the popups from before it still show.
+fn closed_by_press(label: &str, before: &[String], after: &State) {
+    let left: Vec<String> = popup_ids(after).into_iter().filter(|id| !before.contains(id)).collect();
+    if !check(&format!("frame: {label} closes the open popup"), left.is_empty()) {
+        println!("  still showing: {left:?}");
+    }
+}
+
 fn hit(app: u64, label: &str, want: u32, at: [i32; 2]) -> io::Result<()> {
     check_eq(&format!("frame: {label}"), want, win::nc_hit_test(app, at[0], at[1])?);
     Ok(())
@@ -204,6 +228,7 @@ fn run(inst: &mut Instance, app: u64) -> io::Result<()> {
     hit(app, "minimize button is HTCLIENT", HTCLIENT, g.minimize)?;
     hit(app, "close button is HTCLIENT", HTCLIENT, g.close)?;
 
+    let before = open_popup(inst, "restored")?;
     let [x, y] = g.maximize;
     win::post_nc_button(app, WM_NCLBUTTONDOWN, HTMAXBUTTON, x, y)?;
     win::post_nc_button(app, WM_NCLBUTTONUP, HTMAXBUTTON, x, y)?;
@@ -213,16 +238,20 @@ fn run(inst: &mut Instance, app: u64) -> io::Result<()> {
         return Ok(());
     }
 
-    let g = Geometry::of(app, &fresh(inst, "frame-maximized")?)?;
+    let maximized = fresh(inst, "frame-maximized")?;
+    closed_by_press("a press on the maximize button", &before, &maximized);
+    let g = Geometry::of(app, &maximized)?;
     let [l, t, _, b] = g.client;
     hit(app, "maximized: the top edge at a band point is HTCAPTION", HTCAPTION, [g.band[0], t + 1])?;
     hit(app, "maximized: the left edge is HTCLIENT, no resize edge", HTCLIENT, [l + 1, (t + b) / 2])?;
 
+    let before = open_popup(inst, "maximized")?;
     let [x, y] = g.maximize;
     win::post_nc_button(app, WM_NCLBUTTONDBLCLK, HTMAXBUTTON, x, y)?;
     win::post_nc_button(app, WM_NCLBUTTONUP, HTMAXBUTTON, x, y)?;
     let restored = win::within(REACT, || !win::is_zoomed(app));
     check("frame: a double click and release on the maximize button restore the window", restored);
+    closed_by_press("a double click on the maximize button", &before, &fresh(inst, "frame-restored-again")?);
     Ok(())
 }
 
