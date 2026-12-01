@@ -164,8 +164,9 @@ pub(super) fn switch_away(rig: &mut Rig) -> io::Result<()> {
     }
     check("switch-away: the app reports inactive while charmap is in front", app_active(rig, false)?);
     aimed_or(rig, window)?;
-    let app = rig.app;
-    let host = rig.native()?.hwnd;
+    // The page is not lifted while the app is inactive (the export has no hwnd then), so the host is the one the rig
+    // last saw lifted (run `2026-11-30-decorations-e1-full-6` read 0x0 here).
+    let (app, host) = (rig.app, rig.host);
     // The app may hand the foreground straight on to its host (the keyboard hand-over), so either counts.
     win::take_foreground(app)?;
     let back = check(
