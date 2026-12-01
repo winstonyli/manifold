@@ -9,8 +9,10 @@
 
 import { readFileSync } from "node:fs";
 
-// The gate binary followed by the stage, not cargo's `-p gate` followed by a test filter.
-const STAGES = /(?<!(?:-p|--package)\s*)\bgate(?:\.exe)?["']?\s+(?:--\s+)?(native|focus-loss|switched)\b/;
+// The gate binary followed by the stage, with the binary in command position: the start, after a chain operator or
+// `(`, or as a path's last part (`target\debug\gate.exe`). Not text that names a stage: a commit message, a grep
+// pattern, or cargo's `-p gate` followed by a test filter.
+const STAGES = /(?:^|[;&|(]\s*|[\\/])gate(?:\.exe)?["']?\s+(?:--\s+)?(native|focus-loss|switched)\b/;
 const CARGO_RUN = /\bcargo\s+run\b[^\n]*-p\s+gate\b[^\n]*\s(native|focus-loss|switched)\b/;
 // A script runs when it is the command itself, follows `-File`, `&` or a pipe/chain operator, never as an argument.
 const SCRIPTS = /(?:^|[;|&(]\s*|-File\s+|&\s*)["']?[^\s"';|&]*?\b(keylat|lift|foreground|foreground-watch)\.ps1\b/m;
