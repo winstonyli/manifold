@@ -271,12 +271,15 @@ impl Rig {
     /// Clicks the middle of the host window; an error unless the host then has the foreground. Returns its handle.
     /// Clicks the page's centre and waits for the host to hold the foreground. When it already did, checks the click
     /// never took it away: activating the app mid-click splits the next keys between app and host
-    /// (`click_stays_with_host`). Once the page logged the click the app has handled it, so a bounce has counted.
+    /// (`click_stays_with_host`). The count before is read once the app has seen the host in front, so an earlier
+    /// edge still in its queue is not taken for the click's; once the page logged the click the app has handled it, so
+    /// a bounce has counted.
     fn click_page(&mut self, case: &str) -> io::Result<u64> {
         self.aimed()?;
-        let before = self.native()?;
-        let host = before.hwnd;
+        let host = self.native()?.hwnd;
         let host_in_front = win::is_foreground(host);
+        let seen = |s: &State| s.native()["foreground"].as_u64() == Some(host);
+        let before = Native::of(&self.wait_state(REACT, |s| !host_in_front || seen(s))?)?;
         let mark = self.log.len();
         win::click_window_centre(host, self.app)?;
         if !win::within(REACT, || win::is_foreground(host)) {
