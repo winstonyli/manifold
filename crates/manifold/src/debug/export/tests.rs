@@ -320,7 +320,8 @@ fn export_names_native_state() {
         state["native"],
         serde_json::json!({
             "lifted": false, "hwnd": null, "origin_px": null, "holes_px": null, "ppp": 1.0,
-            "keyboard_owner": "app", "app_hwnd": null, "app_active": true, "border_none": false
+            "keyboard_owner": "app", "app_hwnd": null, "app_active": true, "foreground": 0, "host_to_app_edges": 0,
+            "border_none": false
         })
     );
     let (id, _peer) = crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "u");
@@ -337,6 +338,8 @@ fn export_names_native_state() {
     assert_eq!(native["holes_px"], serde_json::json!([]), "no popup, no hole");
     app.page_input.native.owner = crate::native_host::Owner::Host(0x77);
     assert_eq!(app.export_state()["native"]["keyboard_owner"], "host");
+    app.host_to_app_edge();
+    assert_eq!(app.export_state()["native"]["host_to_app_edges"], 1, "each host-to-app edge counts");
     app.page_input.native.app_active = false;
     assert_eq!(app.export_state()["native"]["app_active"], false);
 }
