@@ -2,7 +2,8 @@
 //! resizes, snaps and shows the snap-layouts flyout on the undecorated window, and it drives the maximize button's
 //! non-client hover and click, which egui never sees. Also turns the minimize/restore animation off. See the custom
 //! decorations spec, "The hit test", "The caption buttons" and "The border". It also keeps a click on a lifted page
-//! from activating the app (`WM_MOUSEACTIVATE`, `native_host::click_stays_with_host`).
+//! from activating the app (`WM_MOUSEACTIVATE`, `native_host::click_stays_with_host`), and notes every non-client
+//! press for egui as a click outside (`window_frame::note_frame_press`), so a press on the frame closes open menus.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -20,14 +21,14 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             GetClientRect, IsZoomed, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
             HTMAXBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MA_NOACTIVATE, SC_MAXIMIZE, SC_RESTORE,
-            WM_MOUSEACTIVATE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-            WM_NCMOUSEMOVE, WM_SYSCOMMAND,
+            WM_MOUSEACTIVATE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMBUTTONDBLCLK,
+            WM_NCMBUTTONDOWN, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_SYSCOMMAND,
         },
     },
 };
 use winit::window::ResizeDirection;
 
-use super::{hit, interactive, take_press, Hit};
+use super::{hit, interactive, note_frame_press, take_press, Hit};
 
 /// `DWMWA_TRANSITIONS_FORCEDISABLED`: no minimize/restore animation, which would play over a lifted host.
 const TRANSITIONS_FORCEDISABLED: u32 = 3;
@@ -105,6 +106,22 @@ unsafe extern "system" fn frame_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    // Every non-client press is one the frame took (egui never sees it): noted before the system's move or size loop
+    // starts, and a repaint asked for, so the next frame dismisses open menus (`window_frame::outside_click`).
+    let nc_press = matches!(
+        msg,
+        WM_NCLBUTTONDOWN
+            | WM_NCLBUTTONDBLCLK
+            | WM_NCRBUTTONDOWN
+            | WM_NCRBUTTONDBLCLK
+            | WM_NCMBUTTONDOWN
+            | WM_NCMBUTTONDBLCLK
+    );
+    if nc_press {
+        note_frame_press();
+        // SAFETY: a plain Win32 call on the subclassed window; winit raises `RedrawRequested` from its `WM_PAINT`.
+        unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+    }
     match msg {
         WM_NCHITTEST => {
             let mut point = screen_point(lparam);

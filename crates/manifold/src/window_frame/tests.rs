@@ -371,3 +371,41 @@ fn frame_press_decides_drag_resize_and_double_click() {
     let later = t0 + MULTI_CLICK_TIME + Duration::from_millis(200);
     assert_eq!(press(&[], band, later), Some(FrameAction::Drag));
 }
+
+/// A press the frame took reaches the popups' shared outside-click check (`clicked_outside_popup`) as a click outside,
+/// for the one pass that carries it, even for a popup covering the window, and clicks no widget, even one under the
+/// press (the maximize button, a view under a resize edge). In `hold_focus` a focused field keeps its focus, as on a
+/// native title bar; without it egui's own rule drops it.
+#[test]
+fn a_frame_press_is_a_click_outside_that_clicks_nothing() {
+    let ctx = egui::Context::default();
+    let popup = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    let field = egui::Id::new("field");
+    let clicks = std::cell::Cell::new(0);
+    // One pass, held when it carries a frame press as the event loop runs it; whether it saw a click outside the popup.
+    let frame = |events: Vec<egui::Event>, hold: bool| {
+        let mut outside = false;
+        let mut output = hold_focus(&ctx, hold, || {
+            ctx.run_ui(egui::RawInput { events, ..screen_input() }, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut String::new()).id(field));
+                outside = crate::popups::clicked_outside_popup(ui, popup, None);
+                let whole = ui.allocate_rect(ui.max_rect(), egui::Sense::click());
+                clicks.set(clicks.get() + whole.clicked() as u32 + whole.secondary_clicked() as u32);
+            })
+        });
+        output.textures_delta.clear();
+        outside
+    };
+    let press = || outside_click(egui::Modifiers::NONE);
+    frame(vec![egui::Event::PointerMoved(pos2(400.0, 300.0))], false);
+    ctx.memory_mut(|m| m.request_focus(field));
+    assert!(!frame(vec![], false));
+    assert!(frame(press(), true), "a click outside the popup");
+    assert!(!frame(vec![], false), "for one pass only");
+    assert_eq!(clicks.get(), 0, "the widget covering the window was not clicked");
+    assert!(ctx.memory(|m| m.has_focus(field)), "held: the field keeps focus");
+    assert_eq!(ctx.input(|i| i.pointer.latest_pos()), None, "the pointer is gone until the next move");
+    assert_eq!(ctx.options(|o| o.input_options.surrender_focus_on), egui::SurrenderFocusOn::Clicks, "restored");
+    frame(press(), false);
+    assert!(!ctx.memory(|m| m.has_focus(field)), "not held: egui's own rule drops it");
+}

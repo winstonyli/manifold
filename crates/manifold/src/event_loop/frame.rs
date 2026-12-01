@@ -73,9 +73,17 @@ impl App {
                         raw_input.events.push(egui::Event::Text(text));
                     }
                 }
+                // A press the window frame took, which egui never saw: a click outside everything, so open menus close.
+                let frame_press = crate::window_frame::take_frame_press();
+                if frame_press {
+                    let modifiers = self.egui_ctx.input(|i| i.modifiers);
+                    raw_input.events.extend(crate::window_frame::outside_click(modifiers));
+                }
                 self.update_window_title();
                 let ctx = self.egui_ctx.clone();
-                let mut output = ctx.run_ui(raw_input, |ui| self.build_ui(ui));
+                let mut output = crate::window_frame::hold_focus(&ctx, frame_press, || {
+                    ctx.run_ui(raw_input, |ui| self.build_ui(ui))
+                });
                 crate::window_frame::update_interactive(&ctx);
                 crate::identity::finish_icon_frame(&ctx);
                 // Before the hide below, so a cancel reaches a tab this frame stopped showing while it is shown.

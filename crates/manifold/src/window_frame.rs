@@ -218,6 +218,47 @@ fn take_press(pressed: &AtomicBool, over_max: bool) -> bool {
     pressed.swap(false, Ordering::Relaxed) && over_max
 }
 
+/// Whether the frame took a press (a drag, a resize, the maximize button, the system menu) since the last
+/// `take_frame_press`: egui never saw it, so `outside_click` hands it to egui as a click outside everything.
+static FRAME_PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Notes a press the frame took, for the next frame. Called on the window's message path.
+pub(crate) fn note_frame_press() {
+    FRAME_PRESSED.store(true, Ordering::Relaxed);
+}
+
+/// Whether `note_frame_press` was called since the last call.
+pub(crate) fn take_frame_press() -> bool {
+    FRAME_PRESSED.swap(false, Ordering::Relaxed)
+}
+
+/// Where `outside_click` clicks: far outside the window, past egui's hit-test radius, so no widget is under it (the
+/// press itself may have been over one, as the maximize button or a view drawn under a resize edge), and outside every
+/// popup.
+const OUTSIDE: Pos2 = pos2(-10_000.0, -10_000.0);
+
+/// The egui events that stand for a press the frame took: a primary click at `OUTSIDE`, then the pointer gone (it
+/// is the frame's or the window manager's until the next move). Every "click outside" check (popups, menus) closes its
+/// popup, as a native frame's press dismisses an open menu, and nothing else acts on it. Run its pass in `hold_focus`.
+pub(crate) fn outside_click(modifiers: egui::Modifiers) -> Vec<egui::Event> {
+    let button =
+        |pressed| egui::Event::PointerButton { pos: OUTSIDE, button: egui::PointerButton::Primary, pressed, modifiers };
+    vec![egui::Event::PointerMoved(OUTSIDE), button(true), button(false), egui::Event::PointerGone]
+}
+
+/// Runs `pass` with egui's click-elsewhere focus loss off when `hold` (a pass carrying `outside_click`): a press on
+/// the frame dismisses menus but, as on a native title bar, leaves keyboard focus (the address bar) where it was.
+pub(crate) fn hold_focus<R>(ctx: &egui::Context, hold: bool, pass: impl FnOnce() -> R) -> R {
+    if !hold {
+        return pass();
+    }
+    let was = ctx.options(|o| o.input_options.surrender_focus_on);
+    ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never);
+    let result = pass();
+    ctx.options_mut(|o| o.input_options.surrender_focus_on = was);
+    result
+}
+
 /// What a press on the frame starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(windows, allow(dead_code, reason = "only the Linux press path acts on it"))]
@@ -288,9 +329,11 @@ pub(crate) fn linux_press(window: &winit::window::Window, pos_px: Pos2) -> bool 
             let _ = window.drag_resize_window(d);
         }
         Some(FrameAction::ToggleMaximize) => window.set_maximized(!window.is_maximized()),
-        None => {}
+        None => return false,
     }
-    action.is_some()
+    note_frame_press();
+    window.request_redraw();
+    true
 }
 
 /// Linux: the resize cursor on an edge. After the page's pointer sync, so it wins over the page's cursor.

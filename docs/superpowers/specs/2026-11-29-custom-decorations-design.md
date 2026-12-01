@@ -93,6 +93,10 @@ Alt+Space opens the system menu through `DefWindowProc` (the window keeps `WS_SY
 
 On a primary press: `Caption` calls `drag_window`; a double-click on `Caption` toggles maximized; `Edge(dir)` calls `drag_resize_window(dir)`. Edge cursors are set from `hit` on pointer move.
 
+### Presses the frame takes
+
+A press the frame takes never reaches egui, so open menus would stay open, where a native frame's press closes them (decided u1, 2026-12-01). Every such press sets one flag (`window_frame::note_frame_press`): on Windows every non-client button-down or double-click the subclass sees, before the system's move or size loop starts, with a repaint asked for; on Linux every press `linux_press` takes. The next frame adds one primary click at a point far outside the window, past egui's hit-test radius, then a pointer-gone (`outside_click`). No widget is there (not the maximize button, not a view under an edge), so nothing is clicked twice, and every click-outside check (`clicked_outside_popup`, egui's own popups) closes its popup while the drag or resize still goes ahead. That pass runs with egui's click-elsewhere focus loss off (`hold_focus`), so keyboard focus stays where it was, as on a native title bar.
+
 ### What it deletes
 
 - `nc_active`, `refresh_caption` (and its call in `observe_foreground`), `APP_ACTIVE` (and its store in `App::set_active`) and the `WM_NCACTIVATE` answer in `native_host/active.rs`, the `nc_active` test (`native_host/tests.rs`) and its import (`native_host.rs`).
@@ -111,7 +115,7 @@ On a primary press: `Caption` calls `drag_window`; a double-click on `Caption` t
 
 ## Checks
 
-- Unit (`window_frame`): each edge and corner; no edges when maximized; the top edge over the band; maximize is `Maximize`, minimize and close `Client`; band minus an interactive rect is `Caption` and the rect is `Client`; outside the band is `Client`; a band-wide scrim rect leaves the buttons as they are; a toolbar label and the toolbar's `ScrollArea` (in a row that doesn't overflow; an overflowing row's scroll bar senses, by design) add no click or drag rect to the band; a point in close's (or a toolbar widget's) top resize strip is not `Edge`; maximized, `size` is the client's, so the buttons sit at the work area's right edge; a `Foreground` Area over the band leaves the buttons on top; a widget clipped out of the row leaves its part `Caption`.
+- Unit (`window_frame`): each edge and corner; no edges when maximized; the top edge over the band; maximize is `Maximize`, minimize and close `Client`; band minus an interactive rect is `Caption` and the rect is `Client`; outside the band is `Client`; a band-wide scrim rect leaves the buttons as they are; a toolbar label and the toolbar's `ScrollArea` (in a row that doesn't overflow; an overflowing row's scroll bar senses, by design) add no click or drag rect to the band; a point in close's (or a toolbar widget's) top resize strip is not `Edge`; maximized, `size` is the client's, so the buttons sit at the work area's right edge; a `Foreground` Area over the band leaves the buttons on top; a widget clipped out of the row leaves its part `Caption`; a frame press is a click outside a popup for one pass that clicks no widget, even a full-window one, and leaves no pointer position; a held pass keeps a field's focus and restores the focus option, an unheld one drops focus.
 - By hand (the user, Windows): drag, double-click, every edge, Aero Snap, Win+arrows, the snap-layouts flyout and the maximize hover, Alt+Space, the border after Alt+Tab and Ctrl+click.
 - A `lift.ps1` frame check (foreground run, on request): a drag on the band moves the window; a drag on the right edge widens it.
 
