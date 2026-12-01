@@ -12,6 +12,21 @@ pub(crate) fn translate_mouse_button(button: WinitMouseButton) -> Option<MouseBu
     }
 }
 
+/// A trace label for a window event: keyboard events by key, state, held modifiers or focus (`telemetry`'s `input`
+/// events), anything else just "window event".
+pub(crate) fn key_label(event: &winit::event::WindowEvent) -> String {
+    use winit::event::WindowEvent as E;
+    match event {
+        E::KeyboardInput { event, is_synthetic, .. } => {
+            format!("key {:?} {:?}{}", event.physical_key, event.state, if *is_synthetic { " synthetic" } else { "" })
+        }
+        E::ModifiersChanged(m) => format!("modifiers {:?}", m.state()),
+        E::Focused(focused) => format!("focused {focused}"),
+        E::Ime(ime) => format!("ime {ime:?}"),
+        _ => "window event".to_owned(),
+    }
+}
+
 pub(crate) fn winit_modifiers_to_bits(state: ModifiersState) -> u8 {
     let mut bits = 0u8;
     if state.shift_key() {

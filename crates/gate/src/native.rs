@@ -238,15 +238,15 @@ impl Rig {
 
     /// Waits up to `REACT` until the app is ready for typed keys: it is the foreground, the export's keyboard owner is
     /// the app and egui has a focused widget. An error naming what never held (SendInput's burst takes ~1 ms, the
-    /// hand-over and egui's focus take frames).
-    fn ready_to_type_in_app(&mut self, case: &str) -> io::Result<()> {
+    /// hand-over and egui's focus take frames). The last state read on success.
+    fn ready_to_type_in_app(&mut self, case: &str) -> io::Result<State> {
         let app = self.app;
         let deadline = Instant::now() + REACT;
-        let held = loop {
+        let (held, s) = loop {
             let s = self.state()?;
             let held = [win::is_foreground(app), s.native()["keyboard_owner"] == "app", !s.0["focus"].is_null()];
             if held.iter().all(|h| *h) || Instant::now() >= deadline {
-                break held;
+                break (held, s);
             }
         };
         let what = [
@@ -256,9 +256,13 @@ impl Rig {
         ];
         let missing: Vec<&str> = what.into_iter().zip(held).filter(|(_, ok)| !ok).map(|(w, _)| w).collect();
         if missing.is_empty() {
-            Ok(())
+            Ok(s)
         } else {
-            Err(io::Error::other(format!("{case}: not ready to type within {REACT:?}: {}", missing.join(", "))))
+            Err(io::Error::other(format!(
+                "{case}: not ready to type within {REACT:?}: {}; {}",
+                missing.join(", "),
+                win::keyboard_report()
+            )))
         }
     }
 
@@ -330,7 +334,7 @@ fn ctrl_k(rig: &mut Rig) -> io::Result<()> {
     rig.type_text("abc")?;
     let typed = rig.text_until("palette_text", REACT, |t| t == "abc")?;
     if !check_eq("ctrl-k: typed characters land in the palette (palette_text)", "abc".to_owned(), typed) {
-        println!("INFO ctrl-k: before typing, {before}");
+        println!("INFO ctrl-k: before typing, {before}; app modifiers at the palette {}", s.0["modifiers"]);
         println!("INFO ctrl-k: after, {}; page log {:?}", win::keyboard_report(), rig.log.since(mark));
     }
     check("ctrl-k: and none reaches the page", !rig.log.saw(mark, "D KeyA") && !rig.log.saw(mark, "D KeyB"));
@@ -451,13 +455,19 @@ fn ctrl_l_type(rig: &mut Rig) -> io::Result<()> {
     // The characters go out once the hand-over to the app is complete (foreground, keyboard owner, egui focus), so
     // "not in the page" asserts that the hand-over finishes before any key is sent.
     rig.chord('l')?;
-    rig.ready_to_type_in_app("ctrl-l-type")?;
+    let ready = rig.ready_to_type_in_app("ctrl-l-type").inspect_err(|_| {
+        println!("INFO ctrl-l-type: page log {:?}", rig.log.since(mark));
+    })?;
+    let before = win::keyboard_report();
     rig.type_text("xy")?;
     let text = rig.text_until("address_bar_text", REACT + REACT, |t| t.ends_with("xy"))?;
-    check(
+    if !check(
         &format!("ctrl-l-type: the characters land in the address bar (address_bar_text {text:?})"),
         text.ends_with("xy"),
-    );
+    ) {
+        println!("INFO ctrl-l-type: before typing, {before}; app modifiers {}", ready.0["modifiers"]);
+        println!("INFO ctrl-l-type: after, {}; page log {:?}", win::keyboard_report(), rig.log.since(mark));
+    }
     check("ctrl-l-type: and not in the page", !rig.log.saw(mark, "D KeyX") && !rig.log.saw(mark, "D KeyY"));
     Ok(())
 }

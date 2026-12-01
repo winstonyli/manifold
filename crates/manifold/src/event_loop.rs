@@ -300,7 +300,9 @@ impl ApplicationHandler<UserEvent> for App {
         };
         let in_tab_view = self.showing_tab_view();
         if !matches!(event, WindowEvent::RedrawRequested) {
-            tracing::trace!(target: "input", "window event");
+            // Keyboard events are named (a key, held modifiers, focus), so a trace shows what the app's keyboard
+            // state was built from; the rest stay anonymous.
+            tracing::trace!(target: "input", label = crate::input::key_label(&event).as_str());
             self.mark_active();
         }
 

@@ -17,15 +17,17 @@ use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows_sys::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24, VK_LCONTROL,
+    GetKeyboardLayout, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_ESCAPE, VK_F24,
+    VK_LCONTROL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
     PostMessageW, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, ShowWindowAsync, WindowFromPoint, GA_ROOT,
-    GUITHREADINFO, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_NCHITTEST,
+    GUITHREADINFO, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_IME_CONTROL, WM_NCHITTEST,
 };
 
 /// Left of a parked host window (`native_host::calls::PARK`); anything at or left of this is waiting, not placed.
@@ -433,12 +435,46 @@ pub(crate) fn keyboard_report() -> String {
     };
     match info {
         Some(i) => format!(
-            "foreground thread: active {}, focus {}, flags {:#x}",
+            "foreground thread: active {}, focus {}, flags {:#x}, {}",
             describe(i.hwndActive as u64),
             describe(i.hwndFocus as u64),
-            i.flags
+            i.flags,
+            input_method_report(foreground())
         ),
         None => format!("GetGUIThreadInfo failed: {}", io::Error::last_os_error()),
+    }
+}
+
+/// The input method of `h`'s thread: its keyboard layout (`0x08040804` is Chinese, whose IME takes virtual keys
+/// before the app sees them) and, through the default IME window, whether the IME is open and its conversion mode
+/// (`IME_CMODE_NATIVE`, bit 0, set means it composes rather than passing letters through).
+fn input_method_report(h: u64) -> String {
+    // `imm.h`; windows-sys has no constants for `WM_IME_CONTROL`'s commands.
+    const IMC_GETCONVERSIONMODE: usize = 1;
+    const IMC_GETOPENSTATUS: usize = 5;
+    // SAFETY: plain calls; the queries go to the IME window by a bounded `SendMessageTimeoutW` into a local.
+    unsafe {
+        let layout = GetKeyboardLayout(GetWindowThreadProcessId(hwnd(h), std::ptr::null_mut()));
+        let ime = ImmGetDefaultIMEWnd(hwnd(h));
+        let ask = |command: usize| {
+            let mut out = 0usize;
+            let sent = SendMessageTimeoutW(ime, WM_IME_CONTROL, command, 0, SMTO_ABORTIFHUNG, 200, &mut out);
+            if sent != 0 {
+                format!("{out:#x}")
+            } else {
+                "?".to_owned()
+            }
+        };
+        if ime.is_null() {
+            format!("layout {:#x}, no IME window", layout as usize)
+        } else {
+            format!(
+                "layout {:#x}, IME open {}, conversion {}",
+                layout as usize,
+                ask(IMC_GETOPENSTATUS),
+                ask(IMC_GETCONVERSIONMODE)
+            )
+        }
     }
 }
 

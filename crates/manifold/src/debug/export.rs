@@ -429,6 +429,12 @@ impl App {
             // from a disabled button by `focusable`.
             // Egui's focused widget, named or not: what a Tab walk follows.
             "focus": self.egui_ctx.memory(|m| m.focused()).map(|id| id.value()),
+            // The modifiers egui's last frame read (winit's, through egui-winit): a Ctrl held here and not on the
+            // keyboard turns typed letters into shortcuts (`x` cuts).
+            "modifiers": self.egui_ctx.input(|i| {
+                let m = i.modifiers;
+                json!({"ctrl": m.ctrl, "shift": m.shift, "alt": m.alt})
+            }),
             "controls": self.debug.controls.iter().map(|c| json!({"name": c.label, "selected": c.selected, "focusable": c.focusable, "rect": rect_json(c.rect)})).collect::<Vec<_>>(),
             "open_popup": self.menus.open_popup.map(|p| format!("{p:?}")),
             "identities": crate::identity::drawn_icons(&self.egui_ctx).iter().map(|i| json!({"kind": i.kind, "text": i.text, "rect": rect_json(i.rect)})).collect::<Vec<_>>(),
