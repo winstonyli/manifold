@@ -293,6 +293,7 @@ fn the_mailbox_acts_on_the_newest_post_and_ends_when_dropped() {
         if std::mem::take(&mut first) {
             gate.recv_timeout(Duration::from_secs(10)).unwrap();
         }
+        true
     });
     let thread = thread.expect("the thread started");
     mailbox.post(desired(1, (5, 6), vec![]));
@@ -312,6 +313,32 @@ fn the_mailbox_acts_on_the_newest_post_and_ends_when_dropped() {
     std::thread::spawn(move || done_tx.send(thread.join().is_ok()));
     assert_eq!(done.recv_timeout(wait), Ok(true), "the thread ended");
     assert_eq!(calls.recv_timeout(Duration::from_millis(1)), Err(RecvTimeoutError::Disconnected));
+}
+
+#[test]
+fn a_failed_call_is_replanned_on_the_next_post_and_a_reached_state_is_not() {
+    use std::sync::mpsc::channel;
+    let wait = Duration::from_secs(10);
+    let (calls_tx, calls) = channel();
+    let mut moves_failing = true;
+    let (mailbox, thread) = calls::Mailbox::start_with(move |call| {
+        calls_tx.send(call.clone()).unwrap();
+        !(matches!(call, Call::Move { .. }) && std::mem::take(&mut moves_failing))
+    });
+    let _thread = thread.expect("the thread started");
+    let move_ = Call::Move { hwnd: 1, x: 5, y: 6 };
+    let a = desired(1, (5, 6), vec![]);
+    mailbox.post(a.clone());
+    assert_eq!(calls.recv_timeout(wait).unwrap(), region(1, vec![]));
+    assert_eq!(calls.recv_timeout(wait).unwrap(), move_, "the move that fails");
+    // The same state again: `prev` stayed at the parked state, so the whole lift is re-sent.
+    mailbox.post(a.clone());
+    assert_eq!(calls.recv_timeout(wait).unwrap(), region(1, vec![]));
+    assert_eq!(calls.recv_timeout(wait).unwrap(), move_, "re-sent, and now it succeeds");
+    // Reached: the same state sends nothing; a marker post shows the thread went past it.
+    mailbox.post(a);
+    mailbox.post(desired(1, (7, 6), vec![]));
+    assert_eq!(calls.recv_timeout(wait).unwrap(), Call::Move { hwnd: 1, x: 7, y: 6 }, "nothing between");
 }
 
 #[test]
@@ -463,7 +490,7 @@ const HOST2: u64 = 0x78;
 /// The app's window handle and a mailbox that makes no Win32 calls, so `place_native` runs on made-up handles.
 fn seat(app: &mut App) {
     app.page_input.native.app_hwnd = Some(APP);
-    app.page_input.native.mailbox = Some(calls::Mailbox::start_with(|_| {}).0);
+    app.page_input.native.mailbox = Some(calls::Mailbox::start_with(|_| true).0);
 }
 
 fn lift_at(hwnd: u64) -> Lift {

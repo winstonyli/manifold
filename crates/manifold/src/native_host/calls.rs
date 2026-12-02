@@ -58,51 +58,60 @@ pub(crate) fn plan_calls(prev: &Desired, next: &Desired) -> Vec<Call> {
     calls
 }
 
-/// Makes one call on the app window `app`'s hosts. Never fails the caller: a window that has gone, or a call the
-/// system refuses, is a no-op.
+/// Makes one call on the app window `app`'s hosts and says whether it took effect. Never fails the caller: a window
+/// that has gone, or a call the system refuses, is a no-op that returns false. A `Foreground` is a level re-sent on
+/// every post and not part of the reconciled state, so it is always true.
 #[cfg(windows)]
-pub(crate) fn run(app: u64, call: &Call) {
+pub(crate) fn run(app: u64, call: &Call) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SetWindowPos};
     // SAFETY: plain Win32 calls on window handles that may have gone (the calls then fail and are ignored) and on
     // regions created and, unless `SetWindowRgn` takes them, deleted here.
     unsafe {
         match call {
-            Call::Move { hwnd, x, y } => {
-                SetWindowPos(*hwnd as _, 0 as _, *x, *y, 0, 0, MOVE_FLAGS);
-            }
+            Call::Move { hwnd, x, y } => SetWindowPos(*hwnd as _, 0 as _, *x, *y, 0, 0, MOVE_FLAGS) != 0,
             Call::Region { hwnd, holes, size } => {
                 if holes.is_empty() {
-                    SetWindowRgn(*hwnd as _, 0 as _, 1);
-                    return;
+                    return SetWindowRgn(*hwnd as _, 0 as _, 1) != 0;
                 }
+                // A region that cannot be built makes no `SetWindowRgn` call: a failed clip must not remove the
+                // existing one.
                 let pane = CreateRectRgn(0, 0, size.0 as i32, size.1 as i32);
+                if pane.is_null() {
+                    return false;
+                }
                 for hole in holes {
                     let cut = CreateRectRgn(hole.x, hole.y, hole.x + hole.w, hole.y + hole.h);
+                    if cut.is_null() {
+                        DeleteObject(pane as _);
+                        return false;
+                    }
                     CombineRgn(pane, pane, cut, RGN_DIFF);
                     DeleteObject(cut as _);
                 }
                 // The system owns the region once it is set.
                 if SetWindowRgn(*hwnd as _, pane, 1) == 0 {
                     DeleteObject(pane as _);
+                    return false;
                 }
+                true
             }
             Call::Foreground { hwnd } => {
                 // A late request with another application in front does nothing.
                 let foreground = super::active::foreground_window();
-                if foreground.hwnd == *hwnd {
-                    return;
-                }
-                if super::active::app_owns(foreground.root_owner, app) {
+                if foreground.hwnd != *hwnd && super::active::app_owns(foreground.root_owner, app) {
                     SetForegroundWindow(*hwnd as _);
                 }
+                true
             }
         }
     }
 }
 
 #[cfg(not(windows))]
-pub(crate) fn run(_app: u64, _call: &Call) {}
+pub(crate) fn run(_app: u64, _call: &Call) -> bool {
+    true
+}
 
 #[derive(Default)]
 struct Slot {
@@ -131,8 +140,11 @@ impl Mailbox {
         Self::start_with(move |call| run(app, call)).0
     }
 
-    /// `start` with the call-maker given, and the thread's handle (`None` if it did not start): the test seam.
-    pub(super) fn start_with(run: impl FnMut(&Call) + Send + 'static) -> (Self, Option<std::thread::JoinHandle<()>>) {
+    /// `start` with the call-maker given (it returns whether the call took effect), and the thread's handle (`None` if
+    /// it did not start): the test seam.
+    pub(super) fn start_with(
+        run: impl FnMut(&Call) -> bool + Send + 'static,
+    ) -> (Self, Option<std::thread::JoinHandle<()>>) {
         let shared = Arc::new(Shared::default());
         let thread = shared.clone();
         let spawned = std::thread::Builder::new().name("native-window-calls".into()).spawn(move || serve(&thread, run));
@@ -156,8 +168,11 @@ impl Drop for Mailbox {
     }
 }
 
-/// The thread: waits for a post, plans the calls from the state it last reached, and makes them.
-fn serve(shared: &Shared, mut run: impl FnMut(&Call)) {
+/// The thread: waits for a post, plans the calls from the state it last reached, and makes them. `prev` advances to
+/// the post only when every call took effect; after a failure the next post replans from the last state fully
+/// reached and re-sends the failed calls (and the succeeded ones, which are idempotent). The retry waits for the next
+/// post (the UI posts every rendered frame), not a timer.
+fn serve(shared: &Shared, mut run: impl FnMut(&Call) -> bool) {
     let mut prev = Desired::default();
     loop {
         let next = {
@@ -172,9 +187,12 @@ fn serve(shared: &Shared, mut run: impl FnMut(&Call)) {
                 slot = shared.wake.wait(slot).unwrap_or_else(PoisonError::into_inner);
             }
         };
+        let mut reached = true;
         for call in plan_calls(&prev, &next) {
-            run(&call);
+            reached &= run(&call);
         }
-        prev = next;
+        if reached {
+            prev = next;
+        }
     }
 }
