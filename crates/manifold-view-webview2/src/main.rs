@@ -189,29 +189,40 @@ fn main() {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .map(|v| windows::Win32::Foundation::HWND(v as *mut core::ffi::c_void));
-    let hwnd = window::create_host_window(owner).expect("create host window");
-    let (_composition_target, root_visual) =
-        composition::create_composition_target(hwnd, DEFAULT_WIDTH, DEFAULT_HEIGHT).expect("create composition target");
+    // From here every startup failure ends the host through `or_exit` with a reason the app shows, not a panic: a
+    // respawn would fail the same way (a vanished or damaged runtime, an unusable user-data folder, an owner window
+    // already gone because the app is quitting).
+    let hwnd = or_exit(&mut control, "create its host window", window::create_host_window(owner));
+    let (_composition_target, root_visual) = or_exit(
+        &mut control,
+        "create its composition target",
+        composition::create_composition_target(hwnd, DEFAULT_WIDTH, DEFAULT_HEIGHT),
+    );
 
-    // These fail when the runtime vanished or is damaged after the check above, or the user-data folder is
-    // unusable: a respawn would fail the same way, so they end the host with a reason rather than a panic.
-    let environment = create_environment()
-        .unwrap_or_else(|e| exit_fatal(&mut control, &startup_failure("create its environment", &e)));
-    let (comp_controller, controller, webview, in_private) = retry_while_busy(
-        PROFILE_RELEASE_WAIT,
-        PROFILE_RETRY_PAUSE,
-        |until| wake.wait(until),
-        || create_composition_controller(environment.clone(), hwnd),
-    )
-    .unwrap_or_else(|e| exit_fatal(&mut control, &startup_failure("create its controller", &e)));
+    let environment = or_exit(&mut control, "create its environment", create_environment());
+    let (comp_controller, controller, webview, in_private) = or_exit(
+        &mut control,
+        "create its controller",
+        retry_while_busy(
+            PROFILE_RELEASE_WAIT,
+            PROFILE_RETRY_PAUSE,
+            |until| wake.wait(until),
+            || create_composition_controller(environment.clone(), hwnd),
+        ),
+    );
     unsafe {
-        comp_controller.SetRootVisualTarget(&root_visual).expect("set composition root visual target");
+        or_exit(
+            &mut control,
+            "set its composition root visual target",
+            comp_controller.SetRootVisualTarget(&root_visual),
+        );
         // The app owns the page scale (`Resize.dpi_scale`); WebView2 must not re-pick it from the monitor.
-        controller
-            .cast::<ICoreWebView2Controller3>()
-            .expect("controller3")
-            .SetShouldDetectMonitorScaleChanges(false)
-            .expect("stop monitor scale detection");
+        let controller3 = or_exit(&mut control, "get its controller3", controller.cast::<ICoreWebView2Controller3>());
+        or_exit(
+            &mut control,
+            "stop its monitor scale detection",
+            controller3.SetShouldDetectMonitorScaleChanges(false),
+        );
     }
 
     resize_controller(&controller, &root_visual, DEFAULT_WIDTH, DEFAULT_HEIGHT);
@@ -226,42 +237,50 @@ fn main() {
     // `MouseUp` right-click arm; see `manifold_view_protocol::ViewToHost::ContextMenuLink`),
     // so Chromium's menu would be a second, wrongly-positioned menu.
     //
-    // Hard-failed rather than `let _ =`'d, same reasoning as
+    // Ends the host with a reason rather than `let _ =`'ing, same reasoning as
     // `SetRootVisualTarget` above: a one-time startup call whose silent
     // failure would leave the bug in place for the whole process lifetime.
     unsafe {
-        webview
-            .Settings()
-            .and_then(|settings| settings.SetAreDefaultContextMenusEnabled(false))
-            .expect("disable WebView2's own native context menu");
+        or_exit(
+            &mut control,
+            "disable its native context menu",
+            webview.Settings().and_then(|settings| settings.SetAreDefaultContextMenusEnabled(false)),
+        );
     }
 
     // Page dialogs go to the app as asks (`ask.rs`) instead of WebView2's own windows, which would land at the host's
     // off-screen position. Applies from the next top-level navigation, so before the first `Navigate` below.
     unsafe {
-        webview
-            .Settings()
-            .and_then(|settings| settings.SetAreDefaultScriptDialogsEnabled(false))
-            .expect("disable WebView2's own script dialogs");
+        or_exit(
+            &mut control,
+            "disable its script dialogs",
+            webview.Settings().and_then(|settings| settings.SetAreDefaultScriptDialogsEnabled(false)),
+        );
     }
 
     // The host takes the app's chords itself (`accel.rs`), so the browser's own accelerators (F5, Ctrl+P, Ctrl+F,
     // zoom...) are off: otherwise they would act on the page as well.
     unsafe {
-        webview
-            .Settings()
-            .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
-            .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false))
-            .expect("disable WebView2's browser accelerator keys");
+        or_exit(
+            &mut control,
+            "disable its browser accelerator keys",
+            webview
+                .Settings()
+                .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+                .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false)),
+        );
     }
 
     // Keeps pages from starting a drag, in every frame and before `initial_url` is navigated to below: see
     // `DRAG_GUARD_SCRIPT`. Hard-failed like the context-menu call above.
     unsafe {
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-        webview
-            .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(manifold_view_protocol::DRAG_GUARD_SCRIPT), &added)
-            .expect("install the drag guard script");
+        or_exit(
+            &mut control,
+            "install its drag guard script",
+            webview
+                .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(manifold_view_protocol::DRAG_GUARD_SCRIPT), &added),
+        );
     }
 
     // The window procedure needs the controller (`WM_SETFOCUS` moves focus into it) and the owner (close requests).
@@ -730,7 +749,7 @@ fn startup_failure(what: &str, err: &webview2_com::Error) -> String {
     let why = if is_busy(err) {
         "its profile is still in use"
     } else {
-        "its runtime may be damaged, or its user-data folder unusable"
+        "its runtime may be damaged, its user-data folder unusable, or the app may be closing"
     };
     format!("WebView2 couldn't {what} ({how}); {why}")
 }
@@ -742,6 +761,15 @@ fn exit_fatal(control: &mut transport::LocalTransport, reason: &str) -> ! {
     eprintln!("{reason}");
     let _ = control.send(&ViewToHost::Crashed { reason });
     std::process::exit(1)
+}
+
+/// The value of a startup step, or the end of the host through `exit_fatal` naming the step (`what`) that failed.
+fn or_exit<T, E: Into<webview2_com::Error>>(
+    control: &mut transport::LocalTransport,
+    what: &str,
+    result: Result<T, E>,
+) -> T {
+    result.unwrap_or_else(|e| exit_fatal(control, &startup_failure(what, &e.into())))
 }
 
 /// The environment over the user-data folder manifold names in `VIEW_WEBVIEW2_USER_DATA`, shared by its WebView2 hosts
@@ -968,7 +996,7 @@ mod tests {
         let denied = windows::core::Error::from(windows::Win32::Foundation::E_ACCESSDENIED);
         let reason = startup_failure("create its environment", &webview2_com::Error::WindowsError(denied));
         assert!(reason.starts_with("WebView2 couldn't create its environment (0x80070005: "), "{reason}");
-        assert!(reason.ends_with("user-data folder unusable") && !reason.contains('\n'), "{reason}");
+        assert!(reason.ends_with("the app may be closing") && !reason.contains('\n'), "{reason}");
         let canceled = startup_failure("create its controller", &webview2_com::Error::TaskCanceled);
         assert!(canceled.starts_with("WebView2 couldn't create its controller (TaskCanceled)"), "{canceled}");
     }
