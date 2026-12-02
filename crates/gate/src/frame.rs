@@ -171,12 +171,14 @@ fn open_popup(inst: &mut Instance, label: &str) -> io::Result<Vec<String>> {
     Ok(before)
 }
 
-/// Checks the press closed the popup `open_popup` opened: only the popups from before it still show.
-fn closed_by_press(label: &str, before: &[String], after: &State) {
+/// Checks the press closed the popup `open_popup` opened: only the popups from before it still show. Whether it did.
+fn closed_by_press(label: &str, before: &[String], after: &State) -> bool {
     let left: Vec<String> = popup_ids(after).into_iter().filter(|id| !before.contains(id)).collect();
-    if !check(&format!("frame: {label} closes the open popup"), left.is_empty()) {
+    let closed = check(&format!("frame: {label} closes the open popup"), left.is_empty());
+    if !closed {
         println!("  still showing: {left:?}");
     }
+    closed
 }
 
 fn hit(app: u64, label: &str, want: u32, at: [i32; 2]) -> io::Result<()> {
@@ -239,13 +241,14 @@ fn run(inst: &mut Instance, app: u64) -> io::Result<()> {
     }
 
     let maximized = fresh(inst, "frame-maximized")?;
-    closed_by_press("a press on the maximize button", &before, &maximized);
+    let closed = closed_by_press("a press on the maximize button", &before, &maximized);
     let g = Geometry::of(app, &maximized)?;
     let [l, t, _, b] = g.client;
     hit(app, "maximized: the top edge at a band point is HTCAPTION", HTCAPTION, [g.band[0], t + 1])?;
     hit(app, "maximized: the left edge is HTCLIENT, no resize edge", HTCLIENT, [l + 1, (t + b) / 2])?;
 
-    let before = open_popup(inst, "maximized")?;
+    // A popup the first press left open is still the one to close (toggling it would close it, and pass vacuously).
+    let before = if closed { open_popup(inst, "maximized")? } else { before };
     let [x, y] = g.maximize;
     win::post_nc_button(app, WM_NCLBUTTONDBLCLK, HTMAXBUTTON, x, y)?;
     win::post_nc_button(app, WM_NCLBUTTONUP, HTMAXBUTTON, x, y)?;
