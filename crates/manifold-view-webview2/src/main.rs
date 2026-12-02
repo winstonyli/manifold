@@ -272,7 +272,7 @@ fn main() {
     }
 
     // Keeps pages from starting a drag, in every frame and before `initial_url` is navigated to below: see
-    // `DRAG_GUARD_SCRIPT`. Hard-failed like the context-menu call above.
+    // `DRAG_GUARD_SCRIPT`. Ends the host with a reason like the context-menu call above.
     unsafe {
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         or_exit(
