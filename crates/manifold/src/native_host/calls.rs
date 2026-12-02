@@ -58,16 +58,22 @@ pub(crate) fn plan_calls(prev: &Desired, next: &Desired) -> Vec<Call> {
     calls
 }
 
-/// Makes one call on the app window `app`'s hosts and says whether it took effect. Never fails the caller: a window
-/// that has gone, or a call the system refuses, is a no-op that returns false. A `Foreground` is a level re-sent on
-/// every post and not part of the reconciled state, so it is always true.
+/// Makes one call on the app window `app`'s hosts and says whether it took effect. Never fails the caller: a call the
+/// system refuses is a no-op that returns false. A move or region on a window that no longer exists is done (true),
+/// since no retry could ever succeed and a permanent failure would pin `serve` to re-sending forever. A `Foreground`
+/// is a level re-sent on every post and not part of the reconciled state, so it is always true.
 #[cfg(windows)]
 pub(crate) fn run(app: u64, call: &Call) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SetWindowPos};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow, SetWindowPos};
     // SAFETY: plain Win32 calls on window handles that may have gone (the calls then fail and are ignored) and on
     // regions created and, unless `SetWindowRgn` takes them, deleted here.
     unsafe {
+        if let Call::Move { hwnd, .. } | Call::Region { hwnd, .. } = call {
+            if IsWindow(*hwnd as _) == 0 {
+                return true;
+            }
+        }
         match call {
             Call::Move { hwnd, x, y } => SetWindowPos(*hwnd as _, 0 as _, *x, *y, 0, 0, MOVE_FLAGS) != 0,
             Call::Region { hwnd, holes, size } => {

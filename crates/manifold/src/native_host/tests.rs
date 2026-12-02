@@ -335,8 +335,15 @@ fn a_failed_call_is_replanned_on_the_next_post_and_a_reached_state_is_not() {
     mailbox.post(a.clone());
     assert_eq!(calls.recv_timeout(wait).unwrap(), region(1, vec![]));
     assert_eq!(calls.recv_timeout(wait).unwrap(), move_, "re-sent, and now it succeeds");
-    // Reached: the same state sends nothing; a marker post shows the thread went past it.
-    mailbox.post(a);
+    // Reached: the same state sends nothing but the foreground level, which is observed before each next post so
+    // no post is coalesced away.
+    let mut with_level = a;
+    with_level.host_foreground = Some(9);
+    let level = Call::Foreground { hwnd: 9 };
+    mailbox.post(with_level.clone());
+    assert_eq!(calls.recv_timeout(wait).unwrap(), level, "only the level, no region or move");
+    mailbox.post(with_level);
+    assert_eq!(calls.recv_timeout(wait).unwrap(), level, "only the level again");
     mailbox.post(desired(1, (7, 6), vec![]));
     assert_eq!(calls.recv_timeout(wait).unwrap(), Call::Move { hwnd: 1, x: 7, y: 6 }, "nothing between");
 }
