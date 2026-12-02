@@ -116,8 +116,8 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
     unsafe {
         let _ = webview.add_WebMessageReceived(&handler, &mut token);
         // Hard-failed like the drag guard: without the script a `<select>` opens the engine's own popup, a second,
-        // unmanaged window (at the host's parked off-screen position, or over the app while lifted). The host's post is bound here, at install: the page's later script cannot
-        // swap it.
+        // unmanaged window (at the host's parked off-screen position, or over the app while lifted). The host's post
+        // is bound here, at install: the page's later script cannot swap it.
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let script =
             format!("({SELECT_SCRIPT})(((w, p) => m => p.call(w, m))(chrome.webview, chrome.webview.postMessage))");

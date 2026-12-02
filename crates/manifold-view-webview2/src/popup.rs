@@ -3,7 +3,8 @@
 //! a new window (`target=_blank`, `window.open()`, ctrl+click) hands over
 //! the target URL here before WebView2 would otherwise create anything, so
 //! `manifold` can spawn a real child tab for it instead of a stray
-//! WebView2 window escaping this project's one-host-window-per-tab model (a window parked off-screen, or lifted over the app).
+//! WebView2 window escaping this project's one-host-window-per-tab model (a window parked off-screen, or lifted
+//! over the app).
 //!
 //! Confirmed live: clicking a real `target="_blank"` link (via `input.rs`'s
 //! `el.click()` `MouseUp` handling) took the manifold-view-webview2.exe

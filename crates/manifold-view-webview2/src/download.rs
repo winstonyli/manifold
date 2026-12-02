@@ -1,8 +1,7 @@
 //! Download handling via WebView2's native `DownloadStarting`/`BytesReceivedChanged`/`StateChanged` events
 //! (`ICoreWebView2_4`). This project never prompts for a save location. `SetHandled(true)` suppresses WebView2's own
-//! download UI (a flyout a windowed Edge would show): the host window has no place for it (parked off-screen while its tab is not
-//! lifted, the page itself while lifted), the same
-//! caution `popup.rs`/`find.rs` take.
+//! download UI (a flyout a windowed Edge would show): the host window has no place for it (parked off-screen while
+//! its tab is not lifted, the page itself while lifted), the same caution `popup.rs`/`find.rs` take.
 //!
 //! The host names every download by the rule every host uses (`downloads::destination`: the leaf of Edge's proposed
 //! `ResultFilePath`, made safe and numbered against existing files and this host's held downloads, in the folder the

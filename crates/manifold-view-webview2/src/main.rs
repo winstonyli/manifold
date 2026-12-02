@@ -250,7 +250,8 @@ fn main() {
     }
 
     // Page dialogs go to the app as asks (`ask.rs`) instead of WebView2's own windows, which would be a second,
-    // unmanaged UI (at the host's parked off-screen position, or over the app while lifted). Applies from the next top-level navigation, so before the first `Navigate` below.
+    // unmanaged UI (at the host's parked off-screen position, or over the app while lifted). Applies from the next
+    // top-level navigation, so before the first `Navigate` below.
     unsafe {
         or_exit(
             &mut control,

@@ -630,18 +630,28 @@ fn handover_to_host_releases_keys_down() {
 /// The reset runs when the hand-over target changes, not on each frame a refused foreground repeats it.
 #[test]
 fn handover_to_host_resets_only_on_a_change_of_target() {
-    use manifold_view_protocol::modifiers::CONTROL;
-    let (mut app, ..) = lifted_app();
+    use manifold_view_protocol::{modifiers::CONTROL, HostToView, InputEvent};
+    let (mut app, _id, mut peer) = lifted_app();
     seat(&mut app);
-    app.page_input.key_modifiers = CONTROL;
+    let ups =
+        |sent: &[HostToView]| sent.iter().filter(|m| matches!(m, HostToView::Input(InputEvent::KeyUp { .. }))).count();
+    let hold = |app: &mut App| {
+        app.page_input.keys_down.insert(winit::keyboard::KeyCode::KeyA);
+        app.page_input.key_modifiers = CONTROL;
+    };
+    hold(&mut app);
+    peer.sent();
     app.apply_handover(Owner::Host(HOST));
     assert_eq!(app.page_input.key_modifiers, 0, "the first hand-over resets");
-    app.page_input.key_modifiers = CONTROL;
+    assert_eq!(ups(&peer.sent()), 1, "and releases the held key");
+    hold(&mut app);
     app.apply_handover(Owner::Host(HOST));
     assert_eq!(app.page_input.key_modifiers, CONTROL, "a repeat keeps what is held since");
+    assert_eq!(ups(&peer.sent()), 0, "and releases nothing");
     app.apply_handover(Owner::App);
     app.apply_handover(Owner::Host(HOST));
     assert_eq!(app.page_input.key_modifiers, 0, "App -> Host resets again");
+    assert_eq!(ups(&peer.sent()), 1, "and releases again");
 }
 
 #[test]
