@@ -379,8 +379,10 @@ pub enum HostToView {
     /// host reads an answer the ask does not admit (`Ask::admits`) as `Ask::default_answer`. Never refused or
     /// coalesced by the app's send queue.
     Answer { id: u32, answer: Answer },
-    /// Hand the keyboard focus back to the app's window (the host's own window has it and the user pressed a key
-    /// that is not the page's).
+    /// Hand the foreground back to the app's window. The app sends it whenever a host window (or one it owns) is in
+    /// front and the app owns the keyboard: a text field, modal or palette wants keys, or the lift ended. The host
+    /// obeys only while the foreground window's root owner is the app (`return_foreground`), so a late message never
+    /// steals from another application.
     ForegroundToApp,
 }
 

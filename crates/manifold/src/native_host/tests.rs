@@ -627,6 +627,23 @@ fn handover_to_host_releases_keys_down() {
     assert_eq!(level(&app), Some(HOST));
 }
 
+/// The reset runs when the hand-over target changes, not on each frame a refused foreground repeats it.
+#[test]
+fn handover_to_host_resets_only_on_a_change_of_target() {
+    use manifold_view_protocol::modifiers::CONTROL;
+    let (mut app, ..) = lifted_app();
+    seat(&mut app);
+    app.page_input.key_modifiers = CONTROL;
+    app.apply_handover(Owner::Host(HOST));
+    assert_eq!(app.page_input.key_modifiers, 0, "the first hand-over resets");
+    app.page_input.key_modifiers = CONTROL;
+    app.apply_handover(Owner::Host(HOST));
+    assert_eq!(app.page_input.key_modifiers, CONTROL, "a repeat keeps what is held since");
+    app.apply_handover(Owner::App);
+    app.apply_handover(Owner::Host(HOST));
+    assert_eq!(app.page_input.key_modifiers, 0, "App -> Host resets again");
+}
+
 #[test]
 fn page_modifiers_follow_the_owner() {
     use manifold_view_protocol::modifiers::{CONTROL, SHIFT};

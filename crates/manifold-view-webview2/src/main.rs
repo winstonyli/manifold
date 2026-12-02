@@ -230,9 +230,10 @@ fn main() {
     // Suppresses Chromium's own native right-click context menu. With native
     // `SendMouseInput` right-button events, WebView2's browser process pops up its
     // "Back/Refresh/Save as/.../Inspect" menu as a real top-level `Chrome_WidgetWin_1`
-    // window. This host window is a real (if off-screen) window, so that popup
-    // lands at real screen coordinates on top of `manifold`'s own window, and it is
-    // not part of the captured visual tree. `manifold` has its own link-context-menu
+    // window. This host window is a real window (parked off-screen while its tab is
+    // not lifted, over the app while lifted), so that popup lands at real screen
+    // coordinates, outside the app's own UI and not part of the captured visual tree
+    // (the lifted page is the host's own window). `manifold` has its own link-context-menu
     // UI built on this tab's JS-based `elementFromPoint` href-detection (`input.rs`'s
     // `MouseUp` right-click arm; see `manifold_view_protocol::ViewToHost::ContextMenuLink`),
     // so Chromium's menu would be a second, wrongly-positioned menu.
@@ -248,8 +249,8 @@ fn main() {
         );
     }
 
-    // Page dialogs go to the app as asks (`ask.rs`) instead of WebView2's own windows, which would land at the host's
-    // off-screen position. Applies from the next top-level navigation, so before the first `Navigate` below.
+    // Page dialogs go to the app as asks (`ask.rs`) instead of WebView2's own windows, which would be a second,
+    // unmanaged UI (at the host's parked off-screen position, or over the app while lifted). Applies from the next top-level navigation, so before the first `Navigate` below.
     unsafe {
         or_exit(
             &mut control,

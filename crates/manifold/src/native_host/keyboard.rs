@@ -140,8 +140,8 @@ impl App {
     }
 
     /// Moves the foreground toward `to`. To the app: ask the host in front (`requested_app` names the one asked, so
-    /// a foreground that moved on to another host is asked again), post no level. To a host: let go of what the page
-    /// saw held, record the level.
+    /// a foreground that moved on to another host is asked again), post no level. To a host: when the target changes,
+    /// let go of what the page saw held; record the level.
     pub(crate) fn apply_handover(&mut self, to: Owner) {
         match to {
             Owner::App => {
@@ -155,8 +155,13 @@ impl App {
                 }
             }
             Owner::Host(h) => {
-                self.release_page_keys();
-                self.page_input.key_modifiers = 0;
+                // Only on the change of target: `place` clears the level whenever the owner is not this host, so a
+                // switch App -> Host -> App -> Host resets again, while a refused foreground repeating this each frame
+                // must not drop keys the page has seen held since.
+                if self.page_input.native.host_foreground != Some(h) {
+                    self.release_page_keys();
+                    self.page_input.key_modifiers = 0;
+                }
                 self.page_input.native.host_foreground = Some(h);
             }
         }
