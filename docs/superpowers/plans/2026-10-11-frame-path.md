@@ -246,7 +246,7 @@ A whole-frame upload costs 8.5 ms of CPU time on the thread that calls `write_te
 | Task 5 (thumbnails) | item 5 = 0.23-0.28 ms best (0.26-0.35 median), at least 0.2 ms | **Go**, marginally |
 | Task 7 (generation names) | item 6 - item 7 = 1.6 - 0.09 = 1.5 ms best (2.0 ms in runs 1 and 2), at least 0.5 ms | **Go** (Decision 3 still the user's) |
 | WebView2 `Map` stall | mean `Map` wait 0.93 ms, below 2 ms (max 5-12 ms, rare) | No |
-| Capture adapter fix | capture on the 780M, app on the RX 9060 XT | **Go** (Out of scope item; its own plan) |
+| Capture adapter fix | capture on the 780M, app on the RX 9060 XT | **Go** (Out of scope item; its own plan). Later decided against: capture on the RX 9060 XT measured slower (PARKED "Capture runs on the iGPU", 2026-12-02) |
 
 Reading of the verdicts (not part of the table): the plan's central premise, that a static page keeps sending frames, is false for WebView2 and CEF. The dedup half of Task 2 therefore buys nothing for them. What the measurements do support is the damage half: Task 2's sink supplies the damaged rows, Task 4 turns them into a band upload (8.5 ms to 0.6 ms for a 64-row change, on pages that animate in a small region), and the intermediate-copy removal is worth about 40-60 ms/s of one core while a page animates. The unmeasured cross-adapter copy (the capture runs on the iGPU, the app on the eGPU) is not in these numbers.
 
