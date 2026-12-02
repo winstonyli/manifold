@@ -516,7 +516,7 @@ fn main() {
                 HostToView::Answer { id, answer } => ask::answer(&webview, &asks, id, answer),
                 HostToView::ForegroundToApp => {
                     if let Some(owner) = owner {
-                        window::return_foreground(hwnd, owner);
+                        window::return_foreground(owner);
                     }
                 }
                 HostToView::RestoreScroll { x, y } => {
@@ -606,7 +606,7 @@ fn main() {
                 }
                 accel::Action::ReturnForeground => {
                     if let Some(owner) = owner {
-                        window::return_foreground(hwnd, owner);
+                        window::return_foreground(owner);
                     }
                 }
             }

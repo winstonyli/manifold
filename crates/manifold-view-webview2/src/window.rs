@@ -22,11 +22,11 @@ use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetWindowLongPtrW, PostMessageW, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, PostMessageW, RegisterClassW,
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_CLOSE,
-    WM_DPICHANGED, WM_MOVE, WM_MOVING, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CS_VREDRAW, GA_ROOTOWNER, GWLP_USERDATA, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
+    WM_CLOSE, WM_DPICHANGED, WM_MOVE, WM_MOVING, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 /// The window class, registered from `HOST_WINDOW_CLASS` (which the app's watchdog matches) as a runtime wide string
@@ -106,19 +106,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-/// Whether a `ForegroundToApp` that arrives now may take the foreground back for the app: only while this host
-/// window (`own`) holds it (spec §3), so a late message never steals from another application. With no foreground
-/// window (0) the user may be switching to another application, and any process may take the foreground then, so it
-/// is left alone too. `foreground` and `own` are `HWND`s as numbers.
-pub(crate) fn may_return_foreground(foreground: isize, own: isize) -> bool {
-    foreground == own
+/// Whether a `ForegroundToApp` that arrives now may take the foreground back for the app: only while the foreground
+/// window's root owner (`root_owner`) is the app window (`owner`, spec §3), the app's own `app_owns` rule. That covers
+/// this host window, any popup, dialog or menu it owns, and the app window itself (a no-op hand-back), so a late
+/// message never steals from another application. With no foreground window the root owner is 0: the user may be
+/// switching to another application, so it is left alone. Both are `HWND`s as numbers.
+pub(crate) fn may_return_foreground(root_owner: isize, owner: isize) -> bool {
+    root_owner != 0 && root_owner == owner
 }
 
-/// Hands the foreground to `owner` (the app window) when `own`, this host window, holds it: the one path for
-/// `ForegroundToApp` and for the Windows key taken in the host.
-pub(crate) fn return_foreground(own: HWND, owner: HWND) {
-    let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    if may_return_foreground(foreground.0 as isize, own.0 as isize) {
+/// Hands the foreground to `owner` (the app window) when the foreground window's root owner is `owner`: the one path
+/// for `ForegroundToApp` and for the Windows key taken in the host.
+pub(crate) fn return_foreground(owner: HWND) {
+    let root_owner = unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.0.is_null() {
+            0
+        } else {
+            GetAncestor(foreground, GA_ROOTOWNER).0 as isize
+        }
+    };
+    if may_return_foreground(root_owner, owner.0 as isize) {
         let _ = unsafe { SetForegroundWindow(owner) };
     }
 }
@@ -195,12 +203,14 @@ mod tests {
 
     #[test]
     fn late_foreground_to_app_does_nothing_when_another_app_is_in_front() {
-        let (own, other) = (0x10, 0x20);
-        assert!(may_return_foreground(own, own), "the host window is in front: hand the keyboard back");
+        let (app, other) = (0x10, 0x20);
+        // The host window and a popup it owns both have the app as their root owner.
+        assert!(may_return_foreground(app, app), "the host or a window it owns is in front: hand the keyboard back");
         assert!(
-            !may_return_foreground(0, own),
+            !may_return_foreground(0, app),
             "nothing is in front: the user may be switching to another application"
         );
-        assert!(!may_return_foreground(other, own), "another application is in front: leave it be");
+        assert!(!may_return_foreground(other, app), "another application is in front: leave it be");
+        assert!(!may_return_foreground(0, 0), "no app window and no foreground never matches");
     }
 }

@@ -159,7 +159,8 @@ windows (rfd dialogs, IME candidates, drag images) are top-level and sit above t
 
 **Invariant.** The foreground moves only between the app and its own hosts, and only from whichever holds it. Both
 hand-over paths are asynchronous, so each re-reads the foreground just before acting: the host acts on
-`ForegroundToApp` or a Windows key only while it is itself the foreground, and the window-call thread only while the
+`ForegroundToApp` or a Windows key only while the foreground's root owner is the app (the host itself, a popup or
+dialog it owns, or the app), and the window-call thread only while the
 foreground's root owner is the app; a late request with another application in front does nothing. The
 2026-10-07 steal is unproven: `window.rs` blames an in-host activation, which `WS_EX_NOACTIVATE` does not stop on a
 forwarded press (f2), and g3's posted clicks did not reproduce it; acceptance covers it (§6).
