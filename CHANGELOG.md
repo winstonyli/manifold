@@ -2,6 +2,14 @@
 
 One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries the same text. Releases before v0.4.0 have no entry: see `git log --first-parent --decorate`.
 
+## 0.12.1 - 2026-12-03
+
+*The first release of 0.12: v0.12.0 has no release because its build failed on the CI runner; this build has the same app and formats (view protocol 16, journal 4).*
+
+### Internal
+
+- Build releases and CI on the `windows-2022` runner (Visual Studio 2022) instead of `windows-latest`, whose Visual Studio 2026 headers need Clang 22 and broke the Servo host's build ([12a6b82e](https://github.com/winstonyli/manifold/commit/12a6b82e)).
+
 ## 0.12.0 - 2026-12-03
 
 *View protocol 13 -> 16: a 0.11.0 host does not start with this build (the app names which side to rebuild); the hosts in the release match. Session store format unchanged (journal 4).*
