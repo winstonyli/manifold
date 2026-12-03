@@ -7,7 +7,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022 # VS 2022, as the dev machine; see PARKED "Release runner pinned"
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install # installs rust-toolchain.toml's toolchain (rustup 1.28+)

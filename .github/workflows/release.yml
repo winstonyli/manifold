@@ -30,7 +30,7 @@ jobs:
           retention-days: 3
   release:
     needs: webkit-host
-    runs-on: windows-latest
+    runs-on: windows-2022 # VS 2022, as the dev machine; see PARKED "Release runner pinned"
     defaults:
       run:
         shell: pwsh
