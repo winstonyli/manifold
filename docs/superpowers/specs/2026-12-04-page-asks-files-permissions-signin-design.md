@@ -57,4 +57,22 @@ Almost every web sign-in ends as a cookie, which the jar already carries for Web
 | Entra ID / WAM SSO | OS primary refresh token | OS integration; conflicts with InPrivate per-host profiles |
 | DBSC-bound sessions | cookie bound to a TPM key | the cookie copies, the binding does not: moving it between engines can fail refresh |
 
-Open decision (2026-12-04): how far the jar goes beyond cookies (opener-linked popups, origin storage, passkeys).
+### Where sign-in libraries keep the session (2026-12-04)
+
+Read from each library's current source (and docs or public write-ups for closed sites), each claim re-checked against its cite by a second reader; raw results with cites in `%LOCALAPPDATA%\claude-runs\manifold\2026-12-04-y1-token-storage\survey.json`. Default configuration unless noted.
+
+| Session lives in | Libraries and sites |
+|---|---|
+| Cookie only (the jar covers it, HttpOnly included) | Auth.js / NextAuth, Better Auth, Lucia, Clerk (HttpOnly `__client` on its API host), Hanko, SimpleWebAuthn's example; GitHub, Notion, Figma, X, Reddit (closed sites: docs or write-ups only) |
+| localStorage | Okta Auth JS (`okta-token-storage`), Amplify / Cognito, Supabase (`sb-…-auth-token`), Passage, Kinde (refresh token on `*.kinde.com`); Discord (write-ups), Slack (`localConfig_v2` plus the `d` cookie) |
+| sessionStorage (per tab) | MSAL.js (default `cacheLocation`), oidc-client-ts (`oidc.user:…`) |
+| Memory only; renewed from the identity provider's cookie | Auth0 SPA JS, keycloak-js, Google Identity Services / gapi |
+| IndexedDB | Firebase Auth: `firebaseLocalStorageDb`, one plain-JSON record holding the refresh token. Firebase also reads a localStorage copy of the record and moves it into IndexedDB. |
+| Key that can't be exported | Only opt-in DPoP / proof-of-possession (Auth0, Okta, oidc-client-ts, keycloak-js, MSAL), kept in IndexedDB. Plus Google accounts, whose cookies are device-bound (DBSC) by default in Chrome on Windows since May 2026 (Google blog, from search summaries, not fetched). |
+
+What follows for storage, from this table:
+- Copying cookies, localStorage and sessionStorage covers every row except Firebase's default and the key rows.
+- Firebase's record is plain data, so a page-script copy of IndexedDB can carry it.
+- A key that can't be exported survives only on the engine profile that made it. An engine profile per jar keeps it across sleep. No copy carries it to another engine.
+
+Open decision (2026-12-04): how the jar keeps site storage. The candidates are an engine profile per jar plus a storage handoff on engine swap (recommended), a profile only, shared storage records, or cookies only.
