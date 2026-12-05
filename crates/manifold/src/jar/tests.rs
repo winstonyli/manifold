@@ -485,7 +485,6 @@ fn cookie_state_forget_drops_one_tabs_entries_and_returns_its_hold() {
     let now = std::time::Instant::now();
     let mut state = CookieState::default();
     for (id, kind) in [(node(1), crate::ViewKind::Webview2), (node(2), crate::ViewKind::Cef)] {
-        state.jar_tabs.insert(id, (d(), TabCookies::default()));
         state.jar_reseed.insert(id);
         state.cookie_holds.insert(id, (now, crate::tabs::Held::Snapshot(kind)));
         state.jar_pulls.insert(id, now);
@@ -497,18 +496,51 @@ fn cookie_state_forget_drops_one_tabs_entries_and_returns_its_hold() {
     let held = state.forget(node(1));
 
     assert!(matches!(held, Some((_, crate::tabs::Held::Snapshot(crate::ViewKind::Webview2)))));
-    assert!(
-        !state.jar_tabs.contains_key(&node(1))
-            && !state.jar_reseed.contains(&node(1))
-            && !state.cookie_holds.contains_key(&node(1))
-    );
+    assert!(!state.jar_reseed.contains(&node(1)) && !state.cookie_holds.contains_key(&node(1)));
     assert!(!state.jar_pulls.contains_key(&node(1)) && !state.jar_silent.contains_key(&node(1)));
-    assert!(
-        state.jar_tabs.contains_key(&node(2))
-            && state.jar_reseed.contains(&node(2))
-            && state.cookie_holds.contains_key(&node(2))
-    );
+    assert!(state.jar_reseed.contains(&node(2)) && state.cookie_holds.contains_key(&node(2)));
     assert!(state.jar_pulls.contains_key(&node(2)) && state.jar_silent.contains_key(&node(2)));
     assert!(state.jar_dirty.len() == 1 && state.jar_last_pull.is_some(), "jar-wide state stays");
     assert!(state.forget(node(3)).is_none());
+}
+
+const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#;
+
+/// The binding a pull merges through lives on the host's own `ViewTab`, not in a side table.
+#[test]
+fn pull_merges_through_the_hosts_own_binding() {
+    let mut app = crate::App::default();
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    let _peer = crate::session_sync::tests::live_tab_at(&mut app, node(1), crate::ViewKind::Webview2, "https://a/");
+    let host = HostJar { key: ProfileKey { jar, gen: 0 }, cookies: TabCookies::default() };
+    app.nodes.get_mut(&node(1)).and_then(|n| n.as_tab_mut()).unwrap().tab.jar = Some(host);
+
+    assert!(app.apply_pulled_cookies(node(1), SID));
+
+    assert_eq!(app.cookies.jars[&jar].cookies.len(), 1);
+    let bound = app.nodes.get(&node(1)).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref());
+    assert!(bound.is_some_and(|h| h.key.jar == jar && h.cookies.reported.len() == 1), "no hold: the binding stays");
+    // Every field of the per-jar state, so a side table of hosts cannot come back unnoticed.
+    let CookieState {
+        jars: _,
+        jar_reseed: _,
+        cookie_holds: _,
+        jar_last_pull: _,
+        jar_pulls: _,
+        jar_silent: _,
+        jar_dirty: _,
+    } = &app.cookies;
+}
+
+#[test]
+fn pull_on_a_tab_without_a_binding_is_ignored() {
+    let mut app = crate::App::default();
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    app.ensure_jar_loaded(jar);
+    let _peer = crate::session_sync::tests::live_tab_at(&mut app, node(1), crate::ViewKind::Webview2, "https://a/");
+
+    assert!(!app.apply_pulled_cookies(node(1), SID));
+
+    assert!(app.cookies.jars[&jar].cookies.is_empty());
+    assert!(app.nodes.get(&node(1)).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.jar.is_none()));
 }

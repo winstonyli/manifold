@@ -429,17 +429,13 @@ fn remove_key(slots: &mut [Option<Cookie>], index: &mut HashMap<Key, usize>, k: 
     true
 }
 
-/// The cookie jars and their runtime bookkeeping (`App::cookies`): which jar each host was spawned with, the pull rounds
-/// and the holds parked for a tab's last cookies.
+/// The cookie jars and their runtime bookkeeping (`App::cookies`): the pull rounds and the holds parked for a tab's last
+/// cookies. Which jar each host was spawned with lives on the host (`ViewTab::jar`).
 #[derive(Default)]
 pub(crate) struct CookieState {
     /// The cookie jars WebView2 and CEF tabs share, by jar card id. A jar loads the first time a tab spawns with it
     /// (`ensure_jar_loaded`). An ephemeral jar lives only here.
     pub(crate) jars: BTreeMap<NodeId, Jar>,
-    /// Per running host, the jar it was **spawned with** (spec "Live tabs when `jar` changes") and what its engine is
-    /// believed to hold (`jar::TabCookies`): only a cookie the tab itself changed reaches that jar, and only a cookie
-    /// the tab itself reported can be deleted by its absence.
-    pub(crate) jar_tabs: HashMap<NodeId, (NodeId, TabCookies)>,
     /// Hosts still holding cookies from a jar the user cleared (`clear_jar_cookies`): they switch (`will_switch`)
     /// although their key is unchanged, and their pulls are dropped so the old cookies cannot refill the jar. An id
     /// leaves when its host is replaced or closed (`forget`).
@@ -460,11 +456,10 @@ pub(crate) struct CookieState {
 }
 
 impl CookieState {
-    /// Drops tab `id`'s host from the per-tab tables (it closed, or a new host replaces it): its `jar_tabs` entry, pull
-    /// bookkeeping and reseed mark. Returns the held answer, if any, for the caller to cancel (`App::cancel_held`).
+    /// Drops tab `id`'s host from the per-tab tables (it closed, or a new host replaces it): its pull bookkeeping and
+    /// reseed mark. Returns the held answer, if any, for the caller to cancel (`App::cancel_held`).
     pub(crate) fn forget(&mut self, id: NodeId) -> Option<(std::time::Instant, crate::tabs::Held)> {
         let Self {
-            jar_tabs,
             jar_reseed,
             jar_pulls,
             jar_silent,
@@ -476,7 +471,6 @@ impl CookieState {
             // A round timestamp, not per node.
             jar_last_pull: _,
         } = self;
-        jar_tabs.remove(&id);
         jar_reseed.remove(&id);
         jar_pulls.remove(&id);
         jar_silent.remove(&id);
@@ -499,6 +493,23 @@ impl TabCookies {
     pub fn seeded(cookies: &[Cookie]) -> TabCookies {
         TabCookies { baseline: cookies.iter().map(|c| (c.key(), c.clone())).collect(), reported: HashSet::new() }
     }
+}
+
+/// A jar and its generation: the one pair a host's profile is named by (spawn outcome, host, registry, folder name).
+/// `gen` is 0 until generations exist (page-asks phase 1, Task 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ProfileKey {
+    pub jar: NodeId,
+    pub gen: u64,
+}
+
+/// A running host's jar binding (`ViewTab::jar`): the jar it was **spawned with** (spec "Live tabs when `jar`
+/// changes") and what its engine is believed to hold. Only a cookie the tab itself changed reaches that jar, and only
+/// a cookie the tab itself reported can be deleted by its absence.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HostJar {
+    pub key: ProfileKey,
+    pub cookies: TabCookies,
 }
 
 pub(crate) mod defs;

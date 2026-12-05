@@ -57,37 +57,46 @@ pub(crate) fn pull_pending(pulls: &HashMap<NodeId, std::time::Instant>, id: Node
 }
 
 impl App {
-    /// Folds tab `tab_id`'s cookie dump into the jar its host was spawned with, and marks that jar dirty when it
-    /// changed (`flush_dirty_jars` saves it) (spec: "Its pulls merge into that jar and save only that jar's file").
-    /// Merged against that tab's own `jar_tabs` entry (`jar::Jar::merge`). `false` for a dump that does not parse
-    /// (logged), a tab with no `jar_tabs` entry (closed or replaced since it was asked), a named jar
-    /// deleted while it ran, or a host whose jar was cleared under it (`jar_reseed`): it still holds the old cookies,
-    /// and they must not refill the cleared jar.
+    /// Folds tab `tab_id`'s cookie dump into the jar its host was spawned with (`merge_pull`, through the host's own
+    /// binding, `ViewTab::jar`). `false` for a tab with no binding (closed, replaced since it was asked, or never
+    /// landed) or a host whose jar was cleared under it (`jar_reseed`): it still holds the old cookies, and they must
+    /// not refill the cleared jar.
     pub(crate) fn apply_pulled_cookies(&mut self, tab_id: NodeId, json: &str) -> bool {
         if self.cookies.jar_reseed.contains(&tab_id) {
             return false;
         }
+        let Some(mut host) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.jar.take())
+        else {
+            return false;
+        };
+        let changed = self.merge_pull(&mut host, json);
+        if let Some(t) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
+            t.tab.jar = Some(host);
+        }
+        changed
+    }
+
+    /// Merges one cookie dump into `host`'s jar against what `host` is believed to hold (`jar::Jar::merge`), and marks
+    /// that jar dirty when it changed (`flush_dirty_jars` saves it) (spec: "Its pulls merge into that jar and save only
+    /// that jar's file"). `false` for a dump that does not parse (logged) or a named jar deleted while the host ran.
+    pub(crate) fn merge_pull(&mut self, host: &mut crate::jar::HostJar, json: &str) -> bool {
+        let key = host.key.jar;
         let pulled = match crate::jar::from_json(json) {
             Ok(pulled) => pulled,
             Err(err) => {
                 // All or nothing, never per cookie: a cookie missing from a pull is a logout (`jar::Jar::merge`), so
-                // skipping one that doesn't parse would delete a live login. Logged, as the reason this tab's
+                // skipping one that doesn't parse would delete a live login. Logged, as the reason this host's
                 // logins stop reaching its jar.
-                eprintln!("jar: tab {tab_id}'s cookie dump didn't parse ({err}); its jar is not updated");
+                eprintln!("jar: a cookie dump for jar {key} didn't parse ({err}); the jar is not updated");
                 return false;
             }
         };
-        let Some((key, _)) = self.cookies.jar_tabs.get(&tab_id) else { return false };
-        let key = *key;
         if !self.jar_exists(key) {
             return false;
         }
         self.ensure_jar_loaded(key);
-        let (Some(jar), Some((_, tab))) = (self.cookies.jars.get_mut(&key), self.cookies.jar_tabs.get_mut(&tab_id))
-        else {
-            return false;
-        };
-        let changed = jar.merge(pulled, tab);
+        let Some(jar) = self.cookies.jars.get_mut(&key) else { return false };
+        let changed = jar.merge(pulled, &mut host.cookies);
         if changed {
             // Saved once the round's other replies are in (`flush_dirty_jars`): fifteen tabs that saw one rotating
             // cookie write the file once, not fifteen times.
@@ -160,8 +169,8 @@ impl App {
         }
     }
 
-    /// Forgets everything cookie-related about tab `id`'s host (it closed, or a new host replaces it): its `jar_tabs`
-    /// entry, pull bookkeeping, its reseed mark and any held answer, which is cancelled, not run against whatever host
+    /// Forgets everything cookie-related about tab `id`'s host (it closed, or a new host replaces it): its pull
+    /// bookkeeping, its reseed mark and any held answer, which is cancelled, not run against whatever host
     /// comes next.
     pub(crate) fn clear_cookie_state(&mut self, id: NodeId) {
         if let Some((_, held)) = self.cookies.forget(id) {
@@ -170,12 +179,17 @@ impl App {
     }
 
     /// A new host for tab `id` landed (`handle_tab_spawn_result`): forgets the old host's cookie state, then seeds a jar
-    /// engine with `jar` as it is now and records it. Sent before anything else, as the host waits for it
-    /// (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A Clear Cookies during the spawn
-    /// needs no handling: this reads after it, so the host never holds what was cleared.
-    pub(crate) fn seed_landed_host(&mut self, id: NodeId, jar: Option<NodeId>, tab: &process_manager::ViewTab) {
+    /// engine with its jar as it is now and binds the host to it (`ViewTab::jar`). Sent before anything else, as the
+    /// host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A Clear Cookies
+    /// during the spawn needs no handling: this reads after it, so the host never holds what was cleared.
+    pub(crate) fn seed_landed_host(
+        &mut self,
+        id: NodeId,
+        key: Option<crate::jar::ProfileKey>,
+        tab: &mut process_manager::ViewTab,
+    ) {
         self.clear_cookie_state(id);
-        let cookies = jar.and_then(|jar| self.cookies.jars.get(&jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
+        let cookies = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
             let body = SeedBody { replace: true, cookies: cookies.iter().collect() };
             tab.send(&HostToView::Seed(
@@ -185,9 +199,7 @@ impl App {
         } else {
             crate::jar::TabCookies::default()
         };
-        if let Some(jar) = jar {
-            self.cookies.jar_tabs.insert(id, (jar, seeded));
-        }
+        tab.jar = key.map(|key| crate::jar::HostJar { key, cookies: seeded });
     }
 
     /// Acts on what `hold_for_cookies` parked for `id`, if anything.

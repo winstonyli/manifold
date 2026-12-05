@@ -16,8 +16,6 @@ fn forget_id_clears_every_id_keyed_table() {
     app.scoped
         .pending_sleeps
         .insert(t, tabs::sleep::state::PendingSleep { why: tabs::sleep::state::SleepWhy::Manual, sent: now });
-    let default = default_jar_id(&mut app);
-    app.cookies.jar_tabs.insert(t, (default, jar::TabCookies::default()));
     app.cookies.jar_reseed.insert(t);
     // `PageState` is the hold `cancel_held` would act on: forgetting must leave no pending sleep behind.
     let state =
@@ -50,9 +48,7 @@ fn forget_id_clears_every_id_keyed_table() {
     app.forget_id(t);
 
     assert!(app.spawns.skip_convert.is_empty() && app.scoped.pending_sleeps.is_empty());
-    assert!(
-        app.cookies.jar_tabs.is_empty() && app.cookies.jar_reseed.is_empty() && app.cookies.cookie_holds.is_empty()
-    );
+    assert!(app.cookies.jar_reseed.is_empty() && app.cookies.cookie_holds.is_empty());
     assert!(app.cookies.jar_pulls.is_empty() && app.cookies.jar_silent.is_empty());
     assert!(
         !app.scoped.saved_scroll.contains_key(&t) && app.scoped.saved_scroll.contains_key(&u),
@@ -155,7 +151,29 @@ fn sid_key() -> jar::Key {
 
 fn on_default(app: &mut App, tab: NodeId) {
     let default = default_jar_id(app);
-    app.cookies.jar_tabs.insert(tab, (default, jar::TabCookies::default()));
+    bind(app, tab, default, jar::TabCookies::default());
+}
+
+/// Binds tab `tab` to `jar`, believed to hold `cookies`, as its landing does; a missing tab becomes a live fake
+/// WebView2 host first.
+fn bind(app: &mut App, tab: NodeId, jar: NodeId, cookies: jar::TabCookies) {
+    if app.nodes.get(&tab).and_then(|n| n.as_tab()).is_none() {
+        drop(crate::session_sync::tests::live_tab_at(app, tab, process_manager::ViewKind::Webview2, "https://a/"));
+    }
+    let host = jar::HostJar { key: jar::ProfileKey { jar, gen: 0 }, cookies };
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).expect("a live tab").tab.jar = Some(host);
+}
+
+/// Tab `tab`'s jar binding, if it is live and has one.
+fn binding(app: &App, tab: NodeId) -> Option<&jar::HostJar> {
+    app.nodes.get(&tab).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref())
+}
+
+/// Tab `tab`'s host ended (closed, slept or replaced): its binding goes with it.
+fn unbind(app: &mut App, tab: NodeId) {
+    if let Some(t) = app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) {
+        t.tab.jar = None;
+    }
 }
 
 fn default_jar(app: &App) -> &jar::Jar {
@@ -193,11 +211,11 @@ fn a_seeded_tab_deletes_a_cookie_only_once_it_has_reported_it() {
     app.apply_pulled_cookies(node(1), SID);
     let seeded = jar::TabCookies::seeded(&default_jar(&app).cookies);
     let default = app.default_jar().unwrap();
-    app.cookies.jar_tabs.insert(node(2), (default, seeded));
+    bind(&mut app, node(2), default, seeded);
     assert!(!app.apply_pulled_cookies(node(2), "[]"), "the seed may have failed: an empty first pull is no logout");
     assert_eq!(default_jar(&app).cookies.len(), 1);
     assert!(!app.apply_pulled_cookies(node(2), SID), "b now holds sid, unchanged from its seed");
-    assert!(app.cookies.jar_tabs[&node(2)].1.reported.contains(&sid_key()));
+    assert!(binding(&app, node(2)).unwrap().cookies.reported.contains(&sid_key()));
     assert!(app.apply_pulled_cookies(node(2), "[]"), "b held sid and lost it: a logout");
     assert!(default_jar(&app).cookies.is_empty());
 }
@@ -207,7 +225,7 @@ fn a_pull_merges_into_the_jar_the_tab_was_spawned_with() {
     let mut app = App::default();
     let work = add_jar(&mut app, "Work");
     app.ensure_jar_loaded(work);
-    app.cookies.jar_tabs.insert(node(1), (work, jar::TabCookies::default()));
+    bind(&mut app, node(1), work, jar::TabCookies::default());
     assert!(app.apply_pulled_cookies(node(1), SID));
     assert_eq!(app.cookies.jars[&work].cookies.len(), 1);
     let default = default_jar_id(&mut app);
@@ -217,9 +235,9 @@ fn a_pull_merges_into_the_jar_the_tab_was_spawned_with() {
 #[test]
 fn a_pull_with_no_entry_or_a_deleted_jar_is_dropped() {
     let mut app = App::default();
-    assert!(!app.apply_pulled_cookies(node(9), SID), "no jar_tabs entry: dropped");
+    assert!(!app.apply_pulled_cookies(node(9), SID), "no binding: dropped");
     let work = add_jar(&mut app, "Work");
-    app.cookies.jar_tabs.insert(node(1), (work, jar::TabCookies::default()));
+    bind(&mut app, node(1), work, jar::TabCookies::default());
     app.remove_remotely_deleted(work);
     assert!(!app.apply_pulled_cookies(node(1), SID), "its jar was deleted while it ran: dropped");
     assert!(app.cookies.jars.values().all(|j| j.cookies.is_empty()));
@@ -246,7 +264,7 @@ fn an_ephemeral_jar_never_writes_a_file() {
     let tmp = add_jar(&mut app, "Throwaway");
     app.set_jar_ephemeral(tmp, true);
     app.ensure_jar_loaded(tmp);
-    app.cookies.jar_tabs.insert(node(1), (tmp, jar::TabCookies::default()));
+    bind(&mut app, node(1), tmp, jar::TabCookies::default());
     assert!(app.apply_pulled_cookies(node(1), SID));
     assert!(!jar::Jar::path(&dir, tmp).exists());
     app.set_jar_ephemeral(tmp, false);
@@ -263,7 +281,7 @@ fn closing_a_jar_keeps_its_file_and_clearing_empties_it() {
     let work = add_jar(&mut app, "Work");
     let key = work;
     app.ensure_jar_loaded(key);
-    app.cookies.jar_tabs.insert(node(1), (key, jar::TabCookies::default()));
+    bind(&mut app, node(1), key, jar::TabCookies::default());
     app.apply_pulled_cookies(node(1), SID);
     app.flush_dirty_jars(None); // the round ends
     assert!(jar::Jar::path(&dir, key).exists());
@@ -354,7 +372,7 @@ fn a_burst_of_pulls_saves_the_jar() {
     let before = jar_saves(&app);
     for t in 0..15u64 {
         let tab = node(100 + t);
-        app.cookies.jar_tabs.insert(tab, (key, jar::TabCookies::default()));
+        bind(&mut app, tab, key, jar::TabCookies::default());
         let dump = SID.replace(r#""value":"1""#, &format!(r#""value":"v{t}""#));
         assert!(app.apply_pulled_cookies(tab, &dump), "pull {t} changed the jar");
     }
@@ -408,7 +426,7 @@ fn ephemeral_on_asks_first_for_a_jar_whose_cookies_are_not_saved_yet() {
     let work = add_jar(&mut app, "Work");
     let key = work;
     app.ensure_jar_loaded(key);
-    app.cookies.jar_tabs.insert(node(1), (key, jar::TabCookies::default()));
+    bind(&mut app, node(1), key, jar::TabCookies::default());
     assert!(app.apply_pulled_cookies(node(1), SID));
     app.request_jar_ephemeral(work, true);
     assert_eq!(app.confirm, Some(popups::Confirm::Jar(jar::defs::JarConfirm::Ephemeral(work))));
@@ -423,17 +441,15 @@ fn a_sleeping_tab_never_needs_a_switch_and_a_deleted_jar_switches_to_default() {
         crate::store::model::Kind::Tab,
         crate::session_sync::tests::sleeping_tab("https://a/", "A"),
     );
-    // A stale entry from before it slept, on a key other than the one it now resolves to.
-    let default = default_jar_id(&mut app);
-    app.cookies.jar_tabs.insert(t, (default, jar::TabCookies::default()));
+    // Asleep it has no host, so no binding (`ViewTab::jar`), whatever jar it ran on before.
     app.set_jar_edge(t, Some(work));
     assert!(!app.will_switch(t), "asleep: it spawns into the new jar");
     app.cookies.jar_reseed.insert(t);
     assert!(!app.will_switch(t), "asleep: a reseed spawns into the cleared jar anyway");
     assert!(app.scoped.pending_sleeps.is_empty(), "the sweeps after each jar change asked nothing of it");
     // A host spawned with Work whose jar is then deleted must head for Default.
-    app.cookies.jar_tabs.insert(t, (work, jar::TabCookies::default()));
     app.remove_remotely_deleted(work);
+    let default = default_jar_id(&mut app);
     assert_eq!(app.effective_jar(t).map(|r| r.0), Some(default));
 }
 
@@ -441,9 +457,9 @@ fn a_sleeping_tab_never_needs_a_switch_and_a_deleted_jar_switches_to_default() {
 fn clearing_a_jar_marks_its_running_tabs_for_a_reseed() {
     let mut app = App::default();
     let default = default_jar_id(&mut app);
-    app.cookies.jar_tabs.insert(node(1), (default, jar::TabCookies::default()));
+    bind(&mut app, node(1), default, jar::TabCookies::default());
     let work = add_jar(&mut app, "Work");
-    app.cookies.jar_tabs.insert(node(2), (work, jar::TabCookies::default()));
+    bind(&mut app, node(2), work, jar::TabCookies::default());
     app.clear_jar_cookies(default);
     assert!(app.cookies.jar_reseed.contains(&node(1)));
     assert!(!app.cookies.jar_reseed.contains(&node(2)), "another jar's tab keeps its host");
@@ -453,8 +469,9 @@ fn clearing_a_jar_marks_its_running_tabs_for_a_reseed() {
 
 /// Lands a fake host of `kind` for tab `id` on `jar`; returns everything it was sent.
 fn land(app: &mut App, id: NodeId, jar: Option<NodeId>, kind: process_manager::ViewKind) -> Vec<HostToView> {
-    let (tab, mut peer) = process_manager::ViewTab::fake(kind);
-    app.seed_landed_host(id, jar, &tab);
+    let (mut tab, mut peer) = process_manager::ViewTab::fake(kind);
+    app.seed_landed_host(id, jar.map(|jar| jar::ProfileKey { jar, gen: 0 }), &mut tab);
+    crate::session_sync::tests::insert_live_tab(app, id, tab, "https://a/");
     peer.sent()
 }
 
@@ -480,7 +497,7 @@ fn a_host_lands_seeded_with_its_jar_as_it_is_then() {
     assert!(app.apply_pulled_cookies(node(1), SID));
     let sent = land(&mut app, node(2), Some(key), process_manager::ViewKind::Cef);
     assert_eq!(seed_in(&sent).len(), 1);
-    assert!(app.cookies.jar_tabs[&node(2)].1.baseline.contains_key(&sid_key()));
+    assert!(binding(&app, node(2)).unwrap().cookies.baseline.contains_key(&sid_key()));
 }
 
 /// A Clear Cookies while a host starts needs no handling: the host is seeded after it, so it never held what was
@@ -491,7 +508,7 @@ fn a_clear_during_a_spawn_seeds_the_host_empty() {
     let key = default_jar_id(&mut app);
     on_default(&mut app, node(1));
     app.apply_pulled_cookies(node(1), SID);
-    app.clear_cookie_state(node(1));
+    unbind(&mut app, node(1)); // its host ended
     app.clear_jar_cookies(key);
     let sent = land(&mut app, node(3), Some(key), process_manager::ViewKind::Cef);
     assert!(seed_in(&sent).is_empty());
@@ -506,7 +523,7 @@ fn a_jar_engine_with_no_jar_is_seeded_empty() {
     let mut app = App::default();
     let sent = land(&mut app, node(1), None, process_manager::ViewKind::Webview2);
     assert!(seed_in(&sent).is_empty());
-    assert!(!app.cookies.jar_tabs.contains_key(&node(1)));
+    assert!(binding(&app, node(1)).is_none());
 }
 
 /// Cookie values do not travel to an engine with no use for them, and it starts believed to hold none.
@@ -517,7 +534,10 @@ fn an_engine_without_jars_is_not_seeded() {
     on_default(&mut app, node(1));
     assert!(app.apply_pulled_cookies(node(1), SID));
     assert!(land(&mut app, node(2), Some(key), process_manager::ViewKind::Servo).is_empty());
-    assert_eq!(app.cookies.jar_tabs[&node(2)], (key, jar::TabCookies::default()));
+    assert_eq!(
+        binding(&app, node(2)),
+        Some(&jar::HostJar { key: jar::ProfileKey { jar: key, gen: 0 }, cookies: jar::TabCookies::default() })
+    );
 }
 
 #[test]
@@ -525,7 +545,7 @@ fn a_jar_deleted_during_a_spawn_seeds_empty() {
     let mut app = App::default();
     let work = add_jar(&mut app, "Work");
     app.ensure_jar_loaded(work);
-    app.cookies.jar_tabs.insert(node(1), (work, jar::TabCookies::default()));
+    bind(&mut app, node(1), work, jar::TabCookies::default());
     assert!(app.apply_pulled_cookies(node(1), SID));
     app.remove_remotely_deleted(work);
     let sent = land(&mut app, node(2), Some(work), process_manager::ViewKind::Cef);
@@ -612,8 +632,6 @@ fn closing_a_tab_clears_its_cookie_bookkeeping() {
     use crate::store::model::Kind;
     let mut app = App::default();
     let tab = add(&mut app, Kind::Tab, sleeping_tab("https://x.test/", "A"));
-    let default = default_jar_id(&mut app);
-    app.cookies.jar_tabs.insert(tab, (default, jar::TabCookies::default()));
     app.cookies.jar_pulls.insert(tab, std::time::Instant::now());
     app.cookies.jar_silent.insert(tab, 2);
     app.cookies
@@ -621,8 +639,7 @@ fn closing_a_tab_clears_its_cookie_bookkeeping() {
         .insert(tab, (std::time::Instant::now(), tabs::Held::Snapshot(process_manager::ViewKind::Cef)));
     app.remove_tab(tab);
     assert!(
-        !app.cookies.jar_tabs.contains_key(&tab)
-            && !app.cookies.jar_pulls.contains_key(&tab)
+        !app.cookies.jar_pulls.contains_key(&tab)
             && !app.cookies.jar_silent.contains_key(&tab)
             && !app.cookies.cookie_holds.contains_key(&tab)
     );

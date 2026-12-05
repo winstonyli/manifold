@@ -172,7 +172,12 @@ fn restore_landing_costs() {
         let (mut outcomes, mut peers) = (Vec::new(), Vec::new());
         for (spawn, generation) in std::mem::take(&mut app.test_spawns) {
             let (tab, peer) = crate::process_manager::ViewTab::fake(spawn.kind);
-            outcomes.push(crate::tabs::TabSpawnOutcome { spawn, generation, result: Ok(tab), jar: Some(jar) });
+            outcomes.push(crate::tabs::TabSpawnOutcome {
+                spawn,
+                generation,
+                result: Ok(tab),
+                jar: Some(crate::jar::ProfileKey { jar, gen: 0 }),
+            });
             peers.push(peer);
         }
         let start = std::time::Instant::now();

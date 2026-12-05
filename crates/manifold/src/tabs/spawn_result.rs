@@ -63,8 +63,8 @@ impl App {
             self.spawns.pending_respawn_focus = None;
         }
         match result {
-            Ok(tab) => {
-                self.seed_landed_host(id, jar, &tab);
+            Ok(mut tab) => {
+                self.seed_landed_host(id, jar, &mut tab);
                 let is_focused = match purpose {
                     SpawnPurpose::Root => true,
                     SpawnPurpose::New | SpawnPurpose::Split => false,

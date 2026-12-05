@@ -194,5 +194,6 @@ pub(super) fn spawn_webkit_tab(
         reenter: Default::default(),
         asks: Default::default(),
         hwnd: None,
+        jar: None,
     })
 }

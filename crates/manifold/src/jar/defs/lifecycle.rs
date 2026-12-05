@@ -325,8 +325,12 @@ impl App {
         jar.cookies.clear();
         self.save_jar(id);
         // Their engines still hold the old cookies: they must be replaced although their jar is unchanged.
-        let running: Vec<NodeId> =
-            self.cookies.jar_tabs.iter().filter(|(_, (j, _))| *j == id).map(|(tab, _)| *tab).collect();
+        let running: Vec<NodeId> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.as_tab().and_then(|t| t.tab.jar.as_ref()).is_some_and(|h| h.key.jar == id))
+            .map(|(tab, _)| *tab)
+            .collect();
         self.cookies.jar_reseed.extend(running);
         self.sweep_jar_switches();
     }

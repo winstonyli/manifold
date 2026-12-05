@@ -255,6 +255,9 @@ pub struct ViewTab {
     pub(crate) asks: std::collections::VecDeque<PendingAsk>,
     /// The host window's `HWND`, once it has sent `ViewToHost::Window` (`App::tab_of_hwnd`).
     pub(crate) hwnd: Option<u64>,
+    /// The jar this host was spawned with and what its engine is believed to hold (`jar::HostJar`): set when it
+    /// lands (`App::seed_landed_host`) for a tab that has a jar, else `None`. Its pulls merge through it.
+    pub(crate) jar: Option<crate::jar::HostJar>,
 }
 
 impl ViewTab {
@@ -354,6 +357,7 @@ impl ViewTab {
             reenter: Reenter::Idle,
             asks: Default::default(),
             hwnd: None,
+            jar: None,
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -924,6 +928,7 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         reenter: Reenter::Idle,
         asks: Default::default(),
         hwnd: None,
+        jar: None,
     })
 }
 

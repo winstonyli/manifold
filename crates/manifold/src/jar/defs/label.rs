@@ -212,7 +212,8 @@ impl App {
             return None;
         }
         let name = self.jar_label(key);
-        let was = self.cookies.jar_tabs.get(&id).map_or(key, |(k, _)| *k);
+        let bound = self.nodes.get(&id).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref());
+        let was = bound.map_or(key, |h| h.key.jar);
         let mut tips = Vec::new();
         if let Some(hint) = name.hidden_hint() {
             tips.push(hint);

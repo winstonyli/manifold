@@ -372,7 +372,20 @@ pub(crate) type Peer = crate::process_manager::FakePeer;
 
 /// A live tab on `kind` (a fake host, `ViewTab::fake`), as a landing inserts it. The peer reads what it is sent.
 pub(crate) fn live_tab(app: &mut App, kind: ViewKind, url: &str) -> (NodeId, Peer) {
+    let id = app.alloc_node_id();
+    let peer = live_tab_at(app, id, kind, url);
+    (id, peer)
+}
+
+/// `live_tab` at a chosen id.
+pub(crate) fn live_tab_at(app: &mut App, id: NodeId, kind: ViewKind, url: &str) -> Peer {
     let (tab, peer) = crate::process_manager::ViewTab::fake(kind);
+    insert_live_tab(app, id, tab, url);
+    peer
+}
+
+/// Inserts `tab` as tab `id`'s live host, as a landing does.
+pub(crate) fn insert_live_tab(app: &mut App, id: NodeId, tab: crate::process_manager::ViewTab, url: &str) {
     let payload = Runtime::Tab(Box::new(crate::node::TabPayload {
         tab,
         url: url.into(),
@@ -385,7 +398,7 @@ pub(crate) fn live_tab(app: &mut App, kind: ViewKind, url: &str) -> (NodeId, Pee
         zoom_factor: 1.0,
         swap_target: None,
     }));
-    (add(app, Kind::Tab, payload), peer)
+    app.insert_placeholder_node(id, egui::Vec2::ZERO, Kind::Tab, payload);
 }
 
 /// What the app sent the fake host so far.

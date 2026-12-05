@@ -689,7 +689,9 @@ fn only_jar_view_kinds_switch_when_their_jar_is_cleared() {
         let (id, _peer) = live_tab(&mut app, kind, "https://a/");
         // Running on the default jar, which the user cleared: a jar engine must respawn into it.
         let default = default_jar_id(&mut app);
-        app.cookies.jar_tabs.insert(id, (default, crate::jar::TabCookies::default()));
+        let key = crate::jar::ProfileKey { jar: default, gen: 0 };
+        let host = crate::jar::HostJar { key, cookies: crate::jar::TabCookies::default() };
+        app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.jar = Some(host);
         app.cookies.jar_reseed.insert(id);
         assert_eq!(app.will_switch(id), JAR_VIEW_KINDS.contains(&kind), "{kind:?}");
     }

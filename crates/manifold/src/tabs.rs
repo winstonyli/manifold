@@ -188,7 +188,7 @@ pub(crate) struct TabSpawnOutcome {
     pub(crate) result: Result<ViewTab, process_manager::SpawnError>,
     /// The jar the host was spawned with, resolved when the spawn started: it is seeded from this one when it lands
     /// (`seed_landed_host`), and its pulls merge into it.
-    pub(crate) jar: Option<store::model::NodeId>,
+    pub(crate) jar: Option<crate::jar::ProfileKey>,
 }
 
 /// What `spawn_tab_async` needs to start a tab and, once it's up, to
@@ -372,9 +372,9 @@ impl App {
         self.queue_create(spawn.id);
         let generation = self.spawns.session_generation;
         // Resolved and loaded before the test early return, so tests see the load happen.
-        let jar = self.resolve_jar(own, spawn.group).map(|(jar, _)| jar);
-        if let Some(jar) = jar {
-            self.ensure_jar_loaded(jar);
+        let jar = self.resolve_jar(own, spawn.group).map(|(jar, _)| crate::jar::ProfileKey { jar, gen: 0 });
+        if let Some(key) = jar {
+            self.ensure_jar_loaded(key.jar);
         }
         #[cfg(test)]
         if self.event_proxy.is_none() {
@@ -754,10 +754,10 @@ impl App {
     /// `will_switch`'s jar the host runs on, the jar it now resolves to and whether it was cleared, when it will.
     fn pending_jar_switch(&self, id: NodeId) -> Option<(NodeId, NodeId, bool)> {
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab())?;
-        let (had, _) = self.cookies.jar_tabs.get(&id)?;
+        let had = tab.tab.jar.as_ref()?.key.jar;
         let (now, _) = self.effective_jar(id)?;
         let reseed = self.cookies.jar_reseed.contains(&id);
-        (tab.tab.kind.has(crate::caps::Tag::Jars) && (*had != now || reseed)).then_some((*had, now, reseed))
+        (tab.tab.kind.has(crate::caps::Tag::Jars) && (had != now || reseed)).then_some((had, now, reseed))
     }
 
     /// Puts every live tab whose jar changed and that is not busy, focused or showing to sleep; it wakes into the
