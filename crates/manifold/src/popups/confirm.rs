@@ -254,7 +254,7 @@ Importing replaces every currently open tab.",
                         self.start_view_install(kind);
                     }
                     Confirm::View(ViewConfirm::Remove(kind)) => self.remove_view(kind),
-                    Confirm::Jar(crate::jar::defs::JarConfirm::Clear(key)) => self.clear_jar_cookies(key),
+                    Confirm::Jar(crate::jar::defs::JarConfirm::Clear(key)) => self.clear_site_data(key),
                     Confirm::Jar(crate::jar::defs::JarConfirm::Ephemeral(id)) => {
                         self.set_jar_ephemeral(id, true);
                         self.save_session();

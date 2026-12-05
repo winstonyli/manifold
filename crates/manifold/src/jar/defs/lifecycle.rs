@@ -129,6 +129,10 @@ impl App {
     /// are written to a new file (a locked one writes nothing).
     pub(crate) fn after_jar_ephemeral_changed(&mut self, id: NodeId, on: bool) {
         if on {
+            // A new generation: the running tabs keep theirs but no longer pull into the jar, and the next host starts
+            // with no folder of saved site data. Turning it off needs no bump: the generation bumped here never had one.
+            let root = self.cookies.site.root.clone();
+            self.cookies.site.gens.bump(id, root.as_deref());
             if let (false, Some(dir)) = (self.cookies.jars.contains_key(&id), self.jars_dir()) {
                 self.cookies.jars.insert(id, Jar::load(&dir, id));
             }
@@ -313,9 +317,10 @@ impl App {
         }
     }
 
-    /// Empties jar `id` and saves it, then switches the live tabs running on it: their engines still
-    /// hold the old cookies. A jar that no longer exists is left alone, so no file is written for it.
-    pub(crate) fn clear_jar_cookies(&mut self, id: NodeId) {
+    /// Clear Site Data: empties jar `id` and saves it, then moves it to a new generation below which every running
+    /// host holds cleared data (`Gens::clear`), so those switch when next out of sight and their pulls are dropped. A
+    /// jar that no longer exists is left alone, so no file is written for it.
+    pub(crate) fn clear_site_data(&mut self, id: NodeId) {
         if !self.jar_exists(id) {
             return;
         }
@@ -324,14 +329,8 @@ impl App {
         // Cleared in place, so a locked jar stays locked and its unreadable file is still never overwritten.
         jar.cookies.clear();
         self.save_jar(id);
-        // Their engines still hold the old cookies: they must be replaced although their jar is unchanged.
-        let running: Vec<NodeId> = self
-            .nodes
-            .iter()
-            .filter(|(_, n)| n.as_tab().and_then(|t| t.tab.jar.as_ref()).is_some_and(|h| h.key.jar == id))
-            .map(|(tab, _)| *tab)
-            .collect();
-        self.cookies.jar_reseed.extend(running);
+        let root = self.cookies.site.root.clone();
+        self.cookies.site.gens.clear(id, root.as_deref());
         self.sweep_jar_switches();
     }
 

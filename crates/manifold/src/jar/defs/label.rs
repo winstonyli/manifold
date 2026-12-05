@@ -225,7 +225,7 @@ impl App {
             tips.push("This view does not use jars yet".to_string());
         }
         if will_switch {
-            let cleared = self.cookies.jar_reseed.contains(&id);
+            let cleared = bound.is_some_and(|h| self.cookies.site.gens.is_cleared(h.key));
             let target = if cleared && was == key { "the empty jar".to_string() } else { name.to_string() };
             tips.push(will_switch_tooltip(cleared, &target, can_switch_now));
         }
@@ -268,9 +268,9 @@ impl App {
     pub(crate) fn jar_confirm_text(&self, confirm: JarConfirm) -> Option<(String, String, &'static str)> {
         match confirm {
             JarConfirm::Clear(id) if self.jar_exists(id) => Some((
-                format!("Clear cookies in {}?", self.jar_label(id)),
-                "Tabs using it are signed out. Open ones restart on the empty jar when next out of sight; anything \
-                 signed in before then is not kept."
+                format!("Clear site data in {}?", self.jar_label(id)),
+                "Sign-ins, cookies and the data sites stored are removed. Open tabs restart on the empty jar when next \
+                 out of sight; anything signed in before then is not kept."
                     .to_string(),
                 "Clear",
             )),

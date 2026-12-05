@@ -73,8 +73,8 @@ pub(crate) enum NodeAction {
     /// group rename): nothing is created.
     CancelNewJar,
     SwitchJarNow,
-    /// A jar card's "Clear Cookies...": asks first (`JarConfirm::Clear`).
-    ClearJarCookies,
+    /// A jar card's "Clear Site Data...": asks first (`JarConfirm::Clear`).
+    ClearSiteData,
     /// A jar card's "Make Ephemeral" (`true`) / "Stop Ephemeral": asks first when a saved file exists.
     SetJarEphemeral(bool),
     /// "Link to…", "Opened from…": starts pick-target mode for this edge (`App::connecting`); the next click on a
@@ -596,7 +596,7 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
             } else {
                 Button("Make Ephemeral", A::SetJarEphemeral(true))
             };
-            let items = vec![Button("Clear Cookies...", A::ClearJarCookies), ephemeral];
+            let items = vec![Button("Clear Site Data...", A::ClearSiteData), ephemeral];
             finish(150.0, items, if view.closable { delete("Close") } else { Vec::new() }, Vec::new())
         }
         // A type this build doesn't know (`TYPE_UNKNOWN`): the shared rows only (Rename, Duplicate, Pin, Color, links,
@@ -1018,7 +1018,7 @@ impl App {
                 }
             }
             NodeAction::CancelNewJar => self.scoped.naming_jar = None,
-            NodeAction::ClearJarCookies => {
+            NodeAction::ClearSiteData => {
                 self.offer_confirm(Confirm::Jar(JarConfirm::Clear(id)));
             }
             NodeAction::SetJarEphemeral(on) => {

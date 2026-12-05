@@ -485,7 +485,6 @@ fn cookie_state_forget_drops_one_tabs_entries_and_returns_its_hold() {
     let now = std::time::Instant::now();
     let mut state = CookieState::default();
     for (id, kind) in [(node(1), crate::ViewKind::Webview2), (node(2), crate::ViewKind::Cef)] {
-        state.jar_reseed.insert(id);
         state.cookie_holds.insert(id, (now, crate::tabs::Held::Snapshot(kind)));
         state.jar_pulls.insert(id, now);
         state.jar_silent.insert(id, 1);
@@ -496,9 +495,9 @@ fn cookie_state_forget_drops_one_tabs_entries_and_returns_its_hold() {
     let held = state.forget(node(1));
 
     assert!(matches!(held, Some((_, crate::tabs::Held::Snapshot(crate::ViewKind::Webview2)))));
-    assert!(!state.jar_reseed.contains(&node(1)) && !state.cookie_holds.contains_key(&node(1)));
+    assert!(!state.cookie_holds.contains_key(&node(1)));
     assert!(!state.jar_pulls.contains_key(&node(1)) && !state.jar_silent.contains_key(&node(1)));
-    assert!(state.jar_reseed.contains(&node(2)) && state.cookie_holds.contains_key(&node(2)));
+    assert!(state.cookie_holds.contains_key(&node(2)));
     assert!(state.jar_pulls.contains_key(&node(2)) && state.jar_silent.contains_key(&node(2)));
     assert!(state.jar_dirty.len() == 1 && state.jar_last_pull.is_some(), "jar-wide state stays");
     assert!(state.forget(node(3)).is_none());
@@ -511,9 +510,7 @@ const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","exp
 fn pull_merges_through_the_hosts_own_binding() {
     let mut app = crate::App::default();
     let jar = crate::session_sync::tests::default_jar_id(&mut app);
-    let _peer = crate::session_sync::tests::live_tab_at(&mut app, node(1), crate::ViewKind::Webview2, "https://a/");
-    let host = HostJar { key: ProfileKey { jar, gen: 0 }, cookies: TabCookies::default() };
-    app.nodes.get_mut(&node(1)).and_then(|n| n.as_tab_mut()).unwrap().tab.jar = Some(host);
+    let _peer = bound_tab(&mut app, node(1), jar);
 
     assert!(app.apply_pulled_cookies(node(1), SID));
 
@@ -521,15 +518,8 @@ fn pull_merges_through_the_hosts_own_binding() {
     let bound = app.nodes.get(&node(1)).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref());
     assert!(bound.is_some_and(|h| h.key.jar == jar && h.cookies.reported.len() == 1), "no hold: the binding stays");
     // Every field of the per-jar state, so a side table of hosts cannot come back unnoticed.
-    let CookieState {
-        jars: _,
-        jar_reseed: _,
-        cookie_holds: _,
-        jar_last_pull: _,
-        jar_pulls: _,
-        jar_silent: _,
-        jar_dirty: _,
-    } = &app.cookies;
+    let CookieState { jars: _, site: _, cookie_holds: _, jar_last_pull: _, jar_pulls: _, jar_silent: _, jar_dirty: _ } =
+        &app.cookies;
 }
 
 #[test]
@@ -543,4 +533,65 @@ fn pull_on_a_tab_without_a_binding_is_ignored() {
 
     assert!(app.cookies.jars[&jar].cookies.is_empty());
     assert!(app.nodes.get(&node(1)).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.jar.is_none()));
+}
+
+/// A live WebView2 tab `id` bound to `jar` at its current generation, as its landing leaves it.
+fn bound_tab(app: &mut crate::App, id: NodeId, jar: NodeId) -> crate::session_sync::tests::Peer {
+    let peer = crate::session_sync::tests::live_tab_at(app, id, crate::ViewKind::Webview2, "https://a/");
+    let host =
+        HostJar { key: ProfileKey { jar, gen: app.cookies.site.gens.current(jar) }, cookies: TabCookies::default() };
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.jar = Some(host);
+    peer
+}
+
+fn binding(app: &crate::App, id: NodeId) -> HostJar {
+    app.nodes.get(&id).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.clone()).expect("a bound tab")
+}
+
+/// An App whose site data is a temp folder, so generations persist as they do in a profile.
+fn site_app(name: &str) -> crate::App {
+    let mut app = crate::App::default();
+    app.cookies.site = crate::process_manager::profiles::SiteData::for_test(temp_dir(name));
+    app
+}
+
+#[test]
+fn last_pull_from_before_a_clear_is_dropped() {
+    let mut app = site_app("gen-last-pull");
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    let _peer = bound_tab(&mut app, node(1), jar);
+    let mut host = binding(&app, node(1));
+    app.clear_site_data(jar);
+    let dirty = app.cookies.jar_dirty.clone();
+
+    assert!(!app.merge_pull(&mut host, SID), "a pull from the old generation");
+
+    assert!(app.cookies.jars[&jar].cookies.is_empty());
+    assert_eq!(app.cookies.jar_dirty, dirty, "the pull marks nothing");
+}
+
+#[test]
+fn running_hosts_pull_after_a_clear_is_dropped_and_it_switches() {
+    let mut app = site_app("gen-running");
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    let _peer = bound_tab(&mut app, node(1), jar);
+    app.clear_site_data(jar);
+
+    assert!(app.cookies.site.gens.is_cleared(binding(&app, node(1)).key));
+    assert!(!app.apply_pulled_cookies(node(1), SID));
+    assert!(app.cookies.jars[&jar].cookies.is_empty());
+    assert!(app.will_switch(node(1)), "it still holds the cleared data");
+}
+
+#[test]
+fn ephemeral_on_bumps_gen_and_drops_old_pulls_but_does_not_switch() {
+    let mut app = site_app("gen-ephemeral");
+    let work = crate::session_sync::tests::add_jar(&mut app, "Work");
+    let _peer = bound_tab(&mut app, node(1), work);
+    app.set_jar_edge(node(1), Some(work));
+    app.set_jar_ephemeral(work, true);
+
+    assert_eq!(app.cookies.site.gens.current(work), 1);
+    assert!(!app.apply_pulled_cookies(node(1), SID), "a pull from before the toggle");
+    assert!(!app.will_switch(node(1)), "making a jar ephemeral restarts no tab");
 }

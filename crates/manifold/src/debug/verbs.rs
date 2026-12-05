@@ -848,11 +848,11 @@ pub(super) const VERBS: &[Verb] = &[
             }
         })
     }),
-    row("CLEARJAR <name|default>", "Clear that jar's cookies, as its confirmed \"Clear cookies\" does", |rest| {
+    row("CLEARJAR <name|default>", "Clear that jar's site data, as its confirmed \"Clear Site Data...\" does", |rest| {
         with_text(rest, |app, name| {
             let jar = if name.trim().eq_ignore_ascii_case("default") { app.default_jar() } else { app.jar_named(&name) };
             match jar {
-                Some(jar) => app.clear_jar_cookies(jar),
+                Some(jar) => app.clear_site_data(jar),
                 None => eprintln!("CLEARJAR: no jar named {name:?}"),
             }
         })

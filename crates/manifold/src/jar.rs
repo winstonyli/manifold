@@ -436,10 +436,10 @@ pub(crate) struct CookieState {
     /// The cookie jars WebView2 and CEF tabs share, by jar card id. A jar loads the first time a tab spawns with it
     /// (`ensure_jar_loaded`). An ephemeral jar lives only here.
     pub(crate) jars: BTreeMap<NodeId, Jar>,
-    /// Hosts still holding cookies from a jar the user cleared (`clear_jar_cookies`): they switch (`will_switch`)
-    /// although their key is unchanged, and their pulls are dropped so the old cookies cannot refill the jar. An id
-    /// leaves when its host is replaced or closed (`forget`).
-    pub(crate) jar_reseed: HashSet<NodeId>,
+    /// The site-data root, its lock and each jar's generation (`process_manager::profiles::SiteData`). A host on an
+    /// older generation than its jar's has its pulls dropped (`App::merge_pull`), and one below the cleared floor
+    /// switches (`App::will_switch`).
+    pub(crate) site: crate::process_manager::profiles::SiteData,
     /// A sleep's `PageState` or a swap's `StateSnapshot` waiting for the tab's `Cookies` reply (or its deadline), so
     /// the host is not dropped before its last cookies arrive.
     pub(crate) cookie_holds: HashMap<NodeId, (std::time::Instant, crate::tabs::Held)>,
@@ -456,22 +456,22 @@ pub(crate) struct CookieState {
 }
 
 impl CookieState {
-    /// Drops tab `id`'s host from the per-tab tables (it closed, or a new host replaces it): its pull bookkeeping and
-    /// reseed mark. Returns the held answer, if any, for the caller to cancel (`App::cancel_held`).
+    /// Drops tab `id`'s host from the per-tab tables (it closed, or a new host replaces it): its pull bookkeeping.
+    /// Returns the held answer, if any, for the caller to cancel (`App::cancel_held`).
     pub(crate) fn forget(&mut self, id: NodeId) -> Option<(std::time::Instant, crate::tabs::Held)> {
         let Self {
-            jar_reseed,
             jar_pulls,
             jar_silent,
             cookie_holds,
             // Keyed by jar, not by tab: `App::forget_jar_memory` saves a dirty jar (file I/O, so it stays an `App`
             // method), then drops it.
             jars: _,
+            // Per jar, and outlives any node: a generation must never go back.
+            site: _,
             jar_dirty: _,
             // A round timestamp, not per node.
             jar_last_pull: _,
         } = self;
-        jar_reseed.remove(&id);
         jar_pulls.remove(&id);
         jar_silent.remove(&id);
         cookie_holds.remove(&id)

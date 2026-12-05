@@ -310,11 +310,11 @@ fn the_confirm_names_the_jar_and_what_it_costs() {
     let t = tab_in(&mut app, None);
     app.set_jar_edge(t, Some(work));
     let (title, detail, button) = app.jar_confirm_text(JarConfirm::Clear(work)).unwrap();
-    assert_eq!((title.as_str(), button), ("Clear cookies in Work?", "Clear"));
-    assert!(detail.starts_with("Tabs using it are signed out."), "{detail}");
+    assert_eq!((title.as_str(), button), ("Clear site data in Work?", "Clear"));
+    assert!(detail.starts_with("Sign-ins, cookies and the data sites stored are removed."), "{detail}");
     assert!(detail.contains("restart on the empty jar") && detail.contains("not kept"), "{detail}");
     let (title, _, _) = app.jar_confirm_text(JarConfirm::Clear(default)).unwrap();
-    assert_eq!(title, "Clear cookies in Default (built-in)?");
+    assert_eq!(title, "Clear site data in Default (built-in)?");
     app.remove_remotely_deleted(work);
     assert!(app.jar_confirm_text(JarConfirm::Ephemeral(work)).is_none(), "deleted elsewhere meanwhile: nothing to ask");
     assert!(app.jar_confirm_text(JarConfirm::Clear(work)).is_none());
@@ -400,8 +400,8 @@ fn the_built_in_jar_is_marked_apart_from_a_user_jar_named_default() {
         "a clash with the Default's name: {user_label:?}"
     );
     assert_eq!(app.jar_label(default), built_in());
-    assert_eq!(app.jar_confirm_text(JarConfirm::Clear(default)).unwrap().0, "Clear cookies in Default (built-in)?");
-    assert!(app.jar_confirm_text(JarConfirm::Clear(user)).unwrap().0.starts_with("Clear cookies in Default · #"));
+    assert_eq!(app.jar_confirm_text(JarConfirm::Clear(default)).unwrap().0, "Clear site data in Default (built-in)?");
+    assert!(app.jar_confirm_text(JarConfirm::Clear(user)).unwrap().0.starts_with("Clear site data in Default · #"));
     app.remove_remotely_deleted(user);
     assert_eq!(app.jar_label(user), built_in(), "gone: its tabs use the Default jar");
 }
@@ -519,7 +519,7 @@ fn the_chip_and_confirms_show_the_label() {
     let t = tab_in(&mut app, None);
     app.set_jar_edge(t, Some(w2));
     assert_eq!(app.jar_chip(t).unwrap().name, l2);
-    assert_eq!(app.jar_confirm_text(JarConfirm::Clear(w2)).unwrap().0, format!("Clear cookies in {l2}?"));
+    assert_eq!(app.jar_confirm_text(JarConfirm::Clear(w2)).unwrap().0, format!("Clear site data in {l2}?"));
     assert_eq!(app.jar_confirm_text(JarConfirm::Ephemeral(w2)).unwrap().0, format!("Make {l2} ephemeral?"));
 }
 

@@ -969,7 +969,7 @@ fn a_jar_cards_menu_has_the_generic_items_and_its_cookie_items() {
     let mut app = App::default();
     let jar = crate::session_sync::tests::add_jar(&mut app, "Work");
     let shown = labels(&app, jar);
-    for want in ["Clear Cookies...", "Make Ephemeral", "Rename", "Duplicate", "Pin", "Close"] {
+    for want in ["Clear Site Data...", "Make Ephemeral", "Rename", "Duplicate", "Pin", "Close"] {
         assert!(shown.contains(&want), "{want} missing from {shown:?}");
     }
     assert!(!shown.iter().any(|l| l.starts_with("Delete")), "{shown:?}");

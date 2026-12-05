@@ -372,7 +372,9 @@ impl App {
         self.queue_create(spawn.id);
         let generation = self.spawns.session_generation;
         // Resolved and loaded before the test early return, so tests see the load happen.
-        let jar = self.resolve_jar(own, spawn.group).map(|(jar, _)| crate::jar::ProfileKey { jar, gen: 0 });
+        let jar = self
+            .resolve_jar(own, spawn.group)
+            .map(|(jar, _)| crate::jar::ProfileKey { jar, gen: self.cookies.site.gens.current(jar) });
         if let Some(key) = jar {
             self.ensure_jar_loaded(key.jar);
         }
@@ -746,7 +748,7 @@ impl App {
     }
 
     /// A live tab on a jar engine (`Tag::Jars`) running on a jar other than the one it now resolves to, or on a
-    /// jar the user cleared (`jar_reseed`): it switches when it next qualifies (chip "will switch").
+    /// generation the user cleared (`Gens::is_cleared`): it switches when it next qualifies (chip "will switch").
     pub(crate) fn will_switch(&self, id: NodeId) -> bool {
         self.pending_jar_switch(id).is_some()
     }
@@ -754,10 +756,10 @@ impl App {
     /// `will_switch`'s jar the host runs on, the jar it now resolves to and whether it was cleared, when it will.
     fn pending_jar_switch(&self, id: NodeId) -> Option<(NodeId, NodeId, bool)> {
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab())?;
-        let had = tab.tab.jar.as_ref()?.key.jar;
+        let key = tab.tab.jar.as_ref()?.key;
         let (now, _) = self.effective_jar(id)?;
-        let reseed = self.cookies.jar_reseed.contains(&id);
-        (tab.tab.kind.has(crate::caps::Tag::Jars) && (had != now || reseed)).then_some((had, now, reseed))
+        let reseed = self.cookies.site.gens.is_cleared(key);
+        (tab.tab.kind.has(crate::caps::Tag::Jars) && (key.jar != now || reseed)).then_some((key.jar, now, reseed))
     }
 
     /// Puts every live tab whose jar changed and that is not busy, focused or showing to sleep; it wakes into the

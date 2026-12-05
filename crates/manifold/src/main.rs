@@ -558,7 +558,15 @@ impl App {
         // its own redundant warm-up (or, worse, one racing a real request
         // against another's not-yet-finished warm-up).
         suggestions::warm_up_https_client();
-        Self::new(Loaded::read())
+        let mut app = Self::new(Loaded::read());
+        // Before anything reads `site-data` (its gens and folders): the lock makes this Manifold their one writer.
+        let (site, notice) = process_manager::profiles::SiteData::open(profile::site_data_dir());
+        app.cookies.site = site;
+        if let Some(notice) = notice {
+            eprintln!("{notice}");
+            app.toasts.save_toast_queue.push_back(notice);
+        }
+        app
     }
 }
 

@@ -16,7 +16,6 @@ fn forget_id_clears_every_id_keyed_table() {
     app.scoped
         .pending_sleeps
         .insert(t, tabs::sleep::state::PendingSleep { why: tabs::sleep::state::SleepWhy::Manual, sent: now });
-    app.cookies.jar_reseed.insert(t);
     // `PageState` is the hold `cancel_held` would act on: forgetting must leave no pending sleep behind.
     let state =
         manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None };
@@ -48,7 +47,7 @@ fn forget_id_clears_every_id_keyed_table() {
     app.forget_id(t);
 
     assert!(app.spawns.skip_convert.is_empty() && app.scoped.pending_sleeps.is_empty());
-    assert!(app.cookies.jar_reseed.is_empty() && app.cookies.cookie_holds.is_empty());
+    assert!(app.cookies.cookie_holds.is_empty());
     assert!(app.cookies.jar_pulls.is_empty() && app.cookies.jar_silent.is_empty());
     assert!(
         !app.scoped.saved_scroll.contains_key(&t) && app.scoped.saved_scroll.contains_key(&u),
@@ -154,13 +153,13 @@ fn on_default(app: &mut App, tab: NodeId) {
     bind(app, tab, default, jar::TabCookies::default());
 }
 
-/// Binds tab `tab` to `jar`, believed to hold `cookies`, as its landing does; a missing tab becomes a live fake
+/// Binds tab `tab` to `jar` at its current generation, believed to hold `cookies`, as its landing does; a missing tab becomes a live fake
 /// WebView2 host first.
 fn bind(app: &mut App, tab: NodeId, jar: NodeId, cookies: jar::TabCookies) {
     if app.nodes.get(&tab).and_then(|n| n.as_tab()).is_none() {
         drop(crate::session_sync::tests::live_tab_at(app, tab, process_manager::ViewKind::Webview2, "https://a/"));
     }
-    let host = jar::HostJar { key: jar::ProfileKey { jar, gen: 0 }, cookies };
+    let host = jar::HostJar { key: jar::ProfileKey { jar, gen: app.cookies.site.gens.current(jar) }, cookies };
     app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).expect("a live tab").tab.jar = Some(host);
 }
 
@@ -285,7 +284,7 @@ fn closing_a_jar_keeps_its_file_and_clearing_empties_it() {
     app.apply_pulled_cookies(node(1), SID);
     app.flush_dirty_jars(None); // the round ends
     assert!(jar::Jar::path(&dir, key).exists());
-    app.clear_jar_cookies(key);
+    app.clear_site_data(key);
     assert!(app.cookies.jars[&key].cookies.is_empty());
     assert!(jar::Jar::load(&dir, key).cookies.is_empty(), "cleared on disk too");
     app.close_node(work);
@@ -444,8 +443,8 @@ fn a_sleeping_tab_never_needs_a_switch_and_a_deleted_jar_switches_to_default() {
     // Asleep it has no host, so no binding (`ViewTab::jar`), whatever jar it ran on before.
     app.set_jar_edge(t, Some(work));
     assert!(!app.will_switch(t), "asleep: it spawns into the new jar");
-    app.cookies.jar_reseed.insert(t);
-    assert!(!app.will_switch(t), "asleep: a reseed spawns into the cleared jar anyway");
+    app.clear_site_data(work);
+    assert!(!app.will_switch(t), "asleep: it spawns into the cleared jar anyway");
     assert!(app.scoped.pending_sleeps.is_empty(), "the sweeps after each jar change asked nothing of it");
     // A host spawned with Work whose jar is then deleted must head for Default.
     app.remove_remotely_deleted(work);
@@ -454,23 +453,35 @@ fn a_sleeping_tab_never_needs_a_switch_and_a_deleted_jar_switches_to_default() {
 }
 
 #[test]
-fn clearing_a_jar_marks_its_running_tabs_for_a_reseed() {
+fn clearing_a_jar_switches_its_running_tabs() {
     let mut app = App::default();
     let default = default_jar_id(&mut app);
     bind(&mut app, node(1), default, jar::TabCookies::default());
     let work = add_jar(&mut app, "Work");
     bind(&mut app, node(2), work, jar::TabCookies::default());
-    app.clear_jar_cookies(default);
-    assert!(app.cookies.jar_reseed.contains(&node(1)));
-    assert!(!app.cookies.jar_reseed.contains(&node(2)), "another jar's tab keeps its host");
-    app.clear_cookie_state(node(1));
-    assert!(!app.cookies.jar_reseed.contains(&node(1)));
+    app.set_jar_edge(node(2), Some(work));
+    app.clear_site_data(default);
+    assert!(app.will_switch(node(1)));
+    assert!(!app.will_switch(node(2)), "another jar's tab keeps its host");
+    bind(&mut app, node(1), default, jar::TabCookies::default()); // its replacement landed on the new generation
+    assert!(!app.will_switch(node(1)));
 }
 
 /// Lands a fake host of `kind` for tab `id` on `jar`; returns everything it was sent.
 fn land(app: &mut App, id: NodeId, jar: Option<NodeId>, kind: process_manager::ViewKind) -> Vec<HostToView> {
+    let key = jar.map(|jar| jar::ProfileKey { jar, gen: app.cookies.site.gens.current(jar) });
+    land_key(app, id, key, kind)
+}
+
+/// `land` with the key its spawn read when it started.
+fn land_key(
+    app: &mut App,
+    id: NodeId,
+    key: Option<jar::ProfileKey>,
+    kind: process_manager::ViewKind,
+) -> Vec<HostToView> {
     let (mut tab, mut peer) = process_manager::ViewTab::fake(kind);
-    app.seed_landed_host(id, jar.map(|jar| jar::ProfileKey { jar, gen: 0 }), &mut tab);
+    app.seed_landed_host(id, key, &mut tab);
     crate::session_sync::tests::insert_live_tab(app, id, tab, "https://a/");
     peer.sent()
 }
@@ -500,21 +511,22 @@ fn a_host_lands_seeded_with_its_jar_as_it_is_then() {
     assert!(binding(&app, node(2)).unwrap().cookies.baseline.contains_key(&sid_key()));
 }
 
-/// A Clear Cookies while a host starts needs no handling: the host is seeded after it, so it never held what was
-/// cleared, needs no switch, and a cookie the site sets again reaches the jar as any new cookie does.
+/// A Clear Site Data while a host starts leaves it on the generation its spawn read: it is seeded empty (the seed
+/// reads the jar when it lands), its pulls are dropped, and it switches when out of sight. Landing needs no check.
 #[test]
-fn a_clear_during_a_spawn_seeds_the_host_empty() {
+fn a_clear_during_a_spawn_leaves_the_host_on_the_old_generation() {
     let mut app = App::default();
     let key = default_jar_id(&mut app);
     on_default(&mut app, node(1));
     app.apply_pulled_cookies(node(1), SID);
     unbind(&mut app, node(1)); // its host ended
-    app.clear_jar_cookies(key);
-    let sent = land(&mut app, node(3), Some(key), process_manager::ViewKind::Cef);
+    let spawned = jar::ProfileKey { jar: key, gen: app.cookies.site.gens.current(key) };
+    app.clear_site_data(key);
+    let sent = land_key(&mut app, node(3), Some(spawned), process_manager::ViewKind::Cef);
     assert!(seed_in(&sent).is_empty());
-    assert!(!app.cookies.jar_reseed.contains(&node(3)));
-    assert!(app.apply_pulled_cookies(node(3), SID), "set again after the clear");
-    assert_eq!(default_jar(&app).cookies.len(), 1);
+    assert!(!app.apply_pulled_cookies(node(3), SID), "its generation was cleared: dropped");
+    assert!(default_jar(&app).cookies.is_empty());
+    assert!(app.will_switch(node(3)));
 }
 
 /// A jar engine waits for its seed, so one with no jar is still sent an empty one.
@@ -559,7 +571,7 @@ fn a_cleared_jar_is_not_refilled_by_its_old_tabs_pulls() {
     let mut app = App::default();
     on_default(&mut app, node(1));
     let default = default_jar_id(&mut app);
-    app.clear_jar_cookies(default);
+    app.clear_site_data(default);
     assert!(!app.apply_pulled_cookies(node(1), SID), "a host still holding the old cookies: dropped");
     assert!(default_jar(&app).cookies.is_empty());
     app.clear_cookie_state(node(1)); // its replacement host landed

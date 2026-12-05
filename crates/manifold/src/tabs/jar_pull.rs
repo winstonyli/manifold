@@ -59,12 +59,8 @@ pub(crate) fn pull_pending(pulls: &HashMap<NodeId, std::time::Instant>, id: Node
 impl App {
     /// Folds tab `tab_id`'s cookie dump into the jar its host was spawned with (`merge_pull`, through the host's own
     /// binding, `ViewTab::jar`). `false` for a tab with no binding (closed, replaced since it was asked, or never
-    /// landed) or a host whose jar was cleared under it (`jar_reseed`): it still holds the old cookies, and they must
-    /// not refill the cleared jar.
+    /// landed), and whatever `merge_pull` drops.
     pub(crate) fn apply_pulled_cookies(&mut self, tab_id: NodeId, json: &str) -> bool {
-        if self.cookies.jar_reseed.contains(&tab_id) {
-            return false;
-        }
         let Some(mut host) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.jar.take())
         else {
             return false;
@@ -78,9 +74,14 @@ impl App {
 
     /// Merges one cookie dump into `host`'s jar against what `host` is believed to hold (`jar::Jar::merge`), and marks
     /// that jar dirty when it changed (`flush_dirty_jars` saves it) (spec: "Its pulls merge into that jar and save only
-    /// that jar's file"). `false` for a dump that does not parse (logged) or a named jar deleted while the host ran.
+    /// that jar's file"). `false` for a dump that does not parse (logged), a named jar deleted while the host ran, or a
+    /// host on an older generation than its jar's (a Clear Site Data or Make Ephemeral since it spawned): it holds the
+    /// old data, which must not refill the jar. That one check covers running hosts and a host's last pull alike.
     pub(crate) fn merge_pull(&mut self, host: &mut crate::jar::HostJar, json: &str) -> bool {
         let key = host.key.jar;
+        if host.key.gen < self.cookies.site.gens.current(key) {
+            return false;
+        }
         let pulled = match crate::jar::from_json(json) {
             Ok(pulled) => pulled,
             Err(err) => {
@@ -180,8 +181,9 @@ impl App {
 
     /// A new host for tab `id` landed (`handle_tab_spawn_result`): forgets the old host's cookie state, then seeds a jar
     /// engine with its jar as it is now and binds the host to it (`ViewTab::jar`). Sent before anything else, as the
-    /// host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A Clear Cookies
-    /// during the spawn needs no handling: this reads after it, so the host never holds what was cleared.
+    /// host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A Clear Site
+    /// Data during the spawn leaves this host on the old generation (its key was read when the spawn started): its
+    /// pulls are dropped and it switches when out of sight.
     pub(crate) fn seed_landed_host(
         &mut self,
         id: NodeId,

@@ -224,3 +224,111 @@ pub(super) fn sweep_cache_dirs(root: &Path, min_age: Duration) {
         let _ = std::fs::remove_dir_all(&aside);
     }
 }
+
+/// Takes the site-data lock: `dir/lock`, held for as long as the returned file lives. `None` when another Manifold
+/// holds it, or when the folder or file cannot be made (logged).
+pub(crate) fn take_lock_at(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lock")));
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("site data: could not open {}: {e}", dir.join("lock").display());
+            return None;
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => Some(file),
+        Err(std::fs::TryLockError::WouldBlock) => None,
+        Err(std::fs::TryLockError::Error(e)) => {
+            eprintln!("site data: could not lock {}: {e}", dir.join("lock").display());
+            None
+        }
+    }
+}
+
+/// Each jar's profile generation (`ProfileKey::gen`). `gen` is persisted in `gens.json` under the site-data root and
+/// only grows: a Clear Site Data or a Make Ephemeral moves the jar to a new, empty generation, and a host's pull from
+/// an older one is dropped (`App::merge_pull`). `cleared` (memory only) is the floor below which a running host still
+/// holds cleared data, so it switches (`App::will_switch`); an ephemeral toggle bumps without raising it.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Gens {
+    gen: std::collections::HashMap<NodeId, u64>,
+    cleared: std::collections::HashMap<NodeId, u64>,
+}
+
+impl Gens {
+    const FILE: &str = "gens.json";
+
+    /// The generations saved under `root`; empty when there is none or it does not read.
+    pub(crate) fn load(root: Option<&Path>) -> Gens {
+        let Some(path) = root.map(|r| r.join(Self::FILE)) else { return Gens::default() };
+        let gen = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                eprintln!("site data: {} does not read ({e}); generations restart at 0", path.display());
+                std::collections::HashMap::new()
+            }),
+            Err(_) => std::collections::HashMap::new(),
+        };
+        Gens { gen, cleared: std::collections::HashMap::new() }
+    }
+
+    pub(crate) fn current(&self, jar: NodeId) -> u64 {
+        self.gen.get(&jar).copied().unwrap_or(0)
+    }
+
+    /// Whether a host on `key` still holds data its jar's Clear Site Data removed.
+    pub(crate) fn is_cleared(&self, key: crate::jar::ProfileKey) -> bool {
+        key.gen < self.cleared.get(&key.jar).copied().unwrap_or(0)
+    }
+
+    /// Moves `jar` to a new generation and saves the table under `root` (none: memory only).
+    pub(crate) fn bump(&mut self, jar: NodeId, root: Option<&Path>) {
+        *self.gen.entry(jar).or_insert(0) += 1;
+        let Some(root) = root else { return };
+        let path = root.join(Self::FILE);
+        let written = serde_json::to_vec(&self.gen)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| crate::store::atomic::replace(&path, &bytes));
+        if let Err(e) = written {
+            eprintln!("site data: could not save {}: {e}", path.display());
+        }
+    }
+
+    /// `bump`, and every host below the new generation holds cleared data.
+    pub(crate) fn clear(&mut self, jar: NodeId, root: Option<&Path>) {
+        self.bump(jar, root);
+        self.cleared.insert(jar, self.current(jar));
+    }
+}
+
+/// The site-data root and what it holds (`CookieState::site`). Persistent iff `root` is `Some`, which needs the lock:
+/// a second Manifold on the same profile gets `root: None` and reads and writes nothing there.
+#[derive(Default)]
+pub(crate) struct SiteData {
+    pub(crate) root: Option<PathBuf>,
+    _lock: Option<std::fs::File>,
+    pub(crate) gens: Gens,
+}
+
+impl SiteData {
+    /// Locks `dir` and loads its generations. `Some(notice)` when a dir was given and its lock was not taken.
+    pub(crate) fn open(dir: Option<PathBuf>) -> (SiteData, Option<String>) {
+        let Some(dir) = dir else { return (SiteData::default(), None) };
+        let Some(lock) = take_lock_at(&dir) else {
+            let notice =
+                "Sign-ins are not saved in this window: another Manifold holds the profile, or it cannot be locked.";
+            return (SiteData::default(), Some(notice.to_owned()));
+        };
+        let gens = Gens::load(Some(&dir));
+        (SiteData { root: Some(dir), _lock: Some(lock), gens }, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(root: PathBuf) -> SiteData {
+        SiteData { root: Some(root), _lock: None, gens: Gens::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests;

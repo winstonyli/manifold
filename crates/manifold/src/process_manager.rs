@@ -941,7 +941,7 @@ mod job;
 mod prepare;
 pub(crate) use prepare::Prepared;
 use prepare::{prepare_cef, prepare_plain, prepare_webview2};
-mod profiles;
+pub(crate) mod profiles;
 mod reaper;
 mod reenter;
 pub(crate) use reenter::Reenter;

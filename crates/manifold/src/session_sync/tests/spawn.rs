@@ -692,7 +692,7 @@ fn only_jar_view_kinds_switch_when_their_jar_is_cleared() {
         let key = crate::jar::ProfileKey { jar: default, gen: 0 };
         let host = crate::jar::HostJar { key, cookies: crate::jar::TabCookies::default() };
         app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.jar = Some(host);
-        app.cookies.jar_reseed.insert(id);
+        app.clear_site_data(default);
         assert_eq!(app.will_switch(id), JAR_VIEW_KINDS.contains(&kind), "{kind:?}");
     }
 }

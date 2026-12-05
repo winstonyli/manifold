@@ -18,7 +18,7 @@
 //!   two probe users, and each login must land in its own jar's file with the default jar untouched
 //! - `jarswitch`: restarts on perjar's profile (so it needs `perjar` first), moves Alice's tab to Bob with SETJAR and
 //!   SWITCHJARNOW, and its next request must be Bob's
-//! - `switchnow`: (then `switchclear` on its profile) the replacing host of Switch Jar Now and Clear cookies must not
+//! - `switchnow`: (then `switchclear` on its profile) the replacing host of Switch Jar Now and Clear Site Data must not
 //!   start with the old jar's sign-ins (they live in the shared browser process, by profile name), and no pull may write
 //!   them into a jar. A keeper tab on the default jar, first to start, stays open so the browser outlives each replaced host.
 //!
@@ -489,7 +489,7 @@ impl Probe {
         self.step(inst, &["WAITTABS", "QUICKSWITCHOPEN", &typed, "QUICKSWITCHENTER", "WAITTABS"], path)
     }
 
-    /// Switch Jar Now and Clear cookies on a live WebView2 tab: the replacing host must not start with the old jar's
+    /// Switch Jar Now and Clear Site Data on a live WebView2 tab: the replacing host must not start with the old jar's
     /// sign-ins, and no pull may write them into a jar. switchnow: a tab on jar Alice signs in as alice and moves to the
     /// empty jar Bob with SWITCHJARNOW; its reload (at once) and its next /whoami must be signed out. It then signs in as
     /// bob and stays past a 30 s pull. switchclear restarts on that profile (the tab seeded from Bob's jar, so signed in as

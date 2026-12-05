@@ -1,7 +1,7 @@
 //! `%APPDATA%\manifold`, the one folder the app keeps its files in:
 //! `settings.json`, `replica` (`replica_id`), `bookmarks.json`, `history.json`, `tab-history.json`, the session store,
-//! the named sessions, fetched content (`content_dir`) and CEF's throwaway
-//! cache dirs, under `cef-cache`. Every path into it starts from `dir()`
+//! the named sessions, fetched content (`content_dir`), persistent engine profiles (`site_data_dir`) and CEF's
+//! throwaway cache dirs, under `cef-cache`. Every path into it starts from `dir()`
 //! or, for engines, `view_data_dir()`. The user folders outside it come from Windows' Known Folders: Downloads
 //! (`downloads_dir()`, the default download folder) and Pictures (`pictures_dir()`, the screenshot folder).
 
@@ -165,6 +165,12 @@ pub fn jars_dir() -> Option<PathBuf> {
     Some(dir()?.join("jars"))
 }
 
+/// Where persistent engine profiles live, one folder per jar generation, with `gens.json` and the `lock` that makes
+/// one Manifold their owner (`process_manager::profiles::SiteData`).
+pub(crate) fn site_data_dir() -> Option<PathBuf> {
+    Some(dir()?.join("site-data"))
+}
+
 /// Where the page text log and search files live (`search`). `None` like `dir()`.
 pub fn search_dir() -> Option<PathBuf> {
     Some(dir()?.join("search"))
@@ -210,6 +216,7 @@ mod tests {
         assert_eq!(super::webview2_data_dir(), None);
         assert_eq!(super::content_dir(), None);
         assert_eq!(super::jars_dir(), None);
+        assert_eq!(super::site_data_dir(), None);
         assert_eq!(super::pictures_dir(), None);
         assert_eq!(super::downloads_dir(), None);
     }
