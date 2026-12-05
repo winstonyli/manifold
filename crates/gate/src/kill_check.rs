@@ -8,12 +8,12 @@
 //!   (msedgewebview2, CEF renderer and GPU processes) with it. The host's own job cannot fail this case alone: manifold's
 //!   job already ends a direct child, and Windows ends whatever sat in that child's tree.
 //! - `host`: only the host is force-killed and manifold stays up; its subprocesses can only die through the host's own
-//!   job (`Job::assign_self`). A WebView2 host on a saved jar has no job of its own (its browser may serve sibling
-//!   hosts, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so there the instance is killed next and
-//!   its job must end the browser (`owner`).
+//!   job (`Job::assign_self`). A WebView2 host has no job of its own (its folder's browser serves every host on the
+//!   folder, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so there the instance is killed next
+//!   and its job must end the browser (`owner`).
 //!
 //! WebView2 runs each case twice (`sites`): with the instance holding its site-data lock (saved jars, per-jar
-//! folders) and with the stage holding it first (`-unsaved`: every tab InPrivate, each host in its own job).
+//! folders) and with the stage holding it first (`-unsaved`: every tab InPrivate, on the app's one InPrivate folder).
 //!
 //! Process ids are reused, so a process is its id and its creation time: a child belongs to a parent only if it was
 //! created no earlier, and a recorded process counts as alive only if the same id still has the same creation time.
@@ -80,11 +80,11 @@ fn sites(kind: &str) -> &'static [Site] {
     }
 }
 
-/// The process whose kill must end the engine processes: the victim's job, except that a WebView2 host on a saved
-/// profile creates no job of its own (its browser may serve sibling hosts on the folder; plan
-/// `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so its browser dies with the app's job.
-fn owner(kind: &str, site: Site, victim: Victim) -> Victim {
-    if kind == "webview2" && site == Site::Saved {
+/// The process whose kill must end the engine processes: the victim's job, except that a WebView2 host creates no job
+/// of its own (its folder's browser serves sibling hosts; plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md`
+/// D9), so its browser dies with the app's job.
+fn owner(kind: &str, victim: Victim) -> Victim {
+    if kind == "webview2" {
         Victim::Manifold
     } else {
         victim
@@ -159,7 +159,7 @@ fn case(ctx: &Ctx, kind: &str, site: Site, victim: Victim) -> io::Result<()> {
         Victim::Manifold => inst.kill(),
         Victim::Host => terminate(&host),
     }
-    let owner = owner(kind, site, victim);
+    let owner = owner(kind, victim);
     if owner != victim {
         println!("{label}: killing the instance too, whose job owns the engine processes");
         inst.kill();
@@ -210,11 +210,10 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_webview2_browser_dies_with_the_app_and_every_other_engine_with_its_victim() {
-        assert_eq!(owner("webview2", Site::Saved, Victim::Host), Victim::Manifold);
-        assert_eq!(owner("webview2", Site::Unsaved, Victim::Host), Victim::Host);
-        assert_eq!(owner("webview2", Site::Saved, Victim::Manifold), Victim::Manifold);
-        assert_eq!(owner("cef", Site::Saved, Victim::Host), Victim::Host);
+    fn a_webview2_browser_dies_with_the_app_and_every_other_engine_with_its_victim() {
+        assert_eq!(owner("webview2", Victim::Host), Victim::Manifold);
+        assert_eq!(owner("webview2", Victim::Manifold), Victim::Manifold);
+        assert_eq!(owner("cef", Victim::Host), Victim::Host);
     }
 
     #[test]

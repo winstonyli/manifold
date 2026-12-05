@@ -317,6 +317,36 @@ impl Probe {
         Ok(())
     }
 
+    /// `privatetwo`: two InPrivate WebView2 tabs (ephemeral jars) share the app's one InPrivate folder, so one browser
+    /// process, started by the first host. Once that host has closed and exited, the other tab must not have crashed and
+    /// must still load a page.
+    pub(super) fn privatetwo(&self) -> io::Result<()> {
+        self.rm_jars();
+        let mut crashes = None;
+        self.run_on("privatetwo", "webview2", "/whoami?pa", true, |inst, _| {
+            self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
+            let pid = inst.pid();
+            let hosts = || {
+                let all = crate::procs::snapshot();
+                all.iter().filter(|p| p.ppid == pid && p.name.starts_with("manifold-view-webview2")).count()
+            };
+            poll("two WebView2 hosts", RUN_TIMEOUT, || hosts() == 2)?;
+            // NEWTAB leaves focus on the first tab.
+            inst.send("CLOSETAB")?;
+            poll("the first host to exit", RUN_TIMEOUT, || hosts() == 1)?;
+            // One tab is listed now, so NEXTTAB would do nothing: the quick switcher opens it.
+            for line in ["QUICKSWITCHOPEN", "QUICKSWITCHTEXT whoami?b", "QUICKSWITCHENTER", "WAITTABS"] {
+                inst.send(line)?;
+            }
+            self.navigate(inst, "/whoami?pb2")?;
+            crashes = Some(fs::read_to_string(&inst.log)?.matches("view-host crashed").count());
+            Ok(())
+        })?;
+        println!("privatetwo: crash lines after the first host closed: {crashes:?}");
+        check_is("the second InPrivate tab outlived the first host", Some(0), crashes);
+        Ok(())
+    }
+
     /// The app tree's memory once settled: polled until its working set moves less than 2% over 3 s (60 s deadline).
     /// Returns (working set MB, private MB) and the `stress::MEMORY` lines of the last reading.
     fn settled_memory(&self, pid: u32) -> io::Result<((f64, f64), Vec<String>)> {

@@ -31,6 +31,8 @@
 //!   session cookie (WebView2 only in phase 1; CEF's half lands with CEF persistence in phase 2).
 //! - `clear` (`profiles.rs`): Clear Site Data with a tab just closed signs the jar's other tab out and empties its
 //!   `localStorage` when it switches, drops the sid from the jar file, and removes the old generation's folder.
+//! - `privatetwo` (`profiles.rs`): two InPrivate tabs share the app's InPrivate folder's browser; once the first host has
+//!   closed and exited, the second must not crash and must still load.
 //! - `second` (`profiles.rs`): a second app on the same profile runs throwaway: the notice, InPrivate hosts, and the
 //!   `site-data` folders untouched.
 //! - `respawn50` (`profiles.rs`, explicit only: `gate all` skips it): fifty restarts of one tab on a persistent folder,
@@ -322,7 +324,7 @@ impl Probe {
         Ok(())
     }
 
-    /// Slot reuse while the browser lives: tab C (the first host, whose job holds the browser process; started alone first)
+    /// Slot reuse while the browser lives: tab C (started alone first, so its live browser keeps A's folder busy)
     /// stays open; tab A logs in and closes; tab B then takes the lowest free profile name, A's if its folder could be
     /// deleted. A's last pull carries its login into the Default jar, so the jar is cleared (CLEARJAR) before B opens:
     /// B is then seeded with nothing, and a sign-in can only come from the reused profile. NEWTAB leaves focus on C,
@@ -674,7 +676,8 @@ pub(crate) fn jar(ctx: &mut Ctx) -> io::Result<()> {
         guarded("reopen", || p.reopen());
     }
     type Run = fn(&Probe) -> io::Result<()>;
-    let runs: [(&str, Run); 7] = [
+    let runs: [(&str, Run); 8] = [
+        ("privatetwo", Probe::privatetwo),
         ("restore", Probe::restore),
         ("sleepls", Probe::sleepls),
         ("renew", Probe::renew),

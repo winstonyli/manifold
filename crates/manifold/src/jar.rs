@@ -440,7 +440,7 @@ pub(crate) struct CookieState {
     /// older generation than its jar's has its pulls dropped (`App::merge_pull`), and one below the cleared floor
     /// switches (`App::will_switch`).
     pub(crate) site: crate::process_manager::profiles::SiteData,
-    /// A sleep's `PageState` or a swap's `StateSnapshot` waiting for the tab's `Cookies` reply (or its deadline), so
+    /// A sleep's `PageState` or a swap's `StateSnapshot` waiting for the tab's `Pulled` reply (or its deadline), so
     /// the host is not dropped before its last cookies arrive.
     pub(crate) cookie_holds: HashMap<NodeId, (std::time::Instant, crate::tabs::Held)>,
     /// When `jar_pull_all` last ran, for the 30 s pull in `about_to_wait`.

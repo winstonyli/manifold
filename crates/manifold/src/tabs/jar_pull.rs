@@ -11,7 +11,7 @@ pub(crate) enum Held {
     Snapshot(ViewKind),
 }
 
-/// How long a sleep or swap waits for the host's `Cookies` reply before going ahead without it.
+/// How long a sleep or swap waits for the host's `Pulled` reply before going ahead without it.
 const COOKIE_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A `Pull` unanswered this long is given up on, so the next pull may ask again.
@@ -20,8 +20,7 @@ pub(crate) const JAR_PULL_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// The longest a jar a pull changed waits for its pull round to end before it is saved anyway (`flush_dirty_jars`).
 pub(crate) const JAR_FLUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A tab whose last `MAX_SILENT_PULLS` pulls all went unanswered is given up on: its host cannot answer (the WebView2
-/// shared-profile fallback, a CDP error), so it is no longer asked and nothing waits on it.
+/// A tab whose last `MAX_SILENT_PULLS` pulls all went unanswered is given up on: its host cannot answer (a CDP error), so it is no longer asked and nothing waits on it.
 const MAX_SILENT_PULLS: u8 = 3;
 
 /// Records a new `Pull` to `id` and returns whether to send it: not while one is pending, and not once the host
@@ -143,7 +142,7 @@ impl App {
         }
     }
 
-    /// Parks `held` until tab `id`'s pending `Cookies` reply (or `COOKIE_HOLD`), so the host is not dropped before its
+    /// Parks `held` until tab `id`'s pending `Pulled` reply (or `COOKIE_HOLD`), so the host is not dropped before its
     /// last cookies arrive. Hands it back when no pull is pending: act on it now.
     pub(crate) fn hold_for_cookies(&mut self, id: NodeId, held: Held) -> Option<Held> {
         let now = std::time::Instant::now();
@@ -168,7 +167,7 @@ impl App {
     }
 
     /// Forgets everything cookie-related about tab `id`'s host (it closed, or a new host replaces it): its pull
-    /// bookkeeping, its reseed mark and any held answer, which is cancelled, not run against whatever host
+    /// bookkeeping and any held answer, which is cancelled, not run against whatever host
     /// comes next.
     pub(crate) fn clear_cookie_state(&mut self, id: NodeId) {
         if let Some((_, held)) = self.cookies.forget(id) {

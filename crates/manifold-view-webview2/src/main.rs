@@ -49,7 +49,6 @@ use windows::core::{Interface, BOOL, HSTRING};
 use windows::Win32::Foundation::RECT;
 use windows::UI::Composition::ContainerVisual;
 
-use manifold_view_protocol::job;
 use manifold_view_protocol::nav_state::{new_shared_json_body, new_shared_nav_state, new_shared_redirect_content_type};
 
 const DEFAULT_WIDTH: u32 = 1024;
@@ -107,31 +106,12 @@ const NO_PRIVATE_TABS: &str = "This WebView2 runtime cannot open private tabs (n
 const BROWSER_EXIT_WAIT: Duration = Duration::from_millis(1500);
 
 fn main() {
-    // WebView2 spawns its own Chromium-like multi-process tree
-    // (msedgewebview2.exe browser/renderer/GPU processes) that are NOT
-    // direct children of this process in the Windows sense (they're
-    // children of WebView2's own browser-process, a grandchild of us) --
-    // a hard-killed manifold-view-webview2.exe (e.g. an
-    // external `timeout` cutting the whole tree, or a plain force-kill)
-    // leaves those grandchildren running indefinitely, invisible to any
-    // cleanup this process's own `Shutdown` handler could do (it never
-    // gets to run). A Job Object with `KILL_ON_JOB_CLOSE`, assigned to this
-    // process at startup, fixes this generally: Windows terminates every
-    // process still in the job the moment its handle closes, which the OS does
-    // when this process ends on ANY exit path (graceful, crashed, or
-    // force-killed), since it closes all of a dying process's handles.
-    // `assign_self` keeps the job open until then: closing it at the end of
-    // `main` would end this process with exit code 0 and lose how it really
-    // ended (a panic's 101). A failure is said on stderr
-    // (`manifold_view_protocol::job`).
-    // A `Persistent` host makes no job (plan D9): its folder's browser is shared by every host on that folder, so
-    // the first one's exit would kill its siblings' tabs.
+    // No job of this host's own (plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9): every host on one
+    // user-data folder (a saved jar's, or the app's one InPrivate folder) shares that folder's browser process, which
+    // starts in the first host's job, so that job closing would end its siblings' tabs (gate `jar` `twotab`,
+    // `privatetwo`). The host is a member of manifold's kill-on-close job (`assign_child`), and so is the browser it
+    // starts: both end with the app however it ends, and the last host closing lets the browser exit by itself.
     let mode = Mode::from_profile(std::env::var(manifold_view_protocol::host_env::ENV_WEBVIEW2_PROFILE).ok());
-    if matches!(mode, Mode::InPrivate { .. }) {
-        if let Some(job) = job::kill_on_close("view host") {
-            job.assign_self();
-        }
-    }
 
     // Must happen before any window exists (`create_host_window` below is
     // the first one) -- `manifold`'s own main process is DPI-aware for free

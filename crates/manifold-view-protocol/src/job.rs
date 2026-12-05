@@ -1,8 +1,10 @@
 //! A Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: when its last handle closes, Windows ends every
 //! process in it, however the holder ended (a clean exit, a crash, a force-kill), since the OS closes a dying
 //! process's handles. manifold and the gate put each child they spawn in one (`assign_child`), so a view host or a
-//! gate instance dies with its parent; the CEF and WebView2 hosts put themselves in one (`assign_self`), so the
-//! browser processes their engine starts, which join the job as they are created, die with the host. `assign_self`
+//! gate instance dies with its parent; the CEF host puts itself in one (`assign_self`), so the
+//! browser processes its engine starts, which join the job as they are created, die with the host (the WebView2 host
+//! makes none: its folder's browser serves sibling hosts, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md`
+//! D9). `assign_self`
 //! keeps its job open until the process ends, so the host's own exit code survives.
 
 use std::os::windows::io::AsRawHandle;
