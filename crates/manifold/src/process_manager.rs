@@ -913,7 +913,7 @@ pub fn spawn_tab(
     if let Some(owner) = owner_hwnd {
         command.env(host_env::ENV_OWNER_HWND, owner.to_string());
     }
-    // Jar engines wait for the jar (`SetCookies`, sent when the tab lands: `seed_landed_host`) before their first
+    // Jar engines wait for the jar (`Seed`, sent when the tab lands: `seed_landed_host`) before their first
     // navigation.
     if desc.tags.has(Tag::Jars) {
         command.env(host_env::ENV_AWAIT_COOKIES, "1");

@@ -88,9 +88,26 @@ mod cookie_message_tests {
 
     #[test]
     fn the_cookie_messages_round_trip() {
-        assert!(matches!(round_trip(&HostToView::GetCookies), HostToView::GetCookies));
-        assert!(matches!(round_trip(&HostToView::SetCookies("[]".into())), HostToView::SetCookies(s) if s == "[]"));
-        assert!(matches!(round_trip(&ViewToHost::Cookies("[]".into())), ViewToHost::Cookies(s) if s == "[]"));
+        assert!(matches!(round_trip(&HostToView::Pull { last: true }), HostToView::Pull { last: true }));
+        assert!(matches!(round_trip(&HostToView::Seed("{}".into())), HostToView::Seed(s) if s == "{}"));
+        assert!(matches!(
+            round_trip(&ViewToHost::Pulled { last: false, json: "[]".into() }),
+            ViewToHost::Pulled { last: false, json } if json == "[]"
+        ));
+    }
+
+    #[test]
+    fn seed_body_round_trips_and_ignores_unknown_fields() {
+        let body = SeedBody { replace: true, cookies: vec!["c".to_owned()] };
+        let back: SeedBody<String> = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
+        assert!(back.replace && back.cookies == ["c"]);
+        let later: SeedBody<String> = serde_json::from_str(r#"{"replace":false,"cookies":[],"storage":{}}"#).unwrap();
+        assert!(!later.replace && later.cookies.is_empty());
+    }
+
+    #[test]
+    fn seeded_round_trips() {
+        assert!(matches!(round_trip(&ViewToHost::Seeded), ViewToHost::Seeded));
     }
 
     #[test]
@@ -264,11 +281,11 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 16;
+    const RECORDED_FOR_VERSION: u32 = 17;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x6c91_61ca_0401_f37b;
+    const RECORDED_FINGERPRINT: u64 = 0x7eb7_feb1_75ff_99d7;
     const HOST_TO_VIEW_VARIANTS: usize = 24;
-    const VIEW_TO_HOST_VARIANTS: usize = 22;
+    const VIEW_TO_HOST_VARIANTS: usize = 23;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -287,8 +304,8 @@ mod wire_shape_tests {
             HostToView::SetVisible(_) => 7,
             HostToView::GetState => 8,
             HostToView::QueryPageState { .. } => 9,
-            HostToView::SetCookies(_) => 10,
-            HostToView::GetCookies => 11,
+            HostToView::Seed(_) => 10,
+            HostToView::Pull { .. } => 11,
             HostToView::RestoreScroll { .. } => 12,
             HostToView::FindStart { .. } => 13,
             HostToView::FindNext => 14,
@@ -311,7 +328,7 @@ mod wire_shape_tests {
             ViewToHost::NavigationStateChanged { .. } => 1,
             ViewToHost::StateSnapshot => 2,
             ViewToHost::PageState(_) => 3,
-            ViewToHost::Cookies(_) => 4,
+            ViewToHost::Pulled { .. } => 4,
             ViewToHost::Crashed { .. } => 5,
             ViewToHost::OpenTabRequested { .. } => 6,
             ViewToHost::FindResult { .. } => 7,
@@ -329,6 +346,7 @@ mod wire_shape_tests {
             ViewToHost::AskWithdrawn { .. } => 19,
             ViewToHost::Window { .. } => 20,
             ViewToHost::AppKey { .. } => 21,
+            ViewToHost::Seeded => 22,
         }
     }
 
@@ -413,8 +431,8 @@ mod wire_shape_tests {
             HostToView::SetVisible(true),
             HostToView::GetState,
             HostToView::QueryPageState { leave_guard: true },
-            HostToView::SetCookies("[]".into()),
-            HostToView::GetCookies,
+            HostToView::Seed(r#"{"replace":true,"cookies":[]}"#.into()),
+            HostToView::Pull { last: true },
             HostToView::RestoreScroll { x: 3.0, y: 4.0 },
             HostToView::FindStart { text: "needle".into(), match_case: true },
             HostToView::FindNext,
@@ -457,7 +475,7 @@ mod wire_shape_tests {
                 dirty_form: true,
                 leave_guard: Some(true),
             }),
-            ViewToHost::Cookies("[]".into()),
+            ViewToHost::Pulled { last: true, json: "[]".into() },
             ViewToHost::Crashed { reason: "gone".into() },
             ViewToHost::OpenTabRequested { url: "https://example.com".into(), user_gesture: true },
             ViewToHost::FindResult { count: 3, active_index: 1 },
@@ -489,6 +507,7 @@ mod wire_shape_tests {
             ViewToHost::AskWithdrawn { id: 4 },
             ViewToHost::Window { hwnd: 0x1_0000_0042 },
             ViewToHost::AppKey { key: KeyCode::F12, modifiers: modifiers::CONTROL, pressed: true, repeat: false },
+            ViewToHost::Seeded,
         ]
     }
 
@@ -566,6 +585,9 @@ mod wire_shape_tests {
         bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).
         bytes.extend(frames(&[HostToView::QueryPageState { leave_guard: false }]));
+        // `Pull`'s and `Pulled`'s other flag values.
+        bytes.extend(frames(&[HostToView::Pull { last: false }]));
+        bytes.extend(frames(&[ViewToHost::Pulled { last: false, json: "[]".into() }]));
         bytes.extend(frames(&host));
         bytes.extend(frames(&view_kind));
         let actual = fnv1a(&bytes);

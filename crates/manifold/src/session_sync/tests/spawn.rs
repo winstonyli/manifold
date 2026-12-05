@@ -380,7 +380,7 @@ fn the_seed_is_the_first_message_a_muted_tab_gets() {
     app.spawn_tab_async(spawn);
     let mut peers = land_spawns(&mut app);
     let sent = sent(&mut peers[0]);
-    assert!(matches!(sent[0], HostToView::SetCookies(_)));
+    assert!(matches!(sent[0], HostToView::Seed(_)));
     assert!(sent.iter().any(|m| matches!(m, HostToView::SetMuted { muted: true })));
 }
 
@@ -677,7 +677,7 @@ fn only_jar_view_kinds_are_asked_for_cookies() {
     for kind in ViewKind::ALL {
         let (id, mut peer) = live_tab(&mut app, kind, "https://a/");
         app.pull_cookies(id);
-        let asked = sent(&mut peer).iter().any(|m| matches!(m, HostToView::GetCookies));
+        let asked = sent(&mut peer).iter().any(|m| matches!(m, HostToView::Pull { last: false }));
         assert_eq!(asked, JAR_VIEW_KINDS.contains(&kind), "{kind:?}");
     }
 }

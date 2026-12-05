@@ -89,8 +89,8 @@ pub(crate) enum Tag {
     Servo,
     /// Frames arrive as BGRA (CEF, WebView2) rather than RGBA (Servo, WebKit).
     Bgra,
-    /// Takes part in the cookie jar: waits for `SetCookies` before its first navigation (`VIEW_AWAIT_COOKIES`), and
-    /// answers `GetCookies` (spec 2026-10-02-jars-design). A tab on a host without it shows "This view does not use
+    /// Takes part in the cookie jar: waits for `Seed` before its first navigation (`VIEW_AWAIT_COOKIES`), and
+    /// answers `Pull` (spec 2026-10-02-jars-design). A tab on a host without it shows "This view does not use
     /// jars yet".
     Jars,
     /// Opens its own DevTools window on `OpenDevTools`. Servo has no inspector API; WebKit's inspector needs a window

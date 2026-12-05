@@ -14,7 +14,7 @@ use crate::{transport, HostSettings, HostToView};
 pub const ENV_SOCKET_ID: &str = "VIEW_SOCKET_ID";
 /// The URL the first navigation opens.
 pub const ENV_INITIAL_URL: &str = "VIEW_INITIAL_URL";
-/// Set (to anything) for a jar engine: wait for `SetCookies` before the first navigation.
+/// Set (to anything) for a jar engine: wait for `Seed` before the first navigation.
 pub const ENV_AWAIT_COOKIES: &str = "VIEW_AWAIT_COOKIES";
 /// The app's settings at spawn, as `HostSettings::to_hex`; later changes arrive as `HostToView::SetSettings`. The
 /// WebKit host under WSL reads it from its command line, where hex is shell-safe.
@@ -46,7 +46,7 @@ pub const ENV_WEBKIT_TOKEN: &str = "VIEW_TOKEN";
 /// WebKit: the address manifold's listener is on.
 pub const ENV_WEBKIT_HOST_IP: &str = "VIEW_HOST_IP";
 
-/// How long a host started with `ENV_AWAIT_COOKIES` waits for manifold's `SetCookies` before navigating. The seed goes
+/// How long a host started with `ENV_AWAIT_COOKIES` waits for manifold's `Seed` before navigating. The seed goes
 /// out when the UI thread lands the spawn, so a long stall there uses up this wait; a late seed still applies, from the
 /// next load on.
 pub const COOKIE_SEED_WAIT: Duration = Duration::from_secs(5);
@@ -69,7 +69,7 @@ pub struct HostEnv {
 /// which the host's loop must still handle.
 #[derive(Debug, Default)]
 pub struct StartupMessages {
-    /// The `SetCookies` JSON, when it arrived in time.
+    /// The `Seed` JSON, when it arrived in time.
     pub cookies: Option<String>,
     pub first_message: Option<HostToView>,
 }
@@ -89,7 +89,7 @@ impl HostEnv {
         }
     }
 
-    /// For a jar engine, waits up to `COOKIE_SEED_WAIT` for manifold's first message (`SetCookies`, sent first to
+    /// For a jar engine, waits up to `COOKIE_SEED_WAIT` for manifold's first message (`Seed`, sent first to
     /// hosts started with `ENV_AWAIT_COOKIES`). Each time the inbox is empty it calls `idle(deadline)`, which runs the
     /// engine's own loop until a wake (the reader's, after a message) or `deadline`. Any other first message is
     /// returned for the host's loop rather than dropped. Nothing is waited for otherwise.
@@ -116,7 +116,7 @@ impl HostEnv {
             }
         };
         match first {
-            Some(HostToView::SetCookies(json)) => got.cookies = Some(json),
+            Some(HostToView::Seed(json)) => got.cookies = Some(json),
             Some(other) => got.first_message = Some(other),
             None => eprintln!("jar: no seed received"),
         }
@@ -231,12 +231,12 @@ mod tests {
             settings: HostSettings::default(),
         };
         let (tx, rx) = mpsc::channel();
-        tx.send(HostToView::SetCookies("[]".into())).unwrap();
+        tx.send(HostToView::Seed("[]".into())).unwrap();
         let got = env.await_cookies(&rx, |_| {});
         assert_eq!((got.cookies.as_deref(), got.first_message.is_some()), (Some("[]"), false));
-        tx.send(HostToView::GetCookies).unwrap();
+        tx.send(HostToView::Pull { last: false }).unwrap();
         let got = env.await_cookies(&rx, |_| {});
-        assert!(got.cookies.is_none() && matches!(got.first_message, Some(HostToView::GetCookies)));
+        assert!(got.cookies.is_none() && matches!(got.first_message, Some(HostToView::Pull { last: false })));
     }
 
     fn awaiting() -> HostEnv {
@@ -256,7 +256,7 @@ mod tests {
         let got = awaiting().await_cookies(&rx, |deadline| {
             deadlines.push(deadline);
             if deadlines.len() == 3 {
-                tx.send(HostToView::SetCookies("[]".into())).unwrap();
+                tx.send(HostToView::Seed("[]".into())).unwrap();
             }
         });
         assert_eq!(got.cookies.as_deref(), Some("[]"));
@@ -292,9 +292,9 @@ mod tests {
             settings: HostSettings::default(),
         };
         let (tx, rx) = mpsc::channel();
-        tx.send(HostToView::SetCookies("[]".into())).unwrap();
+        tx.send(HostToView::Seed("[]".into())).unwrap();
         let got = env.await_cookies(&rx, |_| {});
         assert!(got.cookies.is_none() && got.first_message.is_none());
-        assert!(matches!(rx.try_recv(), Ok(HostToView::SetCookies(_))), "still queued for the loop");
+        assert!(matches!(rx.try_recv(), Ok(HostToView::Seed(_))), "still queued for the loop");
     }
 }

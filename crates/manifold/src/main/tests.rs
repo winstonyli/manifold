@@ -461,7 +461,11 @@ fn land(app: &mut App, id: NodeId, jar: Option<NodeId>, kind: process_manager::V
 /// The cookies in `sent`'s first message, which must be a seed.
 fn seed_in(sent: &[HostToView]) -> Vec<jar::Cookie> {
     match sent.first() {
-        Some(HostToView::SetCookies(json)) => jar::from_json(json).unwrap(),
+        Some(HostToView::Seed(json)) => {
+            let body: manifold_view_protocol::SeedBody<jar::Cookie> = serde_json::from_str(json).unwrap();
+            assert!(body.replace, "every host is seeded with replace");
+            body.cookies
+        }
         _ => panic!("the host's first message is not a seed"),
     }
 }

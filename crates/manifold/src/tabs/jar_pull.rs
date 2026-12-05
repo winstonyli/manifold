@@ -2,6 +2,7 @@
 //! saving the jars they changed.
 
 use super::*;
+use manifold_view_protocol::SeedBody;
 
 /// An engine answer parked until the tab's cookies arrive (`App::hold_for_cookies`).
 pub(crate) enum Held {
@@ -16,7 +17,7 @@ const COOKIE_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 /// How long quitting waits for the tabs' last `Cookies` replies (`App::final_cookie_pull`).
 const QUIT_PULL_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// A `GetCookies` unanswered this long is given up on, so the next pull may ask again.
+/// A `Pull` unanswered this long is given up on, so the next pull may ask again.
 pub(crate) const JAR_PULL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The longest a jar a pull changed waits for its pull round to end before it is saved anyway (`flush_dirty_jars`).
@@ -26,7 +27,7 @@ pub(crate) const JAR_FLUSH_AFTER: std::time::Duration = std::time::Duration::fro
 /// shared-profile fallback, a CDP error), so it is no longer asked and nothing waits on it.
 const MAX_SILENT_PULLS: u8 = 3;
 
-/// Records a new `GetCookies` to `id` and returns whether to send it: not while one is pending, and not once the host
+/// Records a new `Pull` to `id` and returns whether to send it: not while one is pending, and not once the host
 /// has stayed silent `MAX_SILENT_PULLS` times in a row (`silent` counts the unanswered ones; a reply resets it).
 pub(crate) fn start_pull(
     pulls: &mut HashMap<NodeId, std::time::Instant>,
@@ -50,7 +51,7 @@ pub(crate) fn start_pull(
     true
 }
 
-/// Whether `id` has a `GetCookies` sent less than `JAR_PULL_TIMEOUT` ago and not yet answered.
+/// Whether `id` has a `Pull` sent less than `JAR_PULL_TIMEOUT` ago and not yet answered.
 pub(crate) fn pull_pending(pulls: &HashMap<NodeId, std::time::Instant>, id: NodeId, now: std::time::Instant) -> bool {
     pulls.get(&id).is_some_and(|sent| now.saturating_duration_since(*sent) < JAR_PULL_TIMEOUT)
 }
@@ -123,7 +124,7 @@ impl App {
         }
     }
 
-    /// Asks one jar engine's tab (`Tag::Jars`) for its cookies; the answer arrives as `ViewToHost::Cookies`. Best effort:
+    /// Asks one jar engine's tab (`Tag::Jars`) for its cookies; the answer arrives as `ViewToHost::Pulled`. Best effort:
     /// a host may never answer, so nothing waits on it, and a pull still pending (under `JAR_PULL_TIMEOUT`) is not
     /// stacked.
     pub(crate) fn pull_cookies(&mut self, id: NodeId) {
@@ -131,7 +132,7 @@ impl App {
         if node.tab.kind.has(crate::caps::Tag::Jars)
             && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
         {
-            node.tab.send(&HostToView::GetCookies);
+            node.tab.send(&HostToView::Pull { last: false });
         }
     }
 
@@ -176,7 +177,10 @@ impl App {
         self.clear_cookie_state(id);
         let cookies = jar.and_then(|jar| self.cookies.jars.get(&jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
-            tab.send(&HostToView::SetCookies(serde_json::to_string(cookies).unwrap_or_else(|_| "[]".to_owned())));
+            let body = SeedBody { replace: true, cookies: cookies.iter().collect() };
+            tab.send(&HostToView::Seed(
+                serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":true,"cookies":[]}"#.to_owned()),
+            ));
             crate::jar::TabCookies::seeded(cookies)
         } else {
             crate::jar::TabCookies::default()
@@ -240,7 +244,7 @@ impl App {
                 };
                 let reply = std::iter::from_fn(|| tab.tab.events_rx.try_recv().ok())
                     .filter_map(|msg| match msg {
-                        ViewToHost::Cookies(json) => Some(json),
+                        ViewToHost::Pulled { json, .. } => Some(json),
                         _ => None,
                     })
                     .last();

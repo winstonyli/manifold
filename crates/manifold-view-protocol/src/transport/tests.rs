@@ -241,7 +241,7 @@ fn the_view_inbox_is_bounded_and_loses_nothing() {
         let mut out = MessageChannel::new(host);
         out.send_version().unwrap();
         for i in 0..N {
-            if out.send(&HostToView::SetCookies(format!("{}{i}", "0".repeat(65_530)))).is_err() {
+            if out.send(&HostToView::Seed(format!("{}{i}", "0".repeat(65_530)))).is_err() {
                 return;
             }
             progress.store(i + 1, Ordering::SeqCst);
@@ -262,8 +262,8 @@ fn the_view_inbox_is_bounded_and_loses_nothing() {
     assert!(last < N, "the app wrote all {N} while the engine took none: the inbox is unbounded");
     for i in 0..N {
         match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
-            HostToView::SetCookies(s) => assert_eq!(s.trim_start_matches('0').parse::<usize>().unwrap_or(0), i),
-            _ => panic!("message {i} is not SetCookies"),
+            HostToView::Seed(s) => assert_eq!(s.trim_start_matches('0').parse::<usize>().unwrap_or(0), i),
+            _ => panic!("message {i} is not Seed"),
         }
     }
 }

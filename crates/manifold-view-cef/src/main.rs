@@ -204,13 +204,15 @@ fn main() {
         ..Default::default()
     };
     let browser_settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
-    // Cookie-jar seeding: wait (bounded) for `SetCookies` so the cookies are in place before the first navigation.
+    // Cookie-jar seeding: wait (bounded) for `Seed` so the cookies are in place before the first navigation.
     // Any other first message is kept for the loop below rather than dropped.
     let mut startup = host_env.await_cookies(&rx, idle);
     let mut first_message = startup.first_message.take();
     // Whether this host was seeded with cookies or has reported some (`jar_cookies::JarPull::poll`).
     let mut may_hold_cookies = startup.cookies.is_some_and(|json| jar_cookies::seed(&json) > 0);
-    let mut pull: Option<jar_cookies::JarPull> = None;
+    // The running pull and the `last` its request carried. A newer `Pull` replaces an older one, which is then never
+    // answered: the reaper's final request is always the newest.
+    let mut pull: Option<(bool, jar_cookies::JarPull)> = None;
 
     let browser = browser_host_create_browser_sync(
         Some(&window_info),
@@ -313,8 +315,8 @@ fn main() {
                         let _ = control.send(&m);
                     }
                 }
-                HostToView::SetCookies(json) => may_hold_cookies |= jar_cookies::seed(&json) > 0,
-                HostToView::GetCookies => pull = Some(jar_cookies::start_pull()),
+                HostToView::Seed(json) => may_hold_cookies |= jar_cookies::seed(&json) > 0,
+                HostToView::Pull { last } => pull = Some((last, jar_cookies::start_pull())),
                 HostToView::QueryPageState { leave_guard } => {
                     if let Some(frame) = browser.main_frame() {
                         if let Some(mut message) = process_message_create(Some(&CHECK_PAGE_STATE.into())) {
@@ -432,19 +434,19 @@ fn main() {
             input::send_input(&browser, event, &mut wheel);
         }
 
-        match pull.as_ref().map(|p| p.poll(may_hold_cookies)) {
-            Some(jar_cookies::PullState::Answer(json)) => {
+        match pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies))) {
+            Some((last, jar_cookies::PullState::Answer(json))) => {
                 let n = serde_json::from_str::<Vec<serde_json::Value>>(&json).map_or(0, |v| v.len());
                 eprintln!("jar: reported {n} cookies");
                 may_hold_cookies |= n > 0;
-                let _ = control.send(&ViewToHost::Cookies(json));
+                let _ = control.send(&ViewToHost::Pulled { last, json });
                 pull = None;
             }
-            Some(jar_cookies::PullState::Silent) => {
+            Some((_, jar_cookies::PullState::Silent)) => {
                 eprintln!("jar: no complete cookie read; not answering");
                 pull = None;
             }
-            Some(jar_cookies::PullState::Pending) | None => {}
+            Some((_, jar_cookies::PullState::Pending)) | None => {}
         }
 
         if let Some(m) = nav_state.borrow_mut().take_message() {

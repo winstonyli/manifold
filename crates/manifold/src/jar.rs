@@ -449,7 +449,7 @@ pub(crate) struct CookieState {
     pub(crate) cookie_holds: HashMap<NodeId, (std::time::Instant, crate::tabs::Held)>,
     /// When `jar_pull_all` last ran, for the 30 s pull in `about_to_wait`.
     pub(crate) jar_last_pull: Option<std::time::Instant>,
-    /// Tabs with a `GetCookies` in flight, by tab id. A host may never answer, so an entry expires
+    /// Tabs with a `Pull` in flight, by tab id. A host may never answer, so an entry expires
     /// (`JAR_PULL_TIMEOUT`) instead of blocking the next pull.
     pub(crate) jar_pulls: HashMap<NodeId, std::time::Instant>,
     /// Consecutive unanswered pulls per tab (`tabs::start_pull`).

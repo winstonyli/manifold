@@ -318,7 +318,7 @@ impl Writer {
     /// reads as unresponsive (`REFUSED_BLOCKED_AFTER` passes once the queue is full).
     #[cfg(test)]
     pub(crate) fn wedge(&self) {
-        let big = HostToView::SetCookies("x".repeat(64 * 1024));
+        let big = HostToView::Seed("x".repeat(64 * 1024));
         let deadline = Instant::now() + Duration::from_secs(10);
         while !self.is_unresponsive(Instant::now()) {
             assert!(Instant::now() < deadline, "the writer never wedged: is the engine end being read?");

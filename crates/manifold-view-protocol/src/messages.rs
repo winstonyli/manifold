@@ -278,6 +278,14 @@ pub struct HostSettings {
     pub download_dir: Option<String>,
 }
 
+/// The JSON body of `HostToView::Seed`, generic over the cookie type so each side parses with its own type and its own
+/// `serde_json`. Unknown fields are ignored, so a later body can add one.
+#[derive(Serialize, Deserialize)]
+pub struct SeedBody<C> {
+    pub replace: bool,
+    pub cookies: Vec<C>,
+}
+
 /// Messages sent from the manifold process manager to a view host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[rustfmt::skip]
@@ -310,16 +318,18 @@ pub enum HostToView {
     /// and the host gives up after a few seconds. `leave_guard` (set only when a tab is being closed) also asks
     /// whether the page has a `beforeunload` guard; sleep leaves it off, so no page handler runs.
     QueryPageState { leave_guard: bool },
-    /// Seeds the engine's cookie jar from a JSON array of `jar::Cookie`. Sent once, first, when the app takes in the
+    /// Seeds the engine's cookie jar: a JSON `SeedBody` of `jar::Cookie`s. Sent once, first, when the app takes in the
     /// connected host, to hosts started with `VIEW_AWAIT_COOKIES=1`, which wait for it before their first navigation.
+    /// With `replace` the engine's cookies are cleared first; without it only cookies the profile lacks are added.
     ///
     /// The payload holds cookie values (session credentials): the derived `Debug` would print them, so never format
-    /// this message (or `ViewToHost::Cookies`) with `{:?}`.
-    SetCookies(String),
-    /// Asks for every cookie in the engine's jar; the engine answers with `ViewToHost::Cookies`.
+    /// this message (or `ViewToHost::Pulled`) with `{:?}`.
+    Seed(String),
+    /// Asks for every cookie in the engine's jar; the engine answers with `ViewToHost::Pulled`, echoing `last`.
+    /// `last` marks the reaper's final pull of a closing tab, so its reply can be told from a periodic one in flight.
     /// An engine that cannot answer, or whose read failed or may be incomplete, stays silent: an answer is only ever a
     /// complete read, since a cookie missing from it can be taken as deleted.
-    GetCookies,
+    Pull { last: bool },
     /// Scrolls the page to `(x, y)` once, with retries (`restore_scroll_script`).
     /// Sent after a woken tab's first load.
     RestoreScroll { x: f64, y: f64 },
@@ -688,8 +698,8 @@ pub enum ViewToHost {
     StateSnapshot,
     PageState(PageState),
     /// The engine's whole cookie jar as a JSON array of `jar::Cookie` (name, value, domain, path, expires,
-    /// secure, http_only, same_site), the answer to `HostToView::GetCookies`.
-    Cookies(String),
+    /// secure, http_only, same_site), the answer to `HostToView::Pull`, with the `last` it was asked with.
+    Pulled { last: bool, json: String },
     Crashed { reason: String },
     /// The page asked to open a new tab (`target=_blank`, `window.open()`,
     /// ctrl+click) and the view-host intercepted and cancelled it in
@@ -849,6 +859,9 @@ pub enum ViewToHost {
     /// sees them); `key` is the key as `chord_key` reads it on the host's layout, not the physical key, `modifiers`
     /// are the `modifiers` bits held, `repeat` an auto-repeat press.
     AppKey { key: KeyCode, modifiers: u8, pressed: bool, repeat: bool },
+    /// The wait for `HostToView::Seed` ended, however it ended: applied, timed out or failed. A tab waiting for
+    /// this host's profile to be seeded may start once it arrives.
+    Seeded,
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

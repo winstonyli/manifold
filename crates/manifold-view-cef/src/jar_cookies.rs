@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cef::*;
+use manifold_view_protocol::SeedBody;
 use serde_json::{json, Value};
 
 /// CEF never calls a cookie visitor when the store holds no cookies, so a pull with no callback by then is either
@@ -87,10 +88,11 @@ pub fn cookie_to_json(c: &Cookie) -> Value {
     })
 }
 
-/// Writes the jar's cookies (a JSON array of neutral cookies) into the global cookie manager. Logs counts only.
+/// Writes the jar's cookies (a `SeedBody` of neutral cookies) into the global cookie manager. Logs counts only.
+/// `replace` is ignored: a CEF host's profile starts empty and is seeded once, so replacing and adding are the same.
 /// Returns how many cookies the jar held, set or not: a host seeded with any may hold cookies from then on.
-pub fn seed(jar_json: &str) -> usize {
-    let list = serde_json::from_str::<Vec<Value>>(jar_json).unwrap_or_default();
+pub fn seed(seed_json: &str) -> usize {
+    let list = serde_json::from_str::<SeedBody<Value>>(seed_json).map(|b| b.cookies).unwrap_or_default();
     let Some(manager) = cookie_manager_get_global_manager(None) else {
         eprintln!("jar: no global cookie manager; seeded 0 of {}", list.len());
         return list.len();
@@ -104,19 +106,19 @@ pub fn seed(jar_json: &str) -> usize {
     list.len()
 }
 
-/// Where a `GetCookies` pull stands (`JarPull::poll`).
+/// Where a `Pull` stands (`JarPull::poll`).
 #[derive(Debug, PartialEq)]
 pub enum PullState {
     /// No answer yet: poll again.
     Pending,
-    /// A complete read: send it as `Cookies`.
+    /// A complete read: send it as `Pulled`.
     Answer(String),
     /// No complete read and none coming: send nothing (manifold's pull times out). Never `[]`, which would read as
     /// "every cookie this tab held is gone".
     Silent,
 }
 
-/// A running `GetCookies` pull, filled by the visitor.
+/// A running `Pull`, filled by the visitor.
 pub struct JarPull {
     started: Instant,
     seen: Rc<RefCell<Vec<Value>>>,

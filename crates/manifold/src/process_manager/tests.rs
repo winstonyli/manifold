@@ -130,7 +130,8 @@ fn first_event_after_version(version: u32) -> ViewToHost {
     let (rx, ..) = reader_fed(HostRuntime::Native, move |mut stream| {
         stream.write_all(&version.to_le_bytes()).unwrap();
         // Best effort: on a mismatch the reader may already have hung up.
-        let _ = manifold_view_protocol::MessageChannel::new(stream).send(&ViewToHost::Cookies("[]".into()));
+        let _ = manifold_view_protocol::MessageChannel::new(stream)
+            .send(&ViewToHost::Pulled { last: false, json: "[]".into() });
     });
     rx.recv_timeout(Duration::from_secs(5)).unwrap()
 }
@@ -148,9 +149,12 @@ fn frames_never_queue_on_the_events_channel() {
         for n in 0..100 {
             view_kind.send(&frame(n)).unwrap();
         }
-        view_kind.send(&ViewToHost::Cookies("[]".into())).unwrap();
+        view_kind.send(&ViewToHost::Pulled { last: false, json: "[]".into() }).unwrap();
     });
-    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ViewToHost::Cookies(_)), "a frame came first");
+    assert!(
+        matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ViewToHost::Pulled { .. }),
+        "a frame came first"
+    );
     let newest =
         frame.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().expect("the frames went to the slot");
     assert_eq!(newest.width, 99, "the newest frame wins");
@@ -240,9 +244,9 @@ fn piled_up_frames_union_their_rows() {
             for f in &frames {
                 view_kind.send(f).unwrap();
             }
-            view_kind.send(&ViewToHost::Cookies("[]".into())).unwrap();
+            view_kind.send(&ViewToHost::Pulled { last: false, json: "[]".into() }).unwrap();
         });
-        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ViewToHost::Cookies(_)));
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ViewToHost::Pulled { .. }));
         let newest = frame_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap();
         assert_eq!((newest.width, newest.rows), (width, rows));
     }
@@ -259,7 +263,8 @@ fn an_app_that_stops_draining_never_stops_the_engine() {
         let mut view_kind = manifold_view_protocol::MessageChannel::new(stream);
         view_kind.send_version().unwrap();
         for i in 0..N {
-            if view_kind.send(&ViewToHost::Cookies(format!("{}{i}", "0".repeat(65_530)))).is_err() {
+            if view_kind.send(&ViewToHost::Pulled { last: false, json: format!("{}{i}", "0".repeat(65_530)) }).is_err()
+            {
                 return;
             }
             progress.store(i + 1, Ordering::SeqCst);
@@ -273,7 +278,9 @@ fn an_app_that_stops_draining_never_stops_the_engine() {
     assert_eq!(wrote, N, "the engine stalled after {wrote} of {N} while the app read none: the channel is bounded");
     for i in 0..N {
         match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
-            ViewToHost::Cookies(s) => assert_eq!(s.trim_start_matches('0').parse::<usize>().unwrap_or(0), i),
+            ViewToHost::Pulled { json: s, .. } => {
+                assert_eq!(s.trim_start_matches('0').parse::<usize>().unwrap_or(0), i)
+            }
             _ => panic!("message {i} is not Cookies"),
         }
     }
@@ -284,7 +291,7 @@ fn an_app_that_stops_draining_never_stops_the_engine() {
 #[test]
 fn a_host_speaking_another_protocol_cannot_start_and_says_which_side_to_rebuild() {
     use manifold_view_protocol::{Skew, HOST_FATAL, PROTOCOL_VERSION as V};
-    assert!(matches!(first_event_after_version(V), ViewToHost::Cookies(_)));
+    assert!(matches!(first_event_after_version(V), ViewToHost::Pulled { .. }));
     for host in [V - 1, V + 1] {
         let skew = Skew::between(Some(host), V).unwrap();
         match first_event_after_version(host) {
@@ -1155,7 +1162,7 @@ fn sends_to_a_view_that_stopped_reading_never_block() {
     let (tab, _peer) = ViewTab::fake(ViewKind::Servo);
     let (done_tx, done_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let big = HostToView::SetCookies("x".repeat(64 * 1024));
+        let big = HostToView::Seed("x".repeat(64 * 1024));
         for _ in 0..4096 {
             tab.send(&big);
         }
