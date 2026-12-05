@@ -6,7 +6,7 @@ status: done
 
 Status: built (v1), 2026-10-03: one default jar, WebView2 and CEF only (plan `docs/superpowers/plans/2026-10-02-cookie-jar-v1.md`,
 
-> **Superseded in part by `2026-12-04-page-asks-files-permissions-signin-design.md` (approved 2026-12-04, not yet built):** a jar gets an engine profile per generation, `site-data/<engine>/<jar id>-<gen>/`, so WebView2 tabs of a persistent jar stop running InPrivate and keep localStorage, IndexedDB and the cache; the InPrivate pool ("WebView2 isolation" below) stays only for throwaway tabs. Until that ships, this document describes the built behaviour.
+> **Superseded in part by `2026-12-04-page-asks-files-permissions-signin-design.md` (approved 2026-12-04; phase 1, WebView2, built 2026-12-05):** a jar gets an engine profile per generation, `site-data/<engine>/<jar id>-<gen>/`, so WebView2 tabs of a persistent jar stop running InPrivate and keep localStorage, IndexedDB and the cache; the InPrivate pool ("WebView2 isolation" below) stays only for throwaway tabs. This document still describes CEF until the spec's phase 2.
 
 > **Superseded in part by `2026-10-13-jars-as-cards-design.md` (built 2026-10-14):** jars are cards on the graph, the Default is a card, and one `jar` edge replaces the per-tab field and the group-default snapshot.
 final review fixes in `.superpowers/sdd/2026-10-02-cookie-jar-v1/`). Decisions from the user on 2026-10-02: **persistent per
@@ -16,6 +16,8 @@ jar**; **cookies only for v1**.
 restarts; only cookies persist, through the jar.** Before v1 they kept all of that in the shared user-data folder. Sites that
 keep a login in localStorage (many single-page apps keep a token there) now sign the user out on every restart and on
 every WebView2 sleep and wake (each host has its own in-memory profile, so nothing survives its host).
+
+> **Superseded for WebView2 by `2026-12-04-page-asks-files-permissions-signin-design.md` Part A (phase 1, built 2026-12-05):** a WebView2 tab on a persistent jar runs on that jar generation's own user-data folder, so its site data persists and its jar's tabs share it; only ephemeral and throwaway tabs still run InPrivate. CEF is unchanged until the spec's phase 2.
 Background: `2026-10-02-user-data-survey.md` (what each engine does today). Evidence: spike branch `spike/cookie-bridge`
 (commit 7b6666b, throwaway, not for merge).
 
@@ -130,6 +132,8 @@ the session store does, is the fix if it is needed.
 
 ## WebView2 isolation (spiked 2026-10-02)
 
+> **Superseded for WebView2 by `2026-12-04-page-asks-files-permissions-signin-design.md` Part A (phase 1, built 2026-12-05):** persistent jars now take the per-jar user-data folder this section turned down (one folder per jar generation, under `<profile>\site-data\webview2`); InPrivate, the profile pool and what follows describe ephemeral and throwaway tabs only.
+
 `create_environment` passes a null user-data folder (the shared one next to the exe) and creates tabs with
 `CreateCoreWebView2CompositionController`. The vendored bindings (`webview2-com-sys` 0.39) offer two ways out:
 
@@ -187,7 +191,7 @@ Costs seen on runtime 154.0.4258.53:
 ## Out of scope for v1
 
 localStorage, sessionStorage, IndexedDB, cache, permissions, a jar picker UI, jar nodes drawn in the graph, a "clear
-browsing data" command. Storage has no verified engine-agnostic read or write path.
+browsing data" command. Storage has no verified engine-agnostic read or write path. (WebView2 storage now persists per jar, and Clear Site Data clears it with the cookies: `2026-12-04-page-asks-files-permissions-signin-design.md` Part A.)
 
 ## Open questions
 
@@ -208,11 +212,13 @@ What was built answers some of these; each says so.
   `Local State`; nothing removes them. Still open: a host killed right after `Shutdown` never lets a profile `Delete`
   land, which a host exiting on its own would allow.
 - A tab closed within 30 s of its last cookie change loses that change: there is no pull on close (only every 30 s, before a
-  sleep or swap, and at quit), and never from a host that is gone.
+  sleep or swap, and at quit), and never from a host that is gone. *Superseded (2026-12-05, page-asks phase 1): every
+  ending host gets a last pull on its reaper thread (`process_manager/reaper.rs`).*
 - Pulls are best effort. An unanswered `GetCookies` times out after 10 s and blocks nothing, but a reply that arrives late
   is still merged. After 3 unanswered pulls in a row a tab is not asked again until it respawns, so a WebView2 tab whose CDP
   read keeps failing stops contributing its logins. A WebView2 host that fell back to the shared profile (InPrivate
   unavailable) never answers `GetCookies` and is not seeded, so the jar never absorbs the user's real shared-profile cookies.
+  *Superseded (2026-12-05): there is no fallback; such a host fails its tab (`manifold-view-webview2` `NO_PRIVATE_TABS`).*
 - A CEF host that was seeded but whose store has since emptied (every cookie deleted) never reports the deletions: CEF does
   not call the visitor for an empty store, and a seeded host stays silent rather than answer `[]` (Flow 4).
 - **Known gap: such a silent CEF tab can be retired for good.** A host counts as seeded whenever the jar was non-empty,

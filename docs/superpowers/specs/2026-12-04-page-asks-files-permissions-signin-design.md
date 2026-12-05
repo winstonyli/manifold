@@ -19,6 +19,7 @@ Two parts, one owner: the jar. Part A gives each jar its own on-disk engine prof
     - An in-use badge on a card that is capturing camera, mic or screen.
     - A file card dropped onto the asking tab's card answers its file ask. This is a new `DropEffect` variant with its `hint` text (`card.rs:527-558`).
 - **WebView2 uses a user-data folder per jar generation (d1).** The same shape as CEF, so one deletion step (remove the folder) serves both engines. Rejected: named profiles in one shared folder (lowest memory, one shared browser process, but a second profile shape, a `DeleteProfiles` message to a live host, and deletion waiting for one; its `ICoreWebView2Profile8::Delete` did work in the c3 spike, run `2026-12-04-c3-profile-delete-spike`: `Deleted` in 57 ms, folder gone in 1.0 s with the next generation live, the name then not re-creatable at once, 0x8007012F), and no generations with Clear Site Data clearing in place (novel; CEF has no all-origins storage clear, and live tabs keep data in memory).
+- **Phase 1's deviations** from this spec (WebView2 profiles, the cookie rules, the sweep, graceful exit and Clear Site Data) are recorded in the phase-1 plan's Decisions: `docs/superpowers/plans/2026-12-04-page-asks-phase1.md`.
 - **One CEF host per jar (b1).** Chromium lets one process use a CEF root, so further CEF tabs of a jar open as more browsers in the first tab's host process, each still its own tab with its own frame stream and connection. A crash of that process takes down every CEF tab of the jar; this reverses devlog:355's "one process per tab" for CEF tabs of one jar. Rejected: the first tab owning the root with later tabs throwaway (signs them out of localStorage and IndexedDB sites), profiles on WebView2 only (CEF sleep and restart still sign out), spilling a second tab to WebView2 (novel; overrides the chosen engine).
 
 ## What the engines do today
@@ -168,14 +169,14 @@ The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popu
 ## Risks and what the first task settles
 
 - **Stale-profile deletion.** First task: bump a jar's generation with one tab live, check the tab lands on the new profile and the old folder goes once the old host ends (folder removal on both engines, including while the engine's own processes are still exiting).
-- **Frame file per spawn.** Moving the kill to a reaper thread rests on it; first task: respawn one tab 50 times with the reaper on, and check no host loses its frame file.
-- **Graceful exit.** Whether 2 s is enough for LevelDB to flush on a busy machine. First task: write a localStorage key, end the host, start a new one, read it back, 20 times.
+- **Frame file per spawn.** Moving the kill to a reaper thread rests on it; first task: respawn one tab 50 times with the reaper on, and check no host loses its frame file. Phase 1: run `2026-12-05-respawn50` (`gate jar` `respawn50`), 50 of 50 landed live, no frame file left.
+- **Graceful exit.** Whether 2 s is enough for LevelDB to flush on a busy machine. First task: write a localStorage key, end the host, start a new one, read it back, 20 times. Phase 1: run `2026-12-05-p1-t8-reopen20` (`gate jar` `reopen`, `ROUNDS=20`), every round and the sibling round read back.
 - **CEF singleton behaviour** is a code comment, not a test. Phase 2's first task: start a second CEF process on a held root and record what happens.
 - **Disk.** Profiles keep HTTP cache; the cap bounds it per jar, and many jars multiply it. Measure one jar's folder after a day's use.
-- **Memory.** Each jar with live tabs runs its own browser process on both engines (b1, d1). Phase 1 measures WebView2's total working set with three jars live against one jar with three tabs.
+- **Memory.** Each jar with live tabs runs its own browser process on both engines (b1, d1). Phase 1 measures WebView2's total working set with three jars live against one jar with three tabs: run `2026-12-05-p1-memory` (`gate jar` `memory`; numbers in `docs/devlog.md`).
 - **Pull payload.** Every pull carries the top frame's storage. Phase 2's first task: measure one storage-heavy site's localStorage and the 30 s pull cost; if it is large, the fallback is a flag on `Pull`, the shape round 4 cut.
 - **Engine auth cache.** Part B leans on WebView2 and CEF reusing an answered HTTP challenge; the phase-3 spike checks it.
-- **Liveness** rules are in Part A; a first host that never reports its first navigation keeps joiners unspawned until it ends, bounded by the spawn timeout.
+- **Liveness** rules are in Part A; a first host that never reports its first navigation keeps joiners unspawned until it ends. The spawn timeout bounds only the wait for it to land: a host that hangs after landing keeps them waiting until the user closes it (PARKED "Post-landing deadline on `Seating.first`").
 
 ## End-state fit
 
