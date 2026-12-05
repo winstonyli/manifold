@@ -18,15 +18,15 @@ use std::rc::Rc;
 use manifold_view_protocol::{select_answer_script, select_message, Answer, Ask, AskTable, DialogKind, SELECT_SCRIPT};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7,
-    ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_4, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
-    COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
-    COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM,
+    ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_4,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD, COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM,
 };
 use webview2_com::{
     take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler,
     FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler, FrameDestroyedEventHandler,
     FrameNavigationStartingEventHandler, FrameWebMessageReceivedEventHandler, NavigationStartingEventHandler,
-    ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler,
+    PermissionRequestedEventHandler, ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler,
 };
 use windows::core::{Interface, HSTRING, PWSTR};
 
@@ -267,4 +267,18 @@ pub fn withdraw_all(asks: &Asks) {
             complete((args, deferral), answer);
         }
     }
+}
+
+/// Keeps the engine from saving a permission answer in its profile (`SavesInProfile(false)`): in a `Persistent`
+/// profile a saved answer would outlive manifold's own record of it. The decision stays `Default`, the engine's own
+/// prompt-free answer, until phase 3 answers from the jar. Registered in both modes.
+pub fn deny_engine_permission_saving(webview: &ICoreWebView2) {
+    let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        if let Some(args) = args.and_then(|a| a.cast::<ICoreWebView2PermissionRequestedEventArgs3>().ok()) {
+            let _ = unsafe { args.SetSavesInProfile(false) };
+        }
+        Ok(())
+    }));
+    let mut token = Default::default();
+    let _ = unsafe { webview.add_PermissionRequested(&handler, &mut token) };
 }

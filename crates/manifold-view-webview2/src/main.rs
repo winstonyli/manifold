@@ -37,13 +37,13 @@ use manifold_view_protocol::wake::WakeEvent;
 use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, SeedBody, ViewToHost};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller3,
-    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2Settings3,
-    ICoreWebView2_8, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2Environment5,
+    ICoreWebView2Settings3, ICoreWebView2_8, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
 use webview2_com::{
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
-    CreateCoreWebView2CompositionControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    ExecuteScriptCompletedHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, BrowserProcessExitedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, CreateCoreWebView2CompositionControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING};
 use windows::Win32::Foundation::RECT;
@@ -82,6 +82,30 @@ fn log_process_failures(webview: &webview2_com::Microsoft::Web::WebView2::Win32:
     }
 }
 
+/// How this host keeps its site data (plan D7): `InPrivate` in the in-memory profile manifold names in
+/// `VIEW_WEBVIEW2_PROFILE`, one no other live host uses; else `Persistent`, in the default profile of the user-data
+/// folder manifold names, which one jar generation owns and its tabs share.
+#[derive(Debug, PartialEq)]
+enum Mode {
+    InPrivate { profile: String },
+    Persistent,
+}
+
+impl Mode {
+    fn from_profile(profile: Option<String>) -> Mode {
+        profile.map_or(Mode::Persistent, |profile| Mode::InPrivate { profile })
+    }
+}
+
+/// Why an InPrivate host cannot start on an old runtime; it never falls back to the shared profile, whose cookies are
+/// the user's.
+const NO_PRIVATE_TABS: &str = "This WebView2 runtime cannot open private tabs (needs Environment10)";
+
+/// How long a `Persistent` host's `Shutdown` waits for its folder's browser to exit (`BrowserProcessExited`), so the
+/// folder is free for a sweep or the next generation's host. Best effort: the event fires only after a folder's last
+/// host, and the browser can outlive it by seconds.
+const BROWSER_EXIT_WAIT: Duration = Duration::from_millis(1500);
+
 fn main() {
     // WebView2 spawns its own Chromium-like multi-process tree
     // (msedgewebview2.exe browser/renderer/GPU processes) that are NOT
@@ -100,8 +124,13 @@ fn main() {
     // `main` would end this process with exit code 0 and lose how it really
     // ended (a panic's 101). A failure is said on stderr
     // (`manifold_view_protocol::job`).
-    if let Some(job) = job::kill_on_close("view host") {
-        job.assign_self();
+    // A `Persistent` host makes no job (plan D9): its folder's browser is shared by every host on that folder, so
+    // the first one's exit would kill its siblings' tabs.
+    let mode = Mode::from_profile(std::env::var(manifold_view_protocol::host_env::ENV_WEBVIEW2_PROFILE).ok());
+    if matches!(mode, Mode::InPrivate { .. }) {
+        if let Some(job) = job::kill_on_close("view host") {
+            job.assign_self();
+        }
     }
 
     // Must happen before any window exists (`create_host_window` below is
@@ -199,17 +228,20 @@ fn main() {
         composition::create_composition_target(hwnd, DEFAULT_WIDTH, DEFAULT_HEIGHT),
     );
 
-    let environment = or_exit(&mut control, "create its environment", create_environment());
-    let (comp_controller, controller, webview, in_private) = or_exit(
-        &mut control,
-        "create its controller",
-        retry_while_busy(
-            PROFILE_RELEASE_WAIT,
-            PROFILE_RETRY_PAUSE,
-            |until| wake.wait(until),
-            || create_composition_controller(environment.clone(), hwnd),
-        ),
+    let environment = or_exit(&mut control, "create its environment", create_environment(&mode));
+    let browser_exited = watch_browser_exit(&environment);
+    let created = retry_while_busy(
+        PROFILE_RELEASE_WAIT,
+        PROFILE_RETRY_PAUSE,
+        |until| wake.wait(until),
+        || create_composition_controller(environment.clone(), hwnd, &mode),
     );
+    let (comp_controller, controller, webview) = match created {
+        Err(webview2_com::Error::CallbackError(reason)) if reason == NO_PRIVATE_TABS => {
+            exit_fatal(&mut control, NO_PRIVATE_TABS)
+        }
+        created => or_exit(&mut control, "create its controller", created),
+    };
     unsafe {
         or_exit(
             &mut control,
@@ -318,6 +350,7 @@ fn main() {
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
     let asks = ask::register(&webview);
+    ask::deny_engine_permission_saving(&webview);
     // Best-effort -- an `ICoreWebView2_28`/`ICoreWebView2Environment15`-less
     // WebView2 Runtime just means this tab's find bar never reports results.
     let find_state = find::register(&environment, &webview).ok();
@@ -337,7 +370,7 @@ fn main() {
     let mut startup = host_env.await_cookies(&rx, |deadline| wake.wait(deadline));
     if host_env.await_cookies {
         let outcome = match &startup.cookies {
-            Some(json) => seed_cookies(&webview, in_private, json),
+            Some(json) => seed_cookies(&webview, json),
             None => jar_cdp::SeedOutcome::TimedOut,
         };
         jar_cdp::seed_done(outcome, |m| {
@@ -453,44 +486,38 @@ fn main() {
                 // `seed_cookies` runs a nested message loop whose handlers may fill cells this turn already read,
                 // so the next wait returns at once instead of sleeping until the device check.
                 HostToView::Seed(json) => {
-                    let outcome = seed_cookies(&webview, in_private, &json);
+                    let outcome = seed_cookies(&webview, &json);
                     jar_cdp::seed_done(outcome, |m| {
                         let _ = control.send(&m);
                     });
                     wake.set();
                 }
                 HostToView::Pull { last } => {
-                    // On the shared profile the answer would hold the user's real cookies, and an empty answer
-                    // would read as a logout: say nothing.
-                    if in_private {
-                        let slot = pending_cookies.clone();
-                        let handler =
-                            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
-                                // A failed or unreadable read sends nothing: an answer of `[]` would read as a
-                                // logout of every cookie this tab held. Manifold's pull just times out.
-                                let json = error
-                                    .ok()
-                                    .and_then(|_| serde_json::from_str::<serde_json::Value>(&result.to_string()).ok())
-                                    .and_then(|parsed| jar_cdp::jar_from_cdp(&parsed));
-                                match json {
-                                    Some(json) => {
-                                        let n = serde_json::from_str::<Vec<serde_json::Value>>(&json)
-                                            .map_or(0, |v| v.len());
-                                        eprintln!("jar: reported {n} cookies");
-                                        slot.borrow_mut().complete(last, Some(json));
-                                    }
-                                    None => eprintln!("jar: Network.getAllCookies failed; not answering"),
-                                }
-                                Ok(())
-                            }));
-                        let _ = unsafe {
-                            webview.CallDevToolsProtocolMethod(
-                                &HSTRING::from("Network.getAllCookies"),
-                                &HSTRING::from("{}"),
-                                &handler,
-                            )
-                        };
-                    }
+                    let slot = pending_cookies.clone();
+                    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
+                        // A failed or unreadable read sends nothing: an answer of `[]` would read as a
+                        // logout of every cookie this tab held. Manifold's pull just times out.
+                        let json = error
+                            .ok()
+                            .and_then(|_| serde_json::from_str::<serde_json::Value>(&result.to_string()).ok())
+                            .and_then(|parsed| jar_cdp::jar_from_cdp(&parsed));
+                        match json {
+                            Some(json) => {
+                                let n = serde_json::from_str::<Vec<serde_json::Value>>(&json).map_or(0, |v| v.len());
+                                eprintln!("jar: reported {n} cookies");
+                                slot.borrow_mut().complete(last, Some(json));
+                            }
+                            None => eprintln!("jar: Network.getAllCookies failed; not answering"),
+                        }
+                        Ok(())
+                    }));
+                    let _ = unsafe {
+                        webview.CallDevToolsProtocolMethod(
+                            &HSTRING::from("Network.getAllCookies"),
+                            &HSTRING::from("{}"),
+                            &handler,
+                        )
+                    };
                 }
                 HostToView::QueryPageState { leave_guard } => {
                     let pending = pending_page_state.clone();
@@ -570,6 +597,12 @@ fn main() {
                     ask::withdraw_all(&asks);
                     unsafe {
                         let _ = controller.Close();
+                    }
+                    if mode == Mode::Persistent {
+                        let deadline = std::time::Instant::now() + BROWSER_EXIT_WAIT;
+                        while !browser_exited.get() && std::time::Instant::now() < deadline {
+                            wake.wait(deadline);
+                        }
                     }
                     return;
                 }
@@ -786,8 +819,8 @@ fn or_exit<T, E: Into<webview2_com::Error>>(
 /// The environment over the user-data folder manifold names in `VIEW_WEBVIEW2_USER_DATA`, shared by its WebView2 hosts
 /// and no other manifold's (`process_manager::webview2_user_data`); WebView2's default, `<this exe>.WebView2`, when run
 /// alone.
-fn create_environment() -> webview2_com::Result<ICoreWebView2Environment> {
-    let options = scheme::environment_options().map_err(webview2_com::Error::WindowsError)?;
+fn create_environment(mode: &Mode) -> webview2_com::Result<ICoreWebView2Environment> {
+    let options = scheme::environment_options(mode).map_err(webview2_com::Error::WindowsError)?;
     let user_data = std::env::var_os(manifold_view_protocol::host_env::ENV_WEBVIEW2_USER_DATA)
         .map(|dir| windows::core::HSTRING::from(dir.as_os_str()));
     let (tx, rx) = mpsc::channel();
@@ -812,14 +845,9 @@ fn create_environment() -> webview2_com::Result<ICoreWebView2Environment> {
 }
 
 /// Seeds the profile from a `SeedBody` of neutral cookies, following `jar_cdp::seed_plan`; every call is awaited.
-/// Only into an InPrivate tab: seeding the shared profile would write into the user's real cookies. Never logs cookie
-/// values.
-fn seed_cookies(webview: &ICoreWebView2, in_private: bool, seed_json: &str) -> jar_cdp::SeedOutcome {
+/// Either mode's profile is the jar's own (`Mode`). Never logs cookie values.
+fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> jar_cdp::SeedOutcome {
     use jar_cdp::SeedOutcome::{Applied, Failed};
-    if !in_private {
-        eprintln!("jar: not seeding the shared profile");
-        return Failed;
-    }
     let Ok(raw) = serde_json::from_str::<SeedBody<serde_json::Value>>(seed_json) else {
         eprintln!("jar: unreadable seed");
         return Failed;
@@ -882,7 +910,7 @@ fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<Strin
     res.ok().and_then(|_| out.take())
 }
 
-/// Returns `(comp_controller, controller, webview, in_private)` -- `comp_controller`
+/// Returns `(comp_controller, controller, webview)` -- `comp_controller`
 /// (`ICoreWebView2CompositionController`) is used for `SendMouseInput`/
 /// `SetRootVisualTarget`; `controller` (`ICoreWebView2Controller`) for
 /// bounds/visibility/zoom/focus exactly as before (the object
@@ -890,37 +918,37 @@ fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<Strin
 /// interfaces); `webview`
 /// (`ICoreWebView2`) for navigation/events/keyboard input, also unchanged.
 ///
-/// The controller is InPrivate (an in-memory profile, so the jar is the only source of cookies) in the profile
-/// manifold names in `VIEW_WEBVIEW2_PROFILE`, one no other live host uses, so no two tabs share a cookie store
-/// (`manifold_<pid>` if it is unset). If the runtime
-/// lacks `ICoreWebView2Environment10` or the options fail, it falls back to the shared profile and `in_private`
-/// is `false`; callers must then neither seed nor report cookies.
+/// `InPrivate`: an in-memory profile named by manifold, one no other live host uses, so no two tabs share a cookie
+/// store. A runtime without `ICoreWebView2Environment10`, or options that fail, is `CallbackError(NO_PRIVATE_TABS)`:
+/// there is no fallback to the shared profile. `Persistent`: the folder's default profile.
 fn create_composition_controller(
     environment: ICoreWebView2Environment,
     parent: windows::Win32::Foundation::HWND,
-) -> webview2_com::Result<(ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2, bool)> {
-    let environment3: ICoreWebView2Environment3 = environment.cast().map_err(webview2_com::Error::WindowsError)?;
-    let private_options = environment.cast::<ICoreWebView2Environment10>().and_then(|env10| unsafe {
-        let options = env10.CreateCoreWebView2ControllerOptions()?;
-        options.SetIsInPrivateModeEnabled(true)?;
-        // Hosts share one browser process (one user-data folder), and InPrivate controllers of one profile share one
-        // in-memory cookie store. A profile per live host gives each tab its own store, as a CEF tab has. Manifold
-        // reuses names from a small pool (WebView2 remembers every profile name in `Local State`) and deletes the
-        // directory a profile leaves (`process_manager::claim_webview2_slot`).
-        let name = std::env::var(manifold_view_protocol::host_env::ENV_WEBVIEW2_PROFILE)
-            .unwrap_or_else(|_| format!("manifold_{}", std::process::id()));
-        options.SetProfileName(&HSTRING::from(name.as_str()))?;
-        eprintln!("jar: InPrivate profile {name}");
-        Ok((env10, options))
-    });
-    let private_options = match private_options {
-        Ok(p) => Some(p),
-        Err(_) => {
-            eprintln!("jar: InPrivate unavailable, using the shared profile");
+    mode: &Mode,
+) -> webview2_com::Result<(ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2)> {
+    let private_options = match mode {
+        Mode::InPrivate { profile } => {
+            let options = environment.cast::<ICoreWebView2Environment10>().and_then(|env10| unsafe {
+                let options = env10.CreateCoreWebView2ControllerOptions()?;
+                options.SetIsInPrivateModeEnabled(true)?;
+                // Hosts share one browser process (one user-data folder), and InPrivate controllers of one profile
+                // share one in-memory cookie store. A profile per live host gives each tab its own store, as a CEF
+                // tab has. Manifold reuses names from a small pool (WebView2 remembers every profile name in `Local
+                // State`) and deletes the directory a profile leaves (`process_manager::claim_webview2_slot`).
+                options.SetProfileName(&HSTRING::from(profile.as_str()))?;
+                Ok((env10, options))
+            });
+            let options = options.map_err(|_| webview2_com::Error::CallbackError(NO_PRIVATE_TABS.to_string()))?;
+            eprintln!("jar: InPrivate profile {profile}");
+            Some(options)
+        }
+        Mode::Persistent => {
+            let folder = std::env::var(manifold_view_protocol::host_env::ENV_WEBVIEW2_USER_DATA).unwrap_or_default();
+            eprintln!("jar: persistent profile {folder}");
             None
         }
     };
-    let in_private = private_options.is_some();
+    let environment3: ICoreWebView2Environment3 = environment.cast().map_err(webview2_com::Error::WindowsError)?;
     let (tx, rx) = mpsc::channel();
     CreateCoreWebView2CompositionControllerCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| unsafe {
@@ -943,7 +971,23 @@ fn create_composition_controller(
     let comp_controller = webview2_com::wait_with_pump(rx)??;
     let controller: ICoreWebView2Controller = comp_controller.cast().map_err(webview2_com::Error::WindowsError)?;
     let webview = unsafe { controller.CoreWebView2() }?;
-    Ok((comp_controller, controller, webview, in_private))
+    Ok((comp_controller, controller, webview))
+}
+
+/// Set once the environment's browser process exits (`BrowserProcessExited`, `ICoreWebView2Environment5`); stays
+/// `false` on a runtime without it, so `Shutdown` waits out `BROWSER_EXIT_WAIT`.
+fn watch_browser_exit(environment: &ICoreWebView2Environment) -> Rc<std::cell::Cell<bool>> {
+    let exited = Rc::new(std::cell::Cell::new(false));
+    if let Ok(environment5) = environment.cast::<ICoreWebView2Environment5>() {
+        let flag = exited.clone();
+        let handler = BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
+            flag.set(true);
+            Ok(())
+        }));
+        let mut token = Default::default();
+        let _ = unsafe { environment5.add_BrowserProcessExited(&handler, &mut token) };
+    }
+    exited
 }
 
 fn resize_controller(controller: &ICoreWebView2Controller, root_visual: &ContainerVisual, width: u32, height: u32) {
@@ -958,6 +1002,24 @@ fn resize_controller(controller: &ICoreWebView2Controller, root_visual: &Contain
 mod tests {
     use super::{missing_runtime_reason, retry_while_busy, startup_failure, ERROR_BUSY};
     use std::time::Duration;
+
+    #[test]
+    fn mode_from_env() {
+        assert_eq!(super::Mode::from_profile(Some("p3".into())), super::Mode::InPrivate { profile: "p3".into() });
+        assert_eq!(super::Mode::from_profile(None), super::Mode::Persistent);
+    }
+
+    #[test]
+    fn persistent_options_cap_the_disk_cache() {
+        let args = |mode: &super::Mode| unsafe {
+            let options = crate::scheme::environment_options(mode).unwrap();
+            let mut raw = windows::core::PWSTR::null();
+            options.AdditionalBrowserArguments(&mut raw).unwrap();
+            webview2_com::take_pwstr(raw)
+        };
+        assert!(args(&super::Mode::Persistent).contains("--disk-cache-size=67108864"));
+        assert!(!args(&super::Mode::InPrivate { profile: "p".into() }).contains("--disk-cache-size"));
+    }
 
     fn error(code: windows::core::HRESULT) -> webview2_com::Error {
         webview2_com::Error::WindowsError(windows::core::Error::from(code))

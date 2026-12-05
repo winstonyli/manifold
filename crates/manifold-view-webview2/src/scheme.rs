@@ -27,8 +27,8 @@ use manifold_pages::{CONTENT_TYPE, SCHEME as SCHEME_NAME};
 /// Builds the `ICoreWebView2EnvironmentOptions` that `create_environment`
 /// passes to `CreateCoreWebView2EnvironmentWithOptions`, with the
 /// `"manifold"` custom scheme registered on it. Called once, before the
-/// environment exists.
-pub fn environment_options() -> windows::core::Result<ICoreWebView2EnvironmentOptions> {
+/// environment exists. A `Persistent` host's disk cache is capped at 64 MB, since its folder outlives the tab.
+pub fn environment_options(mode: &crate::Mode) -> windows::core::Result<ICoreWebView2EnvironmentOptions> {
     let scheme_registration = CoreWebView2CustomSchemeRegistration::new(SCHEME_NAME.to_string());
     unsafe {
         scheme_registration.set_has_authority_component(true);
@@ -43,6 +43,9 @@ pub fn environment_options() -> windows::core::Result<ICoreWebView2EnvironmentOp
     let options = CoreWebView2EnvironmentOptions::default();
     unsafe {
         options.set_scheme_registrations(vec![Some(scheme_registration)]);
+        if *mode == crate::Mode::Persistent {
+            options.set_additional_browser_arguments("--disk-cache-size=67108864".to_string());
+        }
     }
     Ok(options.into())
 }
