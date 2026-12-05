@@ -17,10 +17,7 @@ impl App {
         // What the tab was started with, its trees included, is what it lands with (`seed_landing`).
         let trees = self.spawns.spawning.remove(&id).map(|snap| snap.trees).unwrap_or_default();
         let remote = self.spawns.remote_in_flight.remove(&id);
-        self.spawns.tab_spawns_in_flight = self.spawns.tab_spawns_in_flight.saturating_sub(1);
-        if self.spawns.tab_spawns_in_flight == 0 {
-            self.spawns.tabs_spawned_waiters.release();
-        }
+        self.spawns.count_down(1);
         // Spawned for a session that's since been replaced: dropping the
         // `ViewTab` shuts its view host down. See `session_generation`.
         if generation != self.spawns.session_generation {
@@ -64,7 +61,7 @@ impl App {
         }
         match result {
             Ok(mut tab) => {
-                self.seed_landed_host(id, jar, &mut tab);
+                self.seed_landed_host(id, jar, &purpose, &mut tab);
                 let is_focused = match purpose {
                     SpawnPurpose::Root => true,
                     SpawnPurpose::New | SpawnPurpose::Split => false,

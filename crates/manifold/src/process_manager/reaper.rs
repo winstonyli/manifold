@@ -13,6 +13,8 @@ pub(super) const HOST_EXIT_WAIT: Duration = Duration::from_secs(2);
 /// What a reaper hands back once joined (`join_reapers`): the host's last pull, with the binding it merges through.
 pub(crate) struct Ended {
     pub last: Option<(crate::jar::HostJar, String)>,
+    /// The host's persistent profile lease, `ending` until `App::apply_done` has merged `last` and drops it.
+    pub lease: Option<profiles::ProfileLease>,
 }
 
 /// Every host-ending thread, Tcp hosts included. Folder removals and sweeps are on `CACHE_REMOVALS`.
@@ -29,6 +31,7 @@ pub(super) struct Ending {
     cache_dir: Option<PathBuf>,
     profile_slot: Option<usize>,
     jar: Option<crate::jar::HostJar>,
+    lease: Option<profiles::ProfileLease>,
     /// Read before anything is sent: a stuck host is neither pulled nor waited for.
     stuck: bool,
 }
@@ -45,6 +48,7 @@ impl Ending {
             cache_dir: tab.cache_dir.take(),
             profile_slot: tab.profile_slot.take(),
             jar: tab.jar.take(),
+            lease: tab.lease.take(),
             stuck,
         }
     }
@@ -87,7 +91,7 @@ impl Ending {
         if let Some(dir) = self.cache_dir.take() {
             remove_cache_dir(dir, self.profile_slot.take());
         }
-        Ended { last }
+        Ended { last, lease: self.lease.take() }
     }
 
     /// The answer to `Pull { last: true }`, until `deadline` or the host's end closes. A `Pulled { last: false }` (a
@@ -140,6 +144,9 @@ impl ViewTab {
         }
         // Read before `shutdown`, after which a writer never reads as unresponsive.
         let stuck = self.writer.is_unresponsive(Instant::now());
+        if let Some(lease) = &mut self.lease {
+            lease.end();
+        }
         if self.child.is_none() {
             self.writer.shutdown();
             return;
@@ -156,7 +163,7 @@ impl ViewTab {
     #[cfg(test)]
     pub(crate) fn end_for_test(&mut self) -> Ended {
         self.end();
-        Ended { last: None }
+        Ended { last: None, lease: self.lease.take() }
     }
 }
 

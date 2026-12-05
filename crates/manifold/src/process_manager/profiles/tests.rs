@@ -52,3 +52,44 @@ fn open_without_the_lock_is_throwaway_with_one_notice() {
     let (site, notice) = SiteData::open(Some(dir.clone()));
     assert_eq!((site.root.as_deref(), notice), (Some(dir.as_path()), None));
 }
+
+#[test]
+fn profile_dir_is_root_webview2_jar_gen() {
+    let root = std::path::Path::new("site");
+    let key = ProfileKey { jar: node(4), gen: 2 };
+    assert_eq!(profile_dir(root, key), root.join("webview2").join(format!("{}-2", node(4))));
+}
+
+/// A lease counts as running, then as ending once its host ends, and leaves no entry once dropped.
+#[test]
+fn lease_moves_from_running_to_ending_and_clears_on_drop() {
+    let site = SiteData::for_test(temp_dir("lease-states"));
+    let key = ProfileKey { jar: node(1), gen: 0 };
+    let Claim::Seat(mut first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert!(!first.lease.joiner);
+    assert_eq!(first.dir, profile_dir(site.root.as_deref().unwrap(), key));
+    let Claim::Seat(joiner) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a joiner seat") };
+    assert!(joiner.lease.joiner, "running > 0 at the claim");
+    assert_eq!(site.live(key), (2, 0));
+    first.lease.end();
+    first.lease.end();
+    assert_eq!(site.live(key), (1, 1), "a second end changes nothing");
+    drop(joiner);
+    assert!(matches!(site.claim(ViewKind::Webview2, Some(key), false), Claim::Defer), "only ending: defer");
+    assert_eq!(site.live(key), (0, 1), "a deferral takes no lease");
+    drop(first);
+    assert_eq!(site.live(key), (0, 0));
+    assert!(site.leases.lock().unwrap().live.is_empty(), "no zero entry is left");
+    assert_eq!(site.leases.lock().unwrap().taken, 2, "claims only");
+}
+
+#[test]
+fn ephemeral_non_webview2_and_lockless_claims_are_throwaway() {
+    let site = SiteData::for_test(temp_dir("lease-throwaway"));
+    let key = Some(ProfileKey { jar: node(1), gen: 0 });
+    assert!(matches!(site.claim(ViewKind::Webview2, key, true), Claim::Throwaway));
+    assert!(matches!(site.claim(ViewKind::Cef, key, false), Claim::Throwaway));
+    assert!(matches!(site.claim(ViewKind::Webview2, None, false), Claim::Throwaway));
+    assert!(matches!(SiteData::default().claim(ViewKind::Webview2, key, false), Claim::Throwaway));
+    assert_eq!(site.leases.lock().unwrap().taken, 0);
+}

@@ -258,6 +258,8 @@ pub struct ViewTab {
     /// The jar this host was spawned with and what its engine is believed to hold (`jar::HostJar`): set when it
     /// lands (`App::seed_landed_host`) for a tab that has a jar, else `None`. Its pulls merge through it.
     pub(crate) jar: Option<crate::jar::HostJar>,
+    /// The persistent profile this host holds (`profiles::ProfileLease`), ending with it; `None` for a throwaway one.
+    pub(crate) lease: Option<profiles::ProfileLease>,
     /// Set by `end` (`reaper`), so a second call and the drop after it do nothing.
     ended: bool,
 }
@@ -354,6 +356,7 @@ impl ViewTab {
             asks: Default::default(),
             hwnd: None,
             jar: None,
+            lease: None,
             ended: false,
         };
         let writer = tab.writer.clone();
@@ -786,6 +789,8 @@ pub(crate) struct HostSpawn {
     pub settings: HostSettings,
     pub owner_hwnd: Option<u64>,
     pub wake: view_io::Wake,
+    /// The persistent profile this host was seated on (`App::seat_for`); `None` for a throwaway one.
+    pub profile: Option<profiles::PersistentProfile>,
 }
 
 /// Each spawn's counter in `fresh_socket_id`.
@@ -874,7 +879,7 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         }
     };
     assign_to_view_job(&child);
-    let Prepared { cache_dir, profile_slot, .. } = prepared;
+    let Prepared { cache_dir, profile_slot, lease, .. } = prepared;
 
     // The child connects to both sockets right after spawning — bounded by
     // LOCAL_CONNECT_TIMEOUT rather than an unbounded accept() (see its own
@@ -921,6 +926,7 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         asks: Default::default(),
         hwnd: None,
         jar: None,
+        lease,
         ended: false,
     })
 }

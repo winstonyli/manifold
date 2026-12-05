@@ -1,0 +1,339 @@
+use super::*;
+use crate::jar::ProfileKey;
+use crate::process_manager::profiles::{Claim, SiteData};
+use crate::process_manager::{FakePeer, ViewKind, ViewTab};
+use crate::store::testutil::temp_dir;
+use manifold_view_protocol::SeedBody;
+
+const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#;
+
+/// An app whose site data is persistent, and its Default jar, holding one cookie.
+fn rig(name: &str) -> (App, NodeId) {
+    let mut app = App::default();
+    app.cookies.site = SiteData::for_test(temp_dir(name));
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    app.ensure_jar_loaded(jar);
+    app.cookies.jars.get_mut(&jar).expect("loaded").cookies = crate::jar::from_json(SID).unwrap();
+    (app, jar)
+}
+
+fn key(app: &App, jar: NodeId) -> ProfileKey {
+    ProfileKey { jar, gen: app.cookies.site.gens.current(jar) }
+}
+
+/// Starts a spawn of `kind` for a fresh tab on `jar`.
+fn spawn_kind(app: &mut App, jar: NodeId, purpose: SpawnPurpose, kind: ViewKind) -> NodeId {
+    let id = app.alloc_node_id();
+    spawn_id(app, id, jar, purpose, kind);
+    id
+}
+
+fn spawn(app: &mut App, jar: NodeId, purpose: SpawnPurpose) -> NodeId {
+    spawn_kind(app, jar, purpose, ViewKind::Webview2)
+}
+
+fn spawn_id(app: &mut App, id: NodeId, jar: NodeId, purpose: SpawnPurpose, kind: ViewKind) {
+    let mut spawn = TabSpawn::new(id, "https://a/".into(), kind, egui::Vec2::ZERO, purpose, 1.0);
+    spawn.jar = Some(jar);
+    app.spawn_tab_async(spawn);
+}
+
+fn launched(app: &App) -> Vec<NodeId> {
+    app.test_spawns.iter().map(|(s, _)| s.id).collect()
+}
+
+fn waiting(app: &App, key: ProfileKey) -> Vec<NodeId> {
+    app.spawns.seating.get(&key).map(|s| s.waiting.iter().map(|w| w.id).collect()).unwrap_or_default()
+}
+
+fn joiner(app: &App, id: NodeId) -> bool {
+    app.spawns.test_leases.get(&id).expect("the spawn holds a lease").joiner
+}
+
+fn take(app: &mut App, id: NodeId) -> (TabSpawn, u64) {
+    let at = app.test_spawns.iter().position(|(s, _)| s.id == id).expect("the spawn was launched");
+    app.test_spawns.remove(at)
+}
+
+/// Lands tab `id`'s launched spawn on a fake host holding the lease its seat took, with the key it was seated on.
+fn land(app: &mut App, id: NodeId, key: ProfileKey) -> FakePeer {
+    let (spawn, generation) = take(app, id);
+    let (mut tab, peer) = ViewTab::fake(spawn.kind);
+    tab.lease = app.spawns.test_leases.remove(&id);
+    app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Ok(tab), jar: Some(key) });
+    peer
+}
+
+/// Tab `id`'s launched spawn fails; its lease goes with it.
+fn fail(app: &mut App, id: NodeId, key: ProfileKey) {
+    let (spawn, generation) = take(app, id);
+    app.spawns.test_leases.remove(&id);
+    let result = Err(std::io::Error::other("no engine").into());
+    app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result, jar: Some(key) });
+}
+
+/// Tab `id`'s host ends; its reaper's result is not applied yet.
+fn end(app: &mut App, id: NodeId) -> crate::process_manager::Ended {
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).expect("a live tab").tab.end_for_test()
+}
+
+/// Tab `id`'s host ends and its reaper's result is applied.
+fn end_applied(app: &mut App, id: NodeId) {
+    let ended = end(app, id);
+    app.apply_done(vec![ended]);
+}
+
+/// The seed (`replace`, cookie count) the host was sent first.
+fn seed(sent: &[HostToView]) -> (bool, usize) {
+    match sent.first() {
+        Some(HostToView::Seed(json)) => {
+            let body: SeedBody<crate::jar::Cookie> = serde_json::from_str(json).unwrap();
+            (body.replace, body.cookies.len())
+        }
+        other => panic!("the first message is not a seed: {other:?}"),
+    }
+}
+
+fn pulled(sent: &[HostToView]) -> bool {
+    sent.iter().any(|m| matches!(m, HostToView::Pull { last: false }))
+}
+
+#[test]
+fn restore_seats_one_first_and_defers_the_rest() {
+    let (mut app, jar) = rig("seat-restore");
+    let k = key(&app, jar);
+    let ids: Vec<NodeId> = (0..3).map(|_| spawn(&mut app, jar, SpawnPurpose::Restore)).collect();
+    assert_eq!(launched(&app), [ids[0]]);
+    assert!(!joiner(&app, ids[0]), "the first");
+    assert_eq!(waiting(&app, k), ids[1..]);
+    assert_eq!(app.spawns.tab_spawns_in_flight, 3);
+}
+
+#[test]
+fn seeded_releases_waiters_as_joiners() {
+    let (mut app, jar) = rig("seat-released");
+    let k = key(&app, jar);
+    let ids: Vec<NodeId> = (0..3).map(|_| spawn(&mut app, jar, SpawnPurpose::Restore)).collect();
+    let mut first = land(&mut app, ids[0], k);
+    assert_eq!(seed(&first.sent()), (true, 1), "the first replaces the folder's cookies with the jar's");
+    app.on_seeded(ids[0]);
+    assert_eq!(launched(&app), ids[1..]);
+    assert!(joiner(&app, ids[1]) && joiner(&app, ids[2]));
+    assert!(app.spawns.seating.is_empty(), "deferral is over");
+    for &id in &ids[1..] {
+        let sent = land(&mut app, id, k).sent();
+        assert_eq!(seed(&sent), (false, 0), "a joiner adds nothing to the folder its sibling seeded");
+        assert!(pulled(&sent), "and is pulled at once");
+        let baseline = &app.nodes[&id].as_tab().unwrap().tab.jar.as_ref().unwrap().cookies.baseline;
+        assert!(baseline.is_empty(), "its baseline is what it was sent");
+    }
+    // The joiner's first pull lacks a cookie it was never sent: that is no delete.
+    app.apply_pulled_cookies(ids[1], "[]");
+    assert_eq!(app.cookies.jars[&jar].cookies.len(), 1);
+}
+
+#[test]
+fn spawn_after_seeded_is_a_joiner_at_once() {
+    let (mut app, jar) = rig("seat-after-seeded");
+    let k = key(&app, jar);
+    let first = spawn(&mut app, jar, SpawnPurpose::New);
+    drop(land(&mut app, first, k));
+    app.on_seeded(first);
+    let next = spawn(&mut app, jar, SpawnPurpose::New);
+    assert_eq!(launched(&app), [next]);
+    assert!(joiner(&app, next));
+    assert!(app.spawns.seating.is_empty());
+}
+
+#[test]
+fn respawn_of_the_first_tab_joins_a_running_sibling() {
+    let (mut app, jar) = rig("seat-respawn-first");
+    let k = key(&app, jar);
+    let a = spawn(&mut app, jar, SpawnPurpose::New);
+    let _pa = land(&mut app, a, k);
+    app.on_seeded(a);
+    let b = spawn(&mut app, jar, SpawnPurpose::New);
+    let _pb = land(&mut app, b, k);
+    spawn_id(&mut app, a, jar, SpawnPurpose::Respawn, ViewKind::Webview2);
+    assert!(joiner(&app, a));
+    assert_eq!(seed(&land(&mut app, a, k).sent()), (false, 1), "a respawn adds the jar's cookies the folder lacks");
+}
+
+#[test]
+fn respawn_waiter_carries_the_jar() {
+    let (mut app, jar) = rig("seat-respawn-waiter");
+    let k = key(&app, jar);
+    let first = spawn(&mut app, jar, SpawnPurpose::Restore);
+    let r = spawn(&mut app, jar, SpawnPurpose::Respawn);
+    assert_eq!(waiting(&app, k), [r]);
+    drop(land(&mut app, first, k));
+    app.on_seeded(first);
+    assert!(joiner(&app, r));
+    assert_eq!(seed(&land(&mut app, r, k).sent()), (false, 1));
+}
+
+#[test]
+fn first_ending_before_seeded_promotes_the_oldest_waiter() {
+    let (mut app, jar) = rig("seat-promote");
+    let k = key(&app, jar);
+    let ids: Vec<NodeId> = (0..3).map(|_| spawn(&mut app, jar, SpawnPurpose::Restore)).collect();
+    drop(land(&mut app, ids[0], k));
+    end_applied(&mut app, ids[0]);
+    app.seat_sweep();
+    assert_eq!(launched(&app), [ids[1]]);
+    assert!(!joiner(&app, ids[1]), "promoted to first");
+    assert_eq!(waiting(&app, k), [ids[2]]);
+    assert_eq!(seed(&land(&mut app, ids[1], k).sent()), (true, 1));
+    app.on_seeded(ids[1]);
+    assert_eq!(launched(&app), [ids[2]]);
+    assert!(joiner(&app, ids[2]));
+
+    // Second round: the key is ending again when the sweep claims for the oldest waiter.
+    let (mut app, jar) = rig("seat-promote-defer");
+    let k = key(&app, jar);
+    let first = spawn(&mut app, jar, SpawnPurpose::Restore);
+    let w = spawn(&mut app, jar, SpawnPurpose::Restore);
+    drop(land(&mut app, first, k));
+    let ended = end(&mut app, first);
+    app.seat_sweep();
+    assert!(launched(&app).is_empty(), "the profile is still ending");
+    assert_eq!(waiting(&app, k), [w], "back at the front");
+    assert_eq!(app.spawns.seating[&k].first, None);
+    app.apply_done(vec![ended]);
+    app.seat_sweep();
+    assert_eq!(launched(&app), [w]);
+    assert!(!joiner(&app, w));
+}
+
+#[test]
+fn new_spawn_queues_behind_a_seating_with_no_first() {
+    let (mut app, jar) = rig("seat-queue");
+    let k = key(&app, jar);
+    let first = spawn(&mut app, jar, SpawnPurpose::Restore);
+    let older = spawn(&mut app, jar, SpawnPurpose::Restore);
+    drop(land(&mut app, first, k));
+    let ended = end(&mut app, first);
+    app.seat_sweep();
+    app.apply_done(vec![ended]);
+    assert_eq!((app.spawns.seating[&k].first, app.cookies.site.live(k)), (None, (0, 0)), "no first, idle key");
+    let newer = spawn(&mut app, jar, SpawnPurpose::New);
+    assert!(launched(&app).is_empty(), "not seated ahead of the waiter");
+    assert_eq!(waiting(&app, k), [older, newer]);
+    app.seat_sweep();
+    assert_eq!(launched(&app), [older]);
+    assert!(!joiner(&app, older));
+    assert_eq!(waiting(&app, k), [newer]);
+}
+
+#[test]
+fn clear_while_a_waiter_is_deferred_relaunches_it_on_the_new_generation() {
+    for promoted in [false, true] {
+        let (mut app, jar) = rig(if promoted { "seat-clear-promoted" } else { "seat-clear-released" });
+        let old = key(&app, jar);
+        let first = spawn(&mut app, jar, SpawnPurpose::Restore);
+        let w = spawn(&mut app, jar, SpawnPurpose::Restore);
+        app.clear_site_data(jar);
+        let new = key(&app, jar);
+        assert_ne!(old, new);
+        drop(land(&mut app, first, old));
+        if promoted {
+            end_applied(&mut app, first);
+            app.seat_sweep();
+        } else {
+            app.on_seeded(first);
+        }
+        assert_eq!(launched(&app), [w], "promoted: {promoted}");
+        assert!(!joiner(&app, w), "the first on the new generation");
+        assert_eq!(app.cookies.site.live(new), (1, 0));
+        assert_eq!(app.spawns.seating.get(&new).and_then(|s| s.first), Some(w));
+    }
+}
+
+#[test]
+fn failed_joiner_then_first_seeds_with_the_jars_cookies() {
+    let (mut app, jar) = rig("seat-failed-joiner");
+    let k = key(&app, jar);
+    let first = spawn(&mut app, jar, SpawnPurpose::New);
+    drop(land(&mut app, first, k));
+    app.on_seeded(first);
+    let j = spawn(&mut app, jar, SpawnPurpose::Restore);
+    assert!(joiner(&app, j));
+    fail(&mut app, j, k);
+    end_applied(&mut app, first);
+    spawn_id(&mut app, j, jar, SpawnPurpose::Restore, ViewKind::Webview2);
+    assert!(!joiner(&app, j), "seated afresh");
+    assert_eq!(seed(&land(&mut app, j, k).sent()), (true, 1));
+}
+
+#[test]
+fn session_replace_drops_deferred_waiters() {
+    let (mut app, jar) = rig("seat-replace");
+    for _ in 0..3 {
+        spawn(&mut app, jar, SpawnPurpose::Restore);
+    }
+    app.spawns.reset();
+    assert!(app.spawns.seating.is_empty());
+    assert_eq!(app.spawns.tab_spawns_in_flight, 1, "the two waiters are no longer in flight");
+    app.seat_sweep();
+    assert_eq!(app.test_spawns.len(), 1, "nothing more launched");
+}
+
+#[test]
+fn closing_a_waiting_joiner_cancels_its_spawn() {
+    let (mut app, jar) = rig("seat-close-waiter");
+    let k = key(&app, jar);
+    let ids: Vec<NodeId> = (0..3).map(|_| spawn(&mut app, jar, SpawnPurpose::Restore)).collect();
+    app.forget_id(ids[1]);
+    assert_eq!(waiting(&app, k), [ids[2]]);
+    assert_eq!(app.spawns.tab_spawns_in_flight, 2);
+    assert!(!app.spawns.spawning.contains_key(&ids[1]));
+    drop(land(&mut app, ids[0], k));
+    app.on_seeded(ids[0]);
+    assert_eq!(launched(&app), [ids[2]]);
+}
+
+#[test]
+fn spawn_onto_an_ending_profile_waits_for_it() {
+    let (mut app, jar) = rig("seat-ending");
+    let k = key(&app, jar);
+    let Claim::Seat(mut held) = app.cookies.site.claim(ViewKind::Webview2, Some(k), false) else { panic!("a seat") };
+    held.lease.end();
+    let s = spawn(&mut app, jar, SpawnPurpose::New);
+    assert!(launched(&app).is_empty());
+    assert_eq!(waiting(&app, k), [s]);
+    drop(held);
+    app.seat_sweep();
+    assert_eq!(launched(&app), [s]);
+    assert!(!joiner(&app, s));
+}
+
+#[test]
+fn spawn_after_a_reaper_finishes_but_before_its_result_applies_is_not_first() {
+    let (mut app, jar) = rig("seat-before-apply");
+    let k = key(&app, jar);
+    let first = spawn(&mut app, jar, SpawnPurpose::New);
+    drop(land(&mut app, first, k));
+    app.on_seeded(first);
+    let mut ended = end(&mut app, first);
+    ended.last = Some((app.nodes[&first].as_tab().unwrap().tab.jar.clone().unwrap(), "[]".into()));
+    let s = spawn(&mut app, jar, SpawnPurpose::New);
+    assert!(launched(&app).is_empty(), "the profile is ending: its last pull is not in the jar yet");
+    app.apply_done(vec![ended]);
+    app.seat_sweep();
+    assert_eq!(launched(&app), [s]);
+    assert!(!joiner(&app, s));
+}
+
+#[test]
+fn ephemeral_non_webview2_and_lockless_tabs_are_throwaway_and_first() {
+    let (mut app, jar) = rig("seat-throwaway");
+    let e = crate::session_sync::tests::add_jar(&mut app, "E");
+    app.set_jar_ephemeral(e, true);
+    let a = spawn(&mut app, e, SpawnPurpose::New);
+    let b = spawn_kind(&mut app, jar, SpawnPurpose::New, ViewKind::Cef);
+    app.cookies.site = SiteData::default();
+    let c = spawn(&mut app, jar, SpawnPurpose::New);
+    assert_eq!(launched(&app), [a, b, c]);
+    assert!(app.spawns.test_leases.is_empty(), "no profile");
+    assert!(app.spawns.seating.is_empty());
+}

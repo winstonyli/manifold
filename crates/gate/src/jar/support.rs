@@ -41,7 +41,8 @@ pub(super) fn user_of(cookie: &str) -> Option<String> {
 
 /// `/login` sets an HttpOnly session cookie, a SameSite=Strict one and a `__Host-` one (Secure; browsers accept it over
 /// http only on localhost names, if at all). `/login?u=X` signs in probe user X (`sid=PROBE-SESSION-X`); `/whoami` answers
-/// `AUTH <user>` or `ANON` by whether a session cookie arrived.
+/// `AUTH <user>` or `ANON` by whether a session cookie arrived. `/ls?k=v` stores `localStorage.k = v` and `/ls?k` stores
+/// nothing; either then shows `localStorage.k` and reports it by fetching `/lsr?k=<value>` (`none` if unset).
 pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
     http::Server::start_head(Arc::new(move |line: &str, head: &str| {
         let target = line.split(' ').nth(1).unwrap_or("");
@@ -73,6 +74,8 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
             "logged in".to_owned()
         } else if path.starts_with("/whoami") {
             user.map_or("ANON".to_owned(), |u| format!("AUTH {u}"))
+        } else if path == "/ls" {
+            LS_PAGE.to_owned()
         } else {
             String::new()
         };
@@ -80,6 +83,15 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
         response("200 OK", &extra, "text/html", body.as_bytes())
     }))
 }
+
+/// `/ls`: stores and reports a `localStorage` key (`cookie_server`).
+const LS_PAGE: &str = "<body><script>\
+var q = location.search.slice(1), i = q.indexOf('='), k = i < 0 ? q : q.slice(0, i);\
+if (i >= 0) localStorage.setItem(k, q.slice(i + 1));\
+var v = localStorage.getItem(k); v = v === null ? 'none' : v;\
+document.body.textContent = k + '=' + v;\
+fetch('/lsr?' + k + '=' + v);\
+</script></body>";
 
 /// DPAPI `CryptUnprotectData` (current user), as the app's jar file uses it.
 pub(super) fn dpapi_unprotect(data: &[u8]) -> io::Result<Vec<u8>> {

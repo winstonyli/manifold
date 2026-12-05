@@ -24,8 +24,8 @@ impl App {
                 }
             }
             ViewToHost::PageText { text } => self.accept_page_text(tab_id, text),
-            // The host's seed wait ended; a tab waiting on this profile's seed may start (phase 1, Task 8).
-            ViewToHost::Seeded => {}
+            // The host's seed wait ended: spawns deferred behind this profile's first host may join it.
+            ViewToHost::Seeded => self.on_seeded(tab_id),
             ViewToHost::Pulled { json, .. } => {
                 self.cookies.jar_pulls.remove(&tab_id);
                 self.cookies.jar_silent.remove(&tab_id);

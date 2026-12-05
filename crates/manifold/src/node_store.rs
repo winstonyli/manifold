@@ -388,6 +388,7 @@ impl App {
     /// Never call it for a crash respawn or an engine swap: those are temporary, and keep `tab_crashes`,
     /// `nav_history` and `saved_scroll`.
     pub(crate) fn forget_id(&mut self, id: NodeId) {
+        self.drop_waiting_joiner(id);
         self.spawns.forget(id);
         self.doc.forget(id);
         self.scoped.forget(id);

@@ -8,6 +8,7 @@ use sleep::state::{PendingSleep, SavedScroll, SleepWhy, Verdict};
 
 mod jar_pull;
 mod page_text;
+mod seat;
 pub(crate) mod sleep;
 mod spawn_result;
 mod visibility;
@@ -89,6 +90,14 @@ pub(crate) struct SpawnTracker {
     /// count; see `skip_convert_after`) or the tab closes (`remove_tab`).
     /// Not persisted (spec "Left open").
     pub(crate) skip_convert: HashMap<NodeId, bool>,
+
+    /// Persistent profiles whose first host has not seeded yet, or whose spawns wait for an ending host
+    /// (`seat::Seating`). Not in `SiteData`: process_manager does not see spawns.
+    pub(crate) seating: HashMap<crate::jar::ProfileKey, seat::Seating>,
+
+    /// The lease each launched test spawn was seated with, which a test's landing hands its fake host.
+    #[cfg(test)]
+    pub(crate) test_leases: HashMap<NodeId, process_manager::profiles::ProfileLease>,
 }
 
 impl SpawnTracker {
@@ -106,6 +115,10 @@ impl SpawnTracker {
             remote_in_flight: _,
             wakes_in_flight: _,
             host_loads: _,
+            // A waiter's spawn is dropped by `App::drop_waiting_joiner`, which `forget_id` calls.
+            seating: _,
+            #[cfg(test)]
+                test_leases: _,
             // Not per node.
             tab_spawns_in_flight: _,
             tabs_spawned_waiters: _,
@@ -127,10 +140,24 @@ impl SpawnTracker {
     pub(crate) fn reset(&mut self) {
         self.wakes_in_flight.clear();
         self.spawning.clear();
+        // Deferred spawns never launched, so no result will count them down.
+        let dropped: usize = self.seating.drain().map(|(_, s)| s.waiting.len()).sum();
+        self.count_down(dropped);
         self.host_loads.clear();
         self.remote_in_flight.clear();
         self.pending_trail_focus = None;
         self.session_generation += 1;
+    }
+
+    /// `n` spawns in flight are over; the headless waits are released once none is left.
+    pub(crate) fn count_down(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        self.tab_spawns_in_flight = self.tab_spawns_in_flight.saturating_sub(n);
+        if self.tab_spawns_in_flight == 0 {
+            self.tabs_spawned_waiters.release();
+        }
     }
 }
 
@@ -370,16 +397,36 @@ impl App {
         self.spawns.spawning.insert(spawn.id, snapshot);
         // A new tab is created from that snapshot by the next save; a respawn's id is already stored.
         self.queue_create(spawn.id);
-        let generation = self.spawns.session_generation;
-        // Resolved and loaded before the test early return, so tests see the load happen.
-        let jar = self
+        self.seat_and_launch(spawn);
+    }
+
+    /// The jar `spawn` runs on as it is now (its mirror edge, or the one it starts with), loaded, and whether that jar
+    /// is ephemeral. Read again when a deferred spawn is released, so a Clear while it waited moves it to the new
+    /// generation.
+    pub(crate) fn spawn_key(&mut self, spawn: &TabSpawn) -> (Option<crate::jar::ProfileKey>, bool) {
+        let own = if self.doc.mirror.has(spawn.id) { self.doc.mirror.jar(spawn.id) } else { spawn.jar };
+        let key = self
             .resolve_jar(own, spawn.group)
             .map(|(jar, _)| crate::jar::ProfileKey { jar, gen: self.cookies.site.gens.current(jar) });
-        if let Some(key) = jar {
+        if let Some(key) = key {
             self.ensure_jar_loaded(key.jar);
         }
+        (key, key.is_some_and(|key| self.is_ephemeral(key.jar)))
+    }
+
+    /// Starts the host for `spawn`, seated on `profile` (`seat_for`), on a worker thread.
+    pub(crate) fn launch(
+        &mut self,
+        spawn: TabSpawn,
+        jar: Option<crate::jar::ProfileKey>,
+        profile: Option<process_manager::profiles::PersistentProfile>,
+    ) {
+        let generation = self.spawns.session_generation;
         #[cfg(test)]
         if self.event_proxy.is_none() {
+            if let Some(profile) = profile {
+                self.spawns.test_leases.insert(spawn.id, profile.lease);
+            }
             self.test_spawns.push((spawn, generation));
             return;
         }
@@ -400,6 +447,7 @@ impl App {
             settings,
             owner_hwnd,
             wake,
+            profile,
         };
         std::thread::spawn(move || {
             let result = process_manager::spawn_tab(request);

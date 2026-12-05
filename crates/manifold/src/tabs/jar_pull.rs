@@ -181,19 +181,32 @@ impl App {
     /// host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A Clear Site
     /// Data during the spawn leaves this host on the old generation (its key was read when the spawn started): its
     /// pulls are dropped and it switches when out of sight.
+    ///
+    /// A host joining a persistent profile another host runs on (`ProfileLease::joiner`) gets `replace: false`, so the
+    /// folder's cookies stay, and no cookies but a respawn's (which adds only what the folder lacks): its baseline is
+    /// what it was sent, so a cookie a sibling removed is no delete in its first pull, which follows at once.
     pub(crate) fn seed_landed_host(
         &mut self,
         id: NodeId,
         key: Option<crate::jar::ProfileKey>,
+        purpose: &SpawnPurpose,
         tab: &mut process_manager::ViewTab,
     ) {
         self.clear_cookie_state(id);
-        let cookies = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
+        let joiner = tab.lease.as_ref().is_some_and(|lease| lease.joiner);
+        let jar = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
+        let cookies = if !joiner || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
-            let body = SeedBody { replace: true, cookies: cookies.iter().collect() };
+            let body = SeedBody { replace: !joiner, cookies: cookies.iter().collect() };
+            eprintln!("jar: seed replace={} cookies={}", !joiner, cookies.len());
             tab.send(&HostToView::Seed(
-                serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":true,"cookies":[]}"#.to_owned()),
+                serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":false,"cookies":[]}"#.to_owned()),
             ));
+            if joiner
+                && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
+            {
+                tab.send(&HostToView::Pull { last: false });
+            }
             crate::jar::TabCookies::seeded(cookies)
         } else {
             crate::jar::TabCookies::default()
@@ -242,13 +255,15 @@ impl App {
     }
 
     /// Merges ended hosts' last pulls (`process_manager::Ended`) into their jars, as `merge_pull` does a running
-    /// host's: one from before a Clear Site Data is dropped by its generation. `about_to_wait` passes the reapers
-    /// that finished, quit every one.
+    /// host's: one from before a Clear Site Data is dropped by its generation; then releases each host's profile lease.
+    /// `about_to_wait` passes the reapers that finished, quit every one.
     pub(crate) fn apply_done(&mut self, done: Vec<crate::process_manager::Ended>) {
-        for ended in done {
-            if let Some((mut host, json)) = ended.last {
+        for crate::process_manager::Ended { last, lease } in done {
+            if let Some((mut host, json)) = last {
                 self.merge_pull(&mut host, &json);
             }
+            // Only now may a spawn find the profile idle and seed from the jar, which holds the last pull.
+            drop(lease);
         }
     }
 

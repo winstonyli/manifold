@@ -118,3 +118,27 @@ fn reaper_removes_the_frame_file_after_exit() {
 fn assert_only_shutdown(sent: &[HostToView]) {
     assert!(matches!(sent, [HostToView::Shutdown]), "only Shutdown: {sent:?}");
 }
+
+/// An ended host's lease stays `ending` until `apply_done` has merged its last pull, so no spawn seeds from a jar
+/// that lacks it; then it is released.
+#[test]
+fn ended_applies_the_last_pull_then_releases_the_lease() {
+    use crate::process_manager::profiles::{Claim, SiteData};
+    let mut app = crate::App::default();
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    app.ensure_jar_loaded(jar);
+    app.cookies.site = SiteData::for_test(crate::store::testutil::temp_dir("ended-lease"));
+    let key = ProfileKey { jar, gen: 0 };
+    let Claim::Seat(profile) = app.cookies.site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a seat") };
+    let (mut tab, _peer) = ViewTab::fake(ViewKind::Webview2);
+    tab.lease = Some(profile.lease);
+    let mut ended = tab.end_for_test();
+    assert_eq!(app.cookies.site.live(key), (0, 1), "ended: the lease is ending");
+    ended.last = Some((HostJar { key, cookies: TabCookies::default() }, SID.into()));
+    assert_eq!(app.cookies.site.live(key), (0, 1), "still ending before apply_done");
+    app.apply_done(vec![ended]);
+    assert_eq!(app.cookies.jars[&jar].cookies.len(), 1, "the last pull is in the jar");
+    assert!(app.cookies.site.leases.lock().unwrap().live.is_empty(), "then the lease is gone");
+}
+
+const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#;

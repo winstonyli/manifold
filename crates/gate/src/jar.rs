@@ -9,18 +9,23 @@
 //!
 //! - `login` `fresh` `cef` `webview2`: the login run and the three that follow it (they share state, so a subset of them
 //!   is not meaningful, except that `cef` can be left out)
-//! - `twotab`: whether two WebView2 InPrivate tabs (separate host processes) share cookies: tab B, seeded before tab A logs
-//!   in, asks `/whoami?b` after A's login. Informational, not pass/fail.
-//! - `reuse`, `ten`: WebView2 hosts take turns with a pool of profile names (manifold_0..7). `reuse`: a tab closed and
-//!   replaced while another keeps the browser alive (the replacement may reuse its slot); the reused profile must start
-//!   empty. `ten`: ten tabs opened and closed in turn; WebView2's Local State must gain no profile names outside the pool.
+//! - `twotab`: two WebView2 tabs on the default jar share its generation's folder, so share a login: tab A logs in, tab B
+//!   asks `/whoami?b`, A (the folder's first host) closes, and B asks `/whoami?b2`; both must be signed in.
+//! - `reuse`, `ten`: on an ephemeral jar, WebView2 hosts take turns with a pool of InPrivate profile names (manifold_0..7).
+//!   `reuse`: a tab closed and replaced while another keeps the browser alive (the replacement may reuse its slot); the
+//!   reused profile must start empty. `ten`: ten tabs opened and closed in turn; WebView2's Local State must gain no
+//!   profile names outside the pool.
 //! - `perjar`: per-tab jars (spec 2026-10-03-per-tab-jars-design.md): two tabs on the named jars Alice and Bob sign in as
 //!   two probe users, and each login must land in its own jar's file with the default jar untouched
 //! - `jarswitch`: restarts on perjar's profile (so it needs `perjar` first), moves Alice's tab to Bob with SETJAR and
 //!   SWITCHJARNOW, and its next request must be Bob's
 //! - `switchnow`: (then `switchclear` on its profile) the replacing host of Switch Jar Now and Clear Site Data must not
-//!   start with the old jar's sign-ins (they live in the shared browser process, by profile name), and no pull may write
-//!   them into a jar. A keeper tab on the default jar, first to start, stays open so the browser outlives each replaced host.
+//!   start with the old jar's sign-ins (it opens another jar's folder, or the cleared jar's new generation), and no pull
+//!   may write them into a jar.
+//! - `reopen` (`profiles.rs`): a tab's site data (a cookie, `localStorage`) survives closing and reopening it, alone and
+//!   beside a sibling on the same jar; `ROUNDS` (default 1) repeats the single-tab round.
+//! - `respawn50` (`profiles.rs`, explicit only: `gate all` skips it): fifty restarts of one tab on a persistent folder,
+//!   with sleeps, each landing live, and no ended host's frame file left after quit.
 //!
 //! The cookie server prints and logs probe usernames and counts only, never cookie values. Uses a throwaway profile (never
 //! the real one). Build first (`cargo build`); this runs the existing target/debug exes, the app at below-normal priority.
@@ -43,6 +48,7 @@ use crate::state::{JAR, TAB};
 use crate::suggest::{query_param, url_query};
 use crate::windows_main::Ctx;
 
+mod profiles;
 mod support;
 use support::*;
 
@@ -127,8 +133,30 @@ impl Probe {
         path: &str,
         then: impl FnOnce(&mut Instance, &Path) -> io::Result<()>,
     ) -> io::Result<Vec<(usize, String)>> {
+        self.run_on(name, engine, path, false, then)
+    }
+
+    /// `run`, with every jar ephemeral when asked, so every host gets an InPrivate profile instead of a jar's persistent
+    /// folder: the first tab on its own jar "Keeper", the tabs NEWTAB opens on the Default (they take their group's jar,
+    /// not the opener's), which a run can then clear without touching the first tab.
+    fn run_on(
+        &self,
+        name: &str,
+        engine: &str,
+        path: &str,
+        ephemeral: bool,
+        then: impl FnOnce(&mut Instance, &Path) -> io::Result<()>,
+    ) -> io::Result<Vec<(usize, String)>> {
         let tab = json!({"id": "t", "type": TAB, "url": format!("{}{path}", self.base), "view_kind": engine, "pos": [0.0, 0.0]});
-        self.import(&[default_jar_node(), tab])?;
+        if ephemeral {
+            let (mut jar, mut keeper, mut tab) = (default_jar_node(), Self::jar_node("jk", "Keeper"), tab);
+            jar["ephemeral"] = true.into();
+            keeper["ephemeral"] = true.into();
+            tab["jar"] = "jk".into();
+            self.import(&[jar, keeper, tab])?;
+        } else {
+            self.import(&[default_jar_node(), tab])?;
+        }
         let jar = self.default_jar()?;
         println!("--- run {name} ({engine} {path})");
         let (lines, ()) = self.start(name, |inst| {
@@ -221,17 +249,18 @@ impl Probe {
             poll("the pull to write the sign-in", PULL_TIMEOUT, || jar_user(jar) == "default")
         })?;
         self.jar_summary(&self.default_jar()?);
-        // Fresh jar, same user-data folder: this run's tab reuses the login run's profile name and must not be signed in.
+        // Fresh jar: no file, so no sign-in to seed. Each import mints a new Default id, so the tab opens a new generation
+        // folder; over an existing one the first host's replace seed would clear its cookies the same way.
         let kept = self.profile.join("jars.kept");
         fs::rename(self.jars_dir(), &kept)?;
         let n0 = self.seen();
         self.run("fresh", "webview2", "/whoami?fresh", |_, _| Ok(()))?;
         let f = self.since(n0).into_iter().find(|r| r.engine == "webview2" && r.path == "/whoami?fresh");
         println!(
-            "fresh jar, reused profile: /whoami?fresh {}",
+            "fresh jar: /whoami?fresh {}",
             f.as_ref().map_or("no request".to_owned(), |r| format!("auth={}", r.auth))
         );
-        check_is("a reused profile name carried no cookies across runs", Some(false), f.map(|r| r.auth));
+        check_is("a fresh jar started signed out (no cookies carried across runs)", Some(false), f.map(|r| r.auth));
         self.rm_jars();
         fs::rename(&kept, self.jars_dir())?;
         let engines: &[&str] = if self.wanted("cef") { &["cef", "webview2"] } else { &["webview2"] };
@@ -253,47 +282,53 @@ impl Probe {
         Ok(())
     }
 
-    /// Two WebView2 tabs in one run, from an empty jar: A logs in, then B (NEWTAB opens the home page, in a second host
-    /// process seeded with the still-empty jar) asks /whoami?b. Nothing pulls in between (the first 30 s pull ran before A
-    /// existed), so B is authenticated only if the two InPrivate tabs share one cookie store.
+    /// Two WebView2 tabs on the default jar, from an empty jar file: A logs in, then B (NEWTAB opens the home page in a
+    /// second host on the same generation folder, a joiner seeded with no cookies) asks /whoami?b. Nothing pulls in
+    /// between (the first 30 s pull ran before A existed), so B is signed in only through the shared folder. Then A, the
+    /// folder's first host, closes (NEWTAB leaves focus on A) and B (NEXTTAB from nothing lands on it) asks /whoami?b2:
+    /// the browser the two hosts share must outlive its first host.
     fn twotab(&self) -> io::Result<()> {
         self.rm_jars();
         let n0 = self.seen();
         self.run("twotab", "webview2", "/login", |inst, _| {
-            // Informational: a tab B that never asks is reported below as inconclusive, not as a failure.
-            let _ = self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b");
-            Ok(())
+            self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
+            inst.send("CLOSETAB")?;
+            inst.send("NEXTTAB")?;
+            self.navigate(inst, "/whoami?b2")
         })?;
+        let log = self.since(n0);
         println!("=== two-tab requests");
-        for r in self.since(n0) {
+        for r in &log {
             println!("{} {} auth={} {} names={}", r.engine, r.path, r.auth, r.user_field(), r.names);
         }
-        let b = self.since(0).into_iter().find(|r| r.engine == "webview2" && r.path == "/whoami?b");
-        match b.map(|r| r.auth) {
-            Some(true) => println!("two-tab: WebView2 InPrivate tabs SHARE cookies across host processes"),
-            Some(false) => println!("two-tab: WebView2 InPrivate tabs do NOT share cookies"),
-            None => println!("two-tab: inconclusive (tab B made no request)"),
-        }
+        let (b, b2) = (Self::nth_user(&log, "/whoami?b", 1), Self::nth_user(&log, "/whoami?b2", 1));
+        println!("two-tab: B before A closed {b}; after {b2}");
+        check_is(
+            "tab B shared tab A's login, before and after A closed",
+            ("user=default".to_owned(), "user=default".to_owned()),
+            (b, b2),
+        );
         Ok(())
     }
 
     /// Slot reuse while the browser lives: tab C (the first host, whose job holds the browser process; started alone first)
     /// stays open; tab A logs in and closes; tab B then takes the lowest free profile name, A's if its folder could be
-    /// deleted. A closes well within the first 30 s, so no pull carries A's login into the jar. NEWTAB leaves focus on C,
+    /// deleted. A's last pull carries its login into the Default jar, so the jar is cleared (CLEARJAR) before B opens:
+    /// B is then seeded with nothing, and a sign-in can only come from the reused profile. NEWTAB leaves focus on C,
     /// so NEXTTAB (tabs cycle in creation order) moves it to the new tab before ADDRESSBAR and CLOSETAB. A's slot is freed
     /// only after `remove_cache_dir` gives up on its folder, which C's live browser holds: 50 tries, measured 5.1 to 9.6 s
     /// (2026-10-04), so B waits 14 s: the one fixed sleep left here, since nothing outside the app shows the slot freed.
     fn reuse(&self) -> io::Result<()> {
         self.rm_jars();
         let n0 = self.seen();
-        let jar_log = self.run("reuse", "webview2", "/whoami?c", |inst, _| {
+        let jar_log = self.run_on("reuse", "webview2", "/whoami?c", true, |inst, _| {
             self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
             inst.send("NEXTTAB")?;
             self.navigate(inst, "/login")?;
             self.navigate(inst, "/whoami?a")?;
             inst.send("CLOSETAB")?;
             inst.send("SLEEP 14")?;
-            self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")
+            self.step(inst, &["CLEARJAR default", "NEWTAB", "WAITTABS"], "/whoami?b")
         })?;
         let log = self.since(n0);
         let on =
@@ -315,7 +350,7 @@ impl Probe {
     fn ten(&self) -> io::Result<()> {
         self.rm_jars();
         let pid = std::cell::Cell::new(0);
-        let jar_log = self.run("ten", "webview2", "/whoami?c", |inst, _| {
+        let jar_log = self.run_on("ten", "webview2", "/whoami?c", true, |inst, _| {
             pid.set(inst.pid());
             // Focus is on C at first and on nothing after a close; NEXTTAB from nothing lands on C (the first tab), so
             // later rounds need two to reach the new tab. The 6 s after a close lets the slot be freed (see `reuse`).
@@ -490,20 +525,19 @@ impl Probe {
     }
 
     /// Switch Jar Now and Clear Site Data on a live WebView2 tab: the replacing host must not start with the old jar's
-    /// sign-ins, and no pull may write them into a jar. switchnow: a tab on jar Alice signs in as alice and moves to the
+    /// sign-ins (each jar generation has its own folder, so no keeper tab is needed), and no pull may write them into a
+    /// jar. switchnow: a tab on jar Alice signs in as alice and moves to the
     /// empty jar Bob with SWITCHJARNOW; its reload (at once) and its next /whoami must be signed out. It then signs in as
     /// bob and stays past a 30 s pull. switchclear restarts on that profile (the tab seeded from Bob's jar, so signed in as
     /// bob), clears Bob (CLEARJAR) and switches now: its reload and next /whoami must be signed out, and after another pull
     /// and the quit pull Bob's jar must hold no sid, Alice's still hers.
     fn switchnow(&self) -> io::Result<()> {
         self.rm_jars();
-        let keeper = self.jar_tab("k", "/whoami?keep", None, 0.0);
         self.import(&[
             default_jar_node(),
             Self::jar_node("ja", "Alice"),
             Self::jar_node("jb", "Bob"),
-            keeper,
-            self.jar_tab("a", "/login?u=alice", Some("ja"), 400.0),
+            self.jar_tab("a", "/login?u=alice", Some("ja"), 0.0),
         ])?;
         let n0 = self.seen();
         println!("--- run switchnow (alice's tab moves to the empty jar Bob)");
@@ -560,7 +594,7 @@ impl Probe {
         println!("switchclear: before {before}; reload after the clear {reload}; next {next}; {jars}");
         check_eq("signed in as bob, so the clear proves something", "user=bob".to_owned(), before);
         check_is(
-            "the tab whose jar was cleared lost its sign-in (reload, next)",
+            "the tab whose jar was cleared lost its sign-in on the new generation's folder (reload, next)",
             ("user=-".to_owned(), "user=-".to_owned()),
             (reload, next),
         );
@@ -623,6 +657,14 @@ pub(crate) fn jar(ctx: &mut Ctx) -> io::Result<()> {
     if p.wanted("switchnow") {
         let _t = section("jar-switchnow");
         guarded("switchnow", || p.switchnow());
+    }
+    if p.wanted("reopen") {
+        let _t = section("jar-reopen");
+        guarded("reopen", || p.reopen());
+    }
+    if p.wanted("respawn50") {
+        let _t = section("jar-respawn50");
+        guarded("respawn50", || p.respawn50());
     }
     Ok(())
 }

@@ -297,7 +297,7 @@ impl App {
         self.cookies.jars.insert(id, jar);
     }
 
-    fn is_ephemeral(&self, id: NodeId) -> bool {
+    pub(crate) fn is_ephemeral(&self, id: NodeId) -> bool {
         // The mirror, not `jar_defs`: a jar being removed (`forget_jar_memory`) has left `nodes` but not yet the mirror.
         self.doc.mirror.jar_def(id).ephemeral
     }

@@ -481,7 +481,7 @@ fn land_key(
     kind: process_manager::ViewKind,
 ) -> Vec<HostToView> {
     let (mut tab, mut peer) = process_manager::ViewTab::fake(kind);
-    app.seed_landed_host(id, key, &mut tab);
+    app.seed_landed_host(id, key, &crate::tabs::SpawnPurpose::New, &mut tab);
     crate::session_sync::tests::insert_live_tab(app, id, tab, "https://a/");
     peer.sent()
 }

@@ -572,7 +572,7 @@ fn last_pull_from_before_a_clear_is_dropped() {
 
 /// A host's last pull, merged once its reaper is joined (`App::apply_done`).
 fn ended_with(host: HostJar, json: &str) -> crate::process_manager::Ended {
-    crate::process_manager::Ended { last: Some((host, json.to_string())) }
+    crate::process_manager::Ended { last: Some((host, json.to_string())), lease: None }
 }
 
 #[test]

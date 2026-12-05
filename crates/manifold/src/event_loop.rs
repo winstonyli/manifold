@@ -231,6 +231,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Ended hosts' last pulls, once their reapers finish.
         self.apply_done(process_manager::join_reapers(false));
+        self.seat_sweep();
         // A pull round's changed jars, once its replies are in or `JAR_FLUSH_AFTER` has passed. The loop wakes at
         // least every `IDLE_FRAME` or `MINIMIZED_TICK` (100 ms), so a due jar is written about 100 ms later at most
         // while the loop turns (a modal file dialog or a long frame holds it).
