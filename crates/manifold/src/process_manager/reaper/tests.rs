@@ -142,3 +142,24 @@ fn ended_applies_the_last_pull_then_releases_the_lease() {
 }
 
 const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#;
+
+/// The sweep after a batch of ended hosts sees their leases gone, so the profile that just ended is no longer live;
+/// with no site-data root there is no sweep.
+#[test]
+fn sweep_input_after_the_lease_drops_omits_the_ended_profile() {
+    use crate::process_manager::profiles::{Claim, SiteData};
+    let dir = crate::store::testutil::temp_dir("sweep-after-ended");
+    let mut app = crate::session_sync::tests::app_on(&dir.join("session.mnf"), 1);
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    app.cookies.site = SiteData::for_test(dir.join("site-data"));
+    let key = ProfileKey { jar, gen: 0 };
+    let Claim::Seat(profile) = app.cookies.site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a seat") };
+    let (mut tab, _peer) = ViewTab::fake(ViewKind::Webview2);
+    tab.lease = Some(profile.lease);
+    let ended = tab.end_for_test();
+    app.apply_done(vec![ended]);
+    let input = app.build_sweep().expect("a journal and a root: a sweep");
+    assert!(!input.live.lock().unwrap().live.contains_key(&key), "the ended profile is no longer live");
+    app.cookies.site = SiteData::default();
+    assert!(app.build_sweep().is_none(), "no root, no sweep");
+}

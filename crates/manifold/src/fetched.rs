@@ -113,6 +113,8 @@ impl App {
         }
         let cutoff = std::time::SystemTime::now() + std::time::Duration::from_secs(1);
         self.prune_backing_files(cutoff, Some(id.to_string()), "released");
+        // A released jar's profile folders are stale now.
+        self.request_site_sweep();
     }
 
     /// The shared body: on a thread, prunes each backing dir of the files `only` picks (every file with `None`)

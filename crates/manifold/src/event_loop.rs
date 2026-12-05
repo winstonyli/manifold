@@ -159,6 +159,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         self.prune_backing_dirs();
+        self.request_site_sweep();
     }
 
     /// A clean exit (a window close, or headless `QUIT`): a window geometry
@@ -229,8 +230,13 @@ impl ApplicationHandler<UserEvent> for App {
             self.jar_pull_all();
             self.cookies.jar_last_pull = Some(std::time::Instant::now());
         }
-        // Ended hosts' last pulls, once their reapers finish.
-        self.apply_done(process_manager::join_reapers(false));
+        // Ended hosts' last pulls, once their reapers finish; then their profiles, no longer live, may be swept.
+        let done = process_manager::join_reapers(false);
+        let any = !done.is_empty();
+        self.apply_done(done);
+        if any {
+            self.request_site_sweep();
+        }
         self.seat_sweep();
         // A pull round's changed jars, once its replies are in or `JAR_FLUSH_AFTER` has passed. The loop wakes at
         // least every `IDLE_FRAME` or `MINIMIZED_TICK` (100 ms), so a due jar is written about 100 ms later at most

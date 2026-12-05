@@ -332,6 +332,8 @@ impl App {
         let root = self.cookies.site.root.clone();
         self.cookies.site.gens.clear(id, root.as_deref());
         self.sweep_jar_switches();
+        // The old generation's folder goes once its hosts have ended (the batch's sweep); idle, it goes now.
+        self.request_site_sweep();
     }
 
     /// The live jar cards' definitions, in id order (the order labels and pickers use).

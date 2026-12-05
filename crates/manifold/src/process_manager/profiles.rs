@@ -31,12 +31,7 @@ pub(super) static CEF_CACHE_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// the host (`clear_webview2_slot`).
 pub(super) fn remove_cache_dir(dir: PathBuf, slot: Option<usize>) {
     let removal = std::thread::spawn(move || {
-        for _ in 0..50 {
-            if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        remove_while_busy(&dir);
         if let Some(n) = slot {
             free_webview2_slot(n);
         }
@@ -44,6 +39,18 @@ pub(super) fn remove_cache_dir(dir: PathBuf, slot: Option<usize>) {
     CACHE_REMOVALS.lock().unwrap_or_else(|e| e.into_inner()).push(removal);
 }
 
+/// Deletes `dir`, trying again every 100 ms for up to 5 s while something still holds its files. Whether it is gone.
+fn remove_while_busy(dir: &Path) -> bool {
+    for _ in 0..50 {
+        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Folder removals and stale-profile sweeps (`start_sweep`), joined at quit by `finish_cache_removals`.
 static CACHE_REMOVALS: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
 
 /// Waits for every `remove_cache_dir` so far (host reaps are on `reaper::REAPERS`, joined before this), at most their
@@ -392,6 +399,14 @@ pub(crate) struct ProfileLease {
 }
 
 impl ProfileLease {
+    /// A stale profile's deletion, counted as one more `ending` on `key` until dropped (so a spawn defers and a second
+    /// deletion refuses, `remove_if_stale`). Made under the lock that checked `key` was idle; `taken` is untouched, so
+    /// a deletion never looks like a lease taken since a sweep's snapshot.
+    fn deleting(registry: &Registry, leases: &mut Leases, key: ProfileKey) -> ProfileLease {
+        leases.live.entry(key).or_default().ending += 1;
+        ProfileLease { registry: Arc::clone(registry), key, ending: true, joiner: false }
+    }
+
     /// The host is ending: counted as `ending`, not `running`, until the lease drops. Once only.
     pub(crate) fn end(&mut self) {
         if std::mem::replace(&mut self.ending, true) {
@@ -419,6 +434,72 @@ impl Drop for ProfileLease {
 /// A persistent profile's folder: `root/webview2/<jar>-<gen>`.
 pub(crate) fn profile_dir(root: &Path, key: ProfileKey) -> PathBuf {
     root.join("webview2").join(format!("{}-{}", key.jar, key.gen))
+}
+
+/// The key a profile folder's name (`profile_dir`) stands for; `None` for any other name.
+pub(crate) fn parse_profile_name(name: &str) -> Option<ProfileKey> {
+    let (jar, gen) = name.rsplit_once('-')?;
+    Some(ProfileKey { jar: jar.parse().ok()?, gen: gen.parse().ok()? })
+}
+
+/// What a stale-profile sweep reads, snapshotted on the UI thread (`App::build_sweep`) except the registry, which it
+/// reads under its lock before each deletion.
+pub(crate) struct SweepInput {
+    pub(crate) root: PathBuf,
+    /// `App::backing_keep`: the session's backing names, jar ids among them.
+    pub(crate) base_keep: std::collections::HashSet<String>,
+    pub(crate) named_dir: Option<PathBuf>,
+    pub(crate) gens: Gens,
+    pub(crate) live: Registry,
+    /// `Leases::taken` at the snapshot.
+    pub(crate) taken: u64,
+}
+
+/// Starts `sweep` on a thread that quit joins (`finish_cache_removals`).
+pub(crate) fn start_sweep(input: SweepInput) {
+    let sweeping = std::thread::spawn(move || sweep(input));
+    CACHE_REMOVALS.lock().unwrap_or_else(|e| e.into_inner()).push(sweeping);
+}
+
+/// Deletes every stale profile folder under `root/webview2` (`remove_if_stale`); other names are left alone. Nothing
+/// is deleted when a named session cannot be read whole (`fetched::full_keep`).
+pub(crate) fn sweep(input: SweepInput) {
+    let Some(keep) = crate::fetched::full_keep(input.base_keep, input.named_dir.as_deref()) else {
+        eprintln!("site data: a named session couldn't be read whole; not sweeping profiles");
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(input.root.join("webview2")) else { return };
+    for entry in entries.flatten().filter(|e| e.path().is_dir()) {
+        if let Some(key) = parse_profile_name(&entry.file_name().to_string_lossy()) {
+            remove_if_stale(&input.root, key, &keep, &input.gens, input.taken, &input.live);
+        }
+    }
+}
+
+/// Deletes `key`'s folder iff it is stale (its jar is not in `keep`, or a newer generation is current) and no host
+/// holds it, both read under the registry lock, which also refuses an unkept jar when a lease was taken since the
+/// snapshot (`taken`): that jar may be new. The deletion holds a `deleting` lease while it retries outside the lock.
+/// Whether the folder was deleted; a busy give-up is quiet, and the next sweep tries again.
+pub(crate) fn remove_if_stale(
+    root: &Path,
+    key: ProfileKey,
+    keep: &std::collections::HashSet<String>,
+    gens: &Gens,
+    taken: u64,
+    live: &Registry,
+) -> bool {
+    let stale_gen = key.gen < gens.current(key.jar);
+    if !stale_gen && keep.contains(&key.jar.to_string()) {
+        return false;
+    }
+    let _deleting = {
+        let mut leases = lock(live);
+        if leases.live.contains_key(&key) || (!stale_gen && leases.taken != taken) {
+            return false;
+        }
+        ProfileLease::deleting(live, &mut leases, key)
+    };
+    remove_while_busy(&profile_dir(root, key))
 }
 
 /// A seat on a persistent profile: its folder and the lease that holds it.
