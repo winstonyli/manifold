@@ -2,19 +2,28 @@
 status: draft
 ---
 
-# Pages ask for files, permissions and sign-in (v0.13 candidate q1)
+# Pages keep their sign-ins and ask for files, permissions and sign-in (v0.13 candidate q1)
 
-Draft: decisions taken so far, what the engines do today (probe run `2026-12-04-u1-signin-probe`), and the sign-in survey. Not yet a spec to plan from. It extends the page-asks family (`2026-11-15-page-asks-design.md`, whose Non-goals named these kinds) and closes PARKED "UI the engine owns has no path into the app" once built.
+## Intent
+
+A tab on a jar should stay signed in the way it would in a browser: across sleep, restart and engine swap, and for sites that keep their session outside cookies. When a page asks for a file, a permission or a password, the app should answer on the canvas, and the answer should belong to the jar. Today every one of these asks fails or shows engine UI the app does not own (probe below), and the jar keeps only cookies, so a site that keeps its token in localStorage, sessionStorage or IndexedDB is signed out on every sleep, swap and restart.
+
+Two parts, one owner: the jar. Part A gives each jar its own on-disk engine profile per engine and carries the current site's storage across an engine swap. Part B adds the ask kinds and keeps their answers on the jar. Part B extends the page-asks family (`2026-11-15-page-asks-design.md`, whose Non-goals named these kinds) and closes PARKED "UI the engine owns has no path into the app" once built.
 
 ## Decided (2026-12-04)
 
 - **Files come from the canvas or disk (r1).** A file ask lists the current level's file cards filtered by `accept`, plus "Choose from disk…", which opens the system picker owned by the app window. Note and Json cards are written to a temp file before they are handed over.
 - **Grants live on the jar (s1).** A permission answer is kept per jar, origin and kind, in the jar file beside its cookies, and shown and revoked on the jar card or Jar page. An ephemeral jar forgets them; switching a tab's jar switches its permissions. Every engine request is answered from the jar, or asked.
-- **Goals folded in from u2 and u3:** an in-use badge on a card that is capturing camera, mic or screen; dropping a file card onto the asking tab's card answers its file ask (a new arm of `drop_action`). Both need the ask kinds and engine hooks below first.
+- **Site storage lives in an engine profile per jar, with a handoff on engine swap (x1).** Rejected: a profile only (storage lost on every engine swap), shared storage records (cannot carry IndexedDB or keys, and Servo and WebKit cannot read storage), cookies only (today; signs out localStorage, sessionStorage and IndexedDB sites).
+- **From u2 and u3:**
+    - An in-use badge on a card that is capturing camera, mic or screen.
+    - A file card dropped onto the asking tab's card answers its file ask. This is a new `DropEffect` variant with its `hint` text (`card.rs:527-558`).
 
-## What the engines do today (probe, 2026-12-04)
+## What the engines do today
 
-Gate stage `signin-probe` (temporary; source kept in the run folder as `signin_probe.rs`) clicked each control of a test page on the private gate desktop, in WebView2 and CEF, and recorded page beacons and new top-level windows. Page served from `http://127.0.0.1`.
+### Asks (probe `2026-12-04-u1-signin-probe`)
+
+Gate stage `signin-probe` (temporary; source in the run folder) clicked each control of a test page on the private gate desktop, in WebView2 and CEF, served from `http://127.0.0.1`.
 
 | Ask | WebView2 | CEF |
 |---|---|---|
@@ -26,36 +35,192 @@ Gate stage `signin-probe` (temporary; source kept in the run folder as `signin_p
 | screen share | engine picker drawn inside the page, modal; it blocked the next click | denied at once |
 | popup (`window.open`) | not reached (the screen picker held the page) | returns `null`; the new tab gets no `opener` (it becomes a separate tab card) |
 | HTTP Basic (401) | engine's own "Sign in to access this site" box drawn in the page; no app ask | nothing: the 401 page shows, no prompt, no retry |
-| WebAuthn | `SecurityError: invalid domain` (an IP origin; untested on `localhost`) | same |
 
-So every kind either fails or shows engine UI the app does not own, which is in the wrong place on a canvas. Source reading agrees (engine hooks below); WebView2's popup row rests on source only (`popup.rs` calls `SetHandled` with no `SetNewWindow`).
+Three rows rest on more than beacons:
+- WebView2's popup row rests on source alone: `popup.rs` calls `SetHandled` with no `SetNewWindow`.
+- WebView2's screen-share row rests on the run's screenshots.
+- CEF's 401 row rests on the one request the server logged.
 
-## Engine hooks for each ask
+### Silent renew and passkeys (probe `2026-12-04-z2z3-signin-probe2`, runs 2b for CEF and 2c for WebView2)
+
+Stage `signin-probe2` (temporary; source in the 2c run folder under `probe-src`). Earlier runs failed for setup reasons: the first because the offline proxy blocked `localhost`; 2b's WebView2 half because it waited 30 s for a slow start. 2c supersedes both. A tab visited `localhost` (setting cookies and localStorage), then `127.0.0.1` embedded a `localhost` iframe. WebAuthn ran on a `localhost` origin: capability checks only (a real platform create could put a Windows Hello dialog on the user's screen), then a CDP virtual authenticator create, export of the credential with its private key, import into a fresh authenticator, and a get.
+
+| Check | WebView2 (InPrivate, today's mode) | CEF |
+|---|---|---|
+| cross-site iframe gets its own `SameSite=None; Secure` cookie | no: no cookie sent, `hasStorageAccess=false` | yes: sent in the request and in `document.cookie`, `hasStorageAccess=true` |
+| iframe localStorage (the top-level visit set `k`) | `null` (partitioned, inferred) | `null` (partitioned, inferred) |
+| platform authenticator (`isUserVerifyingPlatformAuthenticatorAvailable`) | `true` (Windows Hello; `getClientCapabilities` lists passkey platform authenticator, hybrid transport, PRF) | never resolves (3 s timeout) |
+| CDP virtual authenticator: create, export, import, get | ok, same credential id and user handle | ok, same credential id and user handle |
+
+What follows:
+- Memory-only libraries (Auth0 SPA JS, keycloak-js, Google Identity Services) renew from the identity provider's cookie in a hidden iframe. That works on CEF today and fails on WebView2 today. InPrivate blocks third-party cookies by default in Chromium, so the WebView2 result is likely InPrivate's, not the engine's (inference). Part A drops InPrivate for persistent jars, and its gate stage checks the renew on both engines. Ephemeral and throwaway WebView2 tabs stay InPrivate and keep today's result.
+- WebView2 passkeys are Windows Hello credentials, kept by the OS outside any engine profile, so they work in every profile. CEF has no working platform authenticator in our host. A jar-backed virtual authenticator could store passkeys on the jar for both engines: the export and import work. That is parked (below), not built.
+
+## Goals
+
+1. A site signed in on a jar stays signed in on WebView2 and CEF:
+    - cookies, localStorage and IndexedDB across sleep, restart and (for cookies and localStorage) an engine swap;
+    - sessionStorage across sleep and swap.
+2. Two tabs of one jar on one engine see the same storage, as two tabs of one browser profile do.
+3. On WebView2 and CEF, every file, permission and HTTP sign-in request reaches the app as an ask on the tab's card. Grants are kept on the jar file; an accepted HTTP sign-in is reused through the engine's own auth cache in the jar's profile.
+4. A card shows when its page is capturing camera, mic or screen.
+5. Deleting a jar, or clearing its site data, removes everything the engines kept for it, at the next sweep that may run (Part A says when one may not).
+
+## Non-goals
+
+- Servo and WebKit storage. They have no jar today and no data directory, so they keep today's behaviour. Their asks are parked; the hook table below is the survey for them.
+- Syncing site storage between devices. Engine profiles are device-local, like jar files.
+- Two manifold instances sharing profiles. The second one runs throwaway (Part A).
+
+## Anti-goals
+
+- An engine dialog, bubble or picker on screen outside the tab's card.
+- Storage crossing jars.
+- A jar's cookies and its profile's storage disagreeing about who is signed in, beyond the crash window Part A names.
+
+## Design
+
+### Part A: an engine profile per jar
+
+**A jar's profile is a name, not a folder.** A non-ephemeral jar's profile is named `<jar id>-<gen>`.
+- `gen` is a per-jar counter that only ever rises. `process_manager/profiles.rs` keeps it in `site-data/gens.json` under a `profile::`-derived helper. That is not the jar's cookie file, because `jar.rs:280` deletes that file when a jar turns ephemeral, and it is written only when a cookie changes. `gens.json` is written at every bump. A jar's entry is removed only after the jar is deleted and its profiles are swept.
+- On disk, CEF's profile is the root `site-data/cef/<jar id>-<gen>/`. WebView2's is the named profile `<jar id>-<gen>` inside the user-data folder `site-data/webview2/`, which WebView2 keeps as `EBWebView/WV2Profile_<name>` with an entry in `Local State`.
+- A profile is stale when its jar has left the keep set the startup prune uses (`fetched.rs`, `backing_keep`), or when its `gen` is not the jar's current one. A jar in Recently Closed is still in the keep set, so it keeps its profile and a restored jar finds it.
+- One sweep deletes stale profiles that no live host uses. It runs after session restore, on a thread, beside `prune_backing_dirs` (`event_loop.rs:161`), and again after a host exits. Restored tabs may already be spawning; that is safe because the sweep touches only profiles that are stale and have no live host, and a spawning host is live from spawn. Only the `site-data/lock` holder runs it, and only when `may_prune()` is true, the guard `prune_backing_dirs` already uses.
+    - A jar deleted outright (`release_backing`, `fetched.rs:105`) has its profiles deleted as soon as no host is live on them, as its cookie file is. A profile whose `gen` is not current goes the same way: Clear Site Data means it. Only a leftover no path released (a crash) waits out `PRUNE_GRACE`, as backing files do.
+    - Deletion waits when `may_prune()` is false (a read-only or recovered journal) and, for WebView2, until a persistent WebView2 host is live (below).
+    - It lists `site-data/cef/*` and `site-data/webview2/EBWebView/WV2Profile_*`, keeping only names of the form `<jar id>-<gen>`, never other entries. There is no pending-delete list.
+- A missing current profile is created empty.
+
+**Throwaway, as today,** when the jar is ephemeral, when the helper returns `None` (tests, per CLAUDE.md), or when another manifold already holds `site-data/lock`. Throwaway hosts keep today's per-pid folders and pooled names: the per-pid WebView2 user-data folder (`profiles.rs:150`) and the InPrivate slot pool. So a second instance never shares a folder, a slot or a browser process with the first. It says once, in a toast, that it is running throwaway.
+
+**WebView2.** The lock holder's persistent jars share one stable user-data folder, `<profile>/site-data/webview2/`, with one named profile per jar generation, not InPrivate. Hosts that use one user-data folder already share one browser process, so two tabs of one jar share the profile. The host's `in_private` flag becomes a mode, `InPrivate | Named` (`main.rs:339, 450, 456, 807-811, 867, 889-912`): throwaway tabs are `InPrivate`, persistent jars `Named`, and both seed and pull. Both come from `Environment10`'s controller options, so a runtime without it fails every spawn with that reason on the card; the fallback to the folder's default profile, which every jar would share, is deleted. The sweep deletes a stale WebView2 profile through a live persistent WebView2 host: a new message `DeleteProfiles(Vec<String>)` makes it open a hidden controller on each name and call `ICoreWebView2Profile8::Delete`, which also drops the `Local State` entry. It never removes the folder by hand. With no live persistent WebView2 host, stale WebView2 profiles wait for the next one. Engine permission saving is off (`SavesInProfile = false`), and the app answers from the jar (Part B). These API names come from the WebView2 docs and are not yet checked against the vendored bindings.
+
+**CEF.** A CEF profile is a `root_cache_path`. The CEF host's comment says Chromium lets one process use a given root (`manifold-view-cef/src/main.rs:133-136`), though the repo does not test it. So two CEF tabs of one jar cannot each run their own host process on the jar's root; Decide a picks how. A host on a jar's root sets `cache_path` to that root and caps the disk cache (`--disk-cache-size`).
+
+**Liveness.** A host is live on its profile from spawn until its process has exited, including while a reaper waits for it ("Ending a host"). The app knows this from its `ViewTab`s and reapers, keyed by jar, generation and engine. A spawn on a CEF root whose host is still exiting waits for that exit, up to 2 s.
+
+**Cookies.** The jar file stays the cross-engine copy of cookies, and the profile holds the live ones. `Seed` carries `replace`, fixed at spawn on the UI thread (so of tabs restored together, exactly one is first) and carried to landing:
+- **First host on a profile** (none live): `replace: true` with the jar's cookies. The host clears the profile's cookies and seeds them before its first navigation (`seed_landed_host`, `tabs/jar_pull.rs:175`), as today.
+- **A host joining a live profile:** `replace: false`, which adds and clears nothing.
+    - Opened fresh, it carries no cookies.
+    - Arriving by engine swap, it carries the jar's cookies after the old host's last pull, so a swap into a live profile keeps the sign-in it carried, as today. `replace: false` only adds cookies the profile lacks and never overwrites one. A cookie a sibling rotated stays the sibling's.
+    - It is pulled once right after it lands. That first pull merges against the jar like any pull, so nothing set before it is lost.
+    - A joiner is not spawned until the profile's first host has applied its seed (it reports its first navigation, which it starts only after seeding), so a joiner never loads before the jar's cookies are in, and the host's own 5 s seed wait (`COOKIE_SEED_WAIT`) never runs against a slow first host. If the first host ends before that, the oldest waiting joiner becomes first, with a seed built from the jar at that moment and `replace: true`. The gate checks it with several tabs at restore.
+- **Pulls before a host ends:** every persistent host is pulled before it ends, by whichever path it ends (close, group delete, redirect, failed card, remote removal). The pull lives in the one place they all reach, the `ViewTab` drop: the reaper takes the host's connection and its `jar_tabs` entry, sends `Pull`, waits for `Pulled` inside the 2 s exit budget, then `Shutdown`, and hands the cookies back to the UI thread to merge into the jar. Sleep and swap keep their holds, which need the reply before respawning. That way the next first host's clear-and-seed loses nothing.
+- **Crashes:** a crash still loses up to one pull interval (30 s) of cookie changes while the storage stays. That is the one disagreement left, the same window as today.
+
+**The handoff on engine swap.** Within one jar, an engine swap carries the current top-level origin's localStorage and sessionStorage to the new host. The seed's `replace` bit governs storage as it governs cookies. With `replace: true` (the first host on the profile) the carry fully replaces that origin's localStorage, so keys the site deleted stay deleted. With `replace: false` (joining a live profile) no localStorage is applied and the live profile's wins. sessionStorage is per tab, so it is always carried. Sleep and wake on one engine carries sessionStorage only: the seed has no `local`, and an absent field leaves that storage as it is. A jar switch carries nothing: the hold for `SleepWhy::JarSwitch` (`tabs.rs:765-775`, which Clear Site Data's switch also uses) and Switch Jar Now's swap (`tabs.rs:780-795`) drop the reply's storage and send a seed without any. sessionStorage does not survive an app restart (parked).
+
+Wire (protocol 16 → 17). The cookie trio is generalized, with no new request:
+- `SetCookies(String)` becomes `Seed(String)`, a JSON object `{replace, cookies, storage?}`, where `storage` is `{origin, local: [[k, v]], session: [[k, v]]}`. It is sent once, first, as `SetCookies` is today. The no-`{:?}` rule on credential payloads carries over. Servo and WebKit hosts ignore it, as they ignore `SetCookies` today.
+- `GetCookies` becomes `Pull`, answered by `Pulled(String)`, which always carries `cookies` and the top frame's `{origin, local, session}`. A read that throws, or an opaque origin, gives no storage. There is one pull shape: `jar_pulls`, the hosts' supersede (WebView2's one `pending_cookies` slot, CEF's `pull`) and the hold release (`view_message.rs:27-32`) stay as they are. The app keeps the storage only when a swap or sleep hold is waiting on the reply. The cost is a larger periodic payload; the builder measures one real site's localStorage before phase 2 (Risks).
+    - A host without `Tag::Jars` is never pulled, as today.
+    - A reply comes on the old host's own connection, so a late reply dies with that connection.
+- The host applies a seed's `storage` with a script gated to the top frame and to the exact origin, before the site's scripts. It is disarmed at the tab's first committed navigation, so if the tab first lands on another origin (an SSO redirect, an error page) nothing is written. On WebView2 that is `AddScriptToExecuteOnDocumentCreated`, removed when disarmed; on CEF it is the renderer's `on_context_created`, with the payload passed through the browser-create `extra_info`.
+
+**Ending a host.** Today's drop sends `Shutdown` and then kills the host at once (`process_manager.rs:409-448`). A host on a persistent profile instead gets 2 s to exit after `Shutdown`, on a reaper thread so the UI never waits, and its frame file is removed there after the exit. That needs a respawn of the same tab to stop reusing the old host's names. So `socket_id`, which names both the frame file and the local pipe pair and today is the tab id unless a stale host holds the pipe (`:1019-1024`, then `fresh_fallback_socket_id`), becomes fresh for every spawn. That deletes the tab-id-first attempt, its retry and the fallback. That removes the reason for `:436-439`'s inline rule. At quit, all hosts share one deadline, as `final_cookie_pull` does.
+
+**Clear Site Data** replaces "Clear Cookies" (`jar/defs/lifecycle.rs:318-332`). It is today's clear (`lifecycle.rs:318-332`) plus a `gen` bump: the jar's cookies are emptied; every pull carries the generation its host was spawned on, and a pull from an older generation than the jar's is dropped on merge, which covers running hosts, the reaper's last pull and a host closed just before the clear (this replaces `jar_reseed`'s pull filter, `jar_pull.rs:62-67`); its running hosts are marked in `jar_reseed` (`jar.rs:443`) for switching only, and each switches when `sleep::state::jar_switch` allows it, as today, so a busy tab or a dirty form waits. A switched tab lands on the new, empty generation, and the old generation goes in the sweep once its last host ends. The confirm says sign-ins and site data are removed. Turning a jar ephemeral also bumps `gen`, so turning it back never revives the old profile, and pulls from its still-running old-generation hosts are dropped like any older-generation pull. Its running hosts keep the old one until they end.
+
+**Phases.**
+1. WebView2 profiles, the cookie rules, the sweep, graceful exit and Clear Site Data.
+2. CEF per Decide a, and the storage handoff.
+3. Part B on WebView2 and CEF. Its first task is a spike of WebView2's file hook, CDP `Page.setInterceptFileChooserDialog`. If the spike fails, WebView2 file asks are parked and Goal 3 says so.
+
+IndexedDB in the handoff, and Servo and WebKit asks, are parked (below).
+
+### Part B: asks
+
+**Ask kinds** (extending `Ask{Dialog, Select}` / `Answer{Ok, Cancel, Text, Pick}`, same protocol bump):
+- `File { accept, multiple, folder }` → `Answer::Files(Vec<path>)`. The app lists the level's file cards filtered by `accept` plus "Choose from disk…" (r1); a file card dropped on the asking tab's card answers it.
+- `Permission { origin, kind }` → allow or deny, with "remember for this jar" (s1). The host asks the app instead of the engine; the app answers from the jar's grants when it has one.
+- `SignIn { origin, realm, scheme }` → user and password, or cancel. The app keeps no credential: the engine caches an answered challenge in the profile, which is per jar after Part A. The phase-3 spike checks that both engines reuse it for a second request; if one doesn't, that is a finding for the user, not a silent app cache. Saving it is parked.
+
+**Hooks** per engine:
 
 | Ask | WebView2 | CEF | Servo | WebKitGTK |
 |---|---|---|---|---|
 | file | none (CDP `Page.setInterceptFileChooserDialog` + `DOM.setFileInputFiles`, unverified) | `DialogHandler::on_file_dialog` (accept, multiple, folder) | `EmbedderControl::FilePicker` (accept, multiple) | `run-file-chooser` |
-| permission | `PermissionRequested` (13 kinds; profile-saved states) | `PermissionHandler` (media + prompt kinds) and `RequestContext` content settings | `request_permission` (13 features) | `permission-request` (media, geo, notifications, storage access) |
+| permission | `PermissionRequested` (13 kinds); screen share through `ScreenCaptureStarting` (`Cancel`/`Handled`, deferral) | `PermissionHandler` (media + prompt kinds) and `RequestContext` content settings | `request_permission` (13 features) | `permission-request` (media, geo, notifications, storage access) |
 | in-use state | `ScreenCaptureStarting` only | `on_media_access_change` (video, audio) | none | capture-state properties (feature v2_34; host is on v2_30) |
 | HTTP auth | `BasicAuthenticationRequested` (deferral) | `RequestHandler::auth_credentials` (async) | `request_authentication` (user + password only) | `authenticate` signal (Basic, Digest, NTLM, Negotiate) |
-| client cert | `ClientCertificateRequested` (OS store list) | `on_select_client_certificate` (OS store list) | none (rustls, no client auth) | `authenticate` with a cert credential (v2_34) |
+| client cert (parked) | `ClientCertificateRequested` (OS store list) | `on_select_client_certificate` (OS store list) | none (rustls, no client auth) | `authenticate` with a cert credential (v2_34) |
 | opener-linked popup | `NewWindowRequested` + `SetNewWindow` (same host process) | `on_before_popup` returning 0 (same process) | `request_create_new` (same instance) | `create` with `with_related_view` |
+
+**In use.** A `Capture { video, audio, screen }` message from the host (on each change) drives a badge on the tab's card. WebView2 reports screen capture only.
+
+**Grants on the jar.** A `grants` field on the jar (`{origin, kind, allow}`), serde-default so old jar files read as empty; the jar file has no version field to bump (jars-as-cards precedent). Revoking a grant takes effect at the next request.
+
+## Gate
+
+- `jar` stage rewritten: two WebView2 tabs of one jar share a login (today's stage asserts the opposite); a tab opened while a sibling is still seeding keeps the sibling's cookies; a sleep and wake keeps a localStorage token; a swap to CEF and back keeps localStorage and sessionStorage, and a key deleted on CEF stays deleted; a jar switch carries neither; a tab closed right after sign-in is signed in when reopened.
+- New checks: a hidden-iframe renew against a second local origin works on both engines for a persistent jar; Clear Site Data signs each of the jar's tabs out when it switches, with empty sessionStorage; an old host's last pull does not refill the jar, including a tab closed within 2 s before the clear; and the old generation's folder is gone after its hosts end; tabs of one jar restored together are all signed in; a second instance on the same profile runs throwaway. Every stage runs on the gate's own `--profile-dir`, as today.
+- Asks: the page-asks stage gains one page per kind, answered through the app on the private desktop.
+
+## Decide (a): two CEF tabs on one jar
+
+Chromium allows one process per CEF root, and each tab has its own host process. WebView2 does not have this problem.
+
+Searched: tried no per-jar CEF root at all (that is option a3); tried one root per live host (loses sharing, no better than today); removed the separate "lease holder" state by letting the first host simply own the root (a1 keeps it implicit).
+
+- a1 **One CEF host per jar** (recommended): the first CEF tab of a jar starts a host on the jar's root; further CEF tabs of that jar open as more browsers in that host process, each still its own tab with its own frame stream and connection. A tab's sleep, swap or close closes only its browser; the process exits after its last browser. Part A's rules then read per unit: liveness and the shared cookie store belong to the process, so `replace: true` goes only to the process's first browser and later browsers are joiners; the last pull runs on each browser's close; `Shutdown` and the 2 s exit budget apply to the last browser's close. Matches WebView2, where tabs of one manifold already share a browser process.
+    - Pro: one rule for both engines (tabs of a jar share a profile); no tab sees stale storage. Con: reverses devlog:355's "one process per tab" for CEF tabs of one jar, so a CEF browser-process crash takes down every CEF tab of that jar; the host and spawn path learn "attach to a running host".
+- a2 **First tab owns the root**: the first CEF host of a jar gets the jar's root; a second concurrent CEF tab of that jar runs throwaway, seeded from the jar's cookies.
+    - Pro: keeps one process per tab. Con: the second tab is signed out of localStorage and IndexedDB sites, and its writes are lost; which tab "has" the jar depends on open order.
+- a3 **Profiles on WebView2 only**: CEF stays throwaway; the handoff still carries the current site's storage into CEF on a swap.
+    - Pro: no CEF work. Con: CEF sleep and restart still sign out; a per-engine special case in the jar's guarantees.
+- a4 **Spill to the other engine** (novel, used by no surveyed browser): a second CEF tab of a jar whose root is taken opens on WebView2 instead, with a handoff. Weighed and rejected: it overrides the engine the user chose.
+
+## Parked with this spec
+
+- **IndexedDB in the handoff**. Trigger: a site the user keeps on a jar loses its sign-in on swap because of IndexedDB (Firebase's default). Evidence: y1 survey, Firebase row.
+- **Passkeys on the jar** (jar-backed CDP virtual authenticator). Trigger: a passkey site needed on CEF, or a passkey needed on another device's manifold. Evidence: z3 runs 2b/2c, export and import work on both engines.
+- **Opener-linked popups** (w2 spike first): the popup must be a second view in the opener's host process, shown as its own card, which changes one-host-per-tab. Trigger: an OAuth popup sign-in fails on a jar.
+- **Client certificates** (`Ask::Certificate`, with the jar remembering the choice per origin, not the key). Trigger: a site the user keeps on a jar asks for a client certificate.
+- **Saved HTTP sign-ins** (encrypted on the jar, like cookies). Trigger: re-entering a Basic password every session becomes a complaint.
+- **Servo and WebKit asks**, per the hook table. Trigger: either engine becomes a daily driver.
+- **sessionStorage across restart**: carry it in the quit pull and replay it on restore. Trigger: an MSAL.js or oidc-client-ts site signs out on every restart.
+
+These go into PARKED.md when the spec is approved.
+
+## Risks and what the first task settles
+
+- **Stale-profile deletion.** First task: bump a jar's generation with one tab live, check the tab lands on the new profile and the old folder goes once the old host ends (WebView2 `Profile8::Delete`, CEF folder removal).
+- **Frame file per spawn.** Moving the kill to a reaper thread rests on it; first task: respawn one tab 50 times with the reaper on, and check no host loses its frame file.
+- **Graceful exit.** Whether 2 s is enough for LevelDB to flush on a busy machine. First task: write a localStorage key, end the host, start a new one, read it back, 20 times.
+- **CEF singleton behaviour** is a code comment, not a test. Phase 2's first task: start a second CEF process on a held root and record what happens.
+- **Disk.** Profiles keep HTTP cache; the cap bounds it per jar, and many jars multiply it. Measure one jar's folder after a day's use.
+- **Pull payload.** Every pull carries the top frame's storage. Phase 2's first task: measure one storage-heavy site's localStorage and the 30 s pull cost; if it is large, the fallback is a flag on `Pull`, the shape round 4 cut.
+- **Engine auth cache.** Part B leans on WebView2 and CEF reusing an answered HTTP challenge; the phase-3 spike checks it.
+- **Liveness.** A host that died unnoticed makes the next host a joiner, which keeps the profile's own cookies unseeded: the safe direction. A first host that never reports its first navigation leaves joiners unspawned until it ends (then one is promoted); the spawn timeout bounds it.
+
+## End-state fit
+
+| Change | Lives in | Replaces | Deletes |
+|---|---|---|---|
+| per-jar profile paths, `gens.json`, `site-data/lock`, the stale sweep | `process_manager/profiles.rs`; the dir helpers in `profile.rs` | per-host slots and per-pid folders for persistent jars (throwaway keeps them) | slot claims for persistent jars |
+| profile chosen at spawn | `process_manager::spawn_tab` gains the jar id, generation and ephemeral flag (resolved in `tabs::spawn_tab_async`); new host env names in `host_env.rs` | `prepare_cef` / `prepare_webview2` deciding alone | none |
+| WebView2 named non-InPrivate profiles, `DeleteProfiles` | `manifold-view-webview2/src/main.rs` | InPrivate for every tab; the silent default-profile fallback | `in_private` (becomes the `InPrivate | Named` mode); the default-profile fallback |
+| per-spawn `socket_id` | `process_manager.rs` spawn and drop | tab-id `socket_id` with stale-pipe fallback | `fresh_fallback_socket_id`, the tab-id attempt and its retry |
+| one CEF host per jar (if a1) | `manifold-view-cef/src/main.rs` (several browsers), `process_manager` spawn path (attach to a running host; the child owned per host, not per `ViewTab`) | one host process per CEF tab | none |
+| `Seed`, `Pull`/`Pulled`, `DeleteProfiles` | `manifold-view-protocol/src/messages.rs` | `SetCookies`, `GetCookies`, `Cookies` | those three |
+| `replace` fixed at spawn, joiner spawn deferred until the first host seeds, joiner pull at landing | `tabs/jar_pull.rs`, `tabs.rs` (`spawn_tab_async`) | seed-every-host | none |
+| reaper-thread exit with its last pull, frame file per spawn | `process_manager.rs` drop path (owns the connection and the `jar_tabs` entry until `Pulled`), `manifold-view-protocol` frame file naming | inline kill; ending without a pull; the `:436-439` ordering rule | that rule |
+| Clear Site Data | `jar/defs/lifecycle.rs` (gen bump added to the clear), `jar/defs/label.rs` (confirm text), `node_menu.rs` (`ClearJarCookies`), their tests | Clear Cookies (the label and confirm) | the "Clear Cookies" wording; `jar_reseed`'s pull filter (replaced by the spawn-generation tag); `jar_reseed` keeps the switch timing |
+| ask kinds, grants, capture badge | `manifold-view-protocol`, `page_asks.rs`, `jar.rs` (`grants`), card badges | engine-owned dialogs and bubbles | none |
+| docs | `docs/superpowers/specs/2026-10-02-jars-design.md`:13-16, :131-186, :187-188, :193-196; devlog.md:267, :283, :353, :355, :357; README:198; `docs/superpowers/specs/2026-10-02-user-data-survey.md`:15-17 | statements that only cookies persist and storage is lost on swap | those statements, marked superseded by this spec |
+
+## Left to the builder
+
+- The exact JSON of `Seed` and `Pulled`.
+- The disk-cache cap value.
+- The toast text for a second instance.
+- Ask UI layout, following the page-asks cards.
 
 ## Sign-in survey (t)
 
-Almost every web sign-in ends as a cookie, which the jar already carries for WebView2 and CEF (Servo and WebKit have cookie APIs the hosts do not call yet). What the jar does not hold today, and what it would take:
-
-| Sign-in | Where it lives | To keep it in the jar |
-|---|---|---|
-| Password form, magic link, OTP, social OAuth by redirect | session cookie | done (WebView2, CEF); wire Servo `SiteDataManager` and WebKit `CookieManager` |
-| OAuth / OIDC in a popup (Sign in with Google, Apple, Microsoft) | cookie, but the flow needs `window.opener` / `postMessage` | opener-linked popups: the popup is a second view in the opener's host process, shown as its own card |
-| SPA tokens in localStorage / IndexedDB | origin storage, per host process today, lost on swap or sleep | per-jar storage: either a persistent engine profile per jar, or neutral storage records seeded and pulled per origin (CDP `DOMStorage`/`IndexedDB`; Servo and WebKit only list and clear, not read) |
-| HTTP Basic / Digest | engine auth cache | an `Ask::SignIn`; the answer kept per jar and origin (session, or saved encrypted like cookies) |
-| Windows integrated (NTLM / Kerberos) | OS logon | engine switches (CEF `--auth-server-allowlist`), not jar data |
-| TLS client certificate | OS certificate store | the jar remembers which certificate per origin, not the key |
-| Passkeys (WebAuthn) | platform authenticator / password manager, outside the engine | not storable as-is; a jar-backed virtual authenticator over CDP `WebAuthn` (WebView2, CEF) would make the jar the passkey store |
-| Entra ID / WAM SSO | OS primary refresh token | OS integration; conflicts with InPrivate per-host profiles |
-| DBSC-bound sessions | cookie bound to a TPM key | the cookie copies, the binding does not: moving it between engines can fail refresh |
+What each kind of sign-in gets under this spec is stated where it is built or parked: cookies and storage in Part A; HTTP auth in Part B; client certificates, popups, passkeys and IndexedDB on swap in Parked. Two kinds are out of scope. Windows integrated sign-in (NTLM, Kerberos) is an engine switch (CEF `--auth-server-allowlist`), not jar data. Entra ID / WAM SSO uses the OS refresh token. DBSC-bound cookies stay on the engine that bound them, so a swap can fail their refresh.
 
 ### Where sign-in libraries keep the session (2026-12-04)
 
@@ -69,10 +234,3 @@ Read from each library's current source (and docs or public write-ups for closed
 | Memory only; renewed from the identity provider's cookie | Auth0 SPA JS, keycloak-js, Google Identity Services / gapi |
 | IndexedDB | Firebase Auth: `firebaseLocalStorageDb`, one plain-JSON record holding the refresh token. Firebase also reads a localStorage copy of the record and moves it into IndexedDB. |
 | Key that can't be exported | Only opt-in DPoP / proof-of-possession (Auth0, Okta, oidc-client-ts, keycloak-js, MSAL), kept in IndexedDB. Plus Google accounts, whose cookies are device-bound (DBSC) by default in Chrome on Windows since May 2026 (Google blog, from search summaries, not fetched). |
-
-What follows for storage, from this table:
-- Copying cookies, localStorage and sessionStorage covers every row except Firebase's default and the key rows.
-- Firebase's record is plain data, so a page-script copy of IndexedDB can carry it.
-- A key that can't be exported survives only on the engine profile that made it. An engine profile per jar keeps it across sleep. No copy carries it to another engine.
-
-Open decision (2026-12-04): how the jar keeps site storage. The candidates are an engine profile per jar plus a storage handoff on engine swap (recommended), a profile only, shared storage records, or cookies only.
