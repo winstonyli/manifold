@@ -406,81 +406,6 @@ impl std::ops::DerefMut for FakePeer {
     }
 }
 
-impl Drop for ViewTab {
-    fn drop(&mut self) {
-        // Read before `shutdown`, after which a writer never reads as unresponsive.
-        let stuck = self.writer.is_unresponsive(std::time::Instant::now());
-        self.writer.shutdown();
-        let Some(child) = self.child.take() else { return };
-        let (cache_dir, slot) = (self.cache_dir.take(), self.profile_slot.take());
-        if self.kind.desc().link == HostLink::Tcp {
-            // Off the UI thread: a TCP host gets up to 3 s to exit on its own,
-            // and dropping a session of N of them on that thread would freeze the window for 3N s.
-            // It has no frame file (frames arrive over TCP) and no cache dir.
-            // A writer stuck on its socket stays blocked until the Linux side dies: closing the
-            // socket on this side does not unblock a send on Windows (measured, wave 3b).
-            let kind = self.kind;
-            match std::thread::Builder::new().spawn(move || reap_host(kind, child)) {
-                Ok(reaper) => CACHE_REMOVALS.lock().unwrap_or_else(|e| e.into_inner()).push(reaper),
-                // Out of threads: the host got `Shutdown` and exits on its own; this is a drop, it cannot panic.
-                Err(e) => eprintln!("couldn't start the {} host reaper: {e}", kind.desc().label),
-            }
-            return;
-        }
-        // The queue and `Shutdown` get until `SHUTDOWN_FLUSH` after the first `shutdown` to go out.
-        // A stuck engine is not waited for: the kill below breaks its pipe, which ends the blocked
-        // write too (measured: about 0.2 ms after the engine's end closes).
-        if !stuck {
-            self.writer.wait_finished(view_io::SHUTDOWN_FLUSH);
-        }
-        // A local host is killed at once, so this stays inline. It must: a respawn
-        // of the same tab reuses `socket_id`, and Windows deletes a file even while
-        // another process maps it (measured), so a delete that ran late on another
-        // thread could take the new host's frame file.
-        reap_host(self.kind, child);
-        // The host has exited, so its frame file is no longer mapped by it; ours is dropped first.
-        self.frame_map.clear();
-        manifold_view_protocol::remove_frame_file(&self.socket_id);
-        // The profile slot is freed after the folder's deletion is tried.
-        if let Some(dir) = cache_dir {
-            remove_cache_dir(dir, slot);
-        }
-    }
-}
-
-/// Waits for a view host to exit after `Shutdown`, killing it if needed.
-fn reap_host(kind: ViewKind, mut child: Child) {
-    if kind.desc().link == HostLink::Tcp {
-        // For a TCP host behind a launcher (the WSL2 case: `child` is only the Windows-side
-        // `wsl.exe` relay — force-killing it immediately (the
-        // local-engine path below) does NOT terminate the actual
-        // Linux-side process tree (fish/bash/xvfb-run/Xvfb/
-        // manifold-view-webkitgtk), which WSL2 keeps running independently
-        // of any Windows-side process state: a killed
-        // relay leaves that whole tree orphaned and running
-        // indefinitely, invisible to any further Windows-side cleanup.
-        // The graceful `Shutdown` queued above (the writer sends it before the reaper gives up) already makes
-        // manifold-view-webkitgtk return from `main()` on its own, which
-        // cascades correctly on the Linux side (xvfb-run's own EXIT
-        // trap kills its Xvfb child once its wrapped command exits, and
-        // so on up through bash/fish to `wsl.exe` itself returning) —
-        // and leaves zero orphaned processes. So wait
-        // for that natural exit first, bounded in case the message
-        // never lands (network hiccup, or the process was already
-        // wedged for some unrelated reason), and only fall back to a
-        // force-kill — with its known orphan risk — if it doesn't
-        // happen in time.
-        for _ in 0..30 {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 /// Why `spawn_tab` failed.
 #[derive(Debug)]
 pub enum SpawnError {
@@ -908,59 +833,6 @@ pub(crate) fn host_settings(runtime: HostRuntime, dark: bool, folder: Option<&Pa
 /// merely slow to start.
 const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What `ViewDesc::prepare` took for one `Local` host: the exe to run, the environment its engine reads, the folder
-/// the tab deletes when it goes (`ViewTab::cache_dir`) and the WebView2 profile slot freed after that.
-pub(crate) struct Prepared {
-    exe: PathBuf,
-    env: Vec<(&'static str, std::ffi::OsString)>,
-    cache_dir: Option<PathBuf>,
-    profile_slot: Option<usize>,
-    /// The exe was just extracted from the copy embedded in `manifold.exe` (`view_install::embedded_host::spawn_fresh`).
-    fresh: bool,
-}
-
-/// An engine that runs as found: Servo's host.
-fn prepare_plain(kind: ViewKind, _custom: Option<&Path>) -> Result<Prepared, SpawnError> {
-    Ok(Prepared { exe: view_binary_path(kind), env: Vec::new(), cache_dir: None, profile_slot: None, fresh: false })
-}
-
-/// CEF: the host runs from a copy beside the runtime it loads (`host_home`), and each host gets its own throwaway
-/// cache dir, so CEF tabs don't share cookies or logins and keep none across a restart (see manifold-view-cef's
-/// main.rs for why they can't share one).
-fn prepare_cef(kind: ViewKind, custom: Option<&Path>) -> Result<Prepared, SpawnError> {
-    let exe = match host_home(custom, cef_sibling_exe().exists(), view_runtime_dir(kind)) {
-        Some(dir) => ensure_host_copy(&dir, &shipped_cef_host())?,
-        None => view_binary_path(kind),
-    };
-    let n = CEF_CACHE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let cache_dir = cef_cache_root().join(format!("{}-{n}", std::process::id()));
-    let env = vec![(host_env::ENV_CEF_CACHE_DIR, cache_dir.clone().into_os_string())];
-    Ok(Prepared { exe, env, cache_dir: Some(cache_dir), profile_slot: None, fresh: false })
-}
-
-/// WebView2: an embedded host is put in place before its path is used. A sibling host wins as it does everywhere
-/// else; a build that embeds nothing extracts nothing. Every host of this manifold shares its user-data folder
-/// (`webview2_user_data`), and gets a profile name of its own among the live hosts, reused once a host is gone.
-fn prepare_webview2(kind: ViewKind, _custom: Option<&Path>) -> Result<Prepared, SpawnError> {
-    let extracted = match view_hosts_dir() {
-        Some(dir) if sibling_host(kind).is_none() => embedded_host::ensure(kind.desc().host, &dir)?,
-        _ => None,
-    };
-    let exe = view_binary_path(kind);
-    let udf = webview2_user_data();
-    let slot = claim_webview2_slot(&udf);
-    Ok(Prepared {
-        env: vec![
-            (host_env::ENV_WEBVIEW2_PROFILE, webview2_profile_name(slot).into()),
-            (host_env::ENV_WEBVIEW2_USER_DATA, udf.clone().into_os_string()),
-        ],
-        cache_dir: Some(webview2_profile_dir(&udf, slot)),
-        profile_slot: Some(slot),
-        fresh: extracted.is_some(),
-        exe,
-    })
-}
-
 /// Spawns a view host for `kind`, wires up its control channel(s), and
 /// returns a handle the process manager (and the tab-swap logic) can drive.
 ///
@@ -1117,7 +989,11 @@ mod availability;
 mod first_frame;
 pub(crate) use first_frame::FirstFrame;
 mod job;
+mod prepare;
+pub(crate) use prepare::Prepared;
+use prepare::{prepare_cef, prepare_plain, prepare_webview2};
 mod profiles;
+mod reaper;
 mod reenter;
 pub(crate) use reenter::Reenter;
 pub(crate) mod runtime;

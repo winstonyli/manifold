@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Pages keep their sign-ins and ask for files, permissions and sign-in (v0.13 candidate q1)
