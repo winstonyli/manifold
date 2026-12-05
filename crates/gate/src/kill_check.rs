@@ -8,14 +8,21 @@
 //!   (msedgewebview2, CEF renderer and GPU processes) with it. The host's own job cannot fail this case alone: manifold's
 //!   job already ends a direct child, and Windows ends whatever sat in that child's tree.
 //! - `host`: only the host is force-killed and manifold stays up; its subprocesses can only die through the host's own
-//!   job (`Job::assign_self`).
+//!   job (`Job::assign_self`). A WebView2 host on a saved jar has no job of its own (its browser may serve sibling
+//!   hosts, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so there the instance is killed next and
+//!   its job must end the browser (`owner`).
+//!
+//! WebView2 runs each case twice (`sites`): with the instance holding its site-data lock (saved jars, per-jar
+//! folders) and with the stage holding it first (`-unsaved`: every tab InPrivate, each host in its own job).
 //!
 //! Process ids are reused, so a process is its id and its creation time: a child belongs to a parent only if it was
 //! created no earlier, and a recorded process counts as alive only if the same id still has the same creation time.
 //! A run of the former PowerShell script that walked parents by id alone swept unrelated processes into its tree and
 //! killed them. Cleanup here touches only recorded processes named `manifold*` or `msedgewebview2`.
 
+use std::fs;
 use std::io;
+use std::path::Path;
 use std::time::Duration;
 
 use manifold_hosts::CEF_RUNTIME_DIR;
@@ -56,7 +63,35 @@ fn ours(p: &Proc) -> bool {
     p.name.starts_with("manifold") || p.name.starts_with("msedgewebview2")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Whether the instance holds its site-data lock (`Saved`: a persistent jar's WebView2 host runs on the jar's folder)
+/// or the stage holds it first (`Unsaved`: the instance runs every WebView2 tab InPrivate, as a second window does).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Site {
+    Saved,
+    Unsaved,
+}
+
+/// The site-data modes `kind` runs in: only WebView2 hosts differ between them.
+fn sites(kind: &str) -> &'static [Site] {
+    if kind == "webview2" {
+        &[Site::Saved, Site::Unsaved]
+    } else {
+        &[Site::Saved]
+    }
+}
+
+/// The process whose kill must end the engine processes: the victim's job, except that a WebView2 host on a saved
+/// profile creates no job of its own (its browser may serve sibling hosts on the folder; plan
+/// `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so its browser dies with the app's job.
+fn owner(kind: &str, site: Site, victim: Victim) -> Victim {
+    if kind == "webview2" && site == Site::Saved {
+        Victim::Manifold
+    } else {
+        victim
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Victim {
     Manifold,
     Host,
@@ -78,9 +113,15 @@ fn host_with_engine(root: &Proc, all: &[Proc]) -> Option<Proc> {
     (tree(host, all).len() >= 2).then(|| host.clone())
 }
 
-fn case(ctx: &Ctx, kind: &str, victim: Victim) -> io::Result<()> {
-    let label = format!("{kind}/{}", victim.name());
-    let profile = ctx.work.join(format!("{kind}-{}", victim.name()));
+fn case(ctx: &Ctx, kind: &str, site: Site, victim: Victim) -> io::Result<()> {
+    let mode = if site == Site::Unsaved { "-unsaved" } else { "" };
+    let label = format!("{kind}{mode}/{}", victim.name());
+    let profile = ctx.work.join(format!("{kind}{mode}-{}", victim.name()));
+    // Held for the whole case, so the instance cannot take it.
+    let _lock = match site {
+        Site::Saved => None,
+        Site::Unsaved => Some(hold_site_lock(&profile)?),
+    };
     let more = if kind == "cef" {
         let dir = ctx.exe.with_file_name(CEF_RUNTIME_DIR).display().to_string().replace('\\', "/");
         format!(", \"cef_directory\": \"{dir}\"")
@@ -88,7 +129,7 @@ fn case(ctx: &Ctx, kind: &str, victim: Victim) -> io::Result<()> {
         String::new()
     };
     seed_settings(&profile, kind, &more)?;
-    let mut inst = Instance::launch(&ctx.exe, &profile, &ctx.work, &format!("{kind}-{}.log", victim.name()))?;
+    let mut inst = Instance::launch(&ctx.exe, &profile, &ctx.work, &format!("{kind}{mode}-{}.log", victim.name()))?;
     for line in ["WAITTABS", "NEWTAB", "WAITTABS"] {
         inst.send(line)?;
     }
@@ -118,13 +159,18 @@ fn case(ctx: &Ctx, kind: &str, victim: Victim) -> io::Result<()> {
         Victim::Manifold => inst.kill(),
         Victim::Host => terminate(&host),
     }
+    let owner = owner(kind, site, victim);
+    if owner != victim {
+        println!("{label}: killing the instance too, whose job owns the engine processes");
+        inst.kill();
+    }
     let mut left = Vec::new();
     let gone = poll(&format!("{label}: the killed processes to end"), DEATH_WAIT, || {
         let now = snapshot();
         left = doomed.iter().filter(|p| alive(p, &now)).cloned().collect();
         left.is_empty()
     });
-    check(&format!("{label}: no killed process or subprocess survived"), gone.is_ok());
+    check(&format!("{label}: nothing outlived the {} kill", owner.name()), gone.is_ok());
     if gone.is_err() {
         let survivors: Vec<String> = left.iter().map(|p| format!("{} {}", p.pid, p.name)).collect();
         println!("{label}: survivors after {} s: {}", DEATH_WAIT.as_secs(), survivors.join(", "));
@@ -133,11 +179,22 @@ fn case(ctx: &Ctx, kind: &str, victim: Victim) -> io::Result<()> {
     Ok(())
 }
 
+/// Takes `profile/site-data/lock` before the instance starts, as another Manifold on the profile would.
+fn hold_site_lock(profile: &Path) -> io::Result<fs::File> {
+    let dir = profile.join("site-data");
+    fs::create_dir_all(&dir)?;
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lock"))?;
+    file.try_lock().map_err(io::Error::other)?;
+    Ok(file)
+}
+
 pub(crate) fn kill_check(ctx: &mut Ctx) -> io::Result<()> {
     for kind in views() {
-        for victim in [Victim::Manifold, Victim::Host] {
-            if let Err(e) = case(ctx, &kind, victim) {
-                check(&format!("{kind}/{}: {e}", victim.name()), false);
+        for &site in sites(&kind) {
+            for victim in [Victim::Manifold, Victim::Host] {
+                if let Err(e) = case(ctx, &kind, site, victim) {
+                    check(&format!("{kind} {site:?}/{}: {e}", victim.name()), false);
+                }
             }
         }
     }
@@ -150,6 +207,20 @@ mod tests {
 
     fn p(pid: u32, ppid: u32, created: u64, name: &str) -> Proc {
         Proc { pid, ppid, created, name: name.into() }
+    }
+
+    #[test]
+    fn a_saved_webview2_browser_dies_with_the_app_and_every_other_engine_with_its_victim() {
+        assert_eq!(owner("webview2", Site::Saved, Victim::Host), Victim::Manifold);
+        assert_eq!(owner("webview2", Site::Unsaved, Victim::Host), Victim::Host);
+        assert_eq!(owner("webview2", Site::Saved, Victim::Manifold), Victim::Manifold);
+        assert_eq!(owner("cef", Site::Saved, Victim::Host), Victim::Host);
+    }
+
+    #[test]
+    fn only_webview2_runs_without_saved_site_data_too() {
+        assert_eq!(sites("webview2"), [Site::Saved, Site::Unsaved]);
+        assert_eq!(sites("cef"), [Site::Saved]);
     }
 
     #[test]
