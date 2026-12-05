@@ -389,16 +389,18 @@ impl App {
         let settings = self.host_settings(runtime);
         // Read here: the worker has no window access, and headless hosts are not owned.
         let owner_hwnd = self.page_input.native.owner_hwnd(self.headless);
+        let request = process_manager::HostSpawn {
+            kind: spawn.kind,
+            tab_id: spawn.id,
+            socket_id: process_manager::fresh_socket_id(spawn.id),
+            initial_url: spawn.url.clone(),
+            custom_cef,
+            settings,
+            owner_hwnd,
+            wake,
+        };
         std::thread::spawn(move || {
-            let result = process_manager::spawn_tab(
-                spawn.kind,
-                spawn.id,
-                &spawn.url,
-                custom_cef.as_deref(),
-                &settings,
-                owner_hwnd,
-                wake,
-            );
+            let result = process_manager::spawn_tab(request);
             let _ =
                 proxy.send_event(UserEvent::TabSpawned(Box::new(TabSpawnOutcome { spawn, generation, result, jar })));
         });

@@ -54,8 +54,8 @@ pub(crate) fn merge_rows(prev: Option<Range<u32>>, next: Option<Range<u32>>) -> 
 
 /// An engine's frame file mapped once and kept (survey E2): `FrameReady` names a generation, and a file of one
 /// generation is never rewritten or resized, so the app reopens only when the generation changes. It lives in
-/// `ViewTab`, not in the event loop: a respawn of the same tab reuses `socket_id`, and a new `ViewTab` starts
-/// empty, so a dead host's file is never read.
+/// `ViewTab`, not in the event loop: a new `ViewTab` starts empty (and each spawn names its files by a fresh
+/// `socket_id`), so a dead host's file is never read.
 #[derive(Default)]
 pub(crate) struct FrameMap {
     /// Boxed: `ViewTab` sits inside a node enum clippy keeps small.

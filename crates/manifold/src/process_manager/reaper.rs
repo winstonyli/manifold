@@ -29,10 +29,9 @@ impl Drop for ViewTab {
         if !stuck {
             self.writer.wait_finished(view_io::SHUTDOWN_FLUSH);
         }
-        // A local host is killed at once, so this stays inline. It must: a respawn
-        // of the same tab reuses `socket_id`, and Windows deletes a file even while
-        // another process maps it (measured), so a delete that ran late on another
-        // thread could take the new host's frame file.
+        // A local host is killed at once, so this stays inline. Each spawn names its frame files by a fresh
+        // `socket_id`, so a late delete could no longer take a successor's file (Windows deletes a file even
+        // while another process maps it, measured); Task 6 of the page-asks phase-1 plan moves this off the UI thread.
         reap_host(self.kind, child);
         // The host has exited, so its frame file is no longer mapped by it; ours is dropped first.
         self.frame_map.clear();

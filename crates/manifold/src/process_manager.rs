@@ -60,7 +60,7 @@ pub(crate) struct ViewDesc {
     pub(crate) download_note: &'static str,
     /// Chooses the exe to run and takes what the spawn needs (cache folder, profile slot, env), before `spawn_tab`
     /// starts a `Local` host.
-    pub(crate) prepare: fn(ViewKind, Option<&Path>) -> Result<Prepared, SpawnError>,
+    pub(crate) prepare: fn(&mut HostSpawn) -> Result<Prepared, SpawnError>,
     /// A color per engine (loosely nodding to each project's own branding), the small identifying dot wherever a
     /// tab's engine matters at a glance. Separate from `ACCENT` ("focused"), a different axis of meaning.
     pub(crate) color: egui::Color32,
@@ -218,12 +218,10 @@ pub(crate) mod view_kind_serde {
 /// backing a tab.
 pub struct ViewTab {
     pub kind: ViewKind,
-    /// The id used to name this tab's control-pipe/shared-memory socket —
-    /// normally equal to its `tab_id`, but can diverge after the
-    /// stale-pipe fallback in `spawn_tab`. manifold's own bookkeeping
-    /// (the `TabNode` map, UI) keys off `tab_id`, never this; only
-    /// low-level socket/shared-memory lookups (e.g. `SharedFrameBuffer`)
-    /// need it.
+    /// The id naming this host's control pipes and frame files: fresh per spawn (`fresh_socket_id`), so a respawn of
+    /// the same tab never meets its predecessor's pipe or frame file; WebKit's TCP host uses the tab id (it has
+    /// neither). manifold's own bookkeeping (the `TabNode` map, UI) keys off the tab id, never this; only low-level
+    /// socket/shared-memory lookups (e.g. `SharedFrameBuffer`) need it.
     pub socket_id: String,
     /// Sends to the view-host off the UI thread (`view_io::Writer`), over its local pipe or, for the WSL2-hosted
     /// WebKit, its TCP connection (frames then travel inline in `FrameReady`).
@@ -539,58 +537,6 @@ fn unsupported_on(os: Os, kind: ViewKind) -> Option<String> {
     platform_unavailable_reason(os, kind).map(|reason| crate::view_info::PickOutcome::unavailable_toast(kind, &reason))
 }
 
-/// During a swap, the old view-host on this same `tab_id` was just killed
-/// (see `App::finish_swap`'s `drop(self.tab.take())`) — but a named pipe's
-/// OS-level cleanup after `TerminateProcess` isn't always instantaneous
-/// relative to `child.wait()` returning, so creating a new listener with
-/// the same name right away can transiently fail with "Access is denied".
-/// A few short retries clears it without needing an arbitrary fixed delay
-/// on every spawn (including the common non-swap case, where it's unused).
-fn listen_local_pair_with_retry(socket_id: &str) -> std::io::Result<transport::LocalListenerPair> {
-    const ATTEMPTS: u32 = 10;
-    let mut last_err = None;
-    for attempt in 0..ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        match transport::listen_local_pair(socket_id) {
-            Ok(listeners) => return Ok(listeners),
-            Err(err) => last_err = Some(err),
-        }
-    }
-    let err = last_err.unwrap();
-    // A collision this persistent (as opposed to the transient
-    // "Access is denied" this retry loop is normally for, see the doc
-    // comment above) usually means some *other* process — often a stale
-    // view-host left over from a previous crashed/killed run — is still
-    // holding `socket_id`'s named pipe. Surface the OS error code and the
-    // name we tried, since the bare `err` alone (e.g. just "os error 5")
-    // gives no hint of which pipe or that a leftover process is the likely
-    // cause. `spawn_tab` retries this once more with a fresh `socket_id`
-    // before giving up for good — see its stale-pipe fallback.
-    Err(std::io::Error::new(
-        err.kind(),
-        format!(
-            "failed to create named pipe for '{socket_id}' after {ATTEMPTS} attempts \
-             ({:.1}s): {err} (raw OS error: {:?}). A leftover view-host process from a \
-             previous run may still be holding this pipe.",
-            (ATTEMPTS.saturating_sub(1)) as f64 * 0.05,
-            err.raw_os_error(),
-        ),
-    ))
-}
-
-/// Disambiguator for the stale-pipe fallback below — distinct per call
-/// within this process, so repeated respawns of the same `tab_id` (e.g. a
-/// crash-restart loop) never collide with an earlier fallback attempt
-/// that's itself still stuck.
-static SOCKET_ID_FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn fresh_fallback_socket_id(tab_id: NodeId) -> String {
-    let n = SOCKET_ID_FALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{tab_id}-r{}-{n}", std::process::id())
-}
-
 fn per_tab_log_files(tab_id: NodeId) -> std::io::Result<(std::fs::File, std::fs::File)> {
     // Explicit per-tab log file rather than relying on inherited
     // stdout/stderr: when manifold itself is launched with its stdio
@@ -833,6 +779,29 @@ pub(crate) fn host_settings(runtime: HostRuntime, dark: bool, folder: Option<&Pa
 /// merely slow to start.
 const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// One spawn request: the whole of what `spawn_tab` needs to start a host for a tab.
+pub(crate) struct HostSpawn {
+    pub kind: ViewKind,
+    pub tab_id: NodeId,
+    /// `fresh_socket_id`, made once per spawn before `prepare`, which reads it.
+    pub socket_id: String,
+    pub initial_url: String,
+    pub custom_cef: Option<PathBuf>,
+    pub settings: HostSettings,
+    pub owner_hwnd: Option<u64>,
+    pub wake: view_io::Wake,
+}
+
+/// Each spawn's counter in `fresh_socket_id`.
+static SOCKET_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A socket id no other spawn of this process uses, `{tab_id}-{pid}-{n}`: a respawn never waits on its
+/// predecessor's pipe, and a frame-file removal by the bare tab id never matches it (`remove_frame_file`).
+pub(crate) fn fresh_socket_id(tab_id: NodeId) -> String {
+    let n = SOCKET_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{tab_id}-{}-{n}", std::process::id())
+}
+
 /// Spawns a view host for `kind`, wires up its control channel(s), and
 /// returns a handle the process manager (and the tab-swap logic) can drive.
 ///
@@ -850,22 +819,15 @@ const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// (`ENV_OWNER_HWND`); no other engine reads it.
 ///
 /// `wake` is called by the tab's reader thread after each engine message (`event_loop::view_wake`).
-pub fn spawn_tab(
-    kind: ViewKind,
-    tab_id: NodeId,
-    initial_url: &str,
-    custom_cef: Option<&Path>,
-    settings: &HostSettings,
-    owner_hwnd: Option<u64>,
-    wake: view_io::Wake,
-) -> Result<ViewTab, SpawnError> {
+pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
+    let (kind, tab_id) = (spawn.kind, spawn.tab_id);
     let desc = kind.desc();
     if let Some(reason) = unsupported_on(Os::here(), kind) {
         return Err(SpawnError::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, reason)));
     }
-    let custom_cef = custom_cef.filter(|_| desc.host.runtime.is_some());
+    spawn.custom_cef = spawn.custom_cef.take().filter(|_| desc.host.runtime.is_some());
     let on_disk = view_on_disk_fresh(kind);
-    check_spawnable(kind, &plan_for(kind), on_disk, custom_cef)?;
+    check_spawnable(kind, &plan_for(kind), on_disk, spawn.custom_cef.as_deref())?;
     // A host that came from a download, not a host in place, is hashed again here: the folder it sits in is
     // writable, and the on-disk poll that said Ready only read a marker.
     if downloads(kind) && sibling_host(kind).is_none() {
@@ -878,39 +840,23 @@ pub fn spawn_tab(
     }
     if desc.link == HostLink::Tcp {
         let runtime = HostRuntime::of(kind).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::Unsupported))?;
-        return Ok(spawn_webkit_tab(runtime, tab_id, initial_url, settings, wake)?);
+        return Ok(spawn_webkit_tab(runtime, tab_id, &spawn.initial_url, &spawn.settings, spawn.wake)?);
     }
 
-    // Normally the socket/shared-memory id is just tab_id. But a prior run
-    // that crashed (rather than exiting cleanly) can leave a stale
-    // manifold-view-*.exe still holding tab_id's named pipe indefinitely —
-    // listen_local_pair_with_retry's short retries won't outlast that. In
-    // that case, fall back once to a fresh disambiguating id for
-    // socket/shared-memory naming only; tab_id itself keeps meaning what it
-    // already means everywhere else in manifold (TabNode map key, UI).
-    let (socket_id, listeners) = match listen_local_pair_with_retry(&tab_id.to_string()) {
-        Ok(listeners) => (tab_id.to_string(), listeners),
-        Err(primary_err) => {
-            let fallback_id = fresh_fallback_socket_id(tab_id);
-            match listen_local_pair_with_retry(&fallback_id) {
-                Ok(listeners) => (fallback_id, listeners),
-                Err(_) => return Err(primary_err.into()),
-            }
-        }
-    };
+    let listeners = transport::listen_local_pair(&spawn.socket_id)?;
     let (stdout_file, stderr_file) = per_tab_log_files(tab_id)?;
-    let prepared = (desc.prepare)(kind, custom_cef)?;
+    let prepared = (desc.prepare)(&mut spawn)?;
 
     let mut command = Command::new(&prepared.exe);
     command
-        .env(host_env::ENV_SOCKET_ID, &socket_id)
-        .env(host_env::ENV_INITIAL_URL, initial_url)
+        .env(host_env::ENV_SOCKET_ID, &spawn.socket_id)
+        .env(host_env::ENV_INITIAL_URL, &spawn.initial_url)
         // A host never reads manifold's stdin (the debug-command pipe); `wsl.exe` would, and take commands from it.
         .stdin(Stdio::null())
         .stdout(stdout_file)
         .stderr(stderr_file);
-    command.env(host_env::ENV_SETTINGS, settings.to_hex());
-    if let Some(owner) = owner_hwnd {
+    command.env(host_env::ENV_SETTINGS, spawn.settings.to_hex());
+    if let Some(owner) = spawn.owner_hwnd {
         command.env(host_env::ENV_OWNER_HWND, owner.to_string());
     }
     // Jar engines wait for the jar (`Seed`, sent when the tab lands: `seed_landed_host`) before their first
@@ -941,9 +887,7 @@ pub fn spawn_tab(
     // thread (`App::spawn_tab_async`), not the UI thread). On timeout (or the child crashing/exiting
     // before connecting, e.g. missing runtime DLLs), kill it explicitly —
     // `Child`'s own `Drop` does not, so leaving this `?` to just propagate
-    // would leak the process, exactly the kind of leftover
-    // `listen_local_pair_with_retry`'s own error message above warns
-    // about. Same cleanup `spawn_webkit_tab`'s own accept-timeout path
+    // would leak the process. Same cleanup `spawn_webkit_tab`'s own accept-timeout path
     // already does. `connect_host` does the kill, stops waiting as soon as
     // the child exits, and names its exit code and last log lines.
     let (to_view, from_view) =
@@ -958,13 +902,13 @@ pub fn spawn_tab(
         };
     let frame = view_io::FrameSlot::default();
     // A pipe-linked host runs natively (`runtime::tests::a_wsl_host_speaks_tcp`).
-    let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), HostRuntime::Native, wake);
+    let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), HostRuntime::Native, spawn.wake);
 
-    let writer = view_io::Writer::spawn(to_view, &format!("engine writer {socket_id}"));
+    let writer = view_io::Writer::spawn(to_view, &format!("engine writer {}", spawn.socket_id));
     let frame_map = view_io::FrameMap::default();
     Ok(ViewTab {
         kind,
-        socket_id,
+        socket_id: spawn.socket_id,
         writer,
         events_rx,
         frame,
@@ -974,7 +918,7 @@ pub fn spawn_tab(
         profile_slot,
         shown: true,
         first_frame: FirstFrame::Waiting,
-        settings: settings.clone(),
+        settings: spawn.settings,
         cursor: PageCursor::default(),
         hover: None,
         reenter: Reenter::Idle,

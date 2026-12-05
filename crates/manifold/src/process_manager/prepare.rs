@@ -14,14 +14,16 @@ pub(crate) struct Prepared {
 }
 
 /// An engine that runs as found: Servo's host.
-pub(super) fn prepare_plain(kind: ViewKind, _custom: Option<&Path>) -> Result<Prepared, SpawnError> {
+pub(super) fn prepare_plain(spawn: &mut HostSpawn) -> Result<Prepared, SpawnError> {
+    let kind = spawn.kind;
     Ok(Prepared { exe: view_binary_path(kind), env: Vec::new(), cache_dir: None, profile_slot: None, fresh: false })
 }
 
 /// CEF: the host runs from a copy beside the runtime it loads (`host_home`), and each host gets its own throwaway
 /// cache dir, so CEF tabs don't share cookies or logins and keep none across a restart (see manifold-view-cef's
 /// main.rs for why they can't share one).
-pub(super) fn prepare_cef(kind: ViewKind, custom: Option<&Path>) -> Result<Prepared, SpawnError> {
+pub(super) fn prepare_cef(spawn: &mut HostSpawn) -> Result<Prepared, SpawnError> {
+    let (kind, custom) = (spawn.kind, spawn.custom_cef.as_deref());
     let exe = match host_home(custom, cef_sibling_exe().exists(), view_runtime_dir(kind)) {
         Some(dir) => ensure_host_copy(&dir, &shipped_cef_host())?,
         None => view_binary_path(kind),
@@ -35,7 +37,8 @@ pub(super) fn prepare_cef(kind: ViewKind, custom: Option<&Path>) -> Result<Prepa
 /// WebView2: an embedded host is put in place before its path is used. A sibling host wins as it does everywhere
 /// else; a build that embeds nothing extracts nothing. Every host of this manifold shares its user-data folder
 /// (`webview2_user_data`), and gets a profile name of its own among the live hosts, reused once a host is gone.
-pub(super) fn prepare_webview2(kind: ViewKind, _custom: Option<&Path>) -> Result<Prepared, SpawnError> {
+pub(super) fn prepare_webview2(spawn: &mut HostSpawn) -> Result<Prepared, SpawnError> {
+    let kind = spawn.kind;
     let extracted = match view_hosts_dir() {
         Some(dir) if sibling_host(kind).is_none() => embedded_host::ensure(kind.desc().host, &dir)?,
         _ => None,
@@ -54,3 +57,6 @@ pub(super) fn prepare_webview2(kind: ViewKind, _custom: Option<&Path>) -> Result
         exe,
     })
 }
+
+#[cfg(test)]
+mod tests;
