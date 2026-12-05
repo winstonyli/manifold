@@ -24,8 +24,19 @@
 //!   may write them into a jar.
 //! - `reopen` (`profiles.rs`): a tab's site data (a cookie, `localStorage`) survives closing and reopening it, alone and
 //!   beside a sibling on the same jar; `ROUNDS` (default 1) repeats the single-tab round.
+//! - `restore` (`profiles.rs`): the jar's folder is deleted between two runs, and the restored tab must still be
+//!   signed in (seeded from the jar file alone); two tabs opened back to back then join it, signed in, as joiners.
+//! - `sleepls` (`profiles.rs`): a tab's `localStorage` survives a sleep and wake.
+//! - `renew` (`profiles.rs`): a hidden iframe on a second local site renews with the first site's `SameSite=None`
+//!   session cookie (WebView2 only in phase 1; CEF's half lands with CEF persistence in phase 2).
+//! - `clear` (`profiles.rs`): Clear Site Data with a tab just closed signs the jar's other tab out and empties its
+//!   `localStorage` when it switches, drops the sid from the jar file, and removes the old generation's folder.
+//! - `second` (`profiles.rs`): a second app on the same profile runs throwaway: the notice, InPrivate hosts, and the
+//!   `site-data` folders untouched.
 //! - `respawn50` (`profiles.rs`, explicit only: `gate all` skips it): fifty restarts of one tab on a persistent folder,
 //!   with sleeps, each landing live, and no ended host's frame file left after quit.
+//! - `memory` (`profiles.rs`, explicit only): the app tree's settled memory with three jars of one tab each against one
+//!   jar of three tabs; writes `headline.txt` in `RUN_DIR`.
 //!
 //! The cookie server prints and logs probe usernames and counts only, never cookie values. Uses a throwaway profile (never
 //! the real one). Build first (`cargo build`); this runs the existing target/debug exes, the app at below-normal priority.
@@ -662,9 +673,19 @@ pub(crate) fn jar(ctx: &mut Ctx) -> io::Result<()> {
         let _t = section("jar-reopen");
         guarded("reopen", || p.reopen());
     }
-    if p.wanted("respawn50") {
-        let _t = section("jar-respawn50");
-        guarded("respawn50", || p.respawn50());
+    type Run = fn(&Probe) -> io::Result<()>;
+    let runs: [(&str, Run); 7] = [
+        ("restore", Probe::restore),
+        ("sleepls", Probe::sleepls),
+        ("renew", Probe::renew),
+        ("clear", Probe::clear),
+        ("second", Probe::second),
+        ("respawn50", Probe::respawn50),
+        ("memory", Probe::memory),
+    ];
+    for (name, run) in runs.into_iter().filter(|(name, _)| p.wanted(name)) {
+        let _t = section(&format!("jar-{name}"));
+        guarded(name, || run(&p));
     }
     Ok(())
 }

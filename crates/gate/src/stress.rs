@@ -143,7 +143,7 @@ fn medium_page() -> String {
 }
 
 /// A process tree's size: process count, private memory and working set, then private memory per process name.
-const MEMORY: &str = "param([int]$Root)
+pub(crate) const MEMORY: &str = "param([int]$Root)
 $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
 $ids = @($Root); $i = 0
 while ($i -lt $ids.Count) { $p = $ids[$i]; $ids += @($all | Where-Object { $_.ParentProcessId -eq $p -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }); $i++ }

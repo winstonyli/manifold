@@ -42,7 +42,10 @@ pub(super) fn user_of(cookie: &str) -> Option<String> {
 /// `/login` sets an HttpOnly session cookie, a SameSite=Strict one and a `__Host-` one (Secure; browsers accept it over
 /// http only on localhost names, if at all). `/login?u=X` signs in probe user X (`sid=PROBE-SESSION-X`); `/whoami` answers
 /// `AUTH <user>` or `ANON` by whether a session cookie arrived. `/ls?k=v` stores `localStorage.k = v` and `/ls?k` stores
-/// nothing; either then shows `localStorage.k` and reports it by fetching `/lsr?k=<value>` (`none` if unset).
+/// nothing; either then shows `localStorage.k` and reports it by fetching `/lsr?k=<value>` (`none` if unset). A login
+/// whose query has `samesite=none` sets the session cookie `SameSite=None; Secure` (Chromium takes Secure over http on
+/// localhost names), as an identity provider does; `/rp?h=<host>` loads `http://<host>:<this port>/renew` in a hidden
+/// iframe, the renew request an identity provider's script makes from another site.
 pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
     http::Server::start_head(Arc::new(move |line: &str, head: &str| {
         let target = line.split(' ').nth(1).unwrap_or("");
@@ -67,7 +70,8 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
                 Some(u) => format!("sid=PROBE-SESSION-{u}"),
                 None => "sid=PROBE-SESSION".to_owned(),
             };
-            headers.push(("Set-Cookie", format!("{sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600")));
+            let same = if url_query(target).contains("samesite=none") { "None; Secure" } else { "Lax" };
+            headers.push(("Set-Cookie", format!("{sid}; Path=/; HttpOnly; SameSite={same}; Max-Age=3600")));
             headers.push(("Set-Cookie", "pref=dark; Path=/; SameSite=Strict; Max-Age=3600".to_owned()));
             headers
                 .push(("Set-Cookie", "__Host-hp=1; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600".to_owned()));
@@ -76,6 +80,8 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
             user.map_or("ANON".to_owned(), |u| format!("AUTH {u}"))
         } else if path == "/ls" {
             LS_PAGE.to_owned()
+        } else if path == "/rp" {
+            RP_PAGE.to_owned()
         } else {
             String::new()
         };
@@ -92,6 +98,9 @@ var v = localStorage.getItem(k); v = v === null ? 'none' : v;\
 document.body.textContent = k + '=' + v;\
 fetch('/lsr?' + k + '=' + v);\
 </script></body>";
+
+/// `/rp`: a relying party's page renewing in a hidden iframe on the host its `h` names (`cookie_server`).
+const RP_PAGE: &str = "<body><script>var f = document.createElement('iframe'); f.style.display = 'none';f.src = 'http://' + new URLSearchParams(location.search).get('h') + ':' + location.port + '/renew';document.body.appendChild(f);</script></body>";
 
 /// DPAPI `CryptUnprotectData` (current user), as the app's jar file uses it.
 pub(super) fn dpapi_unprotect(data: &[u8]) -> io::Result<Vec<u8>> {

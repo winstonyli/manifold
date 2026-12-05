@@ -1,35 +1,56 @@
-//! `gate jar` runs on a jar generation's persistent WebView2 folder (spec 2026-12-04, phase 1): `reopen` (site data
-//! survives a close and reopen) and `respawn50` (explicit only: fifty restarts land and leave no frame file).
+//! `gate jar` runs on a jar generation's persistent WebView2 folder (spec 2026-12-04, phase 1): `reopen`, `restore`,
+//! `sleepls`, `renew`, `clear` and `second` (site data survives what it should and goes with what it should), and the
+//! explicit-only `respawn50` and `memory`. The module doc of `jar.rs` lists what each checks.
+
+use std::time::Instant;
 
 use super::*;
 use crate::state::State;
+use crate::stress::{powershell, MEMORY};
+
+/// The notice a Manifold that could not lock its profile's site data logs and shows (Task 5's toast).
+const NOT_SAVED: &str = "Sign-ins are not saved in this window";
 
 impl Probe {
+    /// The `/lsr?{key}=` reports (`support::cookie_server`) the probe server has seen.
+    fn ls_reports(&self, key: &str) -> Vec<Req> {
+        let prefix = format!("/lsr?{key}=");
+        self.since(0).into_iter().filter(|r| r.path.starts_with(&prefix)).collect()
+    }
+
+    /// Sends `cmds`, waits for one more `/ls` report of `key` than `before`, and returns the newest: the value, and
+    /// whether the report was signed in.
+    fn read_ls(&self, inst: &mut Instance, key: &str, before: usize, cmds: &[&str]) -> io::Result<(String, bool)> {
+        inst.step(cmds, &format!("a report of {key}"), || self.ls_reports(key).len() > before)?;
+        let last = self.ls_reports(key).pop();
+        let value = last.as_ref().and_then(|r| r.path.split_once('=').map(|(_, v)| v.to_owned()));
+        Ok((value.unwrap_or("no report".into()), last.is_some_and(|r| r.auth)))
+    }
+
+    /// The command that opens card `id` by a double-click on its middle, inside the window and below its 36 px top
+    /// bar (`shots::aim`), once the card has a rect (a card can come back partly off-screen).
+    fn open_card(inst: &mut Instance, id: &str) -> io::Result<String> {
+        let s = inst.export_until(&format!("card-{id}"), |s| s.rect(id).is_some())?;
+        let r = s.rect(id).ok_or_else(|| io::Error::other(format!("no card {id} to open")))?;
+        let [w, h] = s.window().unwrap_or([800.0, 600.0]);
+        let (x, y) = ((r[0].max(0.0) + r[2].min(w)) / 2.0, (r[1].max(36.0) + r[3].min(h)) / 2.0);
+        Ok(format!("DOUBLECLICK {} {}", x as i64, y as i64))
+    }
+
     /// Reopens the newest closed tab, `id` (REOPENTAB, once Recently Closed lists it: a close reaches the document a
     /// frame later, and a reopen before that finds nothing), and opens it: with `next`, by NEXTTAB from the focused tab in
-    /// Tab view (a card can come back off-screen); otherwise by a double-click on its card, looked up by id (a reopened
-    /// card is not focused, and may come back asleep). Then returns what its `/ls` page reports for `key`
-    /// (`support::cookie_server`): the value, and whether the report was signed in. Reports are counted from before the
-    /// reopen, so one from a tab that came back live counts too.
+    /// Tab view; otherwise by a double-click on its card (a reopened card is not focused, and may come back asleep).
+    /// Then returns what its `/ls` page reports for `key` (`read_ls`). Reports are counted from before the reopen, so
+    /// one from a tab that came back live counts too.
     fn reopen_read(&self, inst: &mut Instance, id: &str, key: &str, next: bool) -> io::Result<(String, bool)> {
-        let prefix = format!("/lsr?{key}=");
-        let reports = || self.since(0).into_iter().filter(|r| r.path.starts_with(&prefix)).collect::<Vec<_>>();
-        let before = reports().len();
+        let before = self.ls_reports(key).len();
         let listed =
             |s: &State| s.0["closed"].as_array().is_some_and(|c| c.first().and_then(|f| f.as_str()) == Some(id));
         inst.export_until(&format!("closed-{key}"), listed)?;
         inst.send("REOPENTAB")?;
         inst.send("WAITIDLE")?;
-        let s = inst.export_until(&format!("reopened-{key}"), |s| s.rect(id).is_some())?;
-        let r = s.rect(id).ok_or_else(|| io::Error::other(format!("reopen: no card {id} after REOPENTAB")))?;
-        let [w, h] = s.window().unwrap_or([800.0, 600.0]);
-        // The card's middle, inside the window and below its 36 px top bar (`shots::aim`).
-        let (x, y) = ((r[0].max(0.0) + r[2].min(w)) / 2.0, (r[1].max(36.0) + r[3].min(h)) / 2.0);
-        let open = if next { "NEXTTAB".into() } else { format!("DOUBLECLICK {} {}", x as i64, y as i64) };
-        inst.step(&[&open, "WAITTABS"], &format!("a report of {key}"), || reports().len() > before)?;
-        let last = reports().pop();
-        let value = last.as_ref().and_then(|r| r.path.strip_prefix(&prefix).map(str::to_owned));
-        Ok((value.unwrap_or("no report".into()), last.is_some_and(|r| r.auth)))
+        let open = if next { "NEXTTAB".into() } else { Self::open_card(inst, id)? };
+        self.read_ls(inst, key, before, &[&open, "WAITTABS"])
     }
 
     /// Writes `key=value` into the focused tab's `localStorage`, leaves it on the read-only `/ls?key` (the url its
@@ -118,6 +139,250 @@ impl Probe {
             .filter(|f| f.starts_with("manifold-frame-") && f.contains(&mark))
             .collect();
         check_is("no ended host's frame file was left after quit", Vec::<String>::new(), left);
+        Ok(())
+    }
+
+    /// `restore`: a real restart whose only source of the sign-in is the jar file. A tab signs in and is left on
+    /// `/whoami?r0`; after QUIT the default jar's folders are deleted, and the app started again on the same profile
+    /// restores the tab, which must ask `/whoami?r0` signed in (the first host's seed). Then two NEWTABs sent back to back
+    /// must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`replace=false`).
+    pub(super) fn restore(&self) -> io::Result<()> {
+        self.rm_jars();
+        self.run("restore-login", "webview2", "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;
+        let jar = self.default_jar()?;
+        check_eq("the quit wrote the sign-in into the default jar's file", "default".to_owned(), jar_user(&jar));
+        let prefix = format!("{}-", jar.file_stem().unwrap_or_default().to_string_lossy());
+        let mut gone = 0;
+        for e in fs::read_dir(self.profile.join("site-data").join("webview2")).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with(&prefix) {
+                fs::remove_dir_all(e.path())?;
+                gone += 1;
+            }
+        }
+        check("the default jar had a folder to delete", gone > 0);
+        let n0 = self.seen();
+        let count = |path: &str| self.since(n0).iter().filter(|r| r.path == path).count();
+        println!("--- run restore (the jar's folder deleted, the tab restored from the jar file)");
+        let (_, log) = self.start("restore", |inst| {
+            inst.step(&["WAITTABS"], "the restored tab's /whoami?r0", || count("/whoami?r0") > 0)?;
+            inst.step(&["NEWTAB", "NEWTAB", "WAITTABS"], "two requests for /whoami?b", || count("/whoami?b") >= 2)?;
+            Ok(inst.log.clone())
+        })?;
+        let reqs = self.since(n0);
+        let (r0, b1, b2) = (
+            Self::nth_user(&reqs, "/whoami?r0", 1),
+            Self::nth_user(&reqs, "/whoami?b", 1),
+            Self::nth_user(&reqs, "/whoami?b", 2),
+        );
+        let joiners = fs::read_to_string(&log).unwrap_or_default().matches("jar: seed replace=false").count();
+        println!("restore: restored tab {r0}; new tabs {b1}, {b2}; joiner seeds {joiners}");
+        check_eq("the restored tab was signed in from the jar file alone", "user=default".to_owned(), r0);
+        check_is("both new tabs were signed in", ("user=default".to_owned(), "user=default".to_owned()), (b1, b2));
+        check("both new tabs were seeded as joiners (replace=false)", joiners >= 2);
+        Ok(())
+    }
+
+    /// `sleepls`: a tab stores `s = 1` in `localStorage`, sleeps (SLEEPNODE, waited for) and is woken (GRAPHOPEN); its
+    /// reloaded page must read `1` back from the jar's folder.
+    pub(super) fn sleepls(&self) -> io::Result<()> {
+        self.rm_jars();
+        let mut got = (String::new(), (String::new(), false));
+        self.run("sleepls", "webview2", "/whoami?s", |inst, _| {
+            let id = self.store(inst, "s", "1")?;
+            // Out of Tab view first: a tab open there refuses to sleep (`request_sleep`).
+            inst.send("ESCAPE")?;
+            inst.send("WAITIDLE")?;
+            inst.send(&format!("SLEEPNODE {id}"))?;
+            let slept = inst.export_until("sleepls-asleep", |s| s.label(&id) == TAB)?.label(&id);
+            let before = self.ls_reports("s").len();
+            got = (slept, self.read_ls(inst, "s", before, &["GRAPHOPEN", "WAITTABS"])?);
+            Ok(())
+        })?;
+        let (slept, (read, _)) = got;
+        println!("sleepls: card before the wake {slept}; read back {read}");
+        check_eq("the tab slept, so the wake proves something", TAB.to_owned(), slept);
+        check_eq("localStorage survived a sleep and wake", "1".to_owned(), read);
+        Ok(())
+    }
+
+    /// `renew`: a tab signs in with a `SameSite=None` session cookie, as an identity provider sets one, then loads a page
+    /// of a second local site (`jar2.localhost`) that renews in a hidden iframe on the first (`/rp`); the iframe's
+    /// `/renew` request must carry the cookie (InPrivate blocked it: spec "Silent renew").
+    pub(super) fn renew(&self) -> io::Result<()> {
+        self.rm_jars();
+        let port = self.base.rsplit(':').next().unwrap_or_default();
+        let typed = format!("ADDRESSBAR http://jar2.localhost:{port}/rp?h={}", self.host);
+        let n0 = self.seen();
+        self.run("renew", "webview2", "/login?samesite=none", |inst, _| {
+            self.navigate(inst, "/whoami?rn")?;
+            self.step(inst, &[&typed, "WAITIDLE", "ENTER"], "/renew")
+        })?;
+        let reqs = self.since(n0);
+        let (before, renew) = (Self::nth_user(&reqs, "/whoami?rn", 1), Self::nth_user(&reqs, "/renew", 1));
+        println!("renew: signed in {before}; the cross-site iframe's renew {renew}");
+        check_eq("signed in, so the renew proves something", "user=default".to_owned(), before);
+        check_eq("the hidden cross-site iframe's renew carried the session cookie", "user=default".to_owned(), renew);
+        Ok(())
+    }
+
+    /// `clear`: tabs A and B of the default jar are signed in (they share its folder) and B stores `c = 1`. A closes and
+    /// CLEARJAR follows at once. B, out of sight, switches to the new generation (it sleeps, and wakes into it): opened,
+    /// its `/ls?c` report must be signed out and read `none`. The jar file must lose its sid by the next pull, and the
+    /// old generation's folder must go once its hosts have ended (both polled with a deadline).
+    pub(super) fn clear(&self) -> io::Result<()> {
+        self.rm_jars();
+        let mut got = Default::default();
+        self.run("clear", "webview2", "/login", |inst, jar| {
+            self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
+            inst.send("NEXTTAB")?;
+            let b = self.store(inst, "c", "1")?;
+            let signed = self.ls_reports("c").last().is_some_and(|r| r.auth);
+            // Back to A, closed (Graph view, nothing focused, so B is out of sight), then the clear.
+            for c in ["NEXTTAB", "CLOSETAB", "CLEARJAR default"] {
+                inst.send(c)?;
+            }
+            let slept = inst.export_until("clear-asleep", |s| s.label(&b) == TAB)?.label(&b);
+            // Opened from the quick switcher: its card may be off-screen, and NEXTTAB needs two tabs.
+            let before = self.ls_reports("c").len();
+            let cmds = ["QUICKSWITCHOPEN", "QUICKSWITCHTEXT ls?c", "QUICKSWITCHENTER", "WAITTABS"];
+            let read = self.read_ls(inst, "c", before, &cmds)?;
+            let no_sid = poll("the pull to drop the sid", PULL_TIMEOUT, || jar_user(jar) == "none").is_ok();
+            let old = self
+                .profile
+                .join("site-data")
+                .join("webview2")
+                .join(format!("{}-0", jar.file_stem().unwrap_or_default().to_string_lossy()));
+            let gone = poll("the old generation's folder to go", PULL_TIMEOUT, || !old.exists()).is_ok();
+            got = (signed, slept, read, no_sid, gone);
+            Ok(())
+        })?;
+        let (signed, slept, (read, auth), no_sid, gone) = got;
+        println!("clear: B signed in before {signed}; B after the clear {slept}, read {read} signed in {auth}; jar sid gone {no_sid}; old folder gone {gone}");
+        check("B was signed in, so the clear proves something", signed);
+        check_eq("B, out of sight, switched (slept) after the clear", TAB.to_owned(), slept);
+        check_is(
+            "B woke on the new generation: signed out, localStorage empty",
+            ("none".to_owned(), false),
+            (read, auth),
+        );
+        check("the jar file lost its sid", no_sid);
+        check("the old generation's folder went once its hosts ended", gone);
+        Ok(())
+    }
+
+    /// `second`: while a first app runs on the profile, a second one on the same `--profile-dir` must log the notice
+    /// that sign-ins are not saved, leave the `site-data/webview2` listing unchanged, and give its tab an InPrivate
+    /// profile, where the first app's tab has the jar's persistent one.
+    pub(super) fn second(&self) -> io::Result<()> {
+        self.rm_jars();
+        let dir = self.profile.join("site-data").join("webview2");
+        let listing = || {
+            let mut v: Vec<String> = fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        let mark = SystemTime::now();
+        let mut got = Default::default();
+        let lines = self.run("second", "webview2", "/whoami?s1", |_, _| {
+            // Read before the second app starts: its host has the same tab id, so may write the same per-tab log.
+            let first = host_jar_lines(mark);
+            let before = listing();
+            let work = self.work.join("second");
+            fs::create_dir_all(&work)?;
+            let hits = self.hits("/whoami?s1");
+            let mut other = Instance::launch(&self.exe, &self.profile, &work, "log-second-b.log")?;
+            println!("    second app pid {}, log {}", other.pid(), other.log.display());
+            let log = other.log.clone();
+            let noticed = poll("the second app's notice", RUN_TIMEOUT, || {
+                fs::read_to_string(&log).is_ok_and(|t| t.contains(NOT_SAVED))
+            })
+            .is_ok();
+            other.step(&["WAITTABS"], "the second app's tab", || self.hits("/whoami?s1") > hits)?;
+            other.quit(RUN_TIMEOUT)?;
+            got = (first, noticed, before, listing());
+            Ok(())
+        })?;
+        let (first, noticed, before, after) = got;
+        let has = |lines: &[(usize, String)], what: &str| lines.iter().any(|(_, l)| l.contains(what));
+        println!("second: notice {noticed}; site-data before {before:?}, after {after:?}");
+        check("the second app logged that sign-ins are not saved", noticed);
+        check_is("the second app left the site-data folders alone", before, after);
+        check("the first app's tab had the jar's persistent profile", has(&first, "jar: persistent profile"));
+        check("the second app's tab had an InPrivate profile", has(&lines, "jar: InPrivate profile"));
+        Ok(())
+    }
+
+    /// The app tree's memory once settled: polled until its working set moves less than 2% over 3 s (60 s deadline).
+    /// Returns (working set MB, private MB) and the `stress::MEMORY` lines of the last reading.
+    fn settled_memory(&self, pid: u32) -> io::Result<((f64, f64), Vec<String>)> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut samples: Vec<(Instant, f64)> = Vec::new();
+        loop {
+            let lines = powershell(&self.work, "memory", MEMORY, &["-Root", &pid.to_string()])?;
+            let field = |n: usize| -> f64 {
+                lines.first().and_then(|l| l.split_whitespace().nth(n)).and_then(|w| w.parse().ok()).unwrap_or(0.0)
+            };
+            let (ws, private) = (field(5), field(2));
+            let now = Instant::now();
+            samples.push((now, ws));
+            // The newest sample at least 3 s old, and every sample since within 2% of this one.
+            let base = samples.iter().rposition(|(t, _)| now - *t >= Duration::from_secs(3));
+            let settled =
+                base.is_some_and(|b| ws > 0.0 && samples[b..].iter().all(|(_, w)| (w - ws).abs() / ws < 0.02));
+            if settled || now >= deadline {
+                if !settled {
+                    println!("    memory did not settle within 60 s; the last reading:");
+                }
+                return Ok(((ws, private), lines));
+            }
+        }
+    }
+
+    /// `memory` (explicit only): arm A is three jars with one WebView2 tab each, arm B one jar with three tabs. Each
+    /// arm wakes its tabs, waits for all three live, then reads the settled memory (`settled_memory`), prints it and
+    /// writes the headline `3 jars: X MB ws / Y MB private; 1 jar x3: X' / Y'`.
+    pub(super) fn memory(&self) -> io::Result<()> {
+        let mut arms = Vec::new();
+        for (name, jars) in [("3 jars", 3), ("1 jar x3", 1)] {
+            self.rm_jars();
+            let mut nodes = vec![default_jar_node()];
+            for i in 0..3 {
+                let jar = (jars == 3 && i > 0).then(|| format!("jm{i}"));
+                if let Some(j) = &jar {
+                    nodes.push(Self::jar_node(j, &format!("M{i}")));
+                }
+                nodes.push(self.jar_tab(&format!("m{i}"), &format!("/whoami?m{i}"), jar.as_deref(), 300.0 * i as f64));
+            }
+            self.import(&nodes)?;
+            println!("--- run memory ({name})");
+            let live = format!("{TAB};loaded");
+            let all_live = |s: &State| {
+                let tabs = s.tabs();
+                tabs.len() == 3 && tabs.iter().all(|id| s.label(id) == live)
+            };
+            let (_, reading) = self.start(&format!("memory-{jars}"), |inst| {
+                for c in ["WAITTABS", "NEXTTAB", "NEXTTAB", "NEXTTAB", "WAITTABS"] {
+                    inst.send(c)?;
+                }
+                let s = inst.export_until(&format!("memory-live-{jars}"), all_live)?;
+                check(&format!("{name}: all three tabs live"), all_live(&s));
+                self.settled_memory(inst.pid())
+            })?;
+            reading.1.iter().for_each(|l| println!("    {l}"));
+            arms.push(reading.0);
+        }
+        let [(ws_a, pr_a), (ws_b, pr_b)] = [arms[0], arms[1]];
+        let headline = format!("3 jars: {ws_a} MB ws / {pr_a} MB private; 1 jar x3: {ws_b} / {pr_b}");
+        println!("memory: {headline}");
+        check("both arms have a reading", ws_a > 0.0 && ws_b > 0.0);
+        if let Ok(dir) = std::env::var("RUN_DIR") {
+            fs::write(Path::new(&dir).join("headline.txt"), &headline)?;
+        }
         Ok(())
     }
 }
