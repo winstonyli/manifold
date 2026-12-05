@@ -1,0 +1,240 @@
+//! Persistent WebView2 profiles: the site-data root and its lock, each jar's generation (`gens.json`), and the
+//! leases that seat hosts on a jar generation's folder. The stale-folder sweep is in `sweep.rs`.
+
+use super::*;
+use crate::jar::ProfileKey;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+mod sweep;
+pub(crate) use sweep::{start_sweep, SweepInput};
+
+/// Takes the site-data lock: `dir/lock`, held for as long as the returned file lives. `None` when another Manifold
+/// holds it, or when the folder or file cannot be made (logged).
+pub(crate) fn take_lock_at(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lock")));
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("site data: could not open {}: {e}", dir.join("lock").display());
+            return None;
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => Some(file),
+        Err(std::fs::TryLockError::WouldBlock) => None,
+        Err(std::fs::TryLockError::Error(e)) => {
+            eprintln!("site data: could not lock {}: {e}", dir.join("lock").display());
+            None
+        }
+    }
+}
+
+/// Each jar's profile generation (`ProfileKey::gen`). `gen` is persisted in `gens.json` under the site-data root and
+/// only grows: a Clear Site Data or a Make Ephemeral moves the jar to a new, empty generation, and a host's pull from
+/// an older one is dropped (`App::merge_pull`). `cleared` (memory only) is the floor below which a running host still
+/// holds cleared data, so it switches (`App::will_switch`); an ephemeral toggle bumps without raising it.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Gens {
+    gen: std::collections::HashMap<NodeId, u64>,
+    cleared: std::collections::HashMap<NodeId, u64>,
+}
+
+impl Gens {
+    const FILE: &str = "gens.json";
+
+    /// The generations saved under `root`; empty when there is none or it does not read.
+    pub(crate) fn load(root: Option<&Path>) -> Gens {
+        let Some(path) = root.map(|r| r.join(Self::FILE)) else { return Gens::default() };
+        let gen = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                eprintln!("site data: {} does not read ({e}); generations restart at 0", path.display());
+                std::collections::HashMap::new()
+            }),
+            Err(_) => std::collections::HashMap::new(),
+        };
+        Gens { gen, cleared: std::collections::HashMap::new() }
+    }
+
+    pub(crate) fn current(&self, jar: NodeId) -> u64 {
+        self.gen.get(&jar).copied().unwrap_or(0)
+    }
+
+    /// Whether a host on `key` still holds data its jar's Clear Site Data removed.
+    pub(crate) fn is_cleared(&self, key: crate::jar::ProfileKey) -> bool {
+        key.gen < self.cleared.get(&key.jar).copied().unwrap_or(0)
+    }
+
+    /// Moves `jar` to a new generation and saves the table under `root` (none: memory only).
+    pub(crate) fn bump(&mut self, jar: NodeId, root: Option<&Path>) {
+        *self.gen.entry(jar).or_insert(0) += 1;
+        let Some(root) = root else { return };
+        let path = root.join(Self::FILE);
+        let written = serde_json::to_vec(&self.gen)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| crate::store::atomic::replace(&path, &bytes));
+        if let Err(e) = written {
+            eprintln!("site data: could not save {}: {e}", path.display());
+        }
+    }
+
+    /// `bump`, and every host below the new generation holds cleared data.
+    pub(crate) fn clear(&mut self, jar: NodeId, root: Option<&Path>) {
+        self.bump(jar, root);
+        self.cleared.insert(jar, self.current(jar));
+    }
+}
+
+/// The site-data root and what it holds (`CookieState::site`). Persistent iff `root` is `Some`, which needs the lock:
+/// a second Manifold on the same profile gets `root: None` and reads and writes nothing there.
+#[derive(Default)]
+pub(crate) struct SiteData {
+    pub(crate) root: Option<PathBuf>,
+    _lock: Option<std::fs::File>,
+    pub(crate) gens: Gens,
+    /// Which persistent profiles have hosts, running or still ending (`claim`).
+    pub(crate) leases: Registry,
+}
+
+impl SiteData {
+    /// Locks `dir` and loads its generations. `Some(notice)` when a dir was given and its lock was not taken.
+    pub(crate) fn open(dir: Option<PathBuf>) -> (SiteData, Option<String>) {
+        let Some(dir) = dir else { return (SiteData::default(), None) };
+        let Some(lock) = take_lock_at(&dir) else {
+            let notice =
+                "Sign-ins are not saved in this window: another Manifold holds the profile, or it cannot be locked.";
+            return (SiteData::default(), Some(notice.to_owned()));
+        };
+        let gens = Gens::load(Some(&dir));
+        (SiteData { root: Some(dir), _lock: Some(lock), gens, leases: Registry::default() }, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(root: PathBuf) -> SiteData {
+        SiteData { root: Some(root), _lock: None, gens: Gens::default(), leases: Registry::default() }
+    }
+
+    /// `key`, when a spawn of `kind` on it gets a persistent profile: a WebView2 host, a locked site-data root and a
+    /// jar that is not `ephemeral`. Every other spawn is throwaway.
+    pub(crate) fn persists(&self, kind: ViewKind, key: Option<ProfileKey>, ephemeral: bool) -> Option<ProfileKey> {
+        key.filter(|_| kind == ViewKind::Webview2 && !ephemeral && self.root.is_some())
+    }
+
+    /// The seat decision and its lease, under one registry lock (plan D5): a profile with a running host is joined; one
+    /// only ending (a host still exiting, or the sweep deleting it) is waited for; an idle one gets its first host.
+    pub(crate) fn claim(&self, kind: ViewKind, key: Option<ProfileKey>, ephemeral: bool) -> Claim {
+        let (Some(key), Some(root)) = (self.persists(kind, key, ephemeral), self.root.as_deref()) else {
+            return Claim::Throwaway;
+        };
+        let mut leases = lock(&self.leases);
+        let live = leases.live.entry(key).or_default();
+        let joiner = live.running > 0;
+        if !joiner && live.ending > 0 {
+            return Claim::Defer;
+        }
+        live.running += 1;
+        leases.taken += 1;
+        let lease = ProfileLease { registry: Arc::clone(&self.leases), key, ending: false, joiner };
+        Claim::Seat(PersistentProfile { dir: profile_dir(root, key), lease })
+    }
+
+    /// `key`'s (running, ending) hosts.
+    pub(crate) fn live(&self, key: ProfileKey) -> (usize, usize) {
+        lock(&self.leases).live.get(&key).map_or((0, 0), |l| (l.running, l.ending))
+    }
+}
+
+/// A persistent profile's hosts: `running` until each ends (`ProfileLease::end`), then `ending` until its reaper's
+/// result is applied (`App::apply_done`).
+#[derive(Default, Debug)]
+pub(crate) struct Live {
+    pub(crate) running: usize,
+    pub(crate) ending: usize,
+}
+
+/// Every persistent profile with a host, and how many claims were ever made (the stale sweep's staleness check).
+#[derive(Default, Debug)]
+pub(crate) struct Leases {
+    pub(crate) live: HashMap<ProfileKey, Live>,
+    pub(crate) taken: u64,
+}
+
+/// Shared with every lease, which may end and drop on a reaper thread.
+pub(crate) type Registry = Arc<Mutex<Leases>>;
+
+fn lock(registry: &Registry) -> std::sync::MutexGuard<'_, Leases> {
+    registry.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One host's hold on a persistent profile, counted in its `Live` until dropped.
+pub(crate) struct ProfileLease {
+    registry: Registry,
+    key: ProfileKey,
+    ending: bool,
+    /// Another host ran on the profile when this one claimed it: it joins the folder, not reseeds it
+    /// (`App::seed_landed_host`).
+    pub(crate) joiner: bool,
+}
+
+impl ProfileLease {
+    /// A stale profile's deletion, counted as one more `ending` on `key` until dropped (so a spawn defers and a second
+    /// deletion refuses, `remove_if_stale`). Made under the lock that checked `key` was idle; `taken` is untouched, so
+    /// a deletion never looks like a lease taken since a sweep's snapshot.
+    fn deleting(registry: &Registry, leases: &mut Leases, key: ProfileKey) -> ProfileLease {
+        leases.live.entry(key).or_default().ending += 1;
+        ProfileLease { registry: Arc::clone(registry), key, ending: true, joiner: false }
+    }
+
+    /// The host is ending: counted as `ending`, not `running`, until the lease drops. Once only.
+    pub(crate) fn end(&mut self) {
+        if std::mem::replace(&mut self.ending, true) {
+            return;
+        }
+        if let Some(live) = lock(&self.registry).live.get_mut(&self.key) {
+            live.running -= 1;
+            live.ending += 1;
+        }
+    }
+}
+
+impl Drop for ProfileLease {
+    fn drop(&mut self) {
+        let mut leases = lock(&self.registry);
+        let Some(live) = leases.live.get_mut(&self.key) else { return };
+        let count = if self.ending { &mut live.ending } else { &mut live.running };
+        *count -= 1;
+        if live.running == 0 && live.ending == 0 {
+            leases.live.remove(&self.key);
+        }
+    }
+}
+
+/// A persistent profile's folder: `root/webview2/<jar>-<gen>`.
+pub(crate) fn profile_dir(root: &Path, key: ProfileKey) -> PathBuf {
+    root.join("webview2").join(format!("{}-{}", key.jar, key.gen))
+}
+
+/// The key a profile folder's name (`profile_dir`) stands for; `None` for any other name.
+pub(crate) fn parse_profile_name(name: &str) -> Option<ProfileKey> {
+    let (jar, gen) = name.rsplit_once('-')?;
+    Some(ProfileKey { jar: jar.parse().ok()?, gen: gen.parse().ok()? })
+}
+
+/// A seat on a persistent profile: its folder and the lease that holds it.
+pub(crate) struct PersistentProfile {
+    pub dir: PathBuf,
+    pub lease: ProfileLease,
+}
+
+/// What `SiteData::claim` decided for one spawn.
+pub(crate) enum Claim {
+    /// No persistent profile: a per-host folder that goes with the host.
+    Throwaway,
+    /// The profile is only ending: wait for it.
+    Defer,
+    Seat(PersistentProfile),
+}
+
+#[cfg(test)]
+mod tests;

@@ -560,7 +560,7 @@ impl App {
         suggestions::warm_up_https_client();
         let mut app = Self::new(Loaded::read());
         // Before anything reads `site-data` (its gens and folders): the lock makes this Manifold their one writer.
-        let (site, notice) = process_manager::profiles::SiteData::open(profile::site_data_dir());
+        let (site, notice) = process_manager::site_data::SiteData::open(profile::site_data_dir());
         app.cookies.site = site;
         if let Some(notice) = notice {
             eprintln!("{notice}");

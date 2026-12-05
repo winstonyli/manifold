@@ -123,7 +123,7 @@ fn assert_only_shutdown(sent: &[HostToView]) {
 /// that lacks it; then it is released.
 #[test]
 fn ended_applies_the_last_pull_then_releases_the_lease() {
-    use crate::process_manager::profiles::{Claim, SiteData};
+    use crate::process_manager::site_data::{Claim, SiteData};
     let mut app = crate::App::default();
     let jar = crate::session_sync::tests::default_jar_id(&mut app);
     app.ensure_jar_loaded(jar);
@@ -147,7 +147,7 @@ const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","exp
 /// with no site-data root there is no sweep.
 #[test]
 fn sweep_input_after_the_lease_drops_omits_the_ended_profile() {
-    use crate::process_manager::profiles::{Claim, SiteData};
+    use crate::process_manager::site_data::{Claim, SiteData};
     let dir = crate::store::testutil::temp_dir("sweep-after-ended");
     let mut app = crate::session_sync::tests::app_on(&dir.join("session.mnf"), 1);
     let jar = crate::session_sync::tests::default_jar_id(&mut app);

@@ -551,7 +551,7 @@ fn binding(app: &crate::App, id: NodeId) -> HostJar {
 /// An App whose site data is a temp folder, so generations persist as they do in a profile.
 fn site_app(name: &str) -> crate::App {
     let mut app = crate::App::default();
-    app.cookies.site = crate::process_manager::profiles::SiteData::for_test(temp_dir(name));
+    app.cookies.site = crate::process_manager::site_data::SiteData::for_test(temp_dir(name));
     app
 }
 

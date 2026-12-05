@@ -97,7 +97,7 @@ pub(crate) struct SpawnTracker {
 
     /// The lease each launched test spawn was seated with, which a test's landing hands its fake host.
     #[cfg(test)]
-    pub(crate) test_leases: HashMap<NodeId, process_manager::profiles::ProfileLease>,
+    pub(crate) test_leases: HashMap<NodeId, process_manager::site_data::ProfileLease>,
 }
 
 impl SpawnTracker {
@@ -419,7 +419,7 @@ impl App {
         &mut self,
         spawn: TabSpawn,
         jar: Option<crate::jar::ProfileKey>,
-        profile: Option<process_manager::profiles::PersistentProfile>,
+        profile: Option<process_manager::site_data::PersistentProfile>,
     ) {
         let generation = self.spawns.session_generation;
         #[cfg(test)]

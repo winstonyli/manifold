@@ -1,6 +1,6 @@
 use super::*;
 use crate::jar::ProfileKey;
-use crate::process_manager::profiles::{Claim, SiteData};
+use crate::process_manager::site_data::{Claim, SiteData};
 use crate::process_manager::{FakePeer, ViewKind, ViewTab};
 use crate::store::testutil::temp_dir;
 use manifold_view_protocol::SeedBody;

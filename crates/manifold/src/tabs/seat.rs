@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::jar::ProfileKey;
-use crate::process_manager::profiles::{Claim, PersistentProfile};
+use crate::process_manager::site_data::{Claim, PersistentProfile};
 use std::collections::VecDeque;
 
 /// One persistent profile's seating while its first host has not seeded, or while its spawns wait for an ending

@@ -166,7 +166,7 @@ pub fn jars_dir() -> Option<PathBuf> {
 }
 
 /// Where persistent engine profiles live, one folder per jar generation, with `gens.json` and the `lock` that makes
-/// one Manifold their owner (`process_manager::profiles::SiteData`).
+/// one Manifold their owner (`process_manager::site_data::SiteData`).
 pub(crate) fn site_data_dir() -> Option<PathBuf> {
     Some(dir()?.join("site-data"))
 }

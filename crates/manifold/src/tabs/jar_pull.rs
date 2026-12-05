@@ -266,13 +266,13 @@ impl App {
         }
     }
 
-    /// What a stale-profile sweep reads (`process_manager::profiles::sweep`): `None` without a site-data root, or when
+    /// What a stale-profile sweep reads (`process_manager::site_data::sweep`): `None` without a site-data root, or when
     /// this launch may not know every jar (`may_prune`).
-    pub(crate) fn build_sweep(&self) -> Option<crate::process_manager::profiles::SweepInput> {
+    pub(crate) fn build_sweep(&self) -> Option<crate::process_manager::site_data::SweepInput> {
         let root = self.cookies.site.root.clone().filter(|_| self.may_prune())?;
         let live = std::sync::Arc::clone(&self.cookies.site.leases);
         let taken = live.lock().unwrap_or_else(|e| e.into_inner()).taken;
-        Some(crate::process_manager::profiles::SweepInput {
+        Some(crate::process_manager::site_data::SweepInput {
             root,
             base_keep: self.backing_keep(None),
             named_dir: crate::session::named_sessions_dir(),
@@ -286,7 +286,7 @@ impl App {
     /// Site Data. Two at once are safe (`remove_if_stale` checks under the registry lock).
     pub(crate) fn request_site_sweep(&self) {
         if let Some(input) = self.build_sweep() {
-            crate::process_manager::profiles::start_sweep(input);
+            crate::process_manager::site_data::start_sweep(input);
         }
     }
 

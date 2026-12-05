@@ -258,8 +258,8 @@ pub struct ViewTab {
     /// The jar this host was spawned with and what its engine is believed to hold (`jar::HostJar`): set when it
     /// lands (`App::seed_landed_host`) for a tab that has a jar, else `None`. Its pulls merge through it.
     pub(crate) jar: Option<crate::jar::HostJar>,
-    /// The persistent profile this host holds (`profiles::ProfileLease`), ending with it; `None` for a throwaway one.
-    pub(crate) lease: Option<profiles::ProfileLease>,
+    /// The persistent profile this host holds (`site_data::ProfileLease`), ending with it; `None` for a throwaway one.
+    pub(crate) lease: Option<site_data::ProfileLease>,
     /// Set by `end` (`reaper`), so a second call and the drop after it do nothing.
     ended: bool,
 }
@@ -790,7 +790,7 @@ pub(crate) struct HostSpawn {
     pub owner_hwnd: Option<u64>,
     pub wake: view_io::Wake,
     /// The persistent profile this host was seated on (`App::seat_for`); `None` for a throwaway one.
-    pub profile: Option<profiles::PersistentProfile>,
+    pub profile: Option<site_data::PersistentProfile>,
 }
 
 /// Each spawn's counter in `fresh_socket_id`.
@@ -943,6 +943,7 @@ use prepare::{prepare_cef, prepare_plain, prepare_webview2};
 pub(crate) mod profiles;
 mod reaper;
 mod reenter;
+pub(crate) mod site_data;
 pub(crate) use reenter::Reenter;
 pub(crate) mod runtime;
 pub(crate) mod view_io;

@@ -86,7 +86,7 @@ What follows:
 ### Part A: an engine profile per jar
 
 **A jar's profile is a folder per engine and generation.** A non-ephemeral jar's profile is the folder `site-data/<engine>/<jar id>-<gen>/`.
-- `gen` is a per-jar counter that only ever rises. `process_manager/profiles.rs` keeps it in `site-data/gens.json` under a `profile::`-derived helper. That is not the jar's cookie file, because `jar.rs:280` deletes that file when a jar turns ephemeral, and it is written only when a cookie changes. `gens.json` is written at every bump. A jar's entry is removed only after the jar is deleted and its profiles are swept.
+- `gen` is a per-jar counter that only ever rises. `process_manager/site_data.rs` keeps it in `site-data/gens.json` under a `profile::`-derived helper. That is not the jar's cookie file, because `jar.rs:280` deletes that file when a jar turns ephemeral, and it is written only when a cookie changes. `gens.json` is written at every bump. A jar's entry is removed only after the jar is deleted and its profiles are swept.
 - On disk, CEF's profile is the root `site-data/cef/<jar id>-<gen>/` and WebView2's the user-data folder `site-data/webview2/<jar id>-<gen>/` (below).
 - A profile is stale when its jar has left the keep set the startup prune uses (`fetched.rs`, `backing_keep`), or when its `gen` is not the jar's current one. A jar in Recently Closed is still in the keep set, so it keeps its profile and a restored jar finds it.
 - One sweep deletes stale profiles that no live host uses. It runs after session restore, on a thread, beside `prune_backing_dirs` (`event_loop.rs:161`), and again after a host exits. Restored tabs may already be spawning; that is safe because the sweep touches only profiles that are stale and have no live host, and a spawning host is live from spawn. Only the `site-data/lock` holder runs it, and only when `may_prune()` is true, the guard `prune_backing_dirs` already uses.
@@ -182,9 +182,9 @@ The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popu
 
 | Change | Lives in | Replaces | Deletes |
 |---|---|---|---|
-| per-jar profile paths, `gens.json`, `site-data/lock`, the stale sweep | `process_manager/profiles.rs`; the dir helpers in `profile.rs` | per-host slots and per-pid folders for persistent jars (throwaway keeps them) | slot claims for persistent jars |
+| per-jar profile paths, `gens.json`, `site-data/lock`, the stale sweep | `process_manager/site_data.rs` (the sweep in `site_data/sweep.rs`); the dir helpers in `profile.rs` | per-host slots and per-pid folders for persistent jars (throwaway keeps them) | slot claims for persistent jars |
 | profile chosen at spawn | `process_manager::spawn_tab` gains the jar id, generation and ephemeral flag (resolved in `tabs::spawn_tab_async`); new host env names in `host_env.rs` | `prepare_cef` / `prepare_webview2` deciding alone | none |
-| WebView2 user-data folder per jar generation | `manifold-view-webview2/src/main.rs`, `process_manager/profiles.rs` | InPrivate for every tab; the silent default-profile fallback | `in_private` (becomes the `InPrivate | Persistent` mode); the default-profile fallback |
+| WebView2 user-data folder per jar generation | `manifold-view-webview2/src/main.rs`, `process_manager/site_data.rs` | InPrivate for every tab; the silent default-profile fallback | `in_private` (becomes the `InPrivate | Persistent` mode); the default-profile fallback |
 | per-spawn `socket_id` | `process_manager.rs` spawn and drop | tab-id `socket_id` with stale-pipe fallback | `fresh_fallback_socket_id`, the tab-id attempt and its retry |
 | one CEF host per jar (b1) | `manifold-view-cef/src/main.rs` (several browsers), `process_manager` spawn path (attach to a running host; the child owned per host, not per `ViewTab`) | one host process per CEF tab | none |
 | `Seed`, `Pull`/`Pulled`, CEF `OpenBrowser`/`CloseBrowser` on a control link | `manifold-view-protocol/src/messages.rs`, `host_env.rs` | `SetCookies`, `GetCookies`, `Cookies`; per-tab CEF env names | those three; `ENV_SOCKET_ID`, `ENV_INITIAL_URL`, `ENV_AWAIT_COOKIES` for CEF |

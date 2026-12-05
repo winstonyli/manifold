@@ -436,10 +436,10 @@ pub(crate) struct CookieState {
     /// The cookie jars WebView2 and CEF tabs share, by jar card id. A jar loads the first time a tab spawns with it
     /// (`ensure_jar_loaded`). An ephemeral jar lives only here.
     pub(crate) jars: BTreeMap<NodeId, Jar>,
-    /// The site-data root, its lock and each jar's generation (`process_manager::profiles::SiteData`). A host on an
+    /// The site-data root, its lock and each jar's generation (`process_manager::site_data::SiteData`). A host on an
     /// older generation than its jar's has its pulls dropped (`App::merge_pull`), and one below the cleared floor
     /// switches (`App::will_switch`).
-    pub(crate) site: crate::process_manager::profiles::SiteData,
+    pub(crate) site: crate::process_manager::site_data::SiteData,
     /// A sleep's `PageState` or a swap's `StateSnapshot` waiting for the tab's `Pulled` reply (or its deadline), so
     /// the host is not dropped before its last cookies arrive.
     pub(crate) cookie_holds: HashMap<NodeId, (std::time::Instant, crate::tabs::Held)>,

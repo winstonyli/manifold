@@ -14,7 +14,7 @@ pub(super) const HOST_EXIT_WAIT: Duration = Duration::from_secs(2);
 pub(crate) struct Ended {
     pub last: Option<(crate::jar::HostJar, String)>,
     /// The host's persistent profile lease, `ending` until `App::apply_done` has merged `last` and drops it.
-    pub lease: Option<profiles::ProfileLease>,
+    pub lease: Option<site_data::ProfileLease>,
 }
 
 /// Every host-ending thread, Tcp hosts included. Folder removals and sweeps are on `CACHE_REMOVALS`.
@@ -31,7 +31,7 @@ pub(super) struct Ending {
     cache_dir: Option<PathBuf>,
     profile_slot: Option<usize>,
     jar: Option<crate::jar::HostJar>,
-    lease: Option<profiles::ProfileLease>,
+    lease: Option<site_data::ProfileLease>,
     /// Read before anything is sent: a stuck host is neither pulled nor waited for.
     stuck: bool,
 }

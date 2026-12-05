@@ -10,7 +10,7 @@ pub(crate) struct Prepared {
     pub(super) cache_dir: Option<PathBuf>,
     pub(super) profile_slot: Option<usize>,
     /// A persistent profile's lease (`HostSpawn::profile`), which the tab then holds (`ViewTab::lease`).
-    pub(super) lease: Option<profiles::ProfileLease>,
+    pub(super) lease: Option<site_data::ProfileLease>,
     /// The exe was just extracted from the copy embedded in `manifold.exe` (`view_install::embedded_host::spawn_fresh`).
     pub(super) fresh: bool,
 }
@@ -55,7 +55,7 @@ pub(super) fn prepare_webview2(spawn: &mut HostSpawn) -> Result<Prepared, SpawnE
         _ => None,
     };
     let exe = view_binary_path(kind);
-    if let Some(profiles::PersistentProfile { dir, lease }) = spawn.profile.take() {
+    if let Some(site_data::PersistentProfile { dir, lease }) = spawn.profile.take() {
         return Ok(Prepared {
             env: vec![(host_env::ENV_WEBVIEW2_USER_DATA, dir.into_os_string())],
             cache_dir: None,
