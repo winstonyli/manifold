@@ -632,6 +632,9 @@ fn main() {
 
     event_loop.run_app(&mut app).expect("run event loop");
     drop(app);
+    // Hosts ended by the drop (a spawn that landed after quit began): their reapers push folder removals, so they
+    // are joined first; their last pulls have no app left to merge into.
+    drop(process_manager::join_reapers(true));
     process_manager::finish_cache_removals();
 }
 

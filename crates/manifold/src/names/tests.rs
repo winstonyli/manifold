@@ -445,13 +445,14 @@ const ALLOWED: [&str; 23] = [
     "virtual_source.rs",
 ];
 /// Files whose `.name` is some other name: a cookie's (`jar.rs`), a string literal (`json/ui.rs`), a thread's
-/// (`native_host/calls.rs`, `native_host/watchdog.rs`, `process_manager/view_io.rs`, `search/service.rs`), a tracing
-/// field's or span's (`telemetry.rs`).
-const OTHER_NAMES: [&str; 7] = [
+/// (`native_host/calls.rs`, `native_host/watchdog.rs`, `process_manager/reaper.rs`, `process_manager/view_io.rs`,
+/// `search/service.rs`), a tracing field's or span's (`telemetry.rs`).
+const OTHER_NAMES: [&str; 8] = [
     "jar.rs",
     "json/ui.rs",
     "native_host/calls.rs",
     "native_host/watchdog.rs",
+    "process_manager/reaper.rs",
     "process_manager/view_io.rs",
     "search/service.rs",
     "telemetry.rs",

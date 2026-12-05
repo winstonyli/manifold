@@ -162,9 +162,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     /// A clean exit (a window close, or headless `QUIT`): a window geometry
-    /// change still waiting (`flush_pending_settings`), the tabs' last
-    /// cookies (`final_cookie_pull`, at most 1 s), the store's last
-    /// save and close, then everything tied to the window, while the event
+    /// change still waiting (`flush_pending_settings`), every host ended at
+    /// once and its reaper joined with its last cookies (`end_all_hosts`,
+    /// `HOST_EXIT_WAIT` at most), the jars and the store's last save and close, then everything tied to the window, while the event
     /// loop still exists. `run_app` drops the event loop (on Wayland, its
     /// display connection) before `main` drops `App`, and egui-winit's
     /// clipboard worker releases its Wayland objects on that connection when
@@ -174,9 +174,9 @@ impl ApplicationHandler<UserEvent> for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         telemetry::flush();
         self.flush_pending_settings();
-        self.final_cookie_pull();
-        self.begin_view_shutdown();
-        self.flush_dirty_jars(None); // the last pull's changes, and any round still open
+        self.end_all_hosts();
+        self.apply_done(process_manager::join_reapers(true));
+        self.flush_dirty_jars(None); // the last pulls' changes, and any round still open
         self.close_store();
         self.egui_state = None;
         self.gpu = None;
@@ -229,6 +229,8 @@ impl ApplicationHandler<UserEvent> for App {
             self.jar_pull_all();
             self.cookies.jar_last_pull = Some(std::time::Instant::now());
         }
+        // Ended hosts' last pulls, once their reapers finish.
+        self.apply_done(process_manager::join_reapers(false));
         // A pull round's changed jars, once its replies are in or `JAR_FLUSH_AFTER` has passed. The loop wakes at
         // least every `IDLE_FRAME` or `MINIMIZED_TICK` (100 ms), so a due jar is written about 100 ms later at most
         // while the loop turns (a modal file dialog or a long frame holds it).

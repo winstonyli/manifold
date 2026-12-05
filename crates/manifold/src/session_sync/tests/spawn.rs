@@ -697,46 +697,6 @@ fn only_jar_view_kinds_switch_when_their_jar_is_cleared() {
     }
 }
 
-/// Quitting starts every engine's shutdown before the app is dropped: each fake host is sent `Shutdown` while the
-/// app is still alive.
-#[test]
-fn quitting_sends_every_view_shutdown_before_the_drop() {
-    let mut app = app_on(&temp_dir("quit-shutdown").join("session.mnf"), 1);
-    let (_, mut a) = live_tab(&mut app, ViewKind::Servo, "https://a/");
-    let (_, mut b) = live_tab(&mut app, ViewKind::Servo, "https://b/");
-    app.begin_view_shutdown();
-    for peer in [&mut a, &mut b] {
-        assert!(matches!(sent(peer).last(), Some(HostToView::Shutdown)));
-    }
-    drop(app);
-}
-
-/// Closing several tabs at once starts all their shutdowns first (`begin_tabs_shutdown`), so their flush waits share
-/// one deadline: the tabs under a group, nested groups included, and no others.
-#[test]
-fn the_tabs_under_a_group_all_get_shutdown_together() {
-    let mut app = app_on(&temp_dir("group-shutdown").join("session.mnf"), 1);
-    let outer = add_group(&mut app, "outer");
-    let inner = add_group(&mut app, "inner");
-    app.edit_group(inner, Some(outer));
-    let (a, mut pa) = live_tab(&mut app, ViewKind::Servo, "https://a/");
-    let (b, mut pb) = live_tab(&mut app, ViewKind::Servo, "https://b/");
-    let (_, mut pc) = live_tab(&mut app, ViewKind::Servo, "https://c/");
-    app.edit_group(a, Some(outer));
-    app.edit_group(b, Some(inner));
-    let mut under: Vec<NodeId> = app.members_under(outer).into_iter().filter(|m| !app.is_container(*m)).collect();
-    under.sort();
-    let mut want = vec![a, b];
-    want.sort();
-    assert_eq!(under, want);
-    app.begin_tabs_shutdown(&under);
-    for peer in [&mut pa, &mut pb] {
-        assert!(matches!(sent(peer).last(), Some(HostToView::Shutdown)));
-    }
-    assert!(!sent(&mut pc).iter().any(|m| matches!(m, HostToView::Shutdown)), "a tab outside is left running");
-    drop(app);
-}
-
 /// Waking a tab into another engine saves that engine when the wake starts, not when it lands. A wake
 /// ignored because one is in flight changes nothing.
 #[test]

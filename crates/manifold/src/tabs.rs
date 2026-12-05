@@ -408,24 +408,6 @@ impl App {
         });
     }
 
-    /// `begin_view_shutdown` for the live tabs among `ids`, which the caller is about to remove one after another:
-    /// their `SHUTDOWN_FLUSH` waits then share one deadline instead of adding up.
-    pub(crate) fn begin_tabs_shutdown<'a>(&self, ids: impl IntoIterator<Item = &'a NodeId>) {
-        for tab in ids.into_iter().filter_map(|id| self.nodes.get(id)).filter_map(|node| node.as_tab()) {
-            tab.tab.begin_shutdown();
-        }
-    }
-
-    /// Starts every live tab's engine shutdown at once (`ViewTab::begin_shutdown`), so dropping the app waits one
-    /// `SHUTDOWN_FLUSH` for all of them rather than one per tab, and a stuck engine adds nothing.
-    pub(crate) fn begin_view_shutdown(&self) {
-        for node in self.nodes.values() {
-            if let Some(tab) = node.as_tab() {
-                tab.tab.begin_shutdown();
-            }
-        }
-    }
-
     /// A failed card already standing for the intent `(url, kind, group)`, other than `id`: a repeat failure refreshes
     /// it instead of adding a second card. Urls compare as exact strings (no normalization).
     fn failed_twin(&self, id: NodeId, url: &str, kind: ViewKind, group: Option<NodeId>) -> Option<NodeId> {

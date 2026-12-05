@@ -41,16 +41,11 @@ pub(super) fn remove_cache_dir(dir: PathBuf, slot: Option<usize>) {
     CACHE_REMOVALS.lock().unwrap_or_else(|e| e.into_inner()).push(removal);
 }
 
-pub(super) static CACHE_REMOVALS: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> =
-    std::sync::Mutex::new(Vec::new());
+static CACHE_REMOVALS: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
 
-/// Waits for every WebKit host reap (`Drop for ViewTab`) and
-/// `remove_cache_dir` so far, at most their few seconds each: `main` calls
-/// this after dropping the app's tabs, since the process exiting would
-/// otherwise cut the waits and deletes short. A WebKit host's wait for its
-/// own exit can make this take up to 3 s, as it did when `Drop` waited
-/// inline. Loops until the list stays empty, so a thread pushed while
-/// earlier ones are joined is waited for too.
+/// Waits for every `remove_cache_dir` so far (host reaps are on `reaper::REAPERS`, joined before this), at most their
+/// few seconds each: `main` calls this last, since the process exiting would otherwise cut the deletes short. Loops
+/// until the list stays empty, so a thread pushed while earlier ones are joined is waited for too.
 pub fn finish_cache_removals() {
     loop {
         let removals = std::mem::take(&mut *CACHE_REMOVALS.lock().unwrap_or_else(|e| e.into_inner()));

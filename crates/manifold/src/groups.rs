@@ -98,8 +98,6 @@ impl App {
     /// Destroys a group and everything in it, at any depth, then the group itself, and saves once. Records nothing.
     pub(crate) fn destroy_group(&mut self, id: NodeId) {
         let below = self.members_under(id);
-        let tabs = below.iter().filter(|&&m| !self.is_container(m)).copied().collect::<Vec<_>>();
-        self.begin_tabs_shutdown(&tabs);
         self.destroy_group_members(id, below);
         // The one save for the whole subtree: no member's removal saves (`destroy_group_members`), so the group and
         // everything in it go in one commit, and another replica never reads it half deleted.

@@ -30,9 +30,9 @@ host-pin platform id and the reaping rule all read these; none keeps its own OS 
   test asserts it) and the same TCP host runs natively over loopback. A host that speaks both would need a second link
   per pair; there is none.
 - **D. A module of its own** (`process_manager/runtime.rs`), not more of the 1,100-line `process_manager.rs`.
-- **Any TCP host is reaped gracefully** (`Drop for ViewTab`, `reap_host`): it gets time to exit on its own, because
-  force-killing the wrapper (`wsl.exe`) skips its exit trap and orphans the tree. A native host has no wrapper and
-  takes the same graceful path harmlessly.
+- **Any TCP host is reaped gracefully** (`ViewTab::end` and its reaper, `process_manager/reaper.rs`, which ends
+  every host since 2026-12-05): it gets time to exit on its own, because force-killing the wrapper (`wsl.exe`)
+  skips its exit trap and orphans the tree. A native host has no wrapper and takes the same graceful path harmlessly.
 - **No `xvfb-run` fallback for a native Linux host.** It was written for a session without a display, but manifold's
   own window (winit) panics without one, so the host always inherits a display. Deleted as unreachable (run with
   `DISPLAY` unset, 2026-10-23: manifold panicked before any tab). Only the WSL launch still uses `xvfb-run`.

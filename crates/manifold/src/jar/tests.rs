@@ -570,6 +570,39 @@ fn last_pull_from_before_a_clear_is_dropped() {
     assert_eq!(app.cookies.jar_dirty, dirty, "the pull marks nothing");
 }
 
+/// A host's last pull, merged once its reaper is joined (`App::apply_done`).
+fn ended_with(host: HostJar, json: &str) -> crate::process_manager::Ended {
+    crate::process_manager::Ended { last: Some((host, json.to_string())) }
+}
+
+#[test]
+fn last_pull_reaches_the_jar_through_apply_done() {
+    let mut app = site_app("gen-done-merge");
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    let _peer = bound_tab(&mut app, node(1), jar);
+    let host = binding(&app, node(1));
+
+    app.apply_done(vec![ended_with(host, SID)]);
+
+    assert_eq!(app.cookies.jars[&jar].cookies.len(), 1);
+    assert!(app.cookies.jar_dirty.contains_key(&jar), "marked for the next save");
+}
+
+#[test]
+fn last_pull_from_before_a_clear_is_dropped_by_apply_done() {
+    let mut app = site_app("gen-done-clear");
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    let _peer = bound_tab(&mut app, node(1), jar);
+    let host = binding(&app, node(1));
+    app.clear_site_data(jar);
+    let dirty = app.cookies.jar_dirty.clone();
+
+    app.apply_done(vec![ended_with(host, SID)]);
+
+    assert!(app.cookies.jars[&jar].cookies.is_empty());
+    assert_eq!(app.cookies.jar_dirty, dirty, "the pull marks nothing");
+}
+
 #[test]
 fn running_hosts_pull_after_a_clear_is_dropped_and_it_switches() {
     let mut app = site_app("gen-running");

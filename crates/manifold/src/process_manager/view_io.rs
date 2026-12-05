@@ -264,12 +264,6 @@ impl Writer {
         newly
     }
 
-    /// When `shutdown` first ran (tests compare the order of several tabs').
-    #[cfg(test)]
-    pub(crate) fn shutdown_started(&self) -> Option<Instant> {
-        self.0.lock().closed_at
-    }
-
     /// Queues `Shutdown` after everything queued and takes nothing more. Repeat calls do nothing.
     pub(crate) fn shutdown(&self) {
         let mut state = self.0.lock();

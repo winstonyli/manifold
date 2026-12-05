@@ -238,19 +238,15 @@ fn an_abandoned_close_removes_its_question() {
 }
 
 #[test]
-fn finishing_shuts_the_tabs_down_once_with_one_deadline() {
+fn finishing_shuts_the_tabs_down_once() {
     let mut app = app("close-finish");
     let (a, mut pa) = tab(&mut app, "https://a/");
     let (b, mut pb) = tab(&mut app, "https://b/");
-    assert!(a < b, "ids are allocated in order");
-    // Closed b first; the shared start of the shutdowns goes by id, a first. Without it, each tab goes down when its
-    // own root closes (b, then a).
     app.close_nodes([b, a]);
     for t in [a, b] {
         reply(&mut app, t, Some(false));
     }
     advance(&mut app);
-    assert!(pa.shutdown_started() <= pb.shutdown_started(), "every shutdown began before the first root closed");
     for peer in [&mut pa, &mut pb] {
         let sent = peer.sent();
         assert_eq!(sent.iter().filter(|m| matches!(m, HostToView::Shutdown)).count(), 1);

@@ -98,12 +98,6 @@ impl App {
             self.remove_node(key);
         }
         self.doc.writes.queue_closed(id, self.doc.replica);
-        let tabs: Vec<NodeId> = kept
-            .iter()
-            .copied()
-            .filter(|k| self.nodes.get(k).is_some_and(|n| n.runtime.saved_tab().is_some()))
-            .collect();
-        self.begin_tabs_shutdown(&tabs);
         self.leave_hidden(id);
         for &key in &kept {
             self.hide_node(key);

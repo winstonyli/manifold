@@ -19,7 +19,7 @@ pub(crate) enum HostRuntime {
     /// A program on this machine.
     Native,
     /// A Linux program run through `wsl.exe` on Windows: a force-killed relay would orphan its Linux process tree, so
-    /// it exits on its own (`reap_host`).
+    /// it exits on its own (`reaper`).
     Wsl,
 }
 

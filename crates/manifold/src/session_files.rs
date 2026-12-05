@@ -516,7 +516,6 @@ impl App {
         for id in old_ids {
             self.forget_id(id);
         }
-        self.begin_view_shutdown(); // the tabs below drop together: one SHUTDOWN_FLUSH wait, not one each
         self.nodes.retain(|id, _| Some(*id) == default);
         self.node_order.retain(|id| Some(*id) == default);
         self.layout.retain(|id, _| Some(*id) == default);

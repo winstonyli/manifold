@@ -14,9 +14,6 @@ pub(crate) enum Held {
 /// How long a sleep or swap waits for the host's `Cookies` reply before going ahead without it.
 const COOKIE_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How long quitting waits for the tabs' last `Cookies` replies (`App::final_cookie_pull`).
-const QUIT_PULL_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-
 /// A `Pull` unanswered this long is given up on, so the next pull may ask again.
 pub(crate) const JAR_PULL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -244,30 +241,23 @@ impl App {
         }
     }
 
-    /// One last pull as the app quits, so a login made since the last timed pull is kept. Asks every tab at once, then
-    /// waits at most `QUIT_PULL_WAIT` in total (one shared deadline, not per tab) for the replies. Any other engine message read meanwhile is dropped: nothing would act on it
-    /// after quit anyway.
-    pub(crate) fn final_cookie_pull(&mut self) {
-        self.jar_pull_all();
-        let deadline = std::time::Instant::now() + QUIT_PULL_WAIT;
-        while !self.cookies.jar_pulls.is_empty() && std::time::Instant::now() < deadline {
-            for id in self.cookies.jar_pulls.keys().cloned().collect::<Vec<_>>() {
-                let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else {
-                    self.cookies.jar_pulls.remove(&id);
-                    continue;
-                };
-                let reply = std::iter::from_fn(|| tab.tab.events_rx.try_recv().ok())
-                    .filter_map(|msg| match msg {
-                        ViewToHost::Pulled { json, .. } => Some(json),
-                        _ => None,
-                    })
-                    .last();
-                if let Some(json) = reply {
-                    self.cookies.jar_pulls.remove(&id);
-                    self.apply_pulled_cookies(id, &json);
-                }
+    /// Merges ended hosts' last pulls (`process_manager::Ended`) into their jars, as `merge_pull` does a running
+    /// host's: one from before a Clear Site Data is dropped by its generation. `about_to_wait` passes the reapers
+    /// that finished, quit every one.
+    pub(crate) fn apply_done(&mut self, done: Vec<crate::process_manager::Ended>) {
+        for ended in done {
+            if let Some((mut host, json)) = ended.last {
+                self.merge_pull(&mut host, &json);
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Ends every live tab's host at once (`ViewTab::end`): quit, whose reapers then pull and exit in parallel.
+    pub(crate) fn end_all_hosts(&mut self) {
+        for node in self.nodes.values_mut() {
+            if let Some(tab) = node.as_tab_mut() {
+                tab.tab.end();
+            }
         }
     }
 }

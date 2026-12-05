@@ -258,6 +258,8 @@ pub struct ViewTab {
     /// The jar this host was spawned with and what its engine is believed to hold (`jar::HostJar`): set when it
     /// lands (`App::seed_landed_host`) for a tab that has a jar, else `None`. Its pulls merge through it.
     pub(crate) jar: Option<crate::jar::HostJar>,
+    /// Set by `end` (`reaper`), so a second call and the drop after it do nothing.
+    ended: bool,
 }
 
 impl ViewTab {
@@ -293,12 +295,6 @@ impl ViewTab {
             self.settings = settings.clone();
             self.send(&HostToView::SetSettings(settings.clone()));
         }
-    }
-
-    /// Queues `Shutdown` now. An app exit calls this on every tab before dropping them, so `Drop` then waits one
-    /// `view_io::SHUTDOWN_FLUSH` for all of them together.
-    pub(crate) fn begin_shutdown(&self) {
-        self.writer.shutdown();
     }
 
     /// The newest frame since the last call, if any.
@@ -358,6 +354,7 @@ impl ViewTab {
             asks: Default::default(),
             hwnd: None,
             jar: None,
+            ended: false,
         };
         let writer = tab.writer.clone();
         (tab, FakePeer { channel: manifold_view_protocol::MessageChannel::new(peer), writer }, feed)
@@ -385,11 +382,6 @@ impl FakePeer {
     pub(crate) fn sent(&mut self) -> Vec<manifold_view_protocol::HostToView> {
         assert!(self.writer.wait_idle(Duration::from_secs(10)), "the writer never went idle");
         std::iter::from_fn(|| self.channel.recv().ok()).collect()
-    }
-
-    /// When the tab's writer first began its shutdown, even after the tab is dropped.
-    pub(crate) fn shutdown_started(&self) -> Option<std::time::Instant> {
-        self.writer.shutdown_started()
     }
 }
 
@@ -929,6 +921,7 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         asks: Default::default(),
         hwnd: None,
         jar: None,
+        ended: false,
     })
 }
 
@@ -967,13 +960,14 @@ use job::assign_to_view_job;
 use profiles::clear_webview2_slot;
 use profiles::{
     cef_cache_root, claim_webview2_slot, free_webview2_slot, remove_cache_dir, webview2_profile_dir,
-    webview2_profile_name, webview2_user_data, CACHE_REMOVALS, CEF_CACHE_COUNTER, MAX_TAB_LOG_BYTES,
+    webview2_profile_name, webview2_user_data, CEF_CACHE_COUNTER, MAX_TAB_LOG_BYTES,
 };
 #[cfg(test)]
 use profiles::{claim_slot, sweep_cache_dirs, sweep_view_logs_in, WEBVIEW2_PROFILE_POOL};
 pub use profiles::{
     finish_cache_removals, sweep_cef_cache, sweep_frame_files, sweep_view_logs, sweep_webview2_profiles,
 };
+pub(crate) use reaper::{join_reapers, Ended};
 use runtime::{HostLink, HostRuntime};
 use webkit::spawn_webkit_tab;
 #[cfg(test)]

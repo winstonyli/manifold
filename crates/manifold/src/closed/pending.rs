@@ -215,12 +215,9 @@ impl App {
         }
     }
 
-    /// The second step: starts the shutdown of the live tabs under the roots still linked together (their
-    /// `SHUTDOWN_FLUSH` waits share one deadline), then closes each root as `close_node_now` does.
+    /// The second step: closes each root still linked as `close_node_now` does (each tab's drop starts its own
+    /// reaper, so they end in parallel).
     fn finish_close(&mut self, roots: &[NodeId]) {
-        let linked: Vec<NodeId> = roots.iter().copied().filter(|r| self.is_linked(*r)).collect();
-        let tabs = self.live_tabs_under(&linked);
-        self.begin_tabs_shutdown(&tabs);
         for &root in roots {
             if self.is_linked(root) {
                 self.close_node_now(root);
