@@ -306,7 +306,8 @@ fn pruning_keeps_files_a_named_session_names() {
     }
     // The running session names none of them.
     let cutoff = std::time::SystemTime::now() - crate::content::PRUNE_GRACE;
-    let pruned = prune_unnamed(&content_dir, cutoff, HashSet::new(), Some(&sessions), |_| true);
+    let pruned =
+        full_keep(HashSet::new(), Some(&sessions)).map(|keep| prune_unnamed(&content_dir, cutoff, &keep, |_| true));
     assert_eq!(pruned, Some(1));
     let named = session::backing_names(&sessions).unwrap();
     assert!(named.contains(&closed.to_string()), "a closed node's id is named too");
@@ -327,7 +328,7 @@ fn a_named_session_that_cant_be_read_whole_stops_the_prune() {
     let prune = || {
         write_aged(&orphan, OLD);
         let cutoff = std::time::SystemTime::now() - crate::content::PRUNE_GRACE;
-        prune_unnamed(&content_dir, cutoff, HashSet::new(), Some(&sessions), |_| true)
+        full_keep(HashSet::new(), Some(&sessions)).map(|keep| prune_unnamed(&content_dir, cutoff, &keep, |_| true))
     };
     // No sessions dir yet names nothing.
     assert_eq!(prune(), Some(1));
@@ -663,8 +664,8 @@ fn one_prune_keeps_held_jar_files_and_drops_unheld_old_ones() {
     }
     write_aged(&jars.join(stray(8)), std::time::Duration::ZERO); // recent: inside the grace
     let cutoff = std::time::SystemTime::now() - crate::content::PRUNE_GRACE;
-    let pruned = prune_unnamed(&jars, cutoff, app.backing_keep(None), None, |_| true);
-    assert_eq!(pruned, Some(2), "the unheld stray and the old default.json");
+    let pruned = prune_unnamed(&jars, cutoff, &app.backing_keep(None), |_| true);
+    assert_eq!(pruned, 2, "the unheld stray and the old default.json");
     for kept in [format!("{live}.json"), format!("{closed}.json"), stray(8)] {
         assert!(jars.join(&kept).exists(), "{kept}");
     }
@@ -682,10 +683,10 @@ fn releasing_a_removed_jar_deletes_only_its_unheld_family_at_once() {
     // A release's cutoff: now, plus a second for a coarse filesystem clock (`release_backing`).
     let cutoff = std::time::SystemTime::now() + std::time::Duration::from_secs(1);
     let only = |file: &str| crate::content::stem(file) == b.to_string();
-    assert_eq!(prune_unnamed(&jars, cutoff, keep.clone(), None, only), Some(2));
+    assert_eq!(prune_unnamed(&jars, cutoff, &keep, only), 2);
     assert!(jars.join(format!("{a}.json")).exists() && jars.join(format!("{c}.json")).exists(), "other jars untouched");
     let only = |file: &str| crate::content::stem(file) == a.to_string();
-    assert_eq!(prune_unnamed(&jars, cutoff, keep, None, only), Some(0), "held");
+    assert_eq!(prune_unnamed(&jars, cutoff, &keep, only), 0, "held");
 }
 
 #[test]

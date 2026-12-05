@@ -4,21 +4,26 @@ use super::*;
 use crate::store::model::Kind;
 use crate::store::model::NodeId;
 
-/// Prunes `dir` of the files `only` picks that neither `keep` nor any named session in `sessions` names and that
-/// were last modified before `cutoff`. The startup prune picks every file with `cutoff` a grace before its snapshot;
-/// a release picks one node's files with no grace. `None`, deleting nothing, when a session can't be read whole
-/// (`session::backing_names`).
+/// The one keep set of backing names (spec "Backing files"): `base` (`App::backing_keep`) and every name a named
+/// session in `named_dir` holds. `None` when a session can't be read whole (`session::backing_names`): callers then
+/// delete nothing.
+pub(crate) fn full_keep(mut base: HashSet<String>, named_dir: Option<&std::path::Path>) -> Option<HashSet<String>> {
+    if let Some(dir) = named_dir {
+        base.extend(session::backing_names(dir)?);
+    }
+    Some(base)
+}
+
+/// Prunes `dir` of the files `only` picks that `keep` (`full_keep`) does not name and that were last modified
+/// before `cutoff`. The startup prune picks every file with `cutoff` a grace before its snapshot; a release picks
+/// one node's files with no grace. Returns how many it deleted.
 pub(crate) fn prune_unnamed(
     dir: &std::path::Path,
     cutoff: std::time::SystemTime,
-    mut keep: HashSet<String>,
-    sessions: Option<&std::path::Path>,
+    keep: &HashSet<String>,
     only: impl Fn(&str) -> bool,
-) -> Option<usize> {
-    if let Some(sessions) = sessions {
-        keep.extend(session::backing_names(sessions)?);
-    }
-    Some(content::prune(dir, cutoff, |file| !only(file) || content::kept(&keep, file)))
+) -> usize {
+    content::prune(dir, cutoff, |file| !only(file) || content::kept(keep, file))
 }
 
 /// The backing-file names `doc`'s live nodes hold (closed and hidden ones included, spec decision 11): each id
@@ -118,11 +123,14 @@ impl App {
         let sessions = session::named_sessions_dir();
         std::thread::spawn(move || {
             let pick = |file: &str| only.as_deref().is_none_or(|id| content::stem(file) == id);
+            let Some(keep) = full_keep(keep, sessions.as_deref()) else {
+                eprintln!("backing files: a named session couldn't be read whole; not deleting");
+                return;
+            };
             for dir in dirs {
-                match prune_unnamed(&dir, cutoff, keep.clone(), sessions.as_deref(), pick) {
-                    Some(0) => {}
-                    Some(n) => eprintln!("backing files: {verb} {n} file(s) in {}", dir.display()),
-                    None => eprintln!("backing files: a named session couldn't be read whole; not deleting"),
+                match prune_unnamed(&dir, cutoff, &keep, pick) {
+                    0 => {}
+                    n => eprintln!("backing files: {verb} {n} file(s) in {}", dir.display()),
                 }
             }
         });
