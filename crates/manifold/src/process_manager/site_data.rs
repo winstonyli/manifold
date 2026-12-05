@@ -44,16 +44,24 @@ pub(crate) struct Gens {
 impl Gens {
     const FILE: &str = "gens.json";
 
-    /// The generations saved under `root`; empty when there is none or it does not read.
+    /// The generations saved under `root`, each raised to its jar's highest profile folder there: a `bump` whose write
+    /// failed left its new folder above the saved number, and a later bump onto that folder would revive its storage.
+    /// Empty when there is no root.
     pub(crate) fn load(root: Option<&Path>) -> Gens {
-        let Some(path) = root.map(|r| r.join(Self::FILE)) else { return Gens::default() };
-        let gen = match std::fs::read(&path) {
+        let Some(root) = root else { return Gens::default() };
+        let path = root.join(Self::FILE);
+        let mut gen: std::collections::HashMap<NodeId, u64> = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 eprintln!("site data: {} does not read ({e}); generations restart at 0", path.display());
                 std::collections::HashMap::new()
             }),
             Err(_) => std::collections::HashMap::new(),
         };
+        let folders = std::fs::read_dir(root.join("webview2")).into_iter().flatten().flatten();
+        for key in folders.filter_map(|e| parse_profile_name(&e.file_name().to_string_lossy())) {
+            let at = gen.entry(key.jar).or_insert(0);
+            *at = (*at).max(key.gen);
+        }
         Gens { gen, cleared: std::collections::HashMap::new() }
     }
 

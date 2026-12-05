@@ -18,6 +18,24 @@ fn bump_persists_and_reloads() {
     assert!(!reloaded.is_cleared(ProfileKey { jar: node(1), gen: 0 }), "the floor is memory only");
 }
 
+/// A bump whose `gens.json` write failed left a folder above the saved generation: loading must not start below it,
+/// or a later Clear would bump back onto that folder and revive its storage (final review #3).
+#[test]
+fn load_starts_no_lower_than_a_folder_on_disk() {
+    let dir = temp_dir("gens-floor");
+    let mut gens = Gens::default();
+    gens.bump(node(1), Some(&dir));
+    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(1), gen: 3 })).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(2), gen: 2 })).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(4), gen: 0 })).unwrap();
+    let reloaded = Gens::load(Some(&dir));
+    assert_eq!(reloaded.current(node(1)), 3, "the folder above the saved generation");
+    assert_eq!(reloaded.current(node(2)), 2, "a jar with a folder and no saved entry");
+    assert_eq!(reloaded.current(node(4)), 0);
+    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(1), gen: 0 })).unwrap();
+    assert_eq!(Gens::load(Some(&dir)).current(node(1)), 3, "a folder below never lowers it");
+}
+
 #[test]
 fn clear_raises_the_floor_bump_does_not() {
     let mut gens = Gens::default();
