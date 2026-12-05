@@ -4,6 +4,8 @@ status: done
 
 # User data (cookies, local/session storage): survey, 2026-10-02
 
+> **Superseded by `2026-12-04-page-asks-files-permissions-signin-design.md` (approved 2026-12-04):** its "What the engines do today" and Part A are the current account of where page data lives and the plan for it; this survey is history.
+
 A survey, not a design. Nothing here is decided. Source reads are of this repo and the vendored crates; the WebView2 row is
 from the WebView2 API as I know it and is **not verified in this repo**.
 

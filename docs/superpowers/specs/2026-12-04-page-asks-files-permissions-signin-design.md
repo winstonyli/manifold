@@ -163,15 +163,7 @@ IndexedDB in the handoff, and Servo and WebKit asks, are parked (below).
 
 ## Parked with this spec
 
-- **IndexedDB in the handoff**. Trigger: a site the user keeps on a jar loses its sign-in on swap because of IndexedDB (Firebase's default). Evidence: y1 survey, Firebase row.
-- **Passkeys on the jar** (jar-backed CDP virtual authenticator). Trigger: a passkey site needed on CEF, or a passkey needed on another device's manifold. Evidence: z3 runs 2b/2c, export and import work on both engines.
-- **Opener-linked popups** (w2 spike first): the popup must be a second view in the opener's host process, shown as its own card, which changes one-host-per-tab. Trigger: an OAuth popup sign-in fails on a jar.
-- **Client certificates** (`Ask::Certificate`, with the jar remembering the choice per origin, not the key). Trigger: a site the user keeps on a jar asks for a client certificate.
-- **Saved HTTP sign-ins** (encrypted on the jar, like cookies). Trigger: re-entering a Basic password every session becomes a complaint.
-- **Servo and WebKit asks**, per the hook table. Trigger: either engine becomes a daily driver.
-- **sessionStorage across restart**: carry it in the quit pull and replay it on restore. Trigger: an MSAL.js or oidc-client-ts site signs out on every restart.
-
-These go into PARKED.md when the spec is approved.
+The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popups, client certificates, saved HTTP sign-ins, Servo and WebKit asks, sessionStorage across restart) are in `PARKED.md`, "Page asks: files, permissions, sign-in (2026-12-04)", each with its trigger.
 
 ## Risks and what the first task settles
 
