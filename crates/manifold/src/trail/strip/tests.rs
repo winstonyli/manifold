@@ -1,4 +1,5 @@
 use super::*;
+use crate::card::tests::{text_ctx, with_pass};
 use crate::card_id::testutil::node;
 use crate::trail::history::NavHistory;
 use crate::virtual_source::fake::Rig;
@@ -153,32 +154,6 @@ fn edges_join_parent_to_child_and_mark_the_path() {
     );
 }
 
-/// Runs `f` with a card pass at `zoom` (shapes at `1 / zoom`, text at `zoom` screen scale) and plays the queued
-/// overlays on `ui`'s painter with the world-to-screen projection `p * zoom`.
-fn with_pass(ui: &mut egui::Ui, zoom: f32, f: impl FnOnce(&mut egui::Ui, &mut CardPass)) {
-    let mut overlays = crate::graph_ui::DeferredOverlays::default();
-    let (mut actions, drop_preview, members) = (Vec::new(), None, std::collections::HashMap::new());
-    let mut pass = CardPass {
-        deferred_overlays: &mut overlays,
-        actions: &mut actions,
-        inv_zoom: 1.0 / zoom,
-        zoom_scale: zoom,
-        drop_preview: &drop_preview,
-        pick_targets: &[],
-        connect_target: None,
-        connect_ring: None,
-        show_order: false,
-        order: &[],
-        any_focused: false,
-        members: &members,
-        viewport: egui::Rect::EVERYTHING,
-        pan_target: None,
-        carry: true,
-    };
-    f(ui, &mut pass);
-    overlays.play(ui.painter(), &|p| p * zoom);
-}
-
 fn text_shapes(output: &egui::FullOutput) -> Vec<(egui::Pos2, f32)> {
     output
         .shapes
@@ -280,12 +255,6 @@ fn dropping_a_page_on_a_card_opens_it_the_same_way() {
     let (spawn, _) = rig.app.test_spawns.last().expect("a tab was spawned");
     assert_eq!(spawn.url, "/c");
     assert_eq!(spawn.parent, Some(tab), "the card dropped on is not the opener");
-}
-
-fn text_ctx() -> egui::Context {
-    let ctx = crate::theme::testutil::ctx(true);
-    ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
-    ctx
 }
 
 #[test]

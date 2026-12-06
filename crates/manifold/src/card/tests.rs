@@ -928,3 +928,76 @@ fn a_cards_label_carries_its_tooltip() {
         "Tab: x. Not responding. Right-click for Restart View or End View"
     );
 }
+
+/// Runs `f` with a card pass at `zoom` (shapes at `1 / zoom`, text at `zoom` screen scale) and plays the queued
+/// overlays on `ui`'s painter with the world-to-screen projection `p * zoom`.
+pub(crate) fn with_pass(ui: &mut egui::Ui, zoom: f32, f: impl FnOnce(&mut egui::Ui, &mut CardPass)) {
+    let mut overlays = crate::graph_ui::DeferredOverlays::default();
+    let (mut actions, drop_preview, members) = (Vec::new(), None, std::collections::HashMap::new());
+    let mut pass = CardPass {
+        deferred_overlays: &mut overlays,
+        actions: &mut actions,
+        inv_zoom: 1.0 / zoom,
+        zoom_scale: zoom,
+        drop_preview: &drop_preview,
+        pick_targets: &[],
+        connect_target: None,
+        connect_ring: None,
+        show_order: false,
+        order: &[],
+        any_focused: false,
+        members: &members,
+        viewport: egui::Rect::EVERYTHING,
+        pan_target: None,
+        carry: true,
+    };
+    f(ui, &mut pass);
+    overlays.play(ui.painter(), &|p| p * zoom);
+}
+
+/// A themed context whose fonts are loaded, so text lays out at its real size.
+pub(crate) fn text_ctx() -> egui::Context {
+    let ctx = crate::theme::testutil::ctx(true);
+    ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+    ctx
+}
+
+/// A note longer than its card paints none of its text below the card, read or typed in (PARKED "A rendered note
+/// longer than its card overflows the bottom edge").
+#[test]
+fn a_long_note_paints_inside_its_card() {
+    let ctx = text_ctx();
+    let mut app = App::default();
+    app.new_note_shortcut();
+    let id = app.node_order[0];
+    let long = (0..80).map(|k| format!("line {k}")).collect::<Vec<_>>().join("\n\n");
+    app.edit_text(id, &long);
+    let rect = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(240.0, 180.0));
+    for editing in [false, true] {
+        if let Some(note) = app.nodes.get_mut(&id).and_then(|n| n.as_note_mut()) {
+            note.editing = editing;
+            note.text = long.clone();
+        }
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            with_pass(ui, 1.0, |ui, pass| {
+                app.paint_note_body(ui, pass, id, rect);
+            });
+        });
+        output.textures_delta.clear();
+        let texts: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                // A blank galley (the gap between paragraphs) has an unbounded rect and paints nothing.
+                egui::Shape::Text(t) if !t.galley.text().trim().is_empty() => {
+                    Some(t.visual_bounding_rect().intersect(s.clip_rect))
+                }
+                _ => None,
+            })
+            .filter(|r| r.is_positive())
+            .collect();
+        assert!(texts.len() > 1, "editing {editing}: the note paints its text");
+        let below: Vec<_> = texts.iter().filter(|r| r.max.y > rect.max.y + 0.5).collect();
+        assert!(below.is_empty(), "editing {editing}: text painted below the card at {below:?}");
+    }
+}

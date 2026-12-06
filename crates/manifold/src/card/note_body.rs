@@ -55,15 +55,28 @@ impl App {
             body.interact_rect = handle;
             let mut unfocused = false;
             if let Some(note) = self.nodes.get_mut(&id).and_then(|n| n.as_note_mut()) {
-                let edit = ui.put(
-                    text_rect,
-                    egui::TextEdit::multiline(&mut note.text)
-                        .id(CardId::from(id).editor())
-                        .frame(egui::Frame::NONE)
-                        .font(egui::FontId::proportional(13.0))
-                        .text_color(NOTE_TEXT)
-                        .hint_text("Type a note..."),
+                // A note longer than its card scrolls inside it, and the scroll follows the caret, so what is typed
+                // past the bottom edge stays in view.
+                let mut area = ui.new_child(
+                    egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::LEFT)),
                 );
+                let edit = egui::ScrollArea::vertical()
+                    .id_salt(CardId::from(id).editor().with("scroll"))
+                    .auto_shrink(false)
+                    .show(&mut area, |ui| {
+                        let fill = ui.available_size();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut note.text)
+                                .id(CardId::from(id).editor())
+                                .frame(egui::Frame::NONE)
+                                .font(egui::FontId::proportional(13.0))
+                                .text_color(NOTE_TEXT)
+                                .hint_text("Type a note...")
+                                .desired_width(fill.x)
+                                .min_size(fill),
+                        )
+                    })
+                    .inner;
                 if self.interaction.focus_new_note == Some(CardId::from(id)) {
                     self.interaction.focus_new_note = None;
                     edit.request_focus();
@@ -99,6 +112,8 @@ impl App {
             ui.scope_builder(
                 egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::LEFT)),
                 |ui| {
+                    // `max_rect` only lays out: a note longer than its card is cut at the card's text area.
+                    ui.shrink_clip_rect(text_rect);
                     ui.style_mut().visuals.override_text_color = Some(NOTE_TEXT);
                     egui_commonmark::CommonMarkViewer::new().show(ui, cache, text);
                 },

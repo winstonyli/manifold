@@ -1621,4 +1621,4 @@ pub(crate) fn card_glow_shapes(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
