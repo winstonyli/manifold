@@ -154,9 +154,48 @@ pub fn log_tail(log: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// The first command the app didn't know, from its log: it only logs one, and the step that sent it passes doing nothing.
-fn unrecognized_command(log: &str) -> Option<&str> {
-    log.lines().find(|l| l.contains("Unrecognized debug command"))
+/// The first line of `log` saying a step went on having done nothing: a command the app didn't know, or a wait that
+/// timed out (`debug/reader.rs`: "WAITIDLE: ... ; continuing"), with the app's account of what it was still waiting on
+/// when the next line gives one. Either way the steps after it check a state the app never reached.
+fn silent_failure(log: &str) -> Option<String> {
+    let mut lines = log.lines();
+    let line = lines.find(|l| l.contains("Unrecognized debug command") || l.ends_with("; continuing"))?;
+    Some(match lines.next().filter(|next| next.contains("still waiting on")) {
+        Some(why) => format!("{line} ({why})"),
+        None => line.to_owned(),
+    })
+}
+
+/// How long `send` gives a timed-out wait's "still waiting on" line to follow it (the app prints it from its frame loop).
+const EXPLAIN_GRACE: Duration = Duration::from_secs(5);
+
+/// A silent failure in the whole lines `log` gained past byte `seen`, which moves past them. A found line gets up to
+/// `grace` for its "still waiting on" line to land, so the failure names the blocker.
+fn new_silent_failure(log: &Path, seen: &mut u64, grace: Duration) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = |from: u64| -> String {
+        let mut text = String::new();
+        if let Ok(mut file) = File::open(log) {
+            if file.seek(SeekFrom::Start(from)).is_ok() {
+                let _ = file.read_to_string(&mut text);
+            }
+        }
+        text
+    };
+    let text = read(*seen);
+    let whole = text.rfind('\n').map_or(0, |i| i + 1);
+    let found = silent_failure(&text[..whole]);
+    let from = *seen;
+    *seen += whole as u64;
+    let found = found?;
+    let deadline = Instant::now() + grace;
+    loop {
+        let explained = silent_failure(&read(from));
+        if explained.as_ref().is_some_and(|e| e.contains("still waiting on")) || Instant::now() >= deadline {
+            return explained.or(Some(found));
+        }
+        sleep(POLL);
+    }
 }
 
 pub struct Instance {
@@ -170,6 +209,8 @@ pub struct Instance {
     /// proxy address in its browser arguments can differ, `process_manager::webview2_user_data`); `None` only for
     /// `launch_online`. Dropped with the instance, which closes its tunnels.
     offline: Option<Offline>,
+    /// How far into `log` `send` has looked for a silent failure (`new_silent_failure`).
+    log_seen: u64,
 }
 
 impl Instance {
@@ -244,7 +285,7 @@ impl Instance {
             .spawn()?;
         job::assign(&child);
         let stdin = child.stdin.take();
-        Ok(Instance { child, stdin, work: work.to_path_buf(), log, offline: None })
+        Ok(Instance { child, stdin, work: work.to_path_buf(), log, offline: None, log_seen: 0 })
     }
 
     pub fn pid(&self) -> u32 {
@@ -256,8 +297,12 @@ impl Instance {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// One command line, flushed at once.
+    /// One command line, flushed at once. Fails instead once the log shows an earlier step went on having done nothing
+    /// (`silent_failure`), so a stage stops at the timed-out wait, naming it, not at a later check it starved.
     pub fn send(&mut self, line: &str) -> io::Result<()> {
+        if let Some(failure) = new_silent_failure(&self.log, &mut self.log_seen, EXPLAIN_GRACE) {
+            return Err(io::Error::other(failure));
+        }
         let stdin = self.stdin.as_mut().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "stdin is closed"))?;
         writeln!(stdin, "{line}")?;
         stdin.flush()
@@ -390,8 +435,8 @@ impl Instance {
         loop {
             if let Some(status) = self.child.try_wait()? {
                 self.stdin = None;
-                return match unrecognized_command(&fs::read_to_string(&self.log).unwrap_or_default()) {
-                    Some(line) => Err(io::Error::other(line.to_string())),
+                return match silent_failure(&fs::read_to_string(&self.log).unwrap_or_default()) {
+                    Some(line) => Err(io::Error::other(line)),
                     None => Ok(status),
                 };
             }
@@ -425,10 +470,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_unknown_command_in_the_log_is_found() {
+    fn an_unknown_command_or_a_wait_that_went_on_is_a_silent_failure() {
         let line = "Unrecognized debug command: \"SLEEPNODE t1\" -- try HELP";
-        assert_eq!(unrecognized_command(&format!("started\n{line}\nquit\n")), Some(line));
-        assert_eq!(unrecognized_command("started\nquit\n"), None);
+        assert_eq!(silent_failure(&format!("started\n{line}\nquit\n")).as_deref(), Some(line));
+        let wait = "WAITIDLE: input or a load still pending after 60s; continuing";
+        let why = "WAITIDLE: still waiting on egui asking for a frame";
+        assert_eq!(silent_failure(&format!("gpu: x\n{wait}\n{why}\n")), Some(format!("{wait} ({why})")));
+        assert_eq!(silent_failure(&format!("{wait}\n")).as_deref(), Some(wait), "no blocker line yet");
+        assert_eq!(silent_failure("started\njar: seed Replace cookies=0\nquit\n"), None);
+    }
+
+    /// `send` reads only the log written since its last look, and fails once a silent failure is in it.
+    #[test]
+    fn send_fails_at_the_first_command_after_a_wait_went_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("a.log");
+        fs::write(&log, "started\n").unwrap();
+        let mut seen = 0;
+        assert!(new_silent_failure(&log, &mut seen, Duration::ZERO).is_none());
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(b"WAITTABS: tab spawns still in flight after 60s; continuing\npartial")
+            .unwrap();
+        let found = new_silent_failure(&log, &mut seen, Duration::ZERO);
+        assert_eq!(found.as_deref(), Some("WAITTABS: tab spawns still in flight after 60s; continuing"));
+        assert_eq!(seen, fs::metadata(&log).unwrap().len() - "partial".len() as u64, "a partial line waits");
+        assert!(new_silent_failure(&log, &mut seen, Duration::ZERO).is_none(), "each line is reported once");
     }
 
     #[test]
