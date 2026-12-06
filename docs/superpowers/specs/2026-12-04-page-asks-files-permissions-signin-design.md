@@ -205,6 +205,8 @@ The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popu
 
 What each kind of sign-in gets under this spec is stated where it is built or parked: cookies and storage in Part A; HTTP auth in Part B; client certificates, popups, passkeys and IndexedDB on swap in Parked. Two kinds are out of scope. Windows integrated sign-in (NTLM, Kerberos) is an engine switch (CEF `--auth-server-allowlist`), not jar data. Entra ID / WAM SSO uses the OS refresh token. DBSC-bound cookies stay on the engine that bound them, so a swap can fail their refresh.
 
+Decide t (HTTP sign-in memory), decided 2026-12-05: t1, ask, and remember for the session per jar. An accepted HTTP sign-in is kept by the engine's own auth cache in the jar's profile and asked again after the profile ends (built in Part B, phase 3). t2, saving the credentials in the jar, is parked as PARKED "Saved HTTP sign-ins".
+
 ### Where sign-in libraries keep the session (2026-12-04)
 
 Read from each library's current source (and docs or public write-ups for closed sites), each claim re-checked against its cite by a second reader; raw results with cites in `%LOCALAPPDATA%\claude-runs\manifold\2026-12-04-y1-token-storage\survey.json`. Default configuration unless noted.
