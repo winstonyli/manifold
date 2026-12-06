@@ -45,11 +45,18 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                 // Pending input needs frames to land, and the check runs at the end of each.
                 app.release_idle_waiters();
             }),
-            Some(Box::new(|app, _| eprintln!("WAITIDLE: still waiting on {}", app.debug_idle_blockers().join(", ")))),
+            Some(Box::new(|app, _| {
+                let mut why = app.debug_idle_blockers().join(", ");
+                if app.debug.egui_wants_frame {
+                    // The `request_repaint` calls of the last pass, as `file:line reason`: what keeps egui asking.
+                    let causes: Vec<String> = app.egui_ctx.repaint_causes().iter().map(ToString::to_string).collect();
+                    why = format!("{why} ({})", causes.join(" | "));
+                }
+                eprintln!("WAITIDLE: still waiting on {why}");
+            })),
         ),
         // The app sends `()` on `tx` once `App::index_settled` holds, checked when it arrives and at the end of every
-        // frame. An engine that never answers `QueryPageText` (Servo, WebKitGTK and CEF have no arm yet) keeps it from
-        // holding until the timeout.
+        // frame. Every engine host answers `QueryPageText`; one that didn't would hold it to the timeout.
         ReaderOp::WaitIndex(timeout) => (
             timeout,
             format!("WAITINDEX: the index still behind after {timeout:?}; continuing"),
