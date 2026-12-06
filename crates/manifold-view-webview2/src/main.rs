@@ -368,6 +368,11 @@ fn main() {
             eprintln!("initial navigate to {initial_url:?} failed ({err}); opening about:blank");
             requested = "about:blank".into();
             let _ = webview.Navigate(&HSTRING::from(&requested));
+            // Reported here: the engine already sits on an uncommitted about:blank, so this load fires no
+            // `SourceChanged`, and `NavigationCompleted` reports a url only after a commit (`nav_state.rs`).
+            let mut s = nav_state.borrow_mut();
+            s.url = requested.clone();
+            s.dirty = true;
         }
     }
 
