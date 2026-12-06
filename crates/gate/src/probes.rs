@@ -781,7 +781,7 @@ pub(crate) fn key(ctx: &mut Ctx) -> io::Result<()> {
     Ok(())
 }
 
-/// The host logs (`manifold-<tab>.log`) the case's own TEMP holds.
+/// The host logs (`manifold-<tab>-<pid>.log`) the case's own TEMP holds.
 pub(crate) fn host_logs(tmp: &Path) -> Vec<PathBuf> {
     fs::read_dir(tmp)
         .into_iter()

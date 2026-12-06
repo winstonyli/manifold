@@ -315,6 +315,17 @@ fn per_tab_logs_append() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(log.matches("spawning a host for").count(), 2, "{log}");
 }
+/// Two manifolds on one tab id write separate logs, so neither's connect error quotes the other's host; the name
+/// stays `manifold-*.log` for the startup sweep.
+#[test]
+fn each_manifold_has_its_own_log_for_a_tab() {
+    let tab_id = NodeId { actor: crate::store::model::ActorId(7), counter: 1 };
+    let (a, b) = (per_tab_log_name(tab_id, 100), per_tab_log_name(tab_id, 200));
+    assert_ne!(a, b);
+    assert!(a.starts_with("manifold-") && a.ends_with(".log") && a.contains(&tab_id.to_string()), "{a}");
+    assert!(per_tab_log_path(tab_id).ends_with(per_tab_log_name(tab_id, std::process::id())));
+}
+
 #[test]
 fn a_log_over_the_cap_is_emptied_at_open() {
     let dir = crate::store::testutil::temp_dir("log-cap");

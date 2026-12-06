@@ -562,7 +562,14 @@ fn open_capped_log(path: &Path, cap: u64) -> std::io::Result<std::fs::File> {
 }
 
 fn per_tab_log_path(tab_id: NodeId) -> PathBuf {
-    std::env::temp_dir().join(format!("manifold-{tab_id}.log"))
+    std::env::temp_dir().join(per_tab_log_name(tab_id, std::process::id()))
+}
+
+/// `manifold-<tab>-<manifold pid>.log`: two manifolds on one document spawn hosts for the same tab ids, and a shared
+/// file would interleave their lines, so a failed spawn could quote the other's host. Respawns within one manifold
+/// still append to its file.
+fn per_tab_log_name(tab_id: NodeId, pid: u32) -> String {
+    format!("manifold-{tab_id}-{pid}.log")
 }
 
 /// Waits for a just-spawned same-machine host to connect, giving up early if
