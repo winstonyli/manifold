@@ -1,5 +1,5 @@
 //! `gate jar` runs on a jar generation's persistent WebView2 folder (spec 2026-12-04, phase 1): `reopen`, `restore`,
-//! `sleepls`, `renew`, `clear` and `second` (site data survives what it should and goes with what it should), and the
+//! `synced`, `sleepls`, `renew`, `clear` and `second` (site data survives what it should and goes with what it should), and the
 //! explicit-only `respawn50` and `memory`. The module doc of `jar.rs` lists what each checks.
 
 use std::time::Instant;
@@ -151,15 +151,11 @@ impl Probe {
         self.run("restore-login", "webview2", "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;
         let jar = self.default_jar()?;
         check_eq("the quit wrote the sign-in into the default jar's file", "default".to_owned(), jar_user(&jar));
-        let prefix = format!("{}-", jar.file_stem().unwrap_or_default().to_string_lossy());
-        let mut gone = 0;
-        for e in fs::read_dir(self.profile.join("site-data").join("webview2")).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().starts_with(&prefix) {
-                fs::remove_dir_all(e.path())?;
-                gone += 1;
-            }
+        let folders = self.jar_folders(&jar);
+        for dir in &folders {
+            fs::remove_dir_all(dir)?;
         }
-        check("the default jar had a folder to delete", gone > 0);
+        check("the default jar had a folder to delete", !folders.is_empty());
         let n0 = self.seen();
         let count = |path: &str| self.since(n0).iter().filter(|r| r.path == path).count();
         println!("--- run restore (the jar's folder deleted, the tab restored from the jar file)");
@@ -174,11 +170,82 @@ impl Probe {
             Self::nth_user(&reqs, "/whoami?b", 1),
             Self::nth_user(&reqs, "/whoami?b", 2),
         );
-        let joiners = fs::read_to_string(&log).unwrap_or_default().matches("jar: seed replace=false").count();
+        let joiners = fs::read_to_string(&log).unwrap_or_default().matches("jar: seed Join").count();
         println!("restore: restored tab {r0}; new tabs {b1}, {b2}; joiner seeds {joiners}");
         check_eq("the restored tab was signed in from the jar file alone", "user=default".to_owned(), r0);
         check_is("both new tabs were signed in", ("user=default".to_owned(), "user=default".to_owned()), (b1, b2));
-        check("both new tabs were seeded as joiners (replace=false)", joiners >= 2);
+        check("both new tabs were seeded as joiners", joiners >= 2);
+        Ok(())
+    }
+
+    /// The WebView2 folders of the jar whose cookie file is `jar` (`<id>-<generation>` under `site-data/webview2`).
+    fn jar_folders(&self, jar: &Path) -> Vec<PathBuf> {
+        let prefix = format!("{}-", jar.file_stem().unwrap_or_default().to_string_lossy());
+        let listing = fs::read_dir(self.profile.join("site-data").join("webview2")).into_iter().flatten().flatten();
+        listing.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| e.path()).collect()
+    }
+
+    /// Whether a `Cookies` database under `dir` was written after `since` (Chromium commits its cookie store about
+    /// every 30 s, so a login reaches the folder's disk some time after the page saw it).
+    fn cookies_written(dir: &Path, since: SystemTime) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else { return false };
+        entries.flatten().any(|e| {
+            let path = e.path();
+            if path.is_dir() {
+                return Self::cookies_written(&path, since);
+            }
+            e.file_name() == "Cookies" && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t > since)
+        })
+    }
+
+    /// `synced`: a first host replaces its folder's cookies with the jar's only when the folder's last host ended with
+    /// its last pull in the saved jar, which leaves the mark `manifold-synced` in the folder; otherwise it merges, so
+    /// the folder's own logins survive. Leg A: a tab signs in and the app quits cleanly, so the folder is marked; with
+    /// the jar file deleted, the restored tab must be signed out (replaced: the jar is the truth). Leg B: on a fresh
+    /// jar a tab signs in, its folder's cookie store reaches disk, and the app is killed, so no last pull and no mark;
+    /// with the jar file deleted, the restored tab must still be signed in (merged).
+    pub(super) fn synced(&self) -> io::Result<()> {
+        const MARK: &str = "manifold-synced";
+        let restored = |name: &str, path: &str| -> io::Result<String> {
+            let n0 = self.seen();
+            let count = || self.since(n0).iter().filter(|r| r.path == path).count();
+            println!("--- run {name} (the jar file deleted, the tab restored)");
+            self.start(name, |inst| inst.step(&["WAITTABS"], &format!("the restored tab's {path}"), || count() > 0))?;
+            Ok(Self::nth_user(&self.since(n0), path, 1))
+        };
+
+        self.rm_jars();
+        self.run("synced-quit", "webview2", "/login", |inst, _| self.navigate(inst, "/whoami?ya"))?;
+        let jar = self.default_jar()?;
+        let marked = self.jar_folders(&jar).iter().any(|d| d.join(MARK).exists());
+        fs::remove_file(&jar)?;
+        let replaced = restored("synced-replace", "/whoami?ya")?;
+
+        self.rm_jars();
+        self.import(&[default_jar_node(), self.jar_tab("t", "/login", None, 0.0)])?;
+        let jar = self.default_jar()?;
+        println!("--- run synced-kill (sign in, the cookie store on disk, then killed)");
+        let mut inst = Instance::launch(&self.exe, &self.profile, &self.work, "log-synced-kill.log")?;
+        self.step(&mut inst, &["WAITTABS", "GRAPHRIGHT", "GRAPHOPEN"], "/login")?;
+        let signed_in = SystemTime::now();
+        self.navigate(&mut inst, "/whoami?yb")?;
+        let flushed = poll("the folder's cookie store to reach disk", PULL_TIMEOUT, || {
+            self.jar_folders(&jar).iter().any(|d| Self::cookies_written(d, signed_in))
+        });
+        inst.kill();
+        flushed?;
+        let unmarked = !self.jar_folders(&jar).iter().any(|d| d.join(MARK).exists());
+        match fs::remove_file(&jar) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let merged = restored("synced-merge", "/whoami?yb")?;
+
+        println!("synced: marked after quit {marked}, then {replaced}; unmarked after kill {unmarked}, then {merged}");
+        check("a clean quit marked the jar's folder synced", marked);
+        check_eq("a marked folder took the jar's cookies (none): signed out", "user=-".to_owned(), replaced);
+        check("a killed app left no mark", unmarked);
+        check_eq("an unmarked folder kept its own login (merged)", "user=default".to_owned(), merged);
         Ok(())
     }
 

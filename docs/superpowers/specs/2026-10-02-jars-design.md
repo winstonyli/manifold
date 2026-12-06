@@ -53,7 +53,8 @@ As built:
 
 > **Superseded in part (2026-12-05, page-asks spec Part A, phase 1):** `SetCookies` is now `Seed {replace, cookies}`
 > and `GetCookies`/`Cookies` are `Pull`/`Pulled`, tagged with the host's jar generation. The first host on a WebView2
-> jar generation's folder seeds with `replace: true`; hosts that join it while it seeds wait for its `Seeded` and then
+> jar generation's folder seeds with `replace: true` only when the folder is marked in sync with the jar, else
+> `replace: false` (page-asks spec, "Cookies"); hosts that join it while it seeds wait for its `Seeded` and then
 > seed with `replace: false`. There is a pull on close: every ending host gets a last pull on its reaper thread
 > (`process_manager/reaper.rs`), and quit joins those reapers, one shared 2 s budget (`HOST_EXIT_WAIT`). Steps 1 and 2
 > below describe the mechanism before that.

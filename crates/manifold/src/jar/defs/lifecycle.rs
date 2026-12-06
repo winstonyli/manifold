@@ -303,17 +303,22 @@ impl App {
     }
 
     /// Writes jar `id`'s file unless it is ephemeral. A failure is logged (never cookie values) and leaves other jars
-    /// alone. Settles the jar's dirty mark (`jar_dirty`): every write goes through here.
-    pub(crate) fn save_jar(&mut self, id: NodeId) {
+    /// alone. Settles the jar's dirty mark (`jar_dirty`): every write goes through here. `true` when the file now holds
+    /// the jar: not for an ephemeral or locked jar (`Jar::save` writes nothing for one), no jars folder, or a failure.
+    pub(crate) fn save_jar(&mut self, id: NodeId) -> bool {
         self.cookies.jar_dirty.remove(&id); // written now, or never (ephemeral, no dir)
-        let (Some(dir), Some(jar)) = (self.jars_dir(), self.cookies.jars.get(&id)) else { return };
+        let (Some(dir), Some(jar)) = (self.jars_dir(), self.cookies.jars.get(&id)) else { return false };
         if self.is_ephemeral(id) {
-            return;
+            return false;
         }
         #[cfg(test)]
         self.jar_saves.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Err(e) = jar.save(&dir, id) {
-            eprintln!("jar: could not save {id}: {e}");
+        match jar.save(&dir, id) {
+            Ok(()) => !jar.is_locked(),
+            Err(e) => {
+                eprintln!("jar: could not save {id}: {e}");
+                false
+            }
         }
     }
 

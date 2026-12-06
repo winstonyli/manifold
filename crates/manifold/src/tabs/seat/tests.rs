@@ -47,7 +47,8 @@ fn waiting(app: &App, key: ProfileKey) -> Vec<NodeId> {
 }
 
 fn joiner(app: &App, id: NodeId) -> bool {
-    app.spawns.test_leases.get(&id).expect("the spawn holds a lease").joiner
+    app.spawns.test_leases.get(&id).expect("the spawn holds a lease").seed
+        == crate::process_manager::site_data::Seed::Join
 }
 
 fn take(app: &mut App, id: NodeId) -> (TabSpawn, u64) {
@@ -109,13 +110,37 @@ fn restore_seats_one_first_and_defers_the_rest() {
     assert_eq!(app.spawns.tab_spawns_in_flight, 3);
 }
 
+/// h1: a folder not marked synced may hold cookies newer than the jar's (a crash, a lost last pull), so its first
+/// host adds only what the folder lacks and is pulled at once; a synced folder's first host replaces its cookies.
+#[test]
+fn a_first_host_merges_into_an_unmarked_folder_and_replaces_a_synced_one() {
+    let (mut app, jar) = rig("seat-h1");
+    let k = key(&app, jar);
+    let a = spawn(&mut app, jar, SpawnPurpose::Restore);
+    let sent = land(&mut app, a, k).sent();
+    assert_eq!(seed(&sent), (false, 1), "unmarked: merge the jar in");
+    assert!(pulled(&sent), "and pull the folder's newer cookies back at once");
+    app.on_seeded(a);
+    end_applied(&mut app, a);
+    std::fs::create_dir_all(crate::process_manager::site_data::profile_dir(
+        app.cookies.site.root.as_deref().unwrap(),
+        k,
+    ))
+    .unwrap();
+    app.cookies.site.mark_synced(k);
+    let b = spawn(&mut app, jar, SpawnPurpose::Restore);
+    let sent = land(&mut app, b, k).sent();
+    assert_eq!(seed(&sent), (true, 1), "synced: the jar replaces the folder's cookies");
+    assert!(!pulled(&sent), "nothing newer to pull");
+}
+
 #[test]
 fn seeded_releases_waiters_as_joiners() {
     let (mut app, jar) = rig("seat-released");
     let k = key(&app, jar);
     let ids: Vec<NodeId> = (0..3).map(|_| spawn(&mut app, jar, SpawnPurpose::Restore)).collect();
     let mut first = land(&mut app, ids[0], k);
-    assert_eq!(seed(&first.sent()), (true, 1), "the first replaces the folder's cookies with the jar's");
+    assert_eq!(seed(&first.sent()), (false, 1), "the first merges the jar into a folder not marked synced");
     app.on_seeded(ids[0]);
     assert_eq!(launched(&app), ids[1..]);
     assert!(joiner(&app, ids[1]) && joiner(&app, ids[2]));
@@ -183,7 +208,7 @@ fn first_ending_before_seeded_promotes_the_oldest_waiter() {
     assert_eq!(launched(&app), [ids[1]]);
     assert!(!joiner(&app, ids[1]), "promoted to first");
     assert_eq!(waiting(&app, k), [ids[2]]);
-    assert_eq!(seed(&land(&mut app, ids[1], k).sent()), (true, 1));
+    assert_eq!(seed(&land(&mut app, ids[1], k).sent()), (false, 1), "its predecessor left no synced mark");
     app.on_seeded(ids[1]);
     assert_eq!(launched(&app), [ids[2]]);
     assert!(joiner(&app, ids[2]));
@@ -262,7 +287,7 @@ fn failed_joiner_then_first_seeds_with_the_jars_cookies() {
     end_applied(&mut app, first);
     spawn_id(&mut app, j, jar, SpawnPurpose::Restore, ViewKind::Webview2);
     assert!(!joiner(&app, j), "seated afresh");
-    assert_eq!(seed(&land(&mut app, j, k).sent()), (true, 1));
+    assert_eq!(seed(&land(&mut app, j, k).sent()), (false, 1), "the first ended with no last pull: merge");
 }
 
 #[test]

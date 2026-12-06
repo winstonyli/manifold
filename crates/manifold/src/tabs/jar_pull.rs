@@ -61,7 +61,7 @@ impl App {
         else {
             return false;
         };
-        let changed = self.merge_pull(&mut host, json);
+        let changed = self.merge_pull(&mut host, json) == Some(true);
         if let Some(t) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             t.tab.jar = Some(host);
         }
@@ -70,13 +70,14 @@ impl App {
 
     /// Merges one cookie dump into `host`'s jar against what `host` is believed to hold (`jar::Jar::merge`), and marks
     /// that jar dirty when it changed (`flush_dirty_jars` saves it) (spec: "Its pulls merge into that jar and save only
-    /// that jar's file"). `false` for a dump that does not parse (logged), a named jar deleted while the host ran, or a
-    /// host on an older generation than its jar's (a Clear Site Data or Make Ephemeral since it spawned): it holds the
-    /// old data, which must not refill the jar. That one check covers running hosts and a host's last pull alike.
-    pub(crate) fn merge_pull(&mut self, host: &mut crate::jar::HostJar, json: &str) -> bool {
+    /// that jar's file"). `Some(changed)` once the dump is in the jar; `None` for a dump that does not parse (logged),
+    /// a named jar deleted while the host ran, or a host on an older generation than its jar's (a Clear Site Data or
+    /// Make Ephemeral since it spawned): it holds the old data, which must not refill the jar. That one check covers
+    /// running hosts and a host's last pull alike.
+    pub(crate) fn merge_pull(&mut self, host: &mut crate::jar::HostJar, json: &str) -> Option<bool> {
         let key = host.key.jar;
         if host.key.gen < self.cookies.site.gens.current(key) {
-            return false;
+            return None;
         }
         let pulled = match crate::jar::from_json(json) {
             Ok(pulled) => pulled,
@@ -85,21 +86,21 @@ impl App {
                 // skipping one that doesn't parse would delete a live login. Logged, as the reason this host's
                 // logins stop reaching its jar.
                 eprintln!("jar: a cookie dump for jar {key} didn't parse ({err}); the jar is not updated");
-                return false;
+                return None;
             }
         };
         if !self.jar_exists(key) {
-            return false;
+            return None;
         }
         self.ensure_jar_loaded(key);
-        let Some(jar) = self.cookies.jars.get_mut(&key) else { return false };
+        let jar = self.cookies.jars.get_mut(&key)?;
         let changed = jar.merge(pulled, &mut host.cookies);
         if changed {
             // Saved once the round's other replies are in (`flush_dirty_jars`): fifteen tabs that saw one rotating
             // cookie write the file once, not fifteen times.
             self.cookies.jar_dirty.entry(key).or_insert_with(std::time::Instant::now);
         }
-        changed
+        Some(changed)
     }
 
     /// Saves each dirty jar (`jar_dirty`) once its pull round is over, or once it has waited `JAR_FLUSH_AFTER`;
@@ -181,9 +182,11 @@ impl App {
     /// Data during the spawn leaves this host on the old generation (its key was read when the spawn started): its
     /// pulls are dropped and it switches when out of sight.
     ///
-    /// A host joining a persistent profile another host runs on (`ProfileLease::joiner`) gets `replace: false`, so the
-    /// folder's cookies stay, and no cookies but a respawn's (which adds only what the folder lacks): its baseline is
-    /// what it was sent, so a cookie a sibling removed is no delete in its first pull, which follows at once.
+    /// A persistent profile's host seeds as its claim decided (`site_data::Seed`): only the first host on a folder
+    /// marked synced replaces its cookies. Any other gets `replace: false` and is pulled at once, so cookies the folder
+    /// holds newer than the jar (a crash, a lost last pull) stay and reach the jar. The first host on an unmarked folder
+    /// and a joiner's respawn send the jar, of which the host adds only what the folder lacks; a joiner otherwise sends
+    /// nothing. Its baseline is what it was sent, so a cookie the folder lacks is no delete in the first pull.
     pub(crate) fn seed_landed_host(
         &mut self,
         id: NodeId,
@@ -191,17 +194,19 @@ impl App {
         purpose: &SpawnPurpose,
         tab: &mut process_manager::ViewTab,
     ) {
+        use process_manager::site_data::Seed;
         self.clear_cookie_state(id);
-        let joiner = tab.lease.as_ref().is_some_and(|lease| lease.joiner);
+        let seed = tab.lease.as_ref().map_or(Seed::Replace, |lease| lease.seed);
+        let replace = seed == Seed::Replace;
         let jar = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
-        let cookies = if !joiner || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
+        let cookies = if seed != Seed::Join || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
-            let body = SeedBody { replace: !joiner, cookies: cookies.iter().collect() };
-            eprintln!("jar: seed replace={} cookies={}", !joiner, cookies.len());
+            let body = SeedBody { replace, cookies: cookies.iter().collect() };
+            eprintln!("jar: seed {seed:?} cookies={}", cookies.len());
             tab.send(&HostToView::Seed(
                 serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":false,"cookies":[]}"#.to_owned()),
             ));
-            if joiner
+            if !replace
                 && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
             {
                 tab.send(&HostToView::Pull { last: false });
@@ -256,13 +261,24 @@ impl App {
     /// Merges ended hosts' last pulls (`process_manager::Ended`) into their jars, as `merge_pull` does a running
     /// host's: one from before a Clear Site Data is dropped by its generation; then releases each host's profile lease.
     /// `about_to_wait` passes the reapers that finished, quit every one.
+    ///
+    /// A folder whose last host's last pull is now in the jar, with the jar written to its file, holds nothing the jar
+    /// lacks: it is marked synced (`SiteData::mark_synced`), so the next first host replaces its cookies with the
+    /// jar's. A host that ended unanswered, a dropped pull or a jar not written leaves no mark, and that host merges.
     pub(crate) fn apply_done(&mut self, done: Vec<crate::process_manager::Ended>) {
+        let mut synced = Vec::new();
         for crate::process_manager::Ended { last, lease } in done {
-            if let Some((mut host, json)) = last {
-                self.merge_pull(&mut host, &json);
+            let merged = last.and_then(|(mut host, json)| self.merge_pull(&mut host, &json)).is_some();
+            if let Some(lease) = lease.filter(|_| merged) {
+                synced.push(lease.key());
             }
             // Only now may a spawn find the profile idle and seed from the jar, which holds the last pull.
-            drop(lease);
+        }
+        let mut saved = std::collections::HashMap::new();
+        for key in synced {
+            if *saved.entry(key.jar).or_insert_with(|| self.save_jar(key.jar)) {
+                self.cookies.site.mark_synced(key);
+            }
         }
     }
 

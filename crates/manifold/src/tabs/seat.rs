@@ -1,5 +1,5 @@
 //! Seating spawns on persistent WebView2 profiles (spec "One folder per jar generation"; plan D5, D8): the first host
-//! of an idle profile seeds it from the jar with `replace`; spawns that arrive before it has (`Seeded`) wait, then
+//! of an idle profile seeds it from the jar (replacing or merging, `site_data::Seed`); spawns that arrive before it has (`Seeded`) wait, then
 //! join it; a spawn onto a profile whose last host is still ending waits for it to end, then is its first.
 
 use super::*;
@@ -40,7 +40,7 @@ impl App {
         }
         match (self.cookies.site.claim(spawn.kind, key, ephemeral), persistent) {
             (Claim::Seat(profile), Some(key)) => {
-                if !profile.lease.joiner {
+                if profile.lease.seed != crate::process_manager::site_data::Seed::Join {
                     self.spawns.seating.insert(key, Seating { first: Some(spawn.id), waiting: VecDeque::new() });
                 }
                 Some((spawn, Some(profile)))

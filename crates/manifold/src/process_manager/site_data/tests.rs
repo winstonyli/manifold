@@ -84,10 +84,10 @@ fn lease_moves_from_running_to_ending_and_clears_on_drop() {
     let site = SiteData::for_test(temp_dir("lease-states"));
     let key = ProfileKey { jar: node(1), gen: 0 };
     let Claim::Seat(mut first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
-    assert!(!first.lease.joiner);
+    assert_ne!(first.lease.seed, Seed::Join);
     assert_eq!(first.dir, profile_dir(site.root.as_deref().unwrap(), key));
     let Claim::Seat(joiner) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a joiner seat") };
-    assert!(joiner.lease.joiner, "running > 0 at the claim");
+    assert_eq!(joiner.lease.seed, Seed::Join, "running > 0 at the claim");
     assert_eq!(site.live(key), (2, 0));
     first.lease.end();
     first.lease.end();
@@ -110,4 +110,46 @@ fn ephemeral_non_webview2_and_lockless_claims_are_throwaway() {
     assert!(matches!(site.claim(ViewKind::Webview2, None, false), Claim::Throwaway));
     assert!(matches!(SiteData::default().claim(ViewKind::Webview2, key, false), Claim::Throwaway));
     assert_eq!(site.leases.lock().unwrap().taken, 0);
+}
+
+/// h1: a first host replaces its folder's cookies only when the folder was left in sync with the jar (`mark_synced`);
+/// the claim takes the mark, so a host that then crashes leaves a folder the next first host merges into.
+#[test]
+fn a_first_seat_replaces_only_a_folder_marked_synced_and_takes_the_mark() {
+    let site = SiteData::for_test(temp_dir("seed-mark"));
+    let key = ProfileKey { jar: node(1), gen: 0 };
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Merge, "no mark: the folder may hold cookies the jar lacks");
+    let Claim::Seat(joiner) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a joiner seat") };
+    assert_eq!(joiner.lease.seed, Seed::Join);
+    drop((first, joiner));
+    std::fs::create_dir_all(first_dir(&site, key)).unwrap();
+    site.mark_synced(key);
+    assert!(first_dir(&site, key).join(SYNCED).exists());
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Replace, "marked synced: the jar is the truth");
+    assert!(!first_dir(&site, key).join(SYNCED).exists(), "the claim takes the mark");
+    drop(first);
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Merge, "a host ended with no mark written: merge");
+}
+
+/// The mark is written only while no host holds the folder, and only into a folder that exists.
+#[test]
+fn mark_synced_skips_a_held_or_missing_folder() {
+    let site = SiteData::for_test(temp_dir("seed-mark-held"));
+    let key = ProfileKey { jar: node(1), gen: 0 };
+    site.mark_synced(key);
+    assert!(!first_dir(&site, key).exists(), "no folder is made for the mark");
+    let Claim::Seat(running) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a seat") };
+    std::fs::create_dir_all(first_dir(&site, key)).unwrap();
+    site.mark_synced(key);
+    assert!(!first_dir(&site, key).join(SYNCED).exists(), "a running host may change the folder");
+    drop(running);
+    site.mark_synced(key);
+    assert!(first_dir(&site, key).join(SYNCED).exists());
+}
+
+fn first_dir(site: &SiteData, key: ProfileKey) -> std::path::PathBuf {
+    profile_dir(site.root.as_deref().unwrap(), key)
 }

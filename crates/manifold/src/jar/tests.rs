@@ -564,7 +564,7 @@ fn last_pull_from_before_a_clear_is_dropped() {
     app.clear_site_data(jar);
     let dirty = app.cookies.jar_dirty.clone();
 
-    assert!(!app.merge_pull(&mut host, SID), "a pull from the old generation");
+    assert_eq!(app.merge_pull(&mut host, SID), None, "a pull from the old generation");
 
     assert!(app.cookies.jars[&jar].cookies.is_empty());
     assert_eq!(app.cookies.jar_dirty, dirty, "the pull marks nothing");
@@ -586,6 +586,55 @@ fn last_pull_reaches_the_jar_through_apply_done() {
 
     assert_eq!(app.cookies.jars[&jar].cookies.len(), 1);
     assert!(app.cookies.jar_dirty.contains_key(&jar), "marked for the next save");
+}
+
+/// An app with a jars folder and persistent site data, its Default jar, and a first host's ended state on
+/// the jar's folder, which exists. `last`: the host's last pull, or none (it never answered).
+fn ended_on_folder(name: &str, last: Option<&str>) -> (crate::App, ProfileKey, crate::process_manager::Ended) {
+    use crate::process_manager::site_data::{profile_dir, Claim, SiteData};
+    let dir = temp_dir(name);
+    let mut app = crate::session_sync::tests::app_on(&dir.join("session.mnf"), 1);
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    app.ensure_jar_loaded(jar);
+    app.cookies.site = SiteData::for_test(dir.join("site-data"));
+    app.jars_dir_override = Some(dir.join("jars"));
+    let key = ProfileKey { jar, gen: 0 };
+    let Claim::Seat(profile) = app.cookies.site.claim(crate::ViewKind::Webview2, Some(key), false) else {
+        panic!("a seat")
+    };
+    std::fs::create_dir_all(profile_dir(&dir.join("site-data"), key)).unwrap();
+    let (mut tab, _peer) = crate::process_manager::ViewTab::fake(crate::ViewKind::Webview2);
+    tab.lease = Some(profile.lease);
+    let mut ended = tab.end_for_test();
+    ended.last = last.map(|json| (HostJar { key, cookies: TabCookies::default() }, json.to_string()));
+    (app, key, ended)
+}
+
+fn synced(app: &crate::App, key: ProfileKey) -> bool {
+    use crate::process_manager::site_data::{profile_dir, SYNCED};
+    profile_dir(app.cookies.site.root.as_deref().unwrap(), key).join(SYNCED).exists()
+}
+
+/// h1: once a last host's last pull is in the jar and the jar is on disk, its folder holds nothing the jar lacks.
+#[test]
+fn a_merged_and_saved_last_pull_marks_the_folder_synced() {
+    let (mut app, key, ended) = ended_on_folder("synced-mark", Some(SID));
+    app.apply_done(vec![ended]);
+    assert!(synced(&app, key));
+    assert!(!app.cookies.jar_dirty.contains_key(&key.jar), "saved at once");
+}
+
+/// A host that never answered its last pull, or a jar whose file was not written (locked), leaves the folder possibly
+/// newer than the jar file: no mark, so the next first host merges.
+#[test]
+fn a_missing_last_pull_or_an_unsaved_jar_leaves_the_folder_unmarked() {
+    let (mut app, key, ended) = ended_on_folder("synced-no-pull", None);
+    app.apply_done(vec![ended]);
+    assert!(!synced(&app, key), "no last pull");
+    let (mut app, key, ended) = ended_on_folder("synced-locked", Some(SID));
+    app.cookies.jars.insert(key.jar, crate::jar::Jar::locked_empty("a test"));
+    app.apply_done(vec![ended]);
+    assert!(!synced(&app, key), "a locked jar writes nothing");
 }
 
 #[test]

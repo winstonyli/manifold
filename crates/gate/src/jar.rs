@@ -26,6 +26,8 @@
 //!   beside a sibling on the same jar; `ROUNDS` (default 1) repeats the single-tab round.
 //! - `restore` (`profiles.rs`): the jar's folder is deleted between two runs, and the restored tab must still be
 //!   signed in (seeded from the jar file alone); two tabs opened back to back then join it, signed in, as joiners.
+//! - `synced` (`profiles.rs`): a first host replaces its folder's cookies with the jar's only after a clean end left
+//!   the folder marked in sync; after a kill it merges, so a login the jar file lacks survives.
 //! - `sleepls` (`profiles.rs`): a tab's `localStorage` survives a sleep and wake.
 //! - `renew` (`profiles.rs`): a hidden iframe on a second local site renews with the first site's `SameSite=None`
 //!   session cookie (WebView2 only in phase 1; CEF's half lands with CEF persistence in phase 2).
@@ -676,9 +678,10 @@ pub(crate) fn jar(ctx: &mut Ctx) -> io::Result<()> {
         guarded("reopen", || p.reopen());
     }
     type Run = fn(&Probe) -> io::Result<()>;
-    let runs: [(&str, Run); 8] = [
+    let runs: [(&str, Run); 9] = [
         ("privatetwo", Probe::privatetwo),
         ("restore", Probe::restore),
+        ("synced", Probe::synced),
         ("sleepls", Probe::sleepls),
         ("renew", Probe::renew),
         ("clear", Probe::clear),

@@ -130,21 +130,46 @@ impl SiteData {
     }
 
     /// The seat decision and its lease, under one registry lock (plan D5): a profile with a running host is joined; one
-    /// only ending (a host still exiting, or the sweep deleting it) is waited for; an idle one gets its first host.
+    /// only ending (a host still exiting, or the sweep deleting it) is waited for; an idle one gets its first host,
+    /// which replaces the folder's cookies only if it takes the folder's `SYNCED` mark (`Seed`).
     pub(crate) fn claim(&self, kind: ViewKind, key: Option<ProfileKey>, ephemeral: bool) -> Claim {
         let (Some(key), Some(root)) = (self.persists(kind, key, ephemeral), self.root.as_deref()) else {
             return Claim::Throwaway;
         };
+        let dir = profile_dir(root, key);
         let mut leases = lock(&self.leases);
         let live = leases.live.entry(key).or_default();
-        let joiner = live.running > 0;
-        if !joiner && live.ending > 0 {
+        let seed = if live.running > 0 {
+            Seed::Join
+        } else if live.ending > 0 {
             return Claim::Defer;
-        }
+        } else if std::fs::remove_file(dir.join(SYNCED)).is_ok() {
+            Seed::Replace
+        } else {
+            Seed::Merge
+        };
         live.running += 1;
         leases.taken += 1;
-        let lease = ProfileLease { registry: Arc::clone(&self.leases), key, ending: false, joiner };
-        Claim::Seat(PersistentProfile { dir: profile_dir(root, key), lease })
+        let lease = ProfileLease { registry: Arc::clone(&self.leases), key, ending: false, seed };
+        Claim::Seat(PersistentProfile { dir, lease })
+    }
+
+    /// Marks `key`'s folder as holding nothing its jar lacks (`SYNCED`), so its next first host may replace its
+    /// cookies with the jar's: `App::apply_done` calls it once a last pull is merged and the jar saved. Not while a
+    /// host holds the folder, nor into a folder that is gone (a write error is only logged: the folder then merges).
+    pub(crate) fn mark_synced(&self, key: ProfileKey) {
+        let Some(root) = self.root.as_deref() else { return };
+        // Held across the write: a claim, which takes the mark, waits for it.
+        let leases = lock(&self.leases);
+        if leases.live.contains_key(&key) {
+            return;
+        }
+        let dir = profile_dir(root, key);
+        if dir.is_dir() {
+            if let Err(e) = std::fs::write(dir.join(SYNCED), b"") {
+                eprintln!("site data: could not mark {} synced: {e}", dir.display());
+            }
+        }
     }
 
     /// `key`'s (running, ending) hosts.
@@ -175,14 +200,28 @@ fn lock(registry: &Registry) -> std::sync::MutexGuard<'_, Leases> {
     registry.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A profile folder's mark that it holds nothing its jar lacks: written by `SiteData::mark_synced`, taken by the next
+/// first host's claim. Its absence (a host crashed, its last pull was lost or the jar not saved) makes that host
+/// merge the jar into the folder instead of replacing the folder's cookies, which may be newer (h1).
+pub(crate) const SYNCED: &str = "manifold-synced";
+
+/// How a host's landing seeds its folder (`App::seed_landed_host`), fixed at its claim.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Seed {
+    /// The first host on a folder marked `SYNCED`: the folder's cookies are replaced by the jar's.
+    Replace,
+    /// The first host on an unmarked folder: the jar's cookies the folder lacks are added, then it is pulled at once.
+    Merge,
+    /// Another host runs on the folder: it joins it as it is and is pulled at once.
+    Join,
+}
+
 /// One host's hold on a persistent profile, counted in its `Live` until dropped.
 pub(crate) struct ProfileLease {
     registry: Registry,
     key: ProfileKey,
     ending: bool,
-    /// Another host ran on the profile when this one claimed it: it joins the folder, not reseeds it
-    /// (`App::seed_landed_host`).
-    pub(crate) joiner: bool,
+    pub(crate) seed: Seed,
 }
 
 impl ProfileLease {
@@ -191,7 +230,11 @@ impl ProfileLease {
     /// a deletion never looks like a lease taken since a sweep's snapshot.
     fn deleting(registry: &Registry, leases: &mut Leases, key: ProfileKey) -> ProfileLease {
         leases.live.entry(key).or_default().ending += 1;
-        ProfileLease { registry: Arc::clone(registry), key, ending: true, joiner: false }
+        ProfileLease { registry: Arc::clone(registry), key, ending: true, seed: Seed::Merge }
+    }
+
+    pub(crate) fn key(&self) -> ProfileKey {
+        self.key
     }
 
     /// The host is ending: counted as `ending`, not `running`, until the lease drops. Once only.

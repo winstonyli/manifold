@@ -337,7 +337,7 @@ impl Jar {
         self.locked
     }
 
-    fn locked_empty(why: &str) -> Jar {
+    pub(crate) fn locked_empty(why: &str) -> Jar {
         eprintln!("jar: {why}; the file is left untouched and cookie changes will not be saved this session");
         Jar { locked: true, ..Jar::default() }
     }
