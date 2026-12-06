@@ -22,12 +22,13 @@ use manifold_hosts::{Delivery, Host, Os, HOSTS_DIR};
 
 use crate::check::{check, Section};
 use crate::instance::{log_tail, Instance};
-use crate::probes::{guarded, quit, seed, tab_node, Site};
+use crate::probes::{guarded, import_session, quit, seed, tab_node, Site};
 use crate::windows_main::run_stage;
 
 const FIXTURE: &str = "crates/manifold-view-pdfium/tests/fixture.pdf";
 const PDF_WAIT: Duration = Duration::from_secs(180);
 const INSTALL_WAIT: Duration = Duration::from_secs(600);
+const TAB_WAIT: Duration = Duration::from_secs(60);
 
 /// The newest `dist/manifold-v*-<platform>.exe` under `repo`, `<platform>` being this OS's pin platform (`windows-x64`
 /// on Windows).
@@ -104,7 +105,8 @@ pub(crate) fn package(args: &[String]) -> ExitCode {
 /// `gate install-check ENGINE EXE`: the exe alone in a temp folder with APPDATA redirected, asked to install the
 /// engine (one `installable` yields: `cef` or `servo`) from the network, as a user's Download click does. For a
 /// published release only: a draft's asset URLs are not public. Waits up to 10 minutes for `VIEWSTATE ENGINE` to read
-/// Installed or Failed.
+/// Installed or Failed, checks the host's files are on disk, then relaunches with one tab of the engine and waits up to
+/// 60 s for its local page to load (a downloaded host that installs but cannot start fails here).
 pub(crate) fn install_check(args: &[String]) -> ExitCode {
     // Sorted, so the messages read as the stage's usage literal in `main.rs` (`cef|servo EXE`).
     let mut ids: Vec<&str> = installable().map(|h| h.id).collect();
@@ -171,6 +173,19 @@ fn install(engine: &str, files: &[String], exe_src: &Path, work: &Path) -> io::R
     let hosts = profile.join("manifold").join("data").join(HOSTS_DIR);
     for file in files {
         check(&format!("{file} is on disk"), hosts.join(file).is_file());
+    }
+
+    // The files being there is not the host starting: relaunch with one tab of the engine on a local page.
+    let site = Site::start()?;
+    import_session(&exe, &profile, &[tab_node(Some(&site.url("/tall")), engine)])?;
+    let mut inst = Instance::launch_online(&exe, &profile, work, "log-tab", &[("APPDATA", &appdata_env)])?;
+    inst.send("WAITTABS")?;
+    let loaded = site.wait_for("load ", 1, TAB_WAIT);
+    quit(&mut inst, "headless manifold exits after QUIT (engine tab)");
+    // A failed spawn falls back to another engine (`spawn_result.rs`), whose load would pass for this one's.
+    let failed = fs::read_to_string(&inst.log).unwrap_or_default().contains("spawn tab failed for");
+    if !check(&format!("a {engine} tab loaded a local page from the downloaded host"), loaded && !failed) {
+        println!("    log tail:\n{}", log_tail(&inst.log, 10));
     }
     Ok(())
 }

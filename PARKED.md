@@ -23,7 +23,6 @@ The one list of deferred work (format: `~/.claude/VERSIONING.md`). Delete an ite
 
 ## Verified 2026-10-18
 
-- **A downloaded Servo host is not known to start.** `gate install-check servo` on the published v0.8.0 exe (`2026-10-23-install-check-v080`) and v0.10.0 exe (`2026-10-31-install-check-v0100`, 10.4 s) downloaded and installed the Servo host with every expected file on disk (`docs/runs.md`; `Host::installed_files`, `crates/manifold-hosts/src/lib.rs:290`; the check lists files, and `install()` in `crates/gate/src/package.rs` starts no Servo tab), so the download, manifest and file list are checked (verified 2026-11-11). Neither exe carries the Servo 0.8 hybrid host (52c899fc, 69bdd82b are after v0.10.0). Not checked: that the downloaded host starts with its ANGLE DLLs beside it (the check lists files, it starts nothing). *Trigger:* a report of a Servo tab failing after a fresh install, or the first release after v0.10.0 (it carries the Servo 0.8 hybrid host) has its install check run and a Servo tab opened. *Check:* open a Servo tab after `gate install-check servo EXE` on a published release. *Status:* parked.
 - **Reusing a previous release's host when its dependency closure is unchanged.** Every release rebuilds every host (decision `docs/decisions/2026-10-18-hosts-in-the-release.md`). *Why parked:* cost is acceptable for one host. *Trigger:* release build time (Servo) or unwanted re-downloads on upgrade. *Fix:* additive: copy the old asset and keep its hash in the manifest. *Status:* parked.
 
 ## Not re-verified (from the README and plans)
