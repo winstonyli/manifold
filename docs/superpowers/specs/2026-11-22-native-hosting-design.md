@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 # Native hosting of the focused WebView2 tab: design (2026-11-22)
 
