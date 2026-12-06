@@ -34,6 +34,10 @@ fn load_starts_no_lower_than_a_folder_on_disk() {
     assert_eq!(reloaded.current(node(4)), 0);
     std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(1), gen: 0 })).unwrap();
     assert_eq!(Gens::load(Some(&dir)).current(node(1)), 3, "a folder below never lowers it");
+    // Not folders Manifold makes: a file, and a name that is not `profile_dir`'s own spelling (review of h1/i1).
+    std::fs::write(dir.join("webview2").join(format!("{}-9", node(4))), b"").unwrap();
+    std::fs::create_dir_all(dir.join("webview2").join(format!("{}-07", node(4)))).unwrap();
+    assert_eq!(Gens::load(Some(&dir)).current(node(4)), 0, "a stray file or a non-canonical name counts for nothing");
 }
 
 #[test]

@@ -58,6 +58,7 @@ impl Gens {
             Err(_) => std::collections::HashMap::new(),
         };
         let folders = std::fs::read_dir(root.join("webview2")).into_iter().flatten().flatten();
+        let folders = folders.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
         for key in folders.filter_map(|e| parse_profile_name(&e.file_name().to_string_lossy())) {
             let at = gen.entry(key.jar).or_insert(0);
             *at = (*at).max(key.gen);
@@ -269,7 +270,9 @@ pub(crate) fn profile_dir(root: &Path, key: ProfileKey) -> PathBuf {
 /// The key a profile folder's name (`profile_dir`) stands for; `None` for any other name.
 pub(crate) fn parse_profile_name(name: &str) -> Option<ProfileKey> {
     let (jar, gen) = name.rsplit_once('-')?;
-    Some(ProfileKey { jar: jar.parse().ok()?, gen: gen.parse().ok()? })
+    let key = ProfileKey { jar: jar.parse().ok()?, gen: gen.parse().ok()? };
+    // Only `profile_dir`'s own spelling: `x-07` is no folder Manifold made, and must not raise or sweep anything.
+    (format!("{}-{}", key.jar, key.gen) == name).then_some(key)
 }
 
 /// A seat on a persistent profile: its folder and the lease that holds it.

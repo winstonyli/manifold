@@ -588,9 +588,10 @@ fn last_pull_reaches_the_jar_through_apply_done() {
     assert!(app.cookies.jar_dirty.contains_key(&jar), "marked for the next save");
 }
 
-/// An app with a jars folder and persistent site data, its Default jar, and a first host's ended state on
-/// the jar's folder, which exists. `last`: the host's last pull, or none (it never answered).
-fn ended_on_folder(name: &str, last: Option<&str>) -> (crate::App, ProfileKey, crate::process_manager::Ended) {
+/// An app with a jars folder and persistent site data, its Default jar, and the ended states of hosts seated
+/// together on the jar's folder, which exists: one per entry of `lasts`, each that host's last pull or none (it
+/// never answered).
+fn ended_on_folder(name: &str, lasts: &[Option<&str>]) -> (crate::App, ProfileKey, Vec<crate::process_manager::Ended>) {
     use crate::process_manager::site_data::{profile_dir, Claim, SiteData};
     let dir = temp_dir(name);
     let mut app = crate::session_sync::tests::app_on(&dir.join("session.mnf"), 1);
@@ -599,14 +600,25 @@ fn ended_on_folder(name: &str, last: Option<&str>) -> (crate::App, ProfileKey, c
     app.cookies.site = SiteData::for_test(dir.join("site-data"));
     app.jars_dir_override = Some(dir.join("jars"));
     let key = ProfileKey { jar, gen: 0 };
-    let Claim::Seat(profile) = app.cookies.site.claim(crate::ViewKind::Webview2, Some(key), false) else {
-        panic!("a seat")
-    };
+    let leases: Vec<_> = lasts
+        .iter()
+        .map(|_| match app.cookies.site.claim(crate::ViewKind::Webview2, Some(key), false) {
+            Claim::Seat(profile) => profile.lease,
+            _ => panic!("a seat"),
+        })
+        .collect();
     std::fs::create_dir_all(profile_dir(&dir.join("site-data"), key)).unwrap();
-    let (mut tab, _peer) = crate::process_manager::ViewTab::fake(crate::ViewKind::Webview2);
-    tab.lease = Some(profile.lease);
-    let mut ended = tab.end_for_test();
-    ended.last = last.map(|json| (HostJar { key, cookies: TabCookies::default() }, json.to_string()));
+    let ended = leases
+        .into_iter()
+        .zip(lasts)
+        .map(|(lease, last)| {
+            let (mut tab, _peer) = crate::process_manager::ViewTab::fake(crate::ViewKind::Webview2);
+            tab.lease = Some(lease);
+            let mut ended = tab.end_for_test();
+            ended.last = last.map(|json| (HostJar { key, cookies: TabCookies::default() }, json.to_string()));
+            ended
+        })
+        .collect();
     (app, key, ended)
 }
 
@@ -618,8 +630,8 @@ fn synced(app: &crate::App, key: ProfileKey) -> bool {
 /// h1: once a last host's last pull is in the jar and the jar is on disk, its folder holds nothing the jar lacks.
 #[test]
 fn a_merged_and_saved_last_pull_marks_the_folder_synced() {
-    let (mut app, key, ended) = ended_on_folder("synced-mark", Some(SID));
-    app.apply_done(vec![ended]);
+    let (mut app, key, ended) = ended_on_folder("synced-mark", &[Some(SID)]);
+    app.apply_done(ended);
     assert!(synced(&app, key));
     assert!(!app.cookies.jar_dirty.contains_key(&key.jar), "saved at once");
 }
@@ -628,13 +640,25 @@ fn a_merged_and_saved_last_pull_marks_the_folder_synced() {
 /// newer than the jar file: no mark, so the next first host merges.
 #[test]
 fn a_missing_last_pull_or_an_unsaved_jar_leaves_the_folder_unmarked() {
-    let (mut app, key, ended) = ended_on_folder("synced-no-pull", None);
-    app.apply_done(vec![ended]);
+    let (mut app, key, ended) = ended_on_folder("synced-no-pull", &[None]);
+    app.apply_done(ended);
     assert!(!synced(&app, key), "no last pull");
-    let (mut app, key, ended) = ended_on_folder("synced-locked", Some(SID));
+    let (mut app, key, ended) = ended_on_folder("synced-locked", &[Some(SID)]);
     app.cookies.jars.insert(key.jar, crate::jar::Jar::locked_empty("a test"));
-    app.apply_done(vec![ended]);
+    app.apply_done(ended);
     assert!(!synced(&app, key), "a locked jar writes nothing");
+}
+
+/// Two hosts on one folder end in one batch and only one answers: the other may have set cookies after the answer's
+/// dump, so the folder is not marked (review of h1).
+#[test]
+fn one_unanswered_host_of_a_batch_leaves_its_folder_unmarked() {
+    let (mut app, key, ended) = ended_on_folder("synced-sibling", &[Some(SID), None]);
+    app.apply_done(ended);
+    assert!(!synced(&app, key));
+    let (mut app, key, ended) = ended_on_folder("synced-both", &[Some(SID), Some(SID)]);
+    app.apply_done(ended);
+    assert!(synced(&app, key), "both answered");
 }
 
 #[test]

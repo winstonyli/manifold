@@ -145,7 +145,7 @@ impl Probe {
     /// `restore`: a real restart whose only source of the sign-in is the jar file. A tab signs in and is left on
     /// `/whoami?r0`; after QUIT the default jar's folders are deleted, and the app started again on the same profile
     /// restores the tab, which must ask `/whoami?r0` signed in (the first host's seed). Then two NEWTABs sent back to back
-    /// must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`replace=false`).
+    /// must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`jar: seed Join`).
     pub(super) fn restore(&self) -> io::Result<()> {
         self.rm_jars();
         self.run("restore-login", "webview2", "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;

@@ -264,18 +264,20 @@ impl App {
     ///
     /// A folder whose last host's last pull is now in the jar, with the jar written to its file, holds nothing the jar
     /// lacks: it is marked synced (`SiteData::mark_synced`), so the next first host replaces its cookies with the
-    /// jar's. A host that ended unanswered, a dropped pull or a jar not written leaves no mark, and that host merges.
+    /// jar's. A host that ended unanswered, a dropped pull or a jar not written leaves no mark, and the next first
+    /// host merges; so does one host of several ending together on a folder, since a sibling may have set cookies
+    /// after the answer's dump.
     pub(crate) fn apply_done(&mut self, done: Vec<crate::process_manager::Ended>) {
-        let mut synced = Vec::new();
+        let mut synced = std::collections::HashMap::new();
         for crate::process_manager::Ended { last, lease } in done {
             let merged = last.and_then(|(mut host, json)| self.merge_pull(&mut host, &json)).is_some();
-            if let Some(lease) = lease.filter(|_| merged) {
-                synced.push(lease.key());
+            if let Some(lease) = lease {
+                *synced.entry(lease.key()).or_insert(true) &= merged;
             }
             // Only now may a spawn find the profile idle and seed from the jar, which holds the last pull.
         }
         let mut saved = std::collections::HashMap::new();
-        for key in synced {
+        for key in synced.into_iter().filter_map(|(key, all)| all.then_some(key)) {
             if *saved.entry(key.jar).or_insert_with(|| self.save_jar(key.jar)) {
                 self.cookies.site.mark_synced(key);
             }
