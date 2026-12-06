@@ -182,10 +182,17 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    /// On `DOWNLOADS_PORT`, so the shots that show its url match between runs.
     pub fn start() -> io::Result<Downloads> {
+        Self::on(DOWNLOADS_PORT)
+    }
+
+    /// On `port` (0: any free one, which unit tests use: tests running at once on one fixed port could take it from
+    /// each other, and a killed server's port could be answered by a sibling's).
+    fn on(port: u16) -> io::Result<Downloads> {
         let ranges = Arc::new(AtomicUsize::new(0));
         let (counted, plain) = (ranges.clone(), AtomicUsize::new(0));
-        let hold = Hold::start(DOWNLOADS_PORT, move |mut stream, held| {
+        let hold = Hold::start(port, move |mut stream, held| {
             let head = request_head(&mut stream);
             let (path, range) = (request_path(&head), range_start(&head));
             let first = path == "/resume" && range.is_none() && plain.fetch_add(1, Ordering::SeqCst) == 0;
@@ -321,7 +328,7 @@ mod tests {
 
     #[test]
     fn downloads_answer_real_in_full_and_slow_in_part_until_killed() {
-        let server = Downloads::start().unwrap();
+        let server = Downloads::on(0).unwrap();
         let port = server.hold.addr.port();
         let real = String::from_utf8_lossy(&get(port, "/real.zip", "", usize::MAX)).into_owned();
         assert!(real.contains("filename=\"real.zip\"") && real.ends_with("data"), "{real}");
@@ -333,7 +340,7 @@ mod tests {
     /// `kill` is a dead server, not one that still answers the engine's retry of the broken download.
     #[test]
     fn a_killed_download_server_refuses_the_retry() {
-        let server = Downloads::start().unwrap();
+        let server = Downloads::on(0).unwrap();
         let addr = server.hold.addr;
         server.kill();
         assert!(TcpStream::connect(addr).is_err(), "the killed server still accepts connections");
@@ -369,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_broken_resume_is_answered_from_where_it_stopped() {
-        let server = Downloads::start().unwrap();
+        let server = Downloads::on(0).unwrap();
         let port = server.hold.addr.port();
         let body = resume_body();
         let first = get(port, "/resume", "", RESUME_BREAK + 1);
