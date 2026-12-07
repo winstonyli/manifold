@@ -134,7 +134,7 @@ pub(super) fn spawn_webkit_tab(
             command
         }
     };
-    let mut child = command
+    let child = command
         // Not manifold's stdin: `wsl.exe` forwards what it reads, and would take the debug commands piped to manifold.
         .stdin(std::process::Stdio::null())
         .stdout(stdout_file)
@@ -157,21 +157,17 @@ pub(super) fn spawn_webkit_tab(
     // half-started `wsl.exe` launcher before surfacing the error — leaving
     // it running would just orphan a second attempt at the same port/tab
     // the next time this is retried.
-    let control = match transport::accept_remote(&listener, WEBKIT_CONNECT_TIMEOUT, &token) {
-        Ok(control) => control,
-        Err(e) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(e);
-        }
-    };
+    // From here every exit releases the process (`end_process`): a failed accept ends the half-started launcher.
+    let host = HostRef::new(HostProcess::new(child, per_tab_log_path(tab_id), None, None));
+    let control = transport::accept_remote(&listener, WEBKIT_CONNECT_TIMEOUT, &token)?;
     let stream = control.into_inner();
     let read_stream = stream.try_clone()?;
     let to_view = manifold_view_protocol::MessageChannel::new(stream);
     let from_view = manifold_view_protocol::MessageChannel::new(read_stream);
 
     let frame = view_io::FrameSlot::default();
-    let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), runtime, wake);
+    let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), runtime, wake, None)
+        .expect("a tab's reader keeps its channel");
 
     Ok(ViewTab {
         kind: ViewKind::Webkit,
@@ -183,9 +179,7 @@ pub(super) fn spawn_webkit_tab(
         events_rx,
         frame,
         frame_map: view_io::FrameMap::default(),
-        child: Some(child),
-        cache_dir: None,
-        profile_slot: None,
+        host: Some(host),
         shown: true,
         first_frame: FirstFrame::Waiting,
         settings: settings.clone(),

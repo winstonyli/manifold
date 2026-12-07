@@ -195,6 +195,12 @@ pub(super) fn claim_webview2_slot(udf: &Path) -> usize {
     n
 }
 
+/// Whether slot `n` is claimed.
+#[cfg(test)]
+pub(super) fn webview2_slot_busy(n: usize) -> bool {
+    WEBVIEW2_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).contains(&n)
+}
+
 pub(super) fn free_webview2_slot(n: usize) {
     WEBVIEW2_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).remove(&n);
 }

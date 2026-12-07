@@ -3,6 +3,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cef::*;
@@ -88,22 +90,101 @@ pub fn cookie_to_json(c: &Cookie) -> Value {
     })
 }
 
+/// What `seed` asked of the cookie manager, and how far it has got: the browser's seed wait ends once every call has
+/// been issued and answered (`complete`), and a `Pull` queued behind the seed starts once every call is issued
+/// (`all_issued`), so its read follows the sets on the manager. Clones share the counts.
+#[derive(Clone)]
+pub struct SeedCalls {
+    /// How many cookies the jar held, set or not: a host seeded with any may hold cookies from then on.
+    pub cookies: usize,
+    issued: Arc<AtomicBool>,
+    unanswered: Arc<AtomicUsize>,
+}
+
+impl SeedCalls {
+    pub fn new(cookies: usize) -> Self {
+        SeedCalls { cookies, issued: Arc::default(), unanswered: Arc::default() }
+    }
+
+    /// A call is about to be made: its callback will `answered` it.
+    pub fn asking(&self) {
+        self.unanswered.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A call's callback fired, or the call was refused.
+    pub fn answered(&self) {
+        let _ = self.unanswered.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+    }
+
+    /// Every call has been made.
+    pub fn issued_all(&self) {
+        self.issued.store(true, Ordering::SeqCst);
+    }
+
+    pub fn all_issued(&self) -> bool {
+        self.issued.load(Ordering::SeqCst)
+    }
+
+    /// Every call made and answered.
+    pub fn complete(&self) -> bool {
+        self.all_issued() && self.unanswered.load(Ordering::SeqCst) == 0
+    }
+}
+
+wrap_set_cookie_callback! {
+    struct SeedSet {
+        calls: SeedCalls,
+    }
+
+    impl SetCookieCallback {
+        fn on_complete(&self, _success: ::std::os::raw::c_int) {
+            self.calls.answered();
+        }
+    }
+}
+
+wrap_completion_callback! {
+    struct StoreFlushed;
+
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            eprintln!("jar: cookie store flushed");
+        }
+    }
+}
+
 /// Writes the jar's cookies (a `SeedBody` of neutral cookies) into the global cookie manager. Logs counts only.
 /// `replace` is ignored: a CEF host's profile starts empty and is seeded once, so replacing and adding are the same.
-/// Returns how many cookies the jar held, set or not: a host seeded with any may hold cookies from then on.
-pub fn seed(seed_json: &str) -> usize {
+/// The calls are queued, not done: `SeedCalls` says when they are.
+pub fn seed(seed_json: &str) -> SeedCalls {
     let list = serde_json::from_str::<SeedBody<Value>>(seed_json).map(|b| b.cookies).unwrap_or_default();
+    let calls = SeedCalls::new(list.len());
     let Some(manager) = cookie_manager_get_global_manager(None) else {
         eprintln!("jar: no global cookie manager; seeded 0 of {}", list.len());
-        return list.len();
+        calls.issued_all();
+        return calls;
     };
     // `set_cookie` reports only that the call was queued, not whether the cookie was accepted.
     let mut queued = 0;
     for (url, cookie) in list.iter().filter_map(cookie_from_json) {
-        queued += manager.set_cookie(Some(&url.as_str().into()), Some(&cookie), None);
+        calls.asking();
+        let mut callback = SeedSet::new(calls.clone());
+        let started = manager.set_cookie(Some(&url.as_str().into()), Some(&cookie), Some(&mut callback));
+        if started == 0 {
+            calls.answered();
+        }
+        queued += started;
     }
+    calls.issued_all();
     eprintln!("jar: queued {queued} of {} cookies", list.len());
-    list.len()
+    calls
+}
+
+/// Asks the global cookie manager to write its store to disk (the control `Shutdown`, D8); the answer is only logged.
+pub fn flush_store() {
+    if let Some(manager) = cookie_manager_get_global_manager(None) {
+        manager.flush_store(Some(&mut StoreFlushed::new()));
+    }
 }
 
 /// The `Pulled` body for `cookies`: no storage yet.

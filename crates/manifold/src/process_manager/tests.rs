@@ -83,9 +83,93 @@ fn reader_fed(
     let wake: view_io::Wake = Arc::new(move || {
         count.fetch_add(1, Ordering::SeqCst);
     });
-    let reader =
-        spawn_reader_thread(manifold_view_protocol::MessageChannel::new(stream), Arc::clone(&frame), runtime, wake);
+    let reader = spawn_reader_thread(
+        manifold_view_protocol::MessageChannel::new(stream),
+        Arc::clone(&frame),
+        runtime,
+        wake,
+        None,
+    )
+    .expect("a tab's reader keeps its channel");
     (reader, frame, wakes)
+}
+
+/// A reader of a process's control link, fed by `feed`; its closed flag, and how many messages it has read (its wakes).
+fn control_fed(
+    feed: impl FnOnce(std::net::TcpStream) + Send + 'static,
+) -> (Arc<std::sync::atomic::AtomicBool>, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || feed(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()));
+    let (stream, _) = listener.accept().unwrap();
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&wakes);
+    let wake: view_io::Wake = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let events = spawn_reader_thread(
+        manifold_view_protocol::MessageChannel::new(stream),
+        view_io::FrameSlot::default(),
+        HostRuntime::Native,
+        wake,
+        Some(Arc::clone(&closed)),
+    );
+    assert!(events.is_none(), "the control link's reader keeps no channel");
+    (closed, wakes)
+}
+
+/// Waits (to a deadline) for `condition`.
+fn wait_for(what: &str, condition: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The link's reader sets its flag on every way it can end, and reads on, discarding, until then.
+#[test]
+fn the_control_reader_marks_the_link_closed_on_every_exit() {
+    use std::io::Write;
+    use std::sync::atomic::Ordering::SeqCst;
+    // A version that never arrives whole.
+    let (closed, _) = control_fed(|mut stream| {
+        let _ = stream.write_all(&[1, 0]);
+    });
+    wait_for("a failed version read", || closed.load(SeqCst));
+    // Another protocol's version: the reader stops at once, though the connection stays open.
+    let (hold, held) = mpsc::channel::<()>();
+    let (closed, _) = control_fed(move |mut stream| {
+        let _ = stream.write_all(&(manifold_view_protocol::PROTOCOL_VERSION + 1).to_le_bytes());
+        let _ = held.recv_timeout(Duration::from_secs(10));
+    });
+    wait_for("a version skew", || closed.load(SeqCst));
+    drop(hold);
+    // End of stream, after messages it read and discarded.
+    let (end, ended) = mpsc::channel::<()>();
+    let (closed, wakes) = control_fed(move |stream| {
+        let mut channel = manifold_view_protocol::MessageChannel::new(stream);
+        channel.send_version().unwrap();
+        for _ in 0..3 {
+            channel.send(&ViewToHost::AudioPlayingChanged { playing: true }).unwrap();
+        }
+        let _ = ended.recv_timeout(Duration::from_secs(10));
+    });
+    wait_for("three messages read", || wakes.load(SeqCst) >= 3);
+    assert!(!closed.load(SeqCst), "the link is still open");
+    drop(end);
+    wait_for("end of stream", || closed.load(SeqCst));
+    // A read error: a length prefix past the limit.
+    let (closed, _) = control_fed(|stream| {
+        let mut channel = manifold_view_protocol::MessageChannel::new(stream);
+        channel.send_version().unwrap();
+        let mut stream = channel.into_inner();
+        let _ = stream.write_all(&u32::MAX.to_le_bytes());
+        let _ = stream.flush();
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    wait_for("a read error", || closed.load(SeqCst));
 }
 
 /// A WebKit host under WSL reports `/mnt/...` paths; the app receives Windows ones.
@@ -362,14 +446,23 @@ fn the_log_sweep_drops_old_tab_logs_and_all_but_the_newest_crash_reports() {
 /// The host copy tests only need a file name; the platform's suffix is not what they check.
 const HOST: &str = "manifold-view-cef";
 
+/// Whether a process with `pid` is running.
+pub(super) fn process_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+    #[cfg(not(windows))]
+    let out = Command::new("ps").args(["-p", &pid.to_string(), "-o", "pid="]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).split_whitespace().any(|word| word == pid.to_string())
+}
+
 /// A shell command as a child whose stdout and stderr go to `log`, the
 /// way `spawn_tab` starts a host.
-fn fake_host(script_windows: &str, script_unix: &str, log: &Path) -> Child {
+pub(super) fn fake_host(script_windows: &str, script_unix: &str, log: &Path) -> Child {
     fake_host_to(script_windows, script_unix, std::fs::File::create(log).unwrap())
 }
 
 /// `fake_host` writing to `out`, e.g. a log opened for appending as `per_tab_log_files` does.
-fn fake_host_to(script_windows: &str, script_unix: &str, out: std::fs::File) -> Child {
+pub(super) fn fake_host_to(script_windows: &str, script_unix: &str, out: std::fs::File) -> Child {
     let err = out.try_clone().unwrap();
     #[cfg(windows)]
     let mut command = {
@@ -394,13 +487,18 @@ fn a_host_that_exits_on_start_is_reported_with_its_code_and_log() {
     let dir = crate::store::testutil::temp_dir("host_exits_on_start");
     let log = dir.join("host.log");
     let listeners = transport::listen_local_pair(&format!("test-exit-{}", std::process::id())).unwrap();
-    let mut child = fake_host(
-        "echo starting & echo libfake.so: cannot open shared object file 1>&2 & exit /b 3",
-        "echo starting; echo 'libfake.so: cannot open shared object file' >&2; exit 3",
-        &log,
+    let process = HostProcess::new(
+        fake_host(
+            "echo starting & echo libfake.so: cannot open shared object file 1>&2 & exit /b 3",
+            "echo starting; echo 'libfake.so: cannot open shared object file' >&2; exit 3",
+            &log,
+        ),
+        log.clone(),
+        None,
+        None,
     );
     let started = std::time::Instant::now();
-    let err = connect_host(&listeners, &mut child, &log, Duration::from_secs(20)).err().expect("no host connected");
+    let err = connect_host(&listeners, &process, Duration::from_secs(20)).err().expect("no host connected");
     let message = err.to_string();
     assert!(started.elapsed() < Duration::from_secs(10), "gave up when the child exited, took {:?}", started.elapsed());
     assert!(message.starts_with("view-host exited with code 3 before connecting: "), "{message}");
@@ -414,11 +512,16 @@ fn a_host_that_never_connects_is_reported_as_still_running_and_killed() {
     let dir = crate::store::testutil::temp_dir("host_never_connects");
     let log = dir.join("host.log");
     let listeners = transport::listen_local_pair(&format!("test-silent-{}", std::process::id())).unwrap();
-    let mut child = fake_host("ping -n 30 127.0.0.1", "sleep 30", &log);
-    let err = connect_host(&listeners, &mut child, &log, Duration::from_millis(300)).err().expect("no host connected");
+    let child = fake_host("ping -n 30 127.0.0.1", "sleep 30", &log);
+    let pid = child.id();
+    let mut process = HostProcess::new(child, log.clone(), None, None);
+    process.exit_wait = Some(Duration::from_millis(100));
+    let err = connect_host(&listeners, &process, Duration::from_millis(300)).err().expect("no host connected");
     let message = err.to_string();
     assert!(message.starts_with("view-host is still running but did not connect within 300ms"), "{message}");
-    assert!(matches!(child.try_wait(), Ok(Some(_))), "the child was killed and reaped");
+    assert!(process.exit_status().is_none() && process_alive(pid), "connect_host kills nothing");
+    HostRef::new(process).release();
+    assert!(!process_alive(pid), "the caller's release killed the child");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -466,8 +569,8 @@ fn an_earlier_spawns_fatal_line_is_not_the_reason_for_the_next() {
     std::fs::write(&log, old).unwrap();
     let listeners = transport::listen_local_pair(&format!("test-stale-{}", std::process::id())).unwrap();
     let out = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
-    let mut child = fake_host_to("exit /b 4", "exit 4", out);
-    let err = connect_host(&listeners, &mut child, &log, Duration::from_secs(20)).err().expect("no host connected");
+    let process = HostProcess::new(fake_host_to("exit /b 4", "exit 4", out), log.clone(), None, None);
+    let err = connect_host(&listeners, &process, Duration::from_secs(20)).err().expect("no host connected");
     let message = err.to_string();
     assert!(message.starts_with("view-host exited with code 4 before connecting: "), "{message}");
     assert!(!message.contains("too old"), "only this spawn's lines: {message}");
@@ -480,12 +583,17 @@ fn a_host_that_exits_with_a_fatal_line_is_reported_by_that_line() {
     let dir = crate::store::testutil::temp_dir("host_fatal_on_start");
     let log = dir.join("host.log");
     let listeners = transport::listen_local_pair(&format!("test-fatal-{}", std::process::id())).unwrap();
-    let mut child = fake_host(
-        "echo noise 1>&2 & echo view-host fatal: CEF runtime too old 1>&2 & exit /b 1",
-        "echo noise >&2; echo 'view-host fatal: CEF runtime too old' >&2; exit 1",
-        &log,
+    let process = HostProcess::new(
+        fake_host(
+            "echo noise 1>&2 & echo view-host fatal: CEF runtime too old 1>&2 & exit /b 1",
+            "echo noise >&2; echo 'view-host fatal: CEF runtime too old' >&2; exit 1",
+            &log,
+        ),
+        log.clone(),
+        None,
+        None,
     );
-    let err = connect_host(&listeners, &mut child, &log, Duration::from_secs(20)).err().expect("no host connected");
+    let err = connect_host(&listeners, &process, Duration::from_secs(20)).err().expect("no host connected");
     assert_eq!(err.to_string(), "CEF runtime too old");
     let _ = std::fs::remove_dir_all(dir);
 }

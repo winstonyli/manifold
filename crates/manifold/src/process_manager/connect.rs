@@ -1,38 +1,38 @@
 //! Connecting to a just-spawned local host and reading what it sends: the accept with its liveness poll and the failure
 //! text built from the host's log (`connect_host`), the per-tab log header, and the reader thread of one connection
-//! (`spawn_reader_thread`).
+//! (`spawn_reader_thread`), a tab's or a process's control link's.
 
 use super::*;
 
-/// Waits for a just-spawned same-machine host to connect, giving up early if
-/// it exits. On failure the child is killed and reaped, and the error says
-/// which way it failed: "exited with code N before connecting: <the last
-/// lines of its log since this spawn's header>", or "still running but did not connect within ...".
-/// A host that exited after writing an `manifold_view_protocol::HOST_FATAL` line (among
-/// those last lines) gets that line's reason alone, e.g. "CEF runtime doesn't support CEF API version ...".
-/// The log is the per-tab file the child writes its stdout and stderr to.
+/// Waits for a just-spawned same-machine host to connect, giving up early if it exits or its control link ends. It
+/// never kills: on failure it returns the error and the caller releases its `HostRef` (`HostProcess::kill_now`
+/// through `end_process`), so a joiner's failed accept leaves the siblings' process running. The error says which way
+/// it failed: "exited with code N before connecting: <the last lines of its log since this spawn's header>", or
+/// "still running but did not connect within ...". A host that exited after writing an
+/// `manifold_view_protocol::HOST_FATAL` line (among those last lines) gets that line's reason alone, e.g. "CEF runtime
+/// doesn't support CEF API version ...". The log is the one the process writes its stdout and stderr to
+/// (`HostProcess::log`).
 pub(super) fn connect_host(
     listeners: &transport::LocalListenerPair,
-    child: &mut Child,
-    log_path: &Path,
+    process: &HostProcess,
     timeout: Duration,
 ) -> std::io::Result<(LocalTransport, LocalTransport)> {
+    let log_path = process.log.as_path();
     let mut exited = None;
-    let result = transport::accept_local_pair_while(listeners, timeout, &mut || match child.try_wait() {
-        Ok(Some(status)) => {
+    let result = transport::accept_local_pair_while(listeners, timeout, &mut || match process.exit_status() {
+        Some(status) => {
             exited = Some(status);
             false
         }
-        _ => true,
+        // A crashing host closes its pipes before its process object is signalled: stop waiting at once.
+        None => !process.control_is_closed(),
     });
     let err = match result {
         Ok(pair) => return Ok(pair),
         Err(err) => err,
     };
     // It may have exited during the final poll interval, after the last check.
-    let exited = exited.or_else(|| child.try_wait().ok().flatten());
-    let _ = child.kill();
-    let _ = child.wait();
+    let exited = exited.or_else(|| process.exit_status());
     let message = match exited {
         Some(status) => {
             let mut lines = log_tail_lines(log_path, 5);
@@ -55,6 +55,10 @@ pub(super) fn connect_host(
         }
         None if err.kind() == std::io::ErrorKind::TimedOut => {
             format!("view-host is still running but did not connect within {timeout:?} (log: {})", log_path.display())
+        }
+        None if process.control_is_closed() => {
+            let tail = log_tail_lines(log_path, 3).join(" | ");
+            format!("view-host closed its control link before connecting (log: {}): {tail}", log_path.display())
         }
         None => return Err(err),
     };
@@ -119,6 +123,10 @@ pub(super) fn is_spawn_header(line: &str) -> bool {
 /// Frames go to `frame` (newest wins); everything else goes through an unbounded channel, so the reader never waits
 /// and an engine's pipe write always finishes (native hosting §1).
 ///
+/// `closed` is given for a process's control link: there is nothing to receive from it (the host sends nothing there
+/// after the handshake), so the reader keeps no channel (`None` is returned) and discards what it reads, and sets the
+/// flag on every way it can end: a failed or skewed version read, end of stream and a read error.
+///
 /// A WSL host's download paths are put in the app's terms here (`in_app_terms`), before anything stores, shows or
 /// reveals them.
 pub(super) fn spawn_reader_thread<S: std::io::Read + std::io::Write + Send + 'static>(
@@ -126,25 +134,31 @@ pub(super) fn spawn_reader_thread<S: std::io::Read + std::io::Write + Send + 'st
     frame: view_io::FrameSlot,
     runtime: HostRuntime,
     wake: view_io::Wake,
-) -> mpsc::Receiver<ViewToHost> {
+    closed: Option<Arc<std::sync::atomic::AtomicBool>>,
+) -> Option<mpsc::Receiver<ViewToHost>> {
     let (tx, rx) = mpsc::channel();
+    let (tx, rx) = if closed.is_some() { (None, None) } else { (Some(tx), Some(rx)) };
     std::thread::spawn(move || {
+        let _closed = SetOnDrop(closed);
+        let send = |msg: ViewToHost| -> bool {
+            let sent = tx.as_ref().is_none_or(|tx| tx.send(msg).is_ok());
+            wake();
+            sent
+        };
         let lost = || ViewToHost::Crashed { reason: "view-host connection lost".to_string() };
         let skew = match from_view.recv_version() {
             Ok(version) => {
                 manifold_view_protocol::Skew::between(Some(version), manifold_view_protocol::PROTOCOL_VERSION)
             }
             Err(_) => {
-                let _ = tx.send(lost());
-                wake();
+                send(lost());
                 return;
             }
         };
         if let Some(skew) = skew {
             eprintln!("{skew}");
             let reason = format!("{}{skew}", manifold_view_protocol::HOST_FATAL);
-            let _ = tx.send(ViewToHost::Crashed { reason });
-            wake();
+            send(ViewToHost::Crashed { reason });
             return;
         }
         while let Ok(msg) = from_view.recv::<ViewToHost>() {
@@ -172,18 +186,26 @@ pub(super) fn spawn_reader_thread<S: std::io::Read + std::io::Write + Send + 'st
                 }
                 // Fails once the tab is gone (its receiver dropped).
                 msg => {
-                    let sent = tx.send(in_app_terms(runtime, msg));
-                    wake();
-                    if sent.is_err() {
+                    if !send(in_app_terms(runtime, msg)) {
                         return;
                     }
                 }
             }
         }
-        let _ = tx.send(lost());
-        wake();
+        send(lost());
     });
     rx
+}
+
+/// Sets a control link's `closed` flag when its reader thread ends, however it ends (a panic included).
+struct SetOnDrop(Option<Arc<std::sync::atomic::AtomicBool>>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.0 {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 /// A host's message in the app's terms: a WSL host's download paths as Windows ones (`HostRuntime::app_path`), so the

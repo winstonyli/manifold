@@ -37,22 +37,28 @@ pub fn frame_path(name: &str, generation: u32) -> PathBuf {
     std::env::temp_dir().join(format!("manifold-frame-{name}-g{generation}.bin"))
 }
 
-/// Deletes every generation's frame file of `name` (errors ignored): the files named
-/// `manifold-frame-{name}-g<digits>.bin` exactly, so a name that starts with another's
-/// does not match. Only call once its view-host has exited and the caller's own
-/// mappings are dropped. Windows deletes a file another process still maps (measured,
-/// Windows 11 26200), so a call while a successor runs would take its file away.
-pub fn remove_frame_file(name: &str) {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+/// Deletes the generations' frame files of `name` that no process maps (`unused`; errors ignored): the files named
+/// `manifold-frame-{name}-g<digits>.bin` exactly, so a name that starts with another's does not match. Windows deletes
+/// a file another process still maps (measured, Windows 11 26200), which would take a live host's file away, so a
+/// file something maps is left alone: the caller's own mappings must be dropped first, and a mapped file left behind
+/// is the startup sweep's (`sweep_stale_frames_in`). Returns how many such files are still there (mapped, or not
+/// deletable), so a caller can retry while a host's exit unmaps them.
+pub fn remove_unused_frame_files(name: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return 0 };
     let prefix = format!("manifold-frame-{name}-g");
+    let mut left = 0;
     for entry in entries.flatten() {
         let file = entry.file_name();
         let Some(rest) = file.to_str().and_then(|f| f.strip_prefix(prefix.as_str())) else { continue };
         let Some(digits) = rest.strip_suffix(".bin") else { continue };
-        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-            let _ = std::fs::remove_file(entry.path());
+        if !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && !(unused(&entry.path()) && std::fs::remove_file(entry.path()).is_ok())
+        {
+            left += 1;
         }
     }
+    left
 }
 
 /// Deletes `manifold-frame-*.bin` files in `dir` last modified more than
@@ -305,7 +311,7 @@ mod tests {
         assert!(!unused(&frame_path(&name, 2)), "the resized file is locked");
         drop(second);
         assert!(unused(&frame_path(&name, 2)));
-        remove_frame_file(&name);
+        remove_unused_frame_files(&name);
     }
 
     #[test]
@@ -316,17 +322,29 @@ mod tests {
     }
 
     #[test]
-    fn remove_frame_file_deletes_every_generation_of_exactly_that_name() {
+    fn remove_unused_frame_files_deletes_every_unmapped_generation_of_exactly_that_name() {
         let name = format!("test-remove-frame-{}", std::process::id());
         let longer = format!("{name}-b");
         drop(SharedFrameBuffer::create(&name, 1, 4, 4).unwrap());
         drop(SharedFrameBuffer::create(&name, 2, 4, 4).unwrap());
         drop(SharedFrameBuffer::create(&longer, 1, 4, 4).unwrap());
-        remove_frame_file(&name);
+        remove_unused_frame_files(&name);
         assert!(!frame_path(&name, 1).exists() && !frame_path(&name, 2).exists());
         assert!(frame_path(&longer, 1).exists(), "a name that starts with another's is left alone");
-        remove_frame_file(&longer);
+        remove_unused_frame_files(&longer);
         assert!(!frame_path(&longer, 1).exists());
+    }
+
+    /// A file a process still maps stays (a live host's), and goes once nothing maps it.
+    #[test]
+    fn remove_unused_frame_files_leaves_a_mapped_file() {
+        let name = format!("test-remove-mapped-{}", std::process::id());
+        let mapped = SharedFrameBuffer::create(&name, 1, 4, 4).unwrap();
+        assert_eq!(remove_unused_frame_files(&name), 1);
+        assert!(frame_path(&name, 1).exists(), "mapped: kept");
+        drop(mapped);
+        assert_eq!(remove_unused_frame_files(&name), 0);
+        assert!(!frame_path(&name, 1).exists(), "unmapped: removed");
     }
 
     #[test]
@@ -337,7 +355,7 @@ mod tests {
         let err = SharedFrameBuffer::open_existing(frame_path(&name, 1), 8, 8).err().expect("size mismatch");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         drop(created);
-        remove_frame_file(&name);
+        remove_unused_frame_files(&name);
     }
 
     /// A resize is a new generation: it succeeds at once while a reader maps the old
@@ -355,7 +373,7 @@ mod tests {
         assert!(reader.as_slice().iter().all(|&b| b == 7), "the old frame is intact");
         assert!(SharedFrameBuffer::open_existing(frame_path(&name, 2), 2, 2).is_ok(), "the new file has the new size");
         drop((second, reader));
-        remove_frame_file(&name);
+        remove_unused_frame_files(&name);
     }
 
     /// The best and the median of `runs` (manifold-view-protocol cannot see `manifold::bench`).
@@ -440,6 +458,6 @@ mod tests {
             black_box(reader.as_slice().iter().fold(0u8, |a, &b| a ^ b));
         });
         drop((reader, buf));
-        remove_frame_file(&name);
+        remove_unused_frame_files(&name);
     }
 }

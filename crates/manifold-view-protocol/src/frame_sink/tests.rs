@@ -1,5 +1,5 @@
 use super::*;
-use crate::{frame_path, remove_frame_file, SharedFrameBuffer};
+use crate::{frame_path, remove_unused_frame_files, SharedFrameBuffer};
 
 fn frame(w: usize, h: usize, fill: u8) -> Vec<u8> {
     vec![fill; w * h * 4]
@@ -224,7 +224,7 @@ fn a_shared_sink_round_trips_through_the_frame_file() {
     assert_eq!(reader.as_slice(), &px[..]);
     drop(reader);
     drop(sink);
-    remove_frame_file(&id);
+    remove_unused_frame_files(&id);
 }
 
 fn generation_of(msg: Option<ViewToHost>) -> u32 {
@@ -251,7 +251,7 @@ fn generations_follow_the_size_and_old_files_go() {
     sink.set_visible(true);
     assert_eq!(generation_of(sink.take()), 2);
     drop(sink);
-    remove_frame_file(&id);
+    remove_unused_frame_files(&id);
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn a_resize_does_not_wait_for_a_reader() {
     let reader = SharedFrameBuffer::open_existing(frame_path(&id, 2), 4, 4).unwrap();
     assert_eq!(reader.as_slice(), &big[..]);
     drop((held, reader, sink));
-    remove_frame_file(&id);
+    remove_unused_frame_files(&id);
 }
 
 #[test]

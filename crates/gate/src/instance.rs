@@ -49,7 +49,9 @@ pub(crate) mod job {
     /// run goes on with `Drop` as the only cleanup.
     pub fn assign(child: &Child) {
         if let Some(job) = JOB.get_or_init(|| kill_on_close("gate job")) {
-            job.assign_child(child);
+            if let Err(e) = job.assign_child(child) {
+                eprintln!("gate job: child {} not assigned: {e}", child.id());
+            }
         }
     }
 }

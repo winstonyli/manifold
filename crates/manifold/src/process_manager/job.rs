@@ -50,7 +50,9 @@ static VIEW_JOB: std::sync::OnceLock<Option<manifold_view_protocol::job::Job>> =
 #[cfg(target_os = "windows")]
 pub(super) fn assign_to_view_job(child: &Child) {
     if let Some(job) = VIEW_JOB.get_or_init(|| manifold_view_protocol::job::kill_on_close("engine job")) {
-        job.assign_child(child);
+        if let Err(e) = job.assign_child(child) {
+            eprintln!("engine job: child {} not assigned: {e}", child.id());
+        }
     }
 }
 /// No kill-on-exit job off Windows: a view host sees the socket drop when manifold dies and shuts itself down

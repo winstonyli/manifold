@@ -1,14 +1,17 @@
 //! Ending a view host: `ViewTab::end` (what its drop does) and the reaper thread that, off the UI thread, takes the
-//! host's last cookie pull, sends `Shutdown`, waits for the host to exit and removes its frame file and cache folder.
+//! tab's last cookie pull, sends its `Shutdown`, releases its hold on the host process (`HostRef::release`, which ends
+//! the process once no tab holds it: `end_process`) and removes the tab's frame files.
 
+use super::host_process::HOST_EXIT_WAIT;
 use super::*;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-/// One budget per host, from its reaper's start: the last pull, the `Shutdown` flush and the exit wait all end by
-/// then (spec "Ending a host"; plan D6). A healthy host answers and exits at once, so it costs nothing.
-pub(super) const HOST_EXIT_WAIT: Duration = Duration::from_secs(2);
+/// How long the reaper waits for the tab's frame files to be unmapped, from the tab's `Shutdown`: the host unmaps them
+/// as its browser closes, which is quick. A file still mapped after it is left to the startup sweep
+/// (`sweep_frame_files`).
+const FRAME_FILE_WAIT: Duration = Duration::from_secs(1);
 
 /// What a reaper hands back once joined (`join_reapers`): the host's last pull, with the binding it merges through.
 pub(crate) struct Ended {
@@ -23,13 +26,11 @@ pub(super) static REAPERS: Mutex<Vec<JoinHandle<Ended>>> = Mutex::new(Vec::new()
 /// The parts of a `ViewTab` its reaper needs, taken out of fields that stay in place.
 pub(super) struct Ending {
     kind: ViewKind,
-    child: Option<Child>,
+    host: Option<HostRef>,
     writer: view_io::Writer,
     events_rx: mpsc::Receiver<ViewToHost>,
     frame_map: view_io::FrameMap,
     socket_id: String,
-    cache_dir: Option<PathBuf>,
-    profile_slot: Option<usize>,
     jar: Option<crate::jar::HostJar>,
     lease: Option<site_data::ProfileLease>,
     /// Read before anything is sent: a stuck host is neither pulled nor waited for.
@@ -40,13 +41,11 @@ impl Ending {
     fn take(tab: &mut ViewTab, stuck: bool) -> Ending {
         Ending {
             kind: tab.kind,
-            child: tab.child.take(),
+            host: tab.host.take(),
             writer: tab.writer.clone(),
             events_rx: std::mem::replace(&mut tab.events_rx, mpsc::channel().1),
             frame_map: std::mem::take(&mut tab.frame_map),
             socket_id: tab.socket_id.clone(),
-            cache_dir: tab.cache_dir.take(),
-            profile_slot: tab.profile_slot.take(),
             jar: tab.jar.take(),
             lease: tab.lease.take(),
             stuck,
@@ -60,36 +59,39 @@ impl Ending {
         Ending::take(tab, false)
     }
 
-    /// The thread body (module doc).
+    /// The thread body (module doc): the tab's last pull, its `Shutdown`, a kill of the process when the tab was stuck,
+    /// the release of its hold, then its frame files, and only then the lease comes back, so a successor sees a root
+    /// that its predecessor's process has let go of.
     fn run(mut self) -> Ended {
-        let deadline = Instant::now() + HOST_EXIT_WAIT;
+        let started = Instant::now();
         let last = match self.jar.take() {
             Some(host) if self.kind.desc().tags.has(Tag::Jars) && !self.stuck => {
                 self.writer.send(&HostToView::Pull { last: true });
-                self.last_pull(deadline).map(|json| (host, json))
+                self.last_pull(started + HOST_EXIT_WAIT).map(|json| (host, json))
             }
             _ => None,
         };
+        let shutdown = Instant::now();
         self.writer.shutdown();
         // A stuck host is not waited for: the kill below breaks its pipe, which ends the blocked write too (measured:
         // about 0.2 ms after the engine's end closes).
         if !self.stuck {
             self.writer.wait_finished(view_io::SHUTDOWN_FLUSH);
         }
-        if let Some(mut child) = self.child.take() {
-            // A TCP host behind `wsl.exe` must exit on its own: killing the relay orphans the whole Linux-side tree
-            // (fish, xvfb-run, Xvfb, the host), which `Shutdown` ends cleanly. Local hosts exit as fast.
-            if self.stuck || !exited_by(&mut child, deadline) {
-                let _ = child.kill();
+        if let Some(host) = self.host.take() {
+            if self.stuck {
+                host.process().kill_now();
             }
-            let _ = child.wait();
+            host.release();
         }
-        // The host has exited, so its frame file is no longer mapped by it; ours is dropped first. Each spawn names
-        // its frame files by a fresh `socket_id`, so this never takes a successor's file.
+        // Ours is unmapped first; the host's mapping goes with its browser or process. Each tab names its files by its own
+        // `socket_id`, so this never takes a sibling's. A file still mapped after `FRAME_FILE_WAIT` is the startup
+        // sweep's.
         self.frame_map.clear();
-        manifold_view_protocol::remove_frame_file(&self.socket_id);
-        if let Some(dir) = self.cache_dir.take() {
-            remove_cache_dir(dir, self.profile_slot.take());
+        while manifold_view_protocol::remove_unused_frame_files(&self.socket_id) > 0
+            && shutdown.elapsed() < FRAME_FILE_WAIT
+        {
+            std::thread::sleep(Duration::from_millis(20));
         }
         Ended { last, lease: self.lease.take() }
     }
@@ -107,28 +109,6 @@ impl Ending {
     }
 }
 
-/// A reaper that never ran (its thread could not start) still kills its host rather than leaving it running.
-impl Drop for Ending {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Whether `child` exits by `deadline`. `std` has no timed wait, so it looks every 20 ms.
-fn exited_by(child: &mut Child, deadline: Instant) -> bool {
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Err(_) => return false,
-            Ok(None) if Instant::now() >= deadline => return false,
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-        }
-    }
-}
-
 /// Starts `e`'s reaper (`Ending::run`).
 pub(super) fn spawn(e: Ending) -> std::io::Result<JoinHandle<Ended>> {
     std::thread::Builder::new().name("host reaper".into()).spawn(move || e.run())
@@ -136,7 +116,7 @@ pub(super) fn spawn(e: Ending) -> std::io::Result<JoinHandle<Ended>> {
 
 impl ViewTab {
     /// Ends the host: a reaper thread pulls, shuts it down and waits for it (module doc), so the UI thread never
-    /// waits. Drop calls it; a second call (or the drop after a quit's `end`) does nothing. A tab with no child (a
+    /// waits. Drop calls it; a second call (or the drop after a quit's `end`) does nothing. A tab with no process (a
     /// `fake_fed` fake) only gets `Shutdown`.
     pub(crate) fn end(&mut self) {
         if std::mem::replace(&mut self.ended, true) {
@@ -147,19 +127,19 @@ impl ViewTab {
         if let Some(lease) = &mut self.lease {
             lease.end();
         }
-        if self.child.is_none() {
+        if self.host.is_none() {
             self.writer.shutdown();
             return;
         }
         let label = self.kind.desc().label;
         match spawn(Ending::take(self, stuck)) {
             Ok(reaper) => REAPERS.lock().unwrap_or_else(|e| e.into_inner()).push(reaper),
-            // Out of threads: the unstarted reaper's drop killed the host (`Drop for Ending`).
-            Err(e) => eprintln!("couldn't start the {label} host reaper ({e}); killed the host"),
+            // Out of threads: the unstarted reaper's drop released the host (`HostRef`'s `Drop`), here on the UI thread.
+            Err(e) => eprintln!("couldn't start the {label} host reaper ({e}); released the host"),
         }
     }
 
-    /// `end` on a childless tab, with what its reaper would have handed back.
+    /// `end` on a tab with no process, with what its reaper would have handed back.
     #[cfg(test)]
     pub(crate) fn end_for_test(&mut self) -> Ended {
         self.end();
@@ -174,7 +154,7 @@ impl Drop for ViewTab {
 }
 
 /// Joins the reapers: with `all` false only those already finished (`about_to_wait`), with `all` true every one
-/// (quit; they run in parallel, so this is one shared `HOST_EXIT_WAIT` at most). A reaper that panicked is logged.
+/// (quit; they run in parallel, so this is one reaper's worst case at most). A reaper that panicked is logged.
 pub(crate) fn join_reapers(all: bool) -> Vec<Ended> {
     let joining: Vec<JoinHandle<Ended>> = {
         let mut list = REAPERS.lock().unwrap_or_else(|e| e.into_inner());

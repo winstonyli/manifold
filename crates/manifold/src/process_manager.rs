@@ -51,6 +51,10 @@ pub(crate) struct ViewDesc {
     pub(crate) tags: TagSet,
     /// How the host reaches manifold.
     pub(crate) link: runtime::HostLink,
+    /// The process has a control link besides each tab's own connection: one process-level pipe pair, named by the
+    /// spawn's `ENV_SOCKET_ID`, on which the app sends `OpenBrowser` per tab and the process `Shutdown`, and each
+    /// browser dials its own pair (`HostSpawn::socket_id`). True for CEF only.
+    pub(crate) control_link: bool,
     /// May be a fresh profile's starting engine (`platform_default_view_kind`): not an opt-in download, nor one
     /// that needs setup first.
     pub(crate) starting_default: bool,
@@ -102,6 +106,7 @@ impl ViewKind {
                 label: "Servo",
                 tags: TagSet::of(&[Tag::Servo]),
                 link: HostLink::PipesShm,
+                control_link: false,
                 starting_default: true,
                 missing_system_libs: crate::view_install::state::missing_vc_runtime,
                 download_note: "",
@@ -125,6 +130,7 @@ impl ViewKind {
                 label: "Blink (CEF)",
                 tags: TagSet::of(&[Tag::Blink, Tag::Bgra, Tag::Jars, Tag::DevTools, Tag::Find]),
                 link: HostLink::PipesShm,
+                control_link: true,
                 starting_default: false,
                 missing_system_libs: crate::view_install::state::missing_cef_libs,
                 download_note: "",
@@ -148,6 +154,7 @@ impl ViewKind {
                 tags: TagSet::of(&[Tag::WebKit, Tag::Find]),
                 // TCP because nothing else crosses the WSL boundary.
                 link: HostLink::Tcp,
+                control_link: false,
                 starting_default: false,
                 missing_system_libs: Vec::new,
                 download_note: "
@@ -174,6 +181,7 @@ Not included: WebKit runs inside WSL, which needs a distro named Ubuntu with xvf
                 label: "WebView2",
                 tags: TagSet::of(&[Tag::Blink, Tag::Bgra, Tag::Jars, Tag::DevTools, Tag::Find]),
                 link: HostLink::PipesShm,
+                control_link: false,
                 starting_default: true,
                 missing_system_libs: Vec::new,
                 download_note: "",
@@ -239,13 +247,9 @@ pub struct ViewTab {
     frame: view_io::FrameSlot,
     /// The mapping of the engine's current frame file (`view_io::FrameMap`), used by `frame_pixels`.
     frame_map: view_io::FrameMap,
-    /// `None` once `Drop` has handed it to its reaper thread.
-    child: Option<Child>,
-    /// A directory only this host uses, deleted on drop: CEF's `root_cache_path`, or WebView2's named profile
-    /// (`webview2_profile_dir`).
-    cache_dir: Option<PathBuf>,
-    /// A WebView2 host's profile slot (`claim_webview2_slot`), freed once `cache_dir` is gone.
-    profile_slot: Option<usize>,
+    /// The process behind this tab; `None` only for a test fake (`end` then only shuts the writer). The reaper takes
+    /// it (`Ending`) and releases it, which ends the process once no tab holds it.
+    host: Option<HostRef>,
     /// The visibility last sent (`set_visible`); `true` at first, as every host starts.
     shown: bool,
     /// Whether the loaded page's frames have settled into the one its card keeps (`App::tab_visible`).
@@ -352,9 +356,7 @@ impl ViewTab {
             events_rx,
             frame: view_io::FrameSlot::default(),
             frame_map: view_io::FrameMap::default(),
-            child: None,
-            cache_dir: None,
-            profile_slot: None,
+            host: None,
             shown: true,
             first_frame: FirstFrame::Waiting,
             settings: HostSettings::default(),
@@ -612,7 +614,7 @@ pub(crate) struct HostSpawn {
 static SOCKET_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A socket id no other spawn of this process uses, `{tab_id}-{pid}-{n}`: a respawn never waits on its
-/// predecessor's pipe, and a frame-file removal by the bare tab id never matches it (`remove_frame_file`).
+/// predecessor's pipe, and a frame-file removal by the bare tab id never matches it (`remove_unused_frame_files`).
 pub(crate) fn fresh_socket_id(tab_id: NodeId) -> String {
     let n = SOCKET_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{tab_id}-{}-{n}", std::process::id())
@@ -659,14 +661,17 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         return Ok(spawn_webkit_tab(runtime, tab_id, &spawn.initial_url, &spawn.settings, spawn.wake)?);
     }
 
-    let listeners = transport::listen_local_pair(&spawn.socket_id)?;
+    // The pair the child dials first, named by `ENV_SOCKET_ID`: the tab's own, or for a control-link engine the
+    // process's control pair, after which the tab's own pair is opened with `OpenBrowser`.
+    let control_id = desc.control_link.then(|| fresh_socket_id(tab_id));
+    let first_id = control_id.clone().unwrap_or_else(|| spawn.socket_id.clone());
+    let first_listeners = transport::listen_local_pair(&first_id)?;
     let (stdout_file, stderr_file) = per_tab_log_files(tab_id)?;
     let prepared = (desc.prepare)(&mut spawn)?;
 
     let mut command = Command::new(&prepared.exe);
     command
-        .env(host_env::ENV_SOCKET_ID, &spawn.socket_id)
-        .env(host_env::ENV_INITIAL_URL, &spawn.initial_url)
+        .env(host_env::ENV_SOCKET_ID, &first_id)
         // A host never reads manifold's stdin (the debug-command pipe); `wsl.exe` would, and take commands from it.
         .stdin(Stdio::null())
         .stdout(stdout_file)
@@ -675,16 +680,19 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
     if let Some(owner) = spawn.owner_hwnd {
         command.env(host_env::ENV_OWNER_HWND, owner.to_string());
     }
-    // Jar engines wait for the jar (`Seed`, sent when the tab lands: `seed_landed_host`) before their first
-    // navigation.
-    if desc.tags.has(Tag::Jars) {
-        command.env(host_env::ENV_AWAIT_COOKIES, "1");
+    if !desc.control_link {
+        command.env(host_env::ENV_INITIAL_URL, &spawn.initial_url);
+        // Jar engines wait for the jar (`Seed`, sent when the tab lands: `seed_landed_host`) before their first
+        // navigation. A control-link host waits per browser instead (`OpenBrowser`, then its `Seed`).
+        if desc.tags.has(Tag::Jars) {
+            command.env(host_env::ENV_AWAIT_COOKIES, "1");
+        }
     }
     for (key, value) in &prepared.env {
         command.env(key, value);
     }
     let spawned = if prepared.fresh { embedded_host::spawn_fresh(&mut command) } else { command.spawn() };
-    let mut child = match spawned {
+    let child = match spawned {
         Ok(child) => child,
         Err(e) => {
             if let Some(n) = prepared.profile_slot {
@@ -695,30 +703,51 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
     };
     assign_to_view_job(&child);
     let Prepared { cache_dir, profile_slot, lease, .. } = prepared;
+    let mut process = HostProcess::new(child, per_tab_log_path(tab_id), cache_dir, profile_slot);
+    // On Windows a control-link process gets a job of the app's own for its whole tree (`HostProcess::tree`); without
+    // it a restart on its root is no longer safe, so a process that cannot have one is a failed start.
+    #[cfg(windows)]
+    if desc.control_link {
+        if let Err(e) = process.make_tree() {
+            end_process(process);
+            return Err(e.into());
+        }
+    }
+    // From here every exit releases the process: a `?` drops `host`, which ends it (`end_process`).
+    let mut host = HostRef::new(process);
 
-    // The child connects to both sockets right after spawning — bounded by
-    // LOCAL_CONNECT_TIMEOUT rather than an unbounded accept() (see its own
-    // doc comment, and accept_remote's, for why an unbounded wait here would
-    // strand the tab on its "starting" card; this runs on a spawn worker
-    // thread (`App::spawn_tab_async`), not the UI thread). On timeout (or the child crashing/exiting
-    // before connecting, e.g. missing runtime DLLs), kill it explicitly —
-    // `Child`'s own `Drop` does not, so leaving this `?` to just propagate
-    // would leak the process. Same cleanup `spawn_webkit_tab`'s own accept-timeout path
-    // already does. `connect_host` does the kill, stops waiting as soon as
-    // the child exits, and names its exit code and last log lines.
-    let (to_view, from_view) =
-        match connect_host(&listeners, &mut child, &per_tab_log_path(tab_id), LOCAL_CONNECT_TIMEOUT) {
-            Ok(pair) => pair,
-            Err(e) => {
-                if let Some(dir) = cache_dir {
-                    remove_cache_dir(dir, profile_slot);
-                }
-                return Err(e.into());
-            }
-        };
+    // The child connects to its sockets right after spawning -- bounded by LOCAL_CONNECT_TIMEOUT rather than an
+    // unbounded accept() (see its own doc comment, and accept_remote's, for why an unbounded wait here would strand the
+    // tab on its "starting" card; this runs on a spawn worker thread (`App::spawn_tab_async`), not the UI thread). On
+    // timeout, or the host crashing or exiting before connecting (e.g. missing runtime DLLs), `connect_host` returns
+    // its error naming the exit code and last log lines, and dropping `host` ends the process. Same cleanup
+    // `spawn_webkit_tab`'s own accept-timeout path does.
+    let (to_view, from_view) = if let Some(control_id) = &control_id {
+        let (to_host, from_host) = connect_host(&first_listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?;
+        let closed = Arc::clone(&host.process().control_closed);
+        // Nothing comes back on the control link: its reader only notes when it ends.
+        spawn_reader_thread(
+            from_host,
+            view_io::FrameSlot::default(),
+            HostRuntime::Native,
+            Arc::new(|| {}),
+            Some(closed),
+        );
+        let control = view_io::Writer::spawn(to_host, &format!("engine control writer {control_id}"));
+        let tab_listeners = transport::listen_local_pair(&spawn.socket_id)?;
+        control.send(&HostToView::OpenBrowser {
+            socket_id: spawn.socket_id.clone(),
+            initial_url: spawn.initial_url.clone(),
+        });
+        host.process_mut().expect("the process is held by this spawn alone").control = Some(control);
+        connect_host(&tab_listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?
+    } else {
+        connect_host(&first_listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?
+    };
     let frame = view_io::FrameSlot::default();
     // A pipe-linked host runs natively (`runtime::tests::a_wsl_host_speaks_tcp`).
-    let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), HostRuntime::Native, spawn.wake);
+    let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), HostRuntime::Native, spawn.wake, None)
+        .expect("a tab's reader keeps its channel");
 
     let writer = view_io::Writer::spawn(to_view, &format!("engine writer {}", spawn.socket_id));
     let frame_map = view_io::FrameMap::default();
@@ -729,9 +758,7 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         events_rx,
         frame,
         frame_map,
-        child: Some(child),
-        cache_dir,
-        profile_slot,
+        host: Some(host),
         shown: true,
         first_frame: FirstFrame::Waiting,
         settings: spawn.settings,
@@ -755,6 +782,8 @@ use connect::{connect_host, spawn_header, spawn_reader_thread};
 use connect::{host_fatal, in_app_terms, log_tail_lines};
 mod first_frame;
 pub(crate) use first_frame::FirstFrame;
+mod host_process;
+use host_process::{end_process, HostProcess, HostRef};
 mod job;
 mod prepare;
 pub(crate) use prepare::Prepared;

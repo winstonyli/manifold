@@ -5,14 +5,17 @@
 //! browser processes its engine starts, which join the job as they are created, die with the host (the WebView2 host
 //! makes none: its folder's browser serves sibling hosts, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md`
 //! D9). `assign_self`
-//! keeps its job open until the process ends, so the host's own exit code survives.
+//! keeps its job open until the process ends, so the host's own exit code survives. A holder that must end a whole tree
+//! now and know it is gone (`terminate`, then `active_processes` until zero) keeps the job open and polls.
 
+use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::process::Child;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -60,11 +63,10 @@ pub fn kill_on_close(label: &str) -> Option<Job> {
 }
 
 impl Job {
-    /// Puts a just-spawned child in the job. A failure (say the child already exited) is said on stderr and nothing
-    /// else changes: that child just won't die with the job.
-    pub fn assign_child(&self, child: &Child) {
-        let who = format!("child {}", child.id());
-        self.assign(child.as_raw_handle() as HANDLE, &who);
+    /// Puts a just-spawned child in the job. An error (say the child already exited) leaves the child outside it: the
+    /// caller decides whether that fails its start or is only said on stderr.
+    pub fn assign_child(&self, child: &Child) -> io::Result<()> {
+        self.assign(child.as_raw_handle() as HANDLE)
     }
 
     /// Puts this process in the job, and with it every process it starts from then on, and keeps the job open until
@@ -74,15 +76,49 @@ impl Job {
     pub fn assign_self(self) {
         // SAFETY: returns the current process's pseudo-handle, which needs no closing.
         let process = unsafe { GetCurrentProcess() };
-        self.assign(process, "this process");
+        if let Err(e) = self.assign(process) {
+            eprintln!("{}: this process not assigned: {e}", self.label);
+        }
         std::mem::forget(self);
     }
 
-    fn assign(&self, process: HANDLE, who: &str) {
+    fn assign(&self, process: HANDLE) -> io::Result<()> {
         // SAFETY: both handles are live for the duration of the call.
         if unsafe { AssignProcessToJobObject(self.handle, process) } == 0 {
-            eprintln!("{}: {who} not assigned: {}", self.label, std::io::Error::last_os_error());
+            return Err(io::Error::last_os_error());
         }
+        Ok(())
+    }
+
+    /// Ends every process in the job now (exit code 1), without waiting for them to go: a terminated process exits
+    /// within milliseconds, and `active_processes` says when none is left. The job stays open and usable.
+    pub fn terminate(&self) {
+        // SAFETY: `handle` is this job's own open handle.
+        if unsafe { TerminateJobObject(self.handle, 1) } == 0 {
+            eprintln!("{}: terminate failed: {}", self.label, io::Error::last_os_error());
+        }
+    }
+
+    /// How many processes are in the job and still running (`JobObjectBasicAccountingInformation`); 0 for a job no
+    /// process joined, and when it cannot be read. Never waits: a caller that waits for zero polls it.
+    pub fn active_processes(&self) -> u32 {
+        // SAFETY: the struct is plain integers; all zeros is a valid value.
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `handle` is a live job handle, and `info` is the struct this information class names, with its size.
+        let read = unsafe {
+            QueryInformationJobObject(
+                self.handle,
+                JobObjectBasicAccountingInformation,
+                std::ptr::from_mut(&mut info).cast(),
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            eprintln!("{}: active processes not read: {}", self.label, io::Error::last_os_error());
+            return 0;
+        }
+        info.ActiveProcesses
     }
 }
 
@@ -140,7 +176,7 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn ping");
-        job.assign_child(&child);
+        job.assign_child(&child).expect("assign ping");
         drop(job);
         let deadline = Instant::now() + Duration::from_secs(10);
         let exited = loop {

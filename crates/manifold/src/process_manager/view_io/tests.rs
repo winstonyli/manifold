@@ -369,7 +369,7 @@ fn the_frame_map_reuses_reopens_and_retries() {
     first.as_mut_slice().fill(7);
     assert_eq!(map.pixels(&id, 1, 2, 2).unwrap(), &[7; 16][..]);
     // Reused: the file is gone, the mapping answers.
-    manifold_view_protocol::remove_frame_file(&id);
+    manifold_view_protocol::remove_unused_frame_files(&id);
     assert_eq!(map.pixels(&id, 1, 2, 2).unwrap(), &[7; 16][..]);
     // A new generation reopens.
     let mut second = SharedFrameBuffer::create(&id, 2, 2, 2).unwrap();
@@ -377,14 +377,16 @@ fn the_frame_map_reuses_reopens_and_retries() {
     assert_eq!(map.pixels(&id, 2, 2, 2).unwrap(), &[9; 16][..]);
     // A failed open leaves the cache empty (generation 2 is not served again), and the next call retries.
     assert!(map.pixels(&id, 3, 2, 2).is_err());
-    manifold_view_protocol::remove_frame_file(&id);
+    // The file of a generation goes only once nothing maps it: the writer's buffer is the last holder here.
+    drop(second);
+    manifold_view_protocol::remove_unused_frame_files(&id);
     assert!(map.pixels(&id, 2, 2, 2).is_err(), "the failed open dropped the old mapping");
     let mut third = SharedFrameBuffer::create(&id, 3, 2, 2).unwrap();
     third.as_mut_slice().fill(5);
     assert_eq!(map.pixels(&id, 3, 2, 2).unwrap(), &[5; 16][..]);
     map.clear();
-    drop((first, second, third));
-    manifold_view_protocol::remove_frame_file(&id);
+    drop((first, third));
+    manifold_view_protocol::remove_unused_frame_files(&id);
 }
 
 #[test]

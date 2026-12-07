@@ -77,7 +77,7 @@ impl FrameMap {
         Ok(self.mapped.as_ref().map(|m| m.1.as_slice()).unwrap_or_default())
     }
 
-    /// Unmaps the file (before `remove_frame_file`).
+    /// Unmaps the file (before `remove_unused_frame_files`).
     pub(crate) fn clear(&mut self) {
         self.mapped = None;
     }

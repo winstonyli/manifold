@@ -28,7 +28,7 @@ pub(super) fn prepare_plain(spawn: &mut HostSpawn) -> Result<Prepared, SpawnErro
     })
 }
 
-/// CEF: the host runs from a copy beside the runtime it loads (`host_home`), and each host gets its own throwaway
+/// CEF: the host runs from a copy beside the runtime it loads (`host_home`), and each host process gets its own throwaway
 /// cache dir, so CEF tabs don't share cookies or logins and keep none across a restart (see manifold-view-cef's
 /// main.rs for why they can't share one).
 pub(super) fn prepare_cef(spawn: &mut HostSpawn) -> Result<Prepared, SpawnError> {
