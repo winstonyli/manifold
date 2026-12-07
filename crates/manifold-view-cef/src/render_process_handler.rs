@@ -86,86 +86,86 @@ wrap_render_process_handler! {
                 return 0;
             };
             let name = CefString::from(&message.name()).to_string();
-            if name == CHECK_AUDIO_PLAYING {
-                if let Some(mut reply) = process_message_create(Some(&AUDIO_PLAYING_RESULT.into())) {
-                    if let Some(args) = reply.argument_list() {
-                        let playing = frame.v8_context().is_some_and(|context| eval_audio_playing(&context));
-                        args.set_bool(0, playing as i32);
-                    }
-                    frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
-                }
-                return 1;
-            }
-            if name == CHECK_PAGE_STATE {
-                // Only reply when the eval produced text: silence means "could not tell".
-                let leave_guard = message.argument_list().is_some_and(|args| args.bool(0) != 0);
-                let text = frame.v8_context().and_then(|context| {
-                    context.enter();
-                    let text = eval_string(&context, &manifold_view_protocol::page_state_script(leave_guard));
-                    context.exit();
-                    text
-                });
-                if let Some(text) = text {
-                    if let Some(mut reply) = process_message_create(Some(&PAGE_STATE_RESULT.into())) {
-                        if let Some(args) = reply.argument_list() {
-                            args.set_string(0, Some(&text.as_str().into()));
-                        }
-                        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
-                    }
-                }
-                return 1;
-            }
-            if name == CHECK_PAGE_TEXT {
-                // Only reply when the eval produced text: a null (not a text page) or a failed eval stays silent.
-                let text = frame.v8_context().and_then(|context| {
-                    context.enter();
-                    let text = eval_string(&context, manifold_view_protocol::PAGE_TEXT_SCRIPT);
-                    context.exit();
-                    text
-                });
-                if let Some(text) = text {
-                    if let Some(mut reply) = process_message_create(Some(&PAGE_TEXT_RESULT.into())) {
-                        if let Some(args) = reply.argument_list() {
-                            args.set_string(0, Some(&text.as_str().into()));
-                        }
-                        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
-                    }
-                }
-                return 1;
-            }
-            if name != CHECK_JSON_BODY {
+            let Some((_, answer)) = REQUESTS.iter().find(|(request, _)| *request == name) else {
                 return 0;
-            }
-
-            // Only reply for an actual outcome -- a missing/unreadable
-            // `document.contentType` needs no reply at all (unlike the
-            // other three engines, which always forward whatever
-            // content-type string they got -- CEF's own `eval` can
-            // genuinely come back empty if the V8 context isn't in a state
-            // to run it, which isn't "this page has no content-type", so
-            // treating that as silence rather than an empty-string report
-            // is deliberate here).
-            match frame.v8_context().map(|context| eval_page_kind(&context)) {
-                Some(Some(PageKind::Json(body))) => {
-                    if let Some(mut reply) = process_message_create(Some(&JSON_BODY_RESULT.into())) {
-                        if let Some(args) = reply.argument_list() {
-                            args.set_string(0, Some(&body.as_str().into()));
-                        }
-                        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
-                    }
-                }
-                Some(Some(PageKind::Other(content_type))) => {
-                    if let Some(mut reply) = process_message_create(Some(&REDIRECT_RESULT.into())) {
-                        if let Some(args) = reply.argument_list() {
-                            args.set_string(0, Some(&content_type.as_str().into()));
-                        }
-                        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
-                    }
-                }
-                _ => {}
-            }
+            };
+            answer(frame, message);
             1
         }
+    }
+}
+
+/// Answers one request on the frame it was sent to.
+type Answer = fn(&mut Frame, &mut ProcessMessage);
+
+/// The browser process's requests the renderer answers, by message name: one place to add a request.
+const REQUESTS: &[(&str, Answer)] = &[
+    (CHECK_AUDIO_PLAYING, answer_audio_playing),
+    (CHECK_PAGE_STATE, answer_page_state),
+    (CHECK_PAGE_TEXT, answer_page_text),
+    (CHECK_JSON_BODY, answer_page_kind),
+];
+
+/// Sends `frame`'s browser process a message named `name` whose one argument is `text`.
+fn reply_string(frame: &mut Frame, name: &str, text: &str) {
+    if let Some(mut reply) = process_message_create(Some(&name.into())) {
+        if let Some(args) = reply.argument_list() {
+            args.set_string(0, Some(&text.into()));
+        }
+        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
+    }
+}
+
+fn answer_audio_playing(frame: &mut Frame, _message: &mut ProcessMessage) {
+    if let Some(mut reply) = process_message_create(Some(&AUDIO_PLAYING_RESULT.into())) {
+        if let Some(args) = reply.argument_list() {
+            let playing = frame.v8_context().is_some_and(|context| eval_audio_playing(&context));
+            args.set_bool(0, playing as i32);
+        }
+        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
+    }
+}
+
+fn answer_page_state(frame: &mut Frame, message: &mut ProcessMessage) {
+    // Only reply when the eval produced text: silence means "could not tell".
+    let leave_guard = message.argument_list().is_some_and(|args| args.bool(0) != 0);
+    let text = frame.v8_context().and_then(|context| {
+        context.enter();
+        let text = eval_string(&context, &manifold_view_protocol::page_state_script(leave_guard));
+        context.exit();
+        text
+    });
+    if let Some(text) = text {
+        reply_string(frame, PAGE_STATE_RESULT, &text);
+    }
+}
+
+fn answer_page_text(frame: &mut Frame, _message: &mut ProcessMessage) {
+    // Only reply when the eval produced text: a null (not a text page) or a failed eval stays silent.
+    let text = frame.v8_context().and_then(|context| {
+        context.enter();
+        let text = eval_string(&context, manifold_view_protocol::PAGE_TEXT_SCRIPT);
+        context.exit();
+        text
+    });
+    if let Some(text) = text {
+        reply_string(frame, PAGE_TEXT_RESULT, &text);
+    }
+}
+
+fn answer_page_kind(frame: &mut Frame, _message: &mut ProcessMessage) {
+    // Only reply for an actual outcome -- a missing/unreadable
+    // `document.contentType` needs no reply at all (unlike the
+    // other three engines, which always forward whatever
+    // content-type string they got -- CEF's own `eval` can
+    // genuinely come back empty if the V8 context isn't in a state
+    // to run it, which isn't "this page has no content-type", so
+    // treating that as silence rather than an empty-string report
+    // is deliberate here).
+    match frame.v8_context().map(|context| eval_page_kind(&context)) {
+        Some(Some(PageKind::Json(body))) => reply_string(frame, JSON_BODY_RESULT, &body),
+        Some(Some(PageKind::Other(content_type))) => reply_string(frame, REDIRECT_RESULT, &content_type),
+        _ => {}
     }
 }
 
@@ -288,4 +288,17 @@ fn eval_string(context: &V8Context, code: &str) -> Option<String> {
         return None;
     }
     retval.map(|v| CefString::from(&v.string_value()).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_request_name_is_answered_by_one_function() {
+        let mut names: Vec<&str> = REQUESTS.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), REQUESTS.len());
+    }
 }
