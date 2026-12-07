@@ -98,11 +98,52 @@ mod cookie_message_tests {
 
     #[test]
     fn seed_body_round_trips_and_ignores_unknown_fields() {
-        let body = SeedBody { replace: true, cookies: vec!["c".to_owned()] };
+        let body = SeedBody { replace: true, cookies: vec!["c".to_owned()], storage: None };
         let back: SeedBody<String> = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
         assert!(back.replace && back.cookies == ["c"]);
-        let later: SeedBody<String> = serde_json::from_str(r#"{"replace":false,"cookies":[],"storage":{}}"#).unwrap();
+        let later: SeedBody<String> = serde_json::from_str(r#"{"replace":false,"cookies":[],"future":{}}"#).unwrap();
         assert!(!later.replace && later.cookies.is_empty());
+    }
+
+    #[test]
+    fn seed_body_storage_is_optional() {
+        let old: SeedBody<String> = serde_json::from_str(r#"{"replace":false,"cookies":[]}"#).unwrap();
+        assert!(old.storage.is_none(), "a body without storage parses");
+        let body = SeedBody::<String> { replace: false, cookies: vec![], storage: None };
+        assert!(!serde_json::to_string(&body).unwrap().contains("storage"), "absent storage is not written");
+        let storage =
+            StorageBody { origin: "https://a.test".into(), local: None, session: vec![["k".into(), "v".into()]] };
+        let body = SeedBody::<String> { replace: true, cookies: vec![], storage: Some(storage.clone()) };
+        let back: SeedBody<String> = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
+        assert!(back.storage == Some(storage));
+    }
+
+    #[test]
+    fn pulled_body_round_trips_storage_and_omits_it_when_absent() {
+        let storage =
+            StorageBody { origin: "https://a.test".into(), local: None, session: vec![["k".into(), "v".into()]] };
+        let json =
+            serde_json::to_string(&PulledBody::<String> { cookies: vec!["c".into()], storage: Some(storage.clone()) })
+                .unwrap();
+        assert!(!json.contains("local"), "local: None is left out: {}", json.len());
+        let back: PulledBody<String> = serde_json::from_str(&json).unwrap();
+        assert!(back.cookies == ["c"] && back.storage == Some(storage));
+        let with_local = StorageBody { origin: "https://a.test".into(), local: Some(vec![]), session: vec![] };
+        let json = serde_json::to_string(&PulledBody::<String> { cookies: vec![], storage: Some(with_local.clone()) })
+            .unwrap();
+        let back: PulledBody<String> = serde_json::from_str(&json).unwrap();
+        assert!(back.storage.is_some_and(|s| s.local == Some(vec![])), "an empty local list is kept, not None");
+        let bare: PulledBody<String> = serde_json::from_str(r#"{"cookies":[]}"#).unwrap();
+        assert!(bare.cookies.is_empty() && bare.storage.is_none());
+        assert!(!serde_json::to_string(&bare).unwrap().contains("storage"));
+    }
+
+    #[test]
+    fn open_browser_round_trips() {
+        assert!(matches!(
+            round_trip(&HostToView::OpenBrowser { socket_id: "s1".into(), initial_url: "https://a.test".into() }),
+            HostToView::OpenBrowser { socket_id, initial_url } if socket_id == "s1" && initial_url == "https://a.test"
+        ));
     }
 
     #[test]
@@ -281,10 +322,10 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 17;
+    const RECORDED_FOR_VERSION: u32 = 18;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x7eb7_feb1_75ff_99d7;
-    const HOST_TO_VIEW_VARIANTS: usize = 24;
+    const RECORDED_FINGERPRINT: u64 = 0x5595_6570_834b_4e5a;
+    const HOST_TO_VIEW_VARIANTS: usize = 25;
     const VIEW_TO_HOST_VARIANTS: usize = 23;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
@@ -318,6 +359,7 @@ mod wire_shape_tests {
             HostToView::QueryPageText => 21,
             HostToView::Answer { .. } => 22,
             HostToView::ForegroundToApp => 23,
+            HostToView::OpenBrowser { .. } => 24,
         }
     }
 
@@ -448,6 +490,7 @@ mod wire_shape_tests {
             HostToView::QueryPageText,
             HostToView::Answer { id: 3, answer: Answer::Text("typed".into()) },
             HostToView::ForegroundToApp,
+            HostToView::OpenBrowser { socket_id: "s1".into(), initial_url: "https://example.com".into() },
         ]
     }
 

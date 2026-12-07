@@ -1,10 +1,10 @@
-//! Seating spawns on persistent WebView2 profiles (spec "One folder per jar generation"; plan D5, D8): the first host
+//! Seating spawns on persistent profiles (spec "One folder per jar generation"; plan D5, D8): the first host
 //! of an idle profile seeds it from the jar (replacing or merging, `site_data::Seed`); spawns that arrive before it has (`Seeded`) wait, then
 //! join it; a spawn onto a profile whose last host is still ending waits for it to end, then is its first.
 
 use super::*;
 use crate::jar::ProfileKey;
-use crate::process_manager::site_data::{Claim, PersistentProfile};
+use crate::process_manager::site_data::{Claim, PersistentProfile, ProfileId};
 use std::collections::VecDeque;
 
 /// One persistent profile's seating while its first host has not seeded, or while its spawns wait for an ending
@@ -34,20 +34,20 @@ impl App {
         ephemeral: bool,
     ) -> Option<(TabSpawn, Option<PersistentProfile>)> {
         let persistent = self.cookies.site.persists(spawn.kind, key, ephemeral);
-        if let Some(seating) = persistent.and_then(|key| self.spawns.seating.get_mut(&key)) {
+        if let Some(seating) = persistent.and_then(|id| self.spawns.seating.get_mut(&id)) {
             seating.waiting.push_back(spawn);
             return None;
         }
         match (self.cookies.site.claim(spawn.kind, key, ephemeral), persistent) {
-            (Claim::Seat(profile), Some(key)) => {
+            (Claim::Seat(profile), Some(id)) => {
                 if profile.lease.seed != crate::process_manager::site_data::Seed::Join {
-                    self.spawns.seating.insert(key, Seating { first: Some(spawn.id), waiting: VecDeque::new() });
+                    self.spawns.seating.insert(id, Seating { first: Some(spawn.id), waiting: VecDeque::new() });
                 }
                 Some((spawn, Some(profile)))
             }
-            (Claim::Defer, Some(key)) => {
+            (Claim::Defer, Some(id)) => {
                 let seating =
-                    self.spawns.seating.entry(key).or_insert(Seating { first: None, waiting: VecDeque::new() });
+                    self.spawns.seating.entry(id).or_insert(Seating { first: None, waiting: VecDeque::new() });
                 seating.waiting.push_back(spawn);
                 None
             }
@@ -59,10 +59,10 @@ impl App {
     /// Tab `tab`'s host reported `Seeded`. A profile's first host seeding ends its deferral: each waiter is seated
     /// again, in order, and with the first running it joins.
     pub(crate) fn on_seeded(&mut self, tab: NodeId) {
-        let Some(key) = self.spawns.seating.iter().find(|(_, s)| s.first == Some(tab)).map(|(key, _)| *key) else {
+        let Some(id) = self.spawns.seating.iter().find(|(_, s)| s.first == Some(tab)).map(|(id, _)| *id) else {
             return;
         };
-        let Some(seating) = self.spawns.seating.remove(&key) else { return };
+        let Some(seating) = self.spawns.seating.remove(&id) else { return };
         for spawn in seating.waiting {
             self.seat_and_launch(spawn);
         }
@@ -72,10 +72,10 @@ impl App {
     /// and a profile with no first and no running host gets its oldest waiter as its first (a waiter whose jar was
     /// cleared meanwhile is seated on the new generation instead). A `Seating` left with neither goes.
     pub(crate) fn seat_sweep(&mut self) {
-        let keys: Vec<ProfileKey> = self.spawns.seating.keys().copied().collect();
-        for key in keys {
-            let (running, _) = self.cookies.site.live(key);
-            let Some(seating) = self.spawns.seating.get_mut(&key) else { continue };
+        let ids: Vec<ProfileId> = self.spawns.seating.keys().copied().collect();
+        for id in ids {
+            let (running, _) = self.cookies.site.live(id);
+            let Some(seating) = self.spawns.seating.get_mut(&id) else { continue };
             if running == 0 {
                 seating.first = None;
             }
@@ -83,11 +83,11 @@ impl App {
                 continue;
             }
             let Some(spawn) = seating.waiting.pop_front() else {
-                self.spawns.seating.remove(&key);
+                self.spawns.seating.remove(&id);
                 continue;
             };
             let (now, ephemeral) = self.spawn_key(&spawn);
-            if now != Some(key) {
+            if now != Some(id.key) {
                 if let Some((spawn, profile)) = self.seat_for(spawn, now, ephemeral) {
                     self.launch(spawn, now, profile);
                 }
@@ -96,13 +96,13 @@ impl App {
             // The sweep owns this `Seating`, so it claims directly. `Defer`: the profile is ending again.
             match self.cookies.site.claim(spawn.kind, now, ephemeral) {
                 Claim::Seat(profile) => {
-                    if let Some(seating) = self.spawns.seating.get_mut(&key) {
+                    if let Some(seating) = self.spawns.seating.get_mut(&id) {
                         seating.first = Some(spawn.id);
                     }
                     self.launch(spawn, now, Some(profile));
                 }
                 Claim::Defer => {
-                    if let Some(seating) = self.spawns.seating.get_mut(&key) {
+                    if let Some(seating) = self.spawns.seating.get_mut(&id) {
                         seating.waiting.push_front(spawn);
                     }
                 }

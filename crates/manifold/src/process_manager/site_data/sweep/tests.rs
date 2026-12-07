@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// A profile folder for `key` under `root`, with one file in it.
 fn make_profile(root: &std::path::Path, key: ProfileKey) -> std::path::PathBuf {
-    let dir = profile_dir(root, key);
+    let dir = profile_dir(root, ProfileId::webview2(key));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("Cookies"), b"x").unwrap();
     dir
@@ -34,10 +34,13 @@ fn hold_open(dir: &std::path::Path) -> std::fs::File {
 #[test]
 fn profile_name_round_trips_through_the_folder_name() {
     let key = ProfileKey { jar: node(4), gen: 12 };
-    let dir = profile_dir(std::path::Path::new("site"), key);
-    assert_eq!(parse_profile_name(&dir.file_name().unwrap().to_string_lossy()), Some(key));
+    let dir = profile_dir(std::path::Path::new("site"), ProfileId::webview2(key));
+    assert_eq!(
+        parse_profile_name("webview2", &dir.file_name().unwrap().to_string_lossy()),
+        Some(ProfileId::webview2(key))
+    );
     for name in ["abc", "x-y", &format!("{}-12a", node(4))] {
-        assert_eq!(parse_profile_name(name), None, "{name}");
+        assert_eq!(parse_profile_name("webview2", name), None, "{name}");
     }
 }
 
@@ -82,7 +85,7 @@ fn remove_if_stale_skips_a_profile_that_gained_a_lease() {
     let dir = make_profile(&root, key);
     let taken = site.leases.lock().unwrap().taken;
     let Claim::Seat(_held) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a seat") };
-    assert!(!remove_if_stale(&root, key, &HashSet::new(), &Gens::default(), taken, &site.leases));
+    assert!(!remove_if_stale(&root, ProfileId::webview2(key), &HashSet::new(), &Gens::default(), taken, &site.leases));
     assert!(dir.exists());
 }
 
@@ -99,9 +102,9 @@ fn unkept_jar_is_skipped_when_a_lease_was_taken_after_the_snapshot() {
     let other = ProfileKey { jar: node(9), gen: 0 };
     drop(site.claim(ViewKind::Webview2, Some(other), false));
     let keep: HashSet<String> = [node(1).to_string()].into();
-    assert!(!remove_if_stale(&root, unkept, &keep, &gens, taken, &site.leases));
+    assert!(!remove_if_stale(&root, ProfileId::webview2(unkept), &keep, &gens, taken, &site.leases));
     assert!(unkept_dir.exists(), "a jar made after the snapshot may be this one: the next sweep decides");
-    assert!(remove_if_stale(&root, stale, &keep, &gens, taken, &site.leases));
+    assert!(remove_if_stale(&root, ProfileId::webview2(stale), &keep, &gens, taken, &site.leases));
     assert!(!stale_dir.exists(), "generations only grow: a stale one needs no such check");
 }
 
@@ -131,15 +134,23 @@ fn remove_if_stale_holds_the_key_as_ending_until_it_returns() {
         let held = hold_open(&dir);
         let taken = site.leases.lock().unwrap().taken;
         let (r, registry) = (root.clone(), Arc::clone(&site.leases));
-        let removal =
-            std::thread::spawn(move || remove_if_stale(&r, key, &HashSet::new(), &Gens::default(), taken, &registry));
+        let removal = std::thread::spawn(move || {
+            remove_if_stale(&r, ProfileId::webview2(key), &HashSet::new(), &Gens::default(), taken, &registry)
+        });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while site.live(key) != (0, 1) {
+        while site.live(ProfileId::webview2(key)) != (0, 1) {
             assert!(std::time::Instant::now() < deadline, "the removal never took its lease");
             std::thread::yield_now();
         }
         assert!(matches!(site.claim(ViewKind::Webview2, Some(key), false), Claim::Defer));
-        assert!(!remove_if_stale(&root, key, &HashSet::new(), &Gens::default(), taken, &site.leases));
+        assert!(!remove_if_stale(
+            &root,
+            ProfileId::webview2(key),
+            &HashSet::new(),
+            &Gens::default(),
+            taken,
+            &site.leases
+        ));
         assert!(dir.exists(), "the second removal left it alone");
         if !give_up {
             drop(held);
@@ -164,9 +175,10 @@ fn busy_removal_does_not_block_other_leases() {
     let held = hold_open(&dir);
     let (r, registry) = (root.clone(), Arc::clone(&site.leases));
     let taken = site.leases.lock().unwrap().taken;
-    let removal =
-        std::thread::spawn(move || remove_if_stale(&r, key, &HashSet::new(), &Gens::default(), taken, &registry));
-    while site.live(key) != (0, 1) {
+    let removal = std::thread::spawn(move || {
+        remove_if_stale(&r, ProfileId::webview2(key), &HashSet::new(), &Gens::default(), taken, &registry)
+    });
+    while site.live(ProfileId::webview2(key)) != (0, 1) {
         std::thread::yield_now();
     }
     let other = ProfileKey { jar: node(3), gen: 0 };

@@ -284,6 +284,29 @@ pub struct HostSettings {
 pub struct SeedBody<C> {
     pub replace: bool,
     pub cookies: Vec<C>,
+    /// The top frame's storage to write back before the site's scripts run (an engine swap or a wake); `None`: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageBody>,
+}
+
+/// The JSON body of `ViewToHost::Pulled`, generic over the cookie type as `SeedBody` is: the engine's whole cookie jar
+/// and, when the read succeeded, the top frame's storage.
+#[derive(Serialize, Deserialize)]
+pub struct PulledBody<C> {
+    pub cookies: Vec<C>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageBody>,
+}
+
+/// One origin's web storage as key/value pairs. The values are page data (session tokens among them): never format
+/// one with `{:?}` or log it by value.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageBody {
+    pub origin: String,
+    /// `None`: leave localStorage as it is; `Some(vec![])` under `replace: true`: clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<Vec<[String; 2]>>,
+    pub session: Vec<[String; 2]>,
 }
 
 /// Messages sent from the manifold process manager to a view host.
@@ -394,6 +417,9 @@ pub enum HostToView {
     /// obeys only while the foreground window's root owner is the app (`return_foreground`), so a late message never
     /// steals from another application.
     ForegroundToApp,
+    /// On a CEF host's control link: opens one more browser in the host's process, whose own pipe pair is named by
+    /// `socket_id`, loading `initial_url`. The tab's `Seed` follows on that pair.
+    OpenBrowser { socket_id: String, initial_url: String },
 }
 
 /// The script every engine that reports `JsonBody`/`RedirectableContent` (all but CEF, which
@@ -697,8 +723,9 @@ pub enum ViewToHost {
     /// engines expose only relative back/forward, no history list to copy.
     StateSnapshot,
     PageState(PageState),
-    /// The engine's whole cookie jar as a JSON array of `jar::Cookie` (name, value, domain, path, expires,
-    /// secure, http_only, same_site), the answer to `HostToView::Pull`, with the `last` it was asked with.
+    /// The engine's whole cookie jar and the top frame's storage as a JSON `PulledBody` of `jar::Cookie` (name, value,
+    /// domain, path, expires, secure, http_only, same_site), the answer to `HostToView::Pull`, with the `last` it was
+    /// asked with.
     Pulled { last: bool, json: String },
     Crashed { reason: String },
     /// The page asked to open a new tab (`target=_blank`, `window.open()`,

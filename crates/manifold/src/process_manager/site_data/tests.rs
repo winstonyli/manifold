@@ -25,14 +25,14 @@ fn load_starts_no_lower_than_a_folder_on_disk() {
     let dir = temp_dir("gens-floor");
     let mut gens = Gens::default();
     gens.bump(node(1), Some(&dir));
-    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(1), gen: 3 })).unwrap();
-    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(2), gen: 2 })).unwrap();
-    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(4), gen: 0 })).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir, ProfileId::webview2(ProfileKey { jar: node(1), gen: 3 }))).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir, ProfileId::webview2(ProfileKey { jar: node(2), gen: 2 }))).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir, ProfileId::webview2(ProfileKey { jar: node(4), gen: 0 }))).unwrap();
     let reloaded = Gens::load(Some(&dir));
     assert_eq!(reloaded.current(node(1)), 3, "the folder above the saved generation");
     assert_eq!(reloaded.current(node(2)), 2, "a jar with a folder and no saved entry");
     assert_eq!(reloaded.current(node(4)), 0);
-    std::fs::create_dir_all(profile_dir(&dir, ProfileKey { jar: node(1), gen: 0 })).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir, ProfileId::webview2(ProfileKey { jar: node(1), gen: 0 }))).unwrap();
     assert_eq!(Gens::load(Some(&dir)).current(node(1)), 3, "a folder below never lowers it");
     // Not folders Manifold makes: a file, and a name that is not `profile_dir`'s own spelling (review of h1/i1).
     std::fs::write(dir.join("webview2").join(format!("{}-9", node(4))), b"").unwrap();
@@ -79,7 +79,7 @@ fn open_without_the_lock_is_throwaway_with_one_notice() {
 fn profile_dir_is_root_webview2_jar_gen() {
     let root = std::path::Path::new("site");
     let key = ProfileKey { jar: node(4), gen: 2 };
-    assert_eq!(profile_dir(root, key), root.join("webview2").join(format!("{}-2", node(4))));
+    assert_eq!(profile_dir(root, ProfileId::webview2(key)), root.join("webview2").join(format!("{}-2", node(4))));
 }
 
 /// A lease counts as running, then as ending once its host ends, and leaves no entry once dropped.
@@ -89,18 +89,18 @@ fn lease_moves_from_running_to_ending_and_clears_on_drop() {
     let key = ProfileKey { jar: node(1), gen: 0 };
     let Claim::Seat(mut first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
     assert_ne!(first.lease.seed, Seed::Join);
-    assert_eq!(first.dir, profile_dir(site.root.as_deref().unwrap(), key));
+    assert_eq!(first.dir, first_dir(&site, key));
     let Claim::Seat(joiner) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a joiner seat") };
     assert_eq!(joiner.lease.seed, Seed::Join, "running > 0 at the claim");
-    assert_eq!(site.live(key), (2, 0));
+    assert_eq!(site.live(ProfileId::webview2(key)), (2, 0));
     first.lease.end();
     first.lease.end();
-    assert_eq!(site.live(key), (1, 1), "a second end changes nothing");
+    assert_eq!(site.live(ProfileId::webview2(key)), (1, 1), "a second end changes nothing");
     drop(joiner);
     assert!(matches!(site.claim(ViewKind::Webview2, Some(key), false), Claim::Defer), "only ending: defer");
-    assert_eq!(site.live(key), (0, 1), "a deferral takes no lease");
+    assert_eq!(site.live(ProfileId::webview2(key)), (0, 1), "a deferral takes no lease");
     drop(first);
-    assert_eq!(site.live(key), (0, 0));
+    assert_eq!(site.live(ProfileId::webview2(key)), (0, 0));
     assert!(site.leases.lock().unwrap().live.is_empty(), "no zero entry is left");
     assert_eq!(site.leases.lock().unwrap().taken, 2, "claims only");
 }
@@ -122,13 +122,14 @@ fn ephemeral_non_webview2_and_lockless_claims_are_throwaway() {
 fn a_first_seat_replaces_only_a_folder_marked_synced_and_takes_the_mark() {
     let site = SiteData::for_test(temp_dir("seed-mark"));
     let key = ProfileKey { jar: node(1), gen: 0 };
+    std::fs::create_dir_all(first_dir(&site, key)).unwrap();
     let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
     assert_eq!(first.lease.seed, Seed::Merge, "no mark: the folder may hold cookies the jar lacks");
     let Claim::Seat(joiner) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a joiner seat") };
     assert_eq!(joiner.lease.seed, Seed::Join);
     drop((first, joiner));
     std::fs::create_dir_all(first_dir(&site, key)).unwrap();
-    site.mark_synced(key);
+    site.mark_synced(ProfileId::webview2(key));
     assert!(first_dir(&site, key).join(SYNCED).exists());
     let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
     assert_eq!(first.lease.seed, Seed::Replace, "marked synced: the jar is the truth");
@@ -138,22 +139,46 @@ fn a_first_seat_replaces_only_a_folder_marked_synced_and_takes_the_mark() {
     assert_eq!(first.lease.seed, Seed::Merge, "a host ended with no mark written: merge");
 }
 
+/// D9: a folder that does not exist yet holds nothing the jar lacks, so its first host replaces; an existing folder
+/// needs the mark. The check comes before the mark, and a joiner or a deferral is decided as before.
+#[test]
+fn a_new_folder_is_claimed_as_replace() {
+    let site = SiteData::for_test(temp_dir("seed-new"));
+    let key = ProfileKey { jar: node(1), gen: 0 };
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Replace, "no folder");
+    let Claim::Seat(joiner) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a joiner seat") };
+    assert_eq!(joiner.lease.seed, Seed::Join, "a running host: join, whatever the folder");
+    drop((first, joiner));
+    std::fs::create_dir_all(first_dir(&site, key)).unwrap();
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Merge, "an existing folder with no mark");
+    drop(first);
+    std::fs::write(first_dir(&site, key).join(SYNCED), b"").unwrap();
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Replace, "a marked folder");
+    drop(first);
+    std::fs::remove_dir_all(first_dir(&site, key)).unwrap();
+    let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
+    assert_eq!(first.lease.seed, Seed::Replace, "a folder the sweep removed is new again");
+}
+
 /// The mark is written only while no host holds the folder, and only into a folder that exists.
 #[test]
 fn mark_synced_skips_a_held_or_missing_folder() {
     let site = SiteData::for_test(temp_dir("seed-mark-held"));
     let key = ProfileKey { jar: node(1), gen: 0 };
-    site.mark_synced(key);
+    site.mark_synced(ProfileId::webview2(key));
     assert!(!first_dir(&site, key).exists(), "no folder is made for the mark");
     let Claim::Seat(running) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a seat") };
     std::fs::create_dir_all(first_dir(&site, key)).unwrap();
-    site.mark_synced(key);
+    site.mark_synced(ProfileId::webview2(key));
     assert!(!first_dir(&site, key).join(SYNCED).exists(), "a running host may change the folder");
     drop(running);
-    site.mark_synced(key);
+    site.mark_synced(ProfileId::webview2(key));
     assert!(first_dir(&site, key).join(SYNCED).exists());
 }
 
 fn first_dir(site: &SiteData, key: ProfileKey) -> std::path::PathBuf {
-    profile_dir(site.root.as_deref().unwrap(), key)
+    profile_dir(site.root.as_deref().unwrap(), ProfileId::webview2(key))
 }

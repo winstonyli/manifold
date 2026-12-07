@@ -12,7 +12,7 @@ mod seat;
 pub(crate) mod sleep;
 mod spawn_result;
 mod visibility;
-pub(crate) use jar_pull::Held;
+pub(crate) use jar_pull::{parse_pulled, Held};
 #[cfg(test)]
 pub(crate) use jar_pull::{pull_pending, start_pull, JAR_FLUSH_AFTER, JAR_PULL_TIMEOUT};
 pub(crate) use page_text::PageTextTracker;
@@ -93,7 +93,7 @@ pub(crate) struct SpawnTracker {
 
     /// Persistent profiles whose first host has not seeded yet, or whose spawns wait for an ending host
     /// (`seat::Seating`). Not in `SiteData`: process_manager does not see spawns.
-    pub(crate) seating: HashMap<crate::jar::ProfileKey, seat::Seating>,
+    pub(crate) seating: HashMap<process_manager::site_data::ProfileId, seat::Seating>,
 
     /// The lease each launched test spawn was seated with, which a test's landing hands its fake host.
     #[cfg(test)]

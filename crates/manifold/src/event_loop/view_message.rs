@@ -29,7 +29,9 @@ impl App {
             ViewToHost::Pulled { json, .. } => {
                 self.cookies.jar_pulls.remove(&tab_id);
                 self.cookies.jar_silent.remove(&tab_id);
-                self.apply_pulled_cookies(tab_id, &json);
+                if let Some(body) = crate::tabs::parse_pulled(format_args!("tab {tab_id}"), &json) {
+                    self.apply_pulled_cookies(tab_id, body.cookies);
+                }
                 self.release_cookie_hold(tab_id);
             }
             // The old engine's reports of every change it made before `GetState` have arrived (the host sends them

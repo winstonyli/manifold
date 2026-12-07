@@ -26,8 +26,9 @@ pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
     buttons, clean_page_text, modifiers, page_state_script, page_text_reply, restore_scroll_script,
     select_answer_script, select_message, Answer, Ask, DialogKind, DownloadFailure, FailureKind, HostSettings,
-    HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, Rect, ScrollDelta, SeedBody, SelectItem,
-    ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
+    HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PulledBody, Rect, ScrollDelta, SeedBody,
+    SelectItem, StorageBody, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT,
+    TEXT_CAP_UNITS,
 };
 pub use page_cursor::PageCursor;
 pub use stamp::host_protocol;
@@ -54,7 +55,9 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 15: `Ask::Dialog` carries `origin`, the calling frame's.
 /// 16: nine `KeyCode`s (F1 F2 F5 F12, = -, numpad + - 0), `APP_CHORDS`, `Window`, `AppKey`, `ForegroundToApp`.
 /// 17: `Seed` (a JSON `SeedBody` with `replace`), `Pull { last }`, `Pulled { last, json }`, `Seeded`.
-pub const PROTOCOL_VERSION: u32 = 17;
+/// 18: `Pulled` carries a `PulledBody` (cookies and the top frame's storage), `Seed` an optional `storage`;
+///     `OpenBrowser` on a CEF host's control link.
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

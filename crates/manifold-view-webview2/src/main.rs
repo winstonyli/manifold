@@ -34,7 +34,7 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use manifold_view_protocol::wake::WakeEvent;
-use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, ViewToHost};
+use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, PulledBody, ViewToHost};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller3,
     ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2Environment5,
@@ -488,7 +488,8 @@ fn main() {
                             .and_then(|parsed| jar_cdp::jar_from_cdp(&parsed));
                         match json {
                             Some(json) => {
-                                let n = serde_json::from_str::<Vec<serde_json::Value>>(&json).map_or(0, |v| v.len());
+                                let n = serde_json::from_str::<PulledBody<serde_json::Value>>(&json)
+                                    .map_or(0, |b| b.cookies.len());
                                 eprintln!("jar: reported {n} cookies");
                                 slot.borrow_mut().complete(last, Some(json));
                             }
@@ -577,6 +578,8 @@ fn main() {
                     }
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
+                // Only a CEF host has a control link to open browsers on.
+                HostToView::OpenBrowser { .. } => {}
                 HostToView::Shutdown => {
                     // Each open dialog gets its default, so the engine is not left waiting on a deferral.
                     ask::withdraw_all(&asks);

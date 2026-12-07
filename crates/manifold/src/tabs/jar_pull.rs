@@ -2,7 +2,7 @@
 //! saving the jars they changed.
 
 use super::*;
-use manifold_view_protocol::SeedBody;
+use manifold_view_protocol::{PulledBody, SeedBody};
 
 /// An engine answer parked until the tab's cookies arrive (`App::hold_for_cookies`).
 pub(crate) enum Held {
@@ -52,16 +52,30 @@ pub(crate) fn pull_pending(pulls: &HashMap<NodeId, std::time::Instant>, id: Node
     pulls.get(&id).is_some_and(|sent| now.saturating_duration_since(*sent) < JAR_PULL_TIMEOUT)
 }
 
+/// A host's `Pulled` body, parsed once. `None` when it does not parse (logged against `who`, the tab or jar it came
+/// from): all or nothing, never per cookie, since a cookie missing from a pull is a logout (`jar::Jar::merge`), so
+/// skipping one that doesn't parse would delete a live login. Logged as the reason this host's logins stop reaching
+/// its jar. The body's storage is read by nothing yet (the carry, a later task of the page-asks phase 2 plan).
+pub(crate) fn parse_pulled(who: impl std::fmt::Display, json: &str) -> Option<PulledBody<crate::jar::Cookie>> {
+    match crate::jar::pulled_from_json(json) {
+        Ok(body) => Some(body),
+        Err(err) => {
+            eprintln!("jar: a cookie dump for {who} didn't parse ({err}); the jar is not updated");
+            None
+        }
+    }
+}
+
 impl App {
     /// Folds tab `tab_id`'s cookie dump into the jar its host was spawned with (`merge_pull`, through the host's own
     /// binding, `ViewTab::jar`). `false` for a tab with no binding (closed, replaced since it was asked, or never
     /// landed), and whatever `merge_pull` drops.
-    pub(crate) fn apply_pulled_cookies(&mut self, tab_id: NodeId, json: &str) -> bool {
+    pub(crate) fn apply_pulled_cookies(&mut self, tab_id: NodeId, cookies: Vec<crate::jar::Cookie>) -> bool {
         let Some(mut host) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.jar.take())
         else {
             return false;
         };
-        let changed = self.merge_pull(&mut host, json) == Some(true);
+        let changed = self.merge_pull(&mut host, cookies) == Some(true);
         if let Some(t) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             t.tab.jar = Some(host);
         }
@@ -70,25 +84,19 @@ impl App {
 
     /// Merges one cookie dump into `host`'s jar against what `host` is believed to hold (`jar::Jar::merge`), and marks
     /// that jar dirty when it changed (`flush_dirty_jars` saves it) (spec: "Its pulls merge into that jar and save only
-    /// that jar's file"). `Some(changed)` once the dump is in the jar; `None` for a dump that does not parse (logged),
-    /// a named jar deleted while the host ran, or a host on an older generation than its jar's (a Clear Site Data or
-    /// Make Ephemeral since it spawned): it holds the old data, which must not refill the jar. That one check covers
-    /// running hosts and a host's last pull alike.
-    pub(crate) fn merge_pull(&mut self, host: &mut crate::jar::HostJar, json: &str) -> Option<bool> {
+    /// that jar's file"). `Some(changed)` once the dump is in the jar; `None` for a named jar deleted while the host
+    /// ran, or a host on an older generation than its jar's (a Clear Site Data or Make Ephemeral since it spawned): it
+    /// holds the old data, which must not refill the jar. That one check covers running hosts and a host's last pull
+    /// alike.
+    pub(crate) fn merge_pull(
+        &mut self,
+        host: &mut crate::jar::HostJar,
+        pulled: Vec<crate::jar::Cookie>,
+    ) -> Option<bool> {
         let key = host.key.jar;
         if host.key.gen < self.cookies.site.gens.current(key) {
             return None;
         }
-        let pulled = match crate::jar::from_json(json) {
-            Ok(pulled) => pulled,
-            Err(err) => {
-                // All or nothing, never per cookie: a cookie missing from a pull is a logout (`jar::Jar::merge`), so
-                // skipping one that doesn't parse would delete a live login. Logged, as the reason this host's
-                // logins stop reaching its jar.
-                eprintln!("jar: a cookie dump for jar {key} didn't parse ({err}); the jar is not updated");
-                return None;
-            }
-        };
         if !self.jar_exists(key) {
             return None;
         }
@@ -183,10 +191,11 @@ impl App {
     /// pulls are dropped and it switches when out of sight.
     ///
     /// A persistent profile's host seeds as its claim decided (`site_data::Seed`): only the first host on a folder
-    /// marked synced replaces its cookies. Any other gets `replace: false` and is pulled at once, so cookies the folder
-    /// holds newer than the jar (a crash, a lost last pull) stay and reach the jar. The first host on an unmarked folder
-    /// and a joiner's respawn send the jar, of which the host adds only what the folder lacks; a joiner otherwise sends
-    /// nothing. Its baseline is what it was sent, so a cookie the folder lacks is no delete in the first pull.
+    /// that is new or marked synced replaces its cookies (a new folder holds nothing the jar lacks). Any other gets
+    /// `replace: false` and is pulled at once, so cookies the folder holds newer than the jar (a crash, a lost last
+    /// pull) stay and reach the jar. The first host on an existing, unmarked folder and a joiner's respawn send the
+    /// jar, of which the host adds only what the folder lacks; a joiner otherwise sends nothing.
+    /// Its baseline is what it was sent, so a cookie the folder lacks is no delete in the first pull.
     pub(crate) fn seed_landed_host(
         &mut self,
         id: NodeId,
@@ -201,7 +210,7 @@ impl App {
         let jar = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
         let cookies = if seed != Seed::Join || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
-            let body = SeedBody { replace, cookies: cookies.iter().collect() };
+            let body = SeedBody { replace, cookies: cookies.iter().collect(), storage: None };
             eprintln!("jar: seed {seed:?} cookies={}", cookies.len());
             tab.send(&HostToView::Seed(
                 serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":false,"cookies":[]}"#.to_owned()),
@@ -264,22 +273,27 @@ impl App {
     ///
     /// A folder whose last host's last pull is now in the jar, with the jar written to its file, holds nothing the jar
     /// lacks: it is marked synced (`SiteData::mark_synced`), so the next first host replaces its cookies with the
-    /// jar's. A host that ended unanswered, a dropped pull or a jar not written leaves no mark, and the next first
+    /// jar's (as does the first host on a folder that is new). A host that ended unanswered, a dropped pull or a jar not written leaves no mark, and the next first
     /// host merges; so does one host of several ending together on a folder, since a sibling may have set cookies
     /// after the answer's dump.
     pub(crate) fn apply_done(&mut self, done: Vec<crate::process_manager::Ended>) {
         let mut synced = std::collections::HashMap::new();
         for crate::process_manager::Ended { last, lease } in done {
-            let merged = last.and_then(|(mut host, json)| self.merge_pull(&mut host, &json)).is_some();
+            let merged = last
+                .and_then(|(mut host, json)| {
+                    let body = parse_pulled(format_args!("jar {}", host.key.jar), &json)?;
+                    self.merge_pull(&mut host, body.cookies)
+                })
+                .is_some();
             if let Some(lease) = lease {
-                *synced.entry(lease.key()).or_insert(true) &= merged;
+                *synced.entry(lease.id()).or_insert(true) &= merged;
             }
             // Only now may a spawn find the profile idle and seed from the jar, which holds the last pull.
         }
         let mut saved = std::collections::HashMap::new();
-        for key in synced.into_iter().filter_map(|(key, all)| all.then_some(key)) {
-            if *saved.entry(key.jar).or_insert_with(|| self.save_jar(key.jar)) {
-                self.cookies.site.mark_synced(key);
+        for id in synced.into_iter().filter_map(|(id, all)| all.then_some(id)) {
+            if *saved.entry(id.key.jar).or_insert_with(|| self.save_jar(id.key.jar)) {
+                self.cookies.site.mark_synced(id);
             }
         }
     }

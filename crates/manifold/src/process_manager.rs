@@ -58,6 +58,9 @@ pub(crate) struct ViewDesc {
     pub(crate) missing_system_libs: fn() -> Vec<&'static str>,
     /// What the engine's download does not include, appended to the download dialog's detail (empty: nothing).
     pub(crate) download_note: &'static str,
+    /// The folder under the site-data root that holds this engine's persistent profiles (`site_data::profile_dir`);
+    /// `None`: its hosts keep no profile between runs.
+    pub(crate) profile_folder: Option<&'static str>,
     /// Chooses the exe to run and takes what the spawn needs (cache folder, profile slot, env), before `spawn_tab`
     /// starts a `Local` host.
     pub(crate) prepare: fn(&mut HostSpawn) -> Result<Prepared, SpawnError>,
@@ -101,6 +104,7 @@ impl ViewKind {
                 starting_default: true,
                 missing_system_libs: crate::view_install::state::missing_vc_runtime,
                 download_note: "",
+                profile_folder: None,
                 prepare: prepare_plain,
                 color: egui::Color32::from_rgb(255, 138, 80),
                 tier: crate::view_info::ViewTier::Experimental,
@@ -123,6 +127,7 @@ impl ViewKind {
                 starting_default: false,
                 missing_system_libs: crate::view_install::state::missing_cef_libs,
                 download_note: "",
+                profile_folder: None,
                 prepare: prepare_cef,
                 color: egui::Color32::from_rgb(66, 133, 244),
                 tier: crate::view_info::ViewTier::Recommended,
@@ -146,6 +151,7 @@ impl ViewKind {
                 missing_system_libs: Vec::new,
                 download_note: "
 Not included: WebKit runs inside WSL, which needs a distro named Ubuntu with xvfb-run and the WebKitGTK libraries installed.",
+                profile_folder: None,
                 prepare: prepare_plain,
                 color: egui::Color32::from_rgb(26, 188, 156),
                 tier: crate::view_info::ViewTier::Limited,
@@ -170,6 +176,7 @@ Not included: WebKit runs inside WSL, which needs a distro named Ubuntu with xvf
                 starting_default: true,
                 missing_system_libs: Vec::new,
                 download_note: "",
+                profile_folder: Some("webview2"),
                 prepare: prepare_webview2,
                 // Windows/Edge blue -- distinct enough from CEF's Chromium blue to tell the two apart at a glance
                 // despite both being Blink under the hood.

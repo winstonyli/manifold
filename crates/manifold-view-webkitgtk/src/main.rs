@@ -494,7 +494,7 @@ fn main() {
                     let _ = to_host.send(&ViewToHost::StateSnapshot);
                 }
                 // This engine has no cookie jar to seed or read; stays silent.
-                HostToView::Seed(_) | HostToView::Pull { .. } => {}
+                HostToView::Seed(_) | HostToView::Pull { .. } | HostToView::OpenBrowser { .. } => {}
                 HostToView::QueryPageState { leave_guard } => {
                     let pending = pending_page_state.clone();
                     webview.run_javascript(

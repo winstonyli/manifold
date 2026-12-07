@@ -1,4 +1,4 @@
-//! Persistent WebView2 profiles: the site-data root and its lock, each jar's generation (`gens.json`), and the
+//! Persistent engine profiles: the site-data root and its lock, each jar's generation (`gens.json`), and the
 //! leases that seat hosts on a jar generation's folder. The stale-folder sweep is in `sweep.rs`.
 
 use super::*;
@@ -57,11 +57,9 @@ impl Gens {
             }),
             Err(_) => std::collections::HashMap::new(),
         };
-        let folders = std::fs::read_dir(root.join("webview2")).into_iter().flatten().flatten();
-        let folders = folders.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
-        for key in folders.filter_map(|e| parse_profile_name(&e.file_name().to_string_lossy())) {
-            let at = gen.entry(key.jar).or_insert(0);
-            *at = (*at).max(key.gen);
+        for id in profile_folders_in(root) {
+            let at = gen.entry(id.key.jar).or_insert(0);
+            *at = (*at).max(id.key.gen);
         }
         Gens { gen, cleared: std::collections::HashMap::new() }
     }
@@ -124,48 +122,49 @@ impl SiteData {
         SiteData { root: Some(root), _lock: None, gens: Gens::default(), leases: Registry::default() }
     }
 
-    /// `key`, when a spawn of `kind` on it gets a persistent profile: a WebView2 host, a locked site-data root and a
-    /// jar that is not `ephemeral`. Every other spawn is throwaway.
-    pub(crate) fn persists(&self, kind: ViewKind, key: Option<ProfileKey>, ephemeral: bool) -> Option<ProfileKey> {
-        key.filter(|_| kind == ViewKind::Webview2 && !ephemeral && self.root.is_some())
+    /// `key` on `kind`'s profile folder, when a spawn of `kind` on it gets a persistent profile: an engine with a
+    /// `profile_folder`, a locked site-data root and a jar that is not `ephemeral`. Every other spawn is throwaway.
+    pub(crate) fn persists(&self, kind: ViewKind, key: Option<ProfileKey>, ephemeral: bool) -> Option<ProfileId> {
+        let folder = kind.desc().profile_folder?;
+        key.filter(|_| !ephemeral && self.root.is_some()).map(|key| ProfileId { folder, key })
     }
 
     /// The seat decision and its lease, under one registry lock (plan D5): a profile with a running host is joined; one
     /// only ending (a host still exiting, or the sweep deleting it) is waited for; an idle one gets its first host,
-    /// which replaces the folder's cookies only if it takes the folder's `SYNCED` mark (`Seed`).
+    /// which replaces the folder's cookies if the folder is new or it takes the folder's `SYNCED` mark (`Seed`).
     pub(crate) fn claim(&self, kind: ViewKind, key: Option<ProfileKey>, ephemeral: bool) -> Claim {
-        let (Some(key), Some(root)) = (self.persists(kind, key, ephemeral), self.root.as_deref()) else {
+        let (Some(id), Some(root)) = (self.persists(kind, key, ephemeral), self.root.as_deref()) else {
             return Claim::Throwaway;
         };
-        let dir = profile_dir(root, key);
+        let dir = profile_dir(root, id);
         let mut leases = lock(&self.leases);
-        let live = leases.live.entry(key).or_default();
+        let live = leases.live.entry(id).or_default();
         let seed = if live.running > 0 {
             Seed::Join
         } else if live.ending > 0 {
             return Claim::Defer;
-        } else if std::fs::remove_file(dir.join(SYNCED)).is_ok() {
+        } else if !dir.exists() || std::fs::remove_file(dir.join(SYNCED)).is_ok() {
             Seed::Replace
         } else {
             Seed::Merge
         };
         live.running += 1;
         leases.taken += 1;
-        let lease = ProfileLease { registry: Arc::clone(&self.leases), key, ending: false, seed };
+        let lease = ProfileLease { registry: Arc::clone(&self.leases), id, ending: false, seed };
         Claim::Seat(PersistentProfile { dir, lease })
     }
 
-    /// Marks `key`'s folder as holding nothing its jar lacks (`SYNCED`), so its next first host may replace its
+    /// Marks `id`'s folder as holding nothing its jar lacks (`SYNCED`), so its next first host may replace its
     /// cookies with the jar's: `App::apply_done` calls it once a last pull is merged and the jar saved. Not while a
     /// host holds the folder, nor into a folder that is gone (a write error is only logged: the folder then merges).
-    pub(crate) fn mark_synced(&self, key: ProfileKey) {
+    pub(crate) fn mark_synced(&self, id: ProfileId) {
         let Some(root) = self.root.as_deref() else { return };
         // Held across the write: a claim, which takes the mark, waits for it.
         let leases = lock(&self.leases);
-        if leases.live.contains_key(&key) {
+        if leases.live.contains_key(&id) {
             return;
         }
-        let dir = profile_dir(root, key);
+        let dir = profile_dir(root, id);
         if dir.is_dir() {
             if let Err(e) = std::fs::write(dir.join(SYNCED), b"") {
                 eprintln!("site data: could not mark {} synced: {e}", dir.display());
@@ -173,9 +172,9 @@ impl SiteData {
         }
     }
 
-    /// `key`'s (running, ending) hosts.
-    pub(crate) fn live(&self, key: ProfileKey) -> (usize, usize) {
-        lock(&self.leases).live.get(&key).map_or((0, 0), |l| (l.running, l.ending))
+    /// `id`'s (running, ending) hosts.
+    pub(crate) fn live(&self, id: ProfileId) -> (usize, usize) {
+        lock(&self.leases).live.get(&id).map_or((0, 0), |l| (l.running, l.ending))
     }
 }
 
@@ -190,7 +189,7 @@ pub(crate) struct Live {
 /// Every persistent profile with a host, and how many claims were ever made (the stale sweep's staleness check).
 #[derive(Default, Debug)]
 pub(crate) struct Leases {
-    pub(crate) live: HashMap<ProfileKey, Live>,
+    pub(crate) live: HashMap<ProfileId, Live>,
     pub(crate) taken: u64,
 }
 
@@ -202,16 +201,17 @@ fn lock(registry: &Registry) -> std::sync::MutexGuard<'_, Leases> {
 }
 
 /// A profile folder's mark that it holds nothing its jar lacks: written by `SiteData::mark_synced`, taken by the next
-/// first host's claim. Its absence (a host crashed, its last pull was lost or the jar not saved) makes that host
-/// merge the jar into the folder instead of replacing the folder's cookies, which may be newer (h1).
+/// first host's claim. Its absence on a folder that exists (a host crashed, its last pull was lost or the jar not
+/// saved) makes that host merge the jar into the folder instead of replacing the folder's cookies, which may be newer
+/// (h1). A folder that does not exist yet holds nothing the jar lacks, so it needs no mark (`claim`).
 pub(crate) const SYNCED: &str = "manifold-synced";
 
 /// How a host's landing seeds its folder (`App::seed_landed_host`), fixed at its claim.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Seed {
-    /// The first host on a folder marked `SYNCED`: the folder's cookies are replaced by the jar's.
+    /// The first host on a folder that is new or marked `SYNCED`: the folder's cookies are replaced by the jar's.
     Replace,
-    /// The first host on an unmarked folder: the jar's cookies the folder lacks are added, then it is pulled at once.
+    /// The first host on an existing, unmarked folder: the jar's cookies the folder lacks are added, then it is pulled at once.
     Merge,
     /// Another host runs on the folder: it joins it as it is and is pulled at once.
     Join,
@@ -220,22 +220,22 @@ pub(crate) enum Seed {
 /// One host's hold on a persistent profile, counted in its `Live` until dropped.
 pub(crate) struct ProfileLease {
     registry: Registry,
-    key: ProfileKey,
+    id: ProfileId,
     ending: bool,
     pub(crate) seed: Seed,
 }
 
 impl ProfileLease {
-    /// A stale profile's deletion, counted as one more `ending` on `key` until dropped (so a spawn defers and a second
-    /// deletion refuses, `remove_if_stale`). Made under the lock that checked `key` was idle; `taken` is untouched, so
+    /// A stale profile's deletion, counted as one more `ending` on `id` until dropped (so a spawn defers and a second
+    /// deletion refuses, `remove_if_stale`). Made under the lock that checked `id` was idle; `taken` is untouched, so
     /// a deletion never looks like a lease taken since a sweep's snapshot.
-    fn deleting(registry: &Registry, leases: &mut Leases, key: ProfileKey) -> ProfileLease {
-        leases.live.entry(key).or_default().ending += 1;
-        ProfileLease { registry: Arc::clone(registry), key, ending: true, seed: Seed::Merge }
+    fn deleting(registry: &Registry, leases: &mut Leases, id: ProfileId) -> ProfileLease {
+        leases.live.entry(id).or_default().ending += 1;
+        ProfileLease { registry: Arc::clone(registry), id, ending: true, seed: Seed::Merge }
     }
 
-    pub(crate) fn key(&self) -> ProfileKey {
-        self.key
+    pub(crate) fn id(&self) -> ProfileId {
+        self.id
     }
 
     /// The host is ending: counted as `ending`, not `running`, until the lease drops. Once only.
@@ -243,7 +243,7 @@ impl ProfileLease {
         if std::mem::replace(&mut self.ending, true) {
             return;
         }
-        if let Some(live) = lock(&self.registry).live.get_mut(&self.key) {
+        if let Some(live) = lock(&self.registry).live.get_mut(&self.id) {
             live.running -= 1;
             live.ending += 1;
         }
@@ -253,26 +253,58 @@ impl ProfileLease {
 impl Drop for ProfileLease {
     fn drop(&mut self) {
         let mut leases = lock(&self.registry);
-        let Some(live) = leases.live.get_mut(&self.key) else { return };
+        let Some(live) = leases.live.get_mut(&self.id) else { return };
         let count = if self.ending { &mut live.ending } else { &mut live.running };
         *count -= 1;
         if live.running == 0 && live.ending == 0 {
-            leases.live.remove(&self.key);
+            leases.live.remove(&self.id);
         }
     }
 }
 
-/// A persistent profile's folder: `root/webview2/<jar>-<gen>`.
-pub(crate) fn profile_dir(root: &Path, key: ProfileKey) -> PathBuf {
-    root.join("webview2").join(format!("{}-{}", key.jar, key.gen))
+/// One persistent profile: an engine's folder under the site-data root (`ViewDesc::profile_folder`) and the jar
+/// generation in it. Seating, leases and the synced mark are keyed by it, so a jar's folders for two engines are
+/// separate profiles.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct ProfileId {
+    pub folder: &'static str,
+    pub key: ProfileKey,
 }
 
-/// The key a profile folder's name (`profile_dir`) stands for; `None` for any other name.
-pub(crate) fn parse_profile_name(name: &str) -> Option<ProfileKey> {
+#[cfg(test)]
+impl ProfileId {
+    /// `key` in WebView2's folder.
+    pub(crate) fn webview2(key: ProfileKey) -> ProfileId {
+        ProfileId { folder: "webview2", key }
+    }
+}
+
+/// A persistent profile's folder: `root/<engine folder>/<jar>-<gen>`.
+pub(crate) fn profile_dir(root: &Path, id: ProfileId) -> PathBuf {
+    root.join(id.folder).join(format!("{}-{}", id.key.jar, id.key.gen))
+}
+
+/// The profile folder name `name` (`profile_dir`) stands for in `folder`; `None` for any other name.
+pub(crate) fn parse_profile_name(folder: &'static str, name: &str) -> Option<ProfileId> {
     let (jar, gen) = name.rsplit_once('-')?;
     let key = ProfileKey { jar: jar.parse().ok()?, gen: gen.parse().ok()? };
     // Only `profile_dir`'s own spelling: `x-07` is no folder Manifold made, and must not raise or sweep anything.
-    (format!("{}-{}", key.jar, key.gen) == name).then_some(key)
+    (format!("{}-{}", key.jar, key.gen) == name).then_some(ProfileId { folder, key })
+}
+
+/// Every engine folder in the table (`ViewDesc::profile_folder`).
+fn profile_folders() -> impl Iterator<Item = &'static str> {
+    ViewKind::ALL.into_iter().filter_map(|kind| kind.desc().profile_folder)
+}
+
+/// The profiles that have a folder under `root`, in every engine's folder (names that are no profile are skipped).
+pub(crate) fn profile_folders_in(root: &Path) -> impl Iterator<Item = ProfileId> + '_ {
+    profile_folders().flat_map(move |folder| {
+        let entries = std::fs::read_dir(root.join(folder)).into_iter().flatten().flatten();
+        entries
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(move |e| parse_profile_name(folder, &e.file_name().to_string_lossy()))
+    })
 }
 
 /// A seat on a persistent profile: its folder and the lease that holds it.

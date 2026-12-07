@@ -88,11 +88,23 @@ impl Cookie {
 /// (a new `Max-Age` or `Expires`) moves an expiry by far more.
 const EXPIRES_TOLERANCE: f64 = 0.001;
 
-/// An engine's cookie dump, as its host serialised it. The error gives the position only: serde's message can quote
-/// the input, and a cookie value is a credential.
-pub fn from_json(json: &str) -> Result<Vec<Cookie>, String> {
+/// An engine's `Pulled` body (`PulledBody`: its cookie dump and the top frame's storage), as its host serialised it.
+/// The error gives the position only: serde's message can quote the input, and a cookie value is a credential.
+pub fn pulled_from_json(json: &str) -> Result<manifold_view_protocol::PulledBody<Cookie>, String> {
     serde_json::from_str(json)
         .map_err(|e| format!("{:?} error at line {} column {}", e.classify(), e.line(), e.column()))
+}
+
+/// The cookies of a test dump written as a bare JSON array.
+#[cfg(test)]
+pub(crate) fn test_cookies(array: &str) -> Vec<Cookie> {
+    serde_json::from_str(array).unwrap()
+}
+
+/// The `Pulled` body JSON for a test dump written as a bare JSON array of cookies.
+#[cfg(test)]
+pub(crate) fn test_pulled(array: &str) -> String {
+    format!(r#"{{"cookies":{array}}}"#)
 }
 
 fn now() -> f64 {

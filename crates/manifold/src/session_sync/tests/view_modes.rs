@@ -134,7 +134,10 @@ fn a_swap_waiting_for_its_cookies_is_still_the_one_swap() {
     let asked = sent(&mut peer).iter().filter(|m| matches!(m, HostToView::GetState)).count();
     assert_eq!(asked, 1, "the old host was asked once");
     assert_eq!(app.doc.mirror.view_kind(tab), ViewKind::Webview2, "the remote engine is written over");
-    app.handle_view_message(tab, manifold_view_protocol::ViewToHost::Pulled { last: false, json: "[]".into() });
+    app.handle_view_message(
+        tab,
+        manifold_view_protocol::ViewToHost::Pulled { last: false, json: r#"{"cookies":[]}"#.into() },
+    );
     let spawn = &app.test_spawns.first().expect("the swap goes on").0;
     assert_eq!((spawn.kind, spawn.fallback_kind), (ViewKind::Webview2, Some(ViewKind::Cef)));
     let _peers = land_spawns(&mut app);

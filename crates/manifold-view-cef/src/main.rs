@@ -23,7 +23,7 @@ use cef::*;
 use manifold_view_protocol::job;
 use manifold_view_protocol::nav_state::{new_shared_json_body, new_shared_nav_state, new_shared_redirect_content_type};
 use manifold_view_protocol::wake::WakeEvent;
-use manifold_view_protocol::{HostToView, InputEvent, ViewToHost};
+use manifold_view_protocol::{HostToView, InputEvent, PulledBody, ViewToHost};
 
 use app::{AppBuilder, ViewApp};
 use client::{new_shared_audio_playing, new_shared_page_state, new_shared_page_text, ClientBuilder};
@@ -405,6 +405,8 @@ fn main() {
                     }
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
+                // Until the control link (a later change), nothing sends it.
+                HostToView::OpenBrowser { .. } => {}
                 HostToView::Shutdown => {
                     // Each held ask gets its default (a dialog's callback is answered), then the table is dropped
                     // with the client.
@@ -436,7 +438,7 @@ fn main() {
 
         match pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies))) {
             Some((last, jar_cookies::PullState::Answer(json))) => {
-                let n = serde_json::from_str::<Vec<serde_json::Value>>(&json).map_or(0, |v| v.len());
+                let n = serde_json::from_str::<PulledBody<serde_json::Value>>(&json).map_or(0, |b| b.cookies.len());
                 eprintln!("jar: reported {n} cookies");
                 may_hold_cookies |= n > 0;
                 let _ = control.send(&ViewToHost::Pulled { last, json });

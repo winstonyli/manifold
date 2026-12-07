@@ -460,10 +460,12 @@ fn an_unreadable_named_jar_goes_aside_under_its_own_name() {
 
 #[test]
 fn view_json_parses_into_cookies() {
-    let json = r#"[{"name":"a","value":"b","domain":"x.com","path":"/","expires":null,"secure":true,"http_only":false,"same_site":"Strict"}]"#;
-    let cookies = from_json(json).unwrap();
-    assert_eq!(cookies[0].same_site, SameSite::Strict);
-    assert!(from_json("nope").is_err());
+    let json = r#"{"cookies":[{"name":"a","value":"b","domain":"x.com","path":"/","expires":null,"secure":true,"http_only":false,"same_site":"Strict"}]}"#;
+    let body = pulled_from_json(json).unwrap();
+    assert_eq!(body.cookies[0].same_site, SameSite::Strict);
+    assert!(body.storage.is_none());
+    assert!(pulled_from_json("nope").is_err());
+    assert!(pulled_from_json("[]").is_err(), "the bare array is no body");
 }
 
 /// M3: a dump that doesn't parse says where, never what. serde's own message would quote the input ("unknown
@@ -473,11 +475,11 @@ fn view_json_parses_into_cookies() {
 fn a_bad_dump_reports_where_without_echoing_a_value() {
     let good = r#"{"name":"a","value":"b","domain":"x.com","path":"/","expires":null,"secure":true,"http_only":false,"same_site":"Strict"}"#;
     let bad = r#"{"name":"sid","value":"SECRET","domain":"a","path":"/","expires":null,"secure":true,"http_only":true,"same_site":"SECRET"}"#;
-    let err = from_json(&format!("[{bad}]")).unwrap_err();
+    let err = pulled_from_json(&format!(r#"{{"cookies":[{bad}]}}"#)).map(|_| ()).unwrap_err();
     assert!(err.contains("line 1"), "{err}");
     assert!(!err.contains("SECRET"), "{err}");
-    assert!(from_json(&format!("[{good},{bad}]")).is_err(), "all or nothing");
-    assert_eq!(from_json(&format!("[{good}]")).map(|c| c.len()), Ok(1));
+    assert!(pulled_from_json(&format!(r#"{{"cookies":[{good},{bad}]}}"#)).is_err(), "all or nothing");
+    assert_eq!(pulled_from_json(&format!(r#"{{"cookies":[{good}]}}"#)).map(|b| b.cookies.len()), Ok(1));
 }
 
 #[test]
@@ -512,7 +514,7 @@ fn pull_merges_through_the_hosts_own_binding() {
     let jar = crate::session_sync::tests::default_jar_id(&mut app);
     let _peer = bound_tab(&mut app, node(1), jar);
 
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), test_cookies(SID)));
 
     assert_eq!(app.cookies.jars[&jar].cookies.len(), 1);
     let bound = app.nodes.get(&node(1)).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref());
@@ -529,7 +531,7 @@ fn pull_on_a_tab_without_a_binding_is_ignored() {
     app.ensure_jar_loaded(jar);
     let _peer = crate::session_sync::tests::live_tab_at(&mut app, node(1), crate::ViewKind::Webview2, "https://a/");
 
-    assert!(!app.apply_pulled_cookies(node(1), SID));
+    assert!(!app.apply_pulled_cookies(node(1), test_cookies(SID)));
 
     assert!(app.cookies.jars[&jar].cookies.is_empty());
     assert!(app.nodes.get(&node(1)).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.jar.is_none()));
@@ -564,15 +566,15 @@ fn last_pull_from_before_a_clear_is_dropped() {
     app.clear_site_data(jar);
     let dirty = app.cookies.jar_dirty.clone();
 
-    assert_eq!(app.merge_pull(&mut host, SID), None, "a pull from the old generation");
+    assert_eq!(app.merge_pull(&mut host, test_cookies(SID)), None, "a pull from the old generation");
 
     assert!(app.cookies.jars[&jar].cookies.is_empty());
     assert_eq!(app.cookies.jar_dirty, dirty, "the pull marks nothing");
 }
 
 /// A host's last pull, merged once its reaper is joined (`App::apply_done`).
-fn ended_with(host: HostJar, json: &str) -> crate::process_manager::Ended {
-    crate::process_manager::Ended { last: Some((host, json.to_string())), lease: None }
+fn ended_with(host: HostJar, array: &str) -> crate::process_manager::Ended {
+    crate::process_manager::Ended { last: Some((host, test_pulled(array))), lease: None }
 }
 
 #[test]
@@ -592,7 +594,7 @@ fn last_pull_reaches_the_jar_through_apply_done() {
 /// together on the jar's folder, which exists: one per entry of `lasts`, each that host's last pull or none (it
 /// never answered).
 fn ended_on_folder(name: &str, lasts: &[Option<&str>]) -> (crate::App, ProfileKey, Vec<crate::process_manager::Ended>) {
-    use crate::process_manager::site_data::{profile_dir, Claim, SiteData};
+    use crate::process_manager::site_data::{profile_dir, Claim, ProfileId, SiteData};
     let dir = temp_dir(name);
     let mut app = crate::session_sync::tests::app_on(&dir.join("session.mnf"), 1);
     let jar = crate::session_sync::tests::default_jar_id(&mut app);
@@ -607,7 +609,7 @@ fn ended_on_folder(name: &str, lasts: &[Option<&str>]) -> (crate::App, ProfileKe
             _ => panic!("a seat"),
         })
         .collect();
-    std::fs::create_dir_all(profile_dir(&dir.join("site-data"), key)).unwrap();
+    std::fs::create_dir_all(profile_dir(&dir.join("site-data"), ProfileId::webview2(key))).unwrap();
     let ended = leases
         .into_iter()
         .zip(lasts)
@@ -615,7 +617,7 @@ fn ended_on_folder(name: &str, lasts: &[Option<&str>]) -> (crate::App, ProfileKe
             let (mut tab, _peer) = crate::process_manager::ViewTab::fake(crate::ViewKind::Webview2);
             tab.lease = Some(lease);
             let mut ended = tab.end_for_test();
-            ended.last = last.map(|json| (HostJar { key, cookies: TabCookies::default() }, json.to_string()));
+            ended.last = last.map(|array| (HostJar { key, cookies: TabCookies::default() }, test_pulled(array)));
             ended
         })
         .collect();
@@ -623,8 +625,8 @@ fn ended_on_folder(name: &str, lasts: &[Option<&str>]) -> (crate::App, ProfileKe
 }
 
 fn synced(app: &crate::App, key: ProfileKey) -> bool {
-    use crate::process_manager::site_data::{profile_dir, SYNCED};
-    profile_dir(app.cookies.site.root.as_deref().unwrap(), key).join(SYNCED).exists()
+    use crate::process_manager::site_data::{profile_dir, ProfileId, SYNCED};
+    profile_dir(app.cookies.site.root.as_deref().unwrap(), ProfileId::webview2(key)).join(SYNCED).exists()
 }
 
 /// h1: once a last host's last pull is in the jar and the jar is on disk, its folder holds nothing the jar lacks.
@@ -647,6 +649,17 @@ fn a_missing_last_pull_or_an_unsaved_jar_leaves_the_folder_unmarked() {
     app.cookies.jars.insert(key.jar, crate::jar::Jar::locked_empty("a test"));
     app.apply_done(ended);
     assert!(!synced(&app, key), "a locked jar writes nothing");
+}
+
+/// A last pull whose body does not parse is no merged pull: it writes no mark and changes nothing in the jar.
+#[test]
+fn a_garbled_last_pull_writes_no_mark() {
+    let (mut app, key, mut ended) = ended_on_folder("synced-garbled", &[None]);
+    ended[0].last = Some((HostJar { key, cookies: TabCookies::default() }, "not json".into()));
+    app.apply_done(ended);
+    assert!(!synced(&app, key), "an unreadable last pull may have missed anything: the next first host merges");
+    assert!(app.cookies.jars[&key.jar].cookies.is_empty());
+    assert!(!app.cookies.jar_dirty.contains_key(&key.jar));
 }
 
 /// Two hosts on one folder end in one batch and only one answers: the other may have set cookies after the answer's
@@ -684,7 +697,7 @@ fn running_hosts_pull_after_a_clear_is_dropped_and_it_switches() {
     app.clear_site_data(jar);
 
     assert!(app.cookies.site.gens.is_cleared(binding(&app, node(1)).key));
-    assert!(!app.apply_pulled_cookies(node(1), SID));
+    assert!(!app.apply_pulled_cookies(node(1), test_cookies(SID)));
     assert!(app.cookies.jars[&jar].cookies.is_empty());
     assert!(app.will_switch(node(1)), "it still holds the cleared data");
 }
@@ -698,6 +711,6 @@ fn ephemeral_on_bumps_gen_and_drops_old_pulls_but_does_not_switch() {
     app.set_jar_ephemeral(work, true);
 
     assert_eq!(app.cookies.site.gens.current(work), 1);
-    assert!(!app.apply_pulled_cookies(node(1), SID), "a pull from before the toggle");
+    assert!(!app.apply_pulled_cookies(node(1), test_cookies(SID)), "a pull from before the toggle");
     assert!(!app.will_switch(node(1)), "making a jar ephemeral restarts no tab");
 }

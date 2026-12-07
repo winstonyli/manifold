@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cef::*;
-use manifold_view_protocol::SeedBody;
+use manifold_view_protocol::{PulledBody, SeedBody};
 use serde_json::{json, Value};
 
 /// CEF never calls a cookie visitor when the store holds no cookies, so a pull with no callback by then is either
@@ -106,6 +106,11 @@ pub fn seed(seed_json: &str) -> usize {
     list.len()
 }
 
+/// The `Pulled` body for `cookies`: no storage yet.
+fn pulled_json(cookies: Vec<Value>) -> String {
+    serde_json::to_string(&PulledBody { cookies, storage: None }).unwrap_or_default()
+}
+
 /// Where a `Pull` stands (`JarPull::poll`).
 #[derive(Debug, PartialEq)]
 pub enum PullState {
@@ -113,8 +118,8 @@ pub enum PullState {
     Pending,
     /// A complete read: send it as `Pulled`.
     Answer(String),
-    /// No complete read and none coming: send nothing (manifold's pull times out). Never `[]`, which would read as
-    /// "every cookie this tab held is gone".
+    /// No complete read and none coming: send nothing (manifold's pull times out). Never an empty body, which would
+    /// read as "every cookie this tab held is gone".
     Silent,
 }
 
@@ -153,12 +158,12 @@ fn given_up(failed: bool, seen_any: bool, elapsed: Duration) -> bool {
 }
 
 /// What a pull whose visitor has not completed answers: nothing yet unless `given_up` (the read never started, no
-/// callback came in time, or `PULL_DEADLINE` passed); then `[]` only for a host that never had a cookie (a genuinely
+/// callback came in time, or `PULL_DEADLINE` passed); then an empty body only for a host that never had a cookie (a genuinely
 /// empty store), else silence.
 fn no_callback_answer(given_up: bool, may_hold_cookies: bool) -> PullState {
     match (given_up, may_hold_cookies) {
         (false, _) => PullState::Pending,
-        (true, false) => PullState::Answer("[]".to_string()),
+        (true, false) => PullState::Answer(pulled_json(Vec::new())),
         (true, true) => PullState::Silent,
     }
 }
@@ -181,7 +186,7 @@ wrap_cookie_visitor! {
                 self.seen.borrow_mut().push(cookie_to_json(cookie));
             }
             if count + 1 >= total {
-                *self.done.borrow_mut() = Some(Value::Array(self.seen.borrow().clone()).to_string());
+                *self.done.borrow_mut() = Some(pulled_json(self.seen.borrow().clone()));
             }
             1
         }
@@ -299,8 +304,12 @@ mod tests {
     fn a_pull_without_a_complete_read_answers_empty_only_for_a_host_that_never_had_cookies() {
         assert_eq!(no_callback_answer(false, false), PullState::Pending);
         assert_eq!(no_callback_answer(false, true), PullState::Pending);
-        assert_eq!(no_callback_answer(true, false), PullState::Answer("[]".into()), "a genuinely empty store");
-        assert_eq!(no_callback_answer(true, true), PullState::Silent, "seeded: slow or failed, never []");
+        assert_eq!(
+            no_callback_answer(true, false),
+            PullState::Answer(r#"{"cookies":[]}"#.into()),
+            "a genuinely empty store"
+        );
+        assert_eq!(no_callback_answer(true, true), PullState::Silent, "seeded: slow or failed, never empty");
     }
 
     #[test]

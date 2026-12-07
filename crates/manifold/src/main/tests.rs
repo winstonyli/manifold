@@ -183,11 +183,21 @@ fn default_jar(app: &App) -> &jar::Jar {
 fn pulled_cookies_reach_the_jar_and_a_logout_removes_them() {
     let mut app = App::default();
     on_default(&mut app, node(1));
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     assert_eq!(default_jar(&app).cookies.len(), 1);
-    assert!(app.apply_pulled_cookies(node(1), "[]"), "sid was known to a, so its absence is a logout");
+    assert!(app.apply_pulled_cookies(node(1), vec![]), "sid was known to a, so its absence is a logout");
     assert!(default_jar(&app).cookies.is_empty());
-    assert!(!app.apply_pulled_cookies(node(1), "not json"), "a garbled pull changes nothing");
+    // A body that does not parse is dropped by the `Pulled` arm before any merge, and the jar keeps what it had.
+    app.handle_view_message(
+        node(1),
+        manifold_view_protocol::ViewToHost::Pulled { last: false, json: "not json".into() },
+    );
+    assert!(default_jar(&app).cookies.is_empty(), "a garbled pull changes nothing");
+    app.handle_view_message(
+        node(1),
+        manifold_view_protocol::ViewToHost::Pulled { last: false, json: r#"{"cookies":[]}"#.into() },
+    );
+    assert!(default_jar(&app).cookies.is_empty());
 }
 
 #[test]
@@ -196,10 +206,10 @@ fn a_tab_that_never_saw_a_cookie_cannot_delete_it() {
     // Tab b was opened before a logged in, so it was seeded with nothing.
     on_default(&mut app, node(1));
     on_default(&mut app, node(2));
-    assert!(app.apply_pulled_cookies(node(1), SID));
-    assert!(!app.apply_pulled_cookies(node(2), "[]"), "b never saw sid: its pull must not delete it");
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
+    assert!(!app.apply_pulled_cookies(node(2), vec![]), "b never saw sid: its pull must not delete it");
     assert_eq!(default_jar(&app).cookies.len(), 1);
-    assert!(app.apply_pulled_cookies(node(1), "[]"), "a logout seen by a (sid in a's known) does delete it");
+    assert!(app.apply_pulled_cookies(node(1), vec![]), "a logout seen by a (sid in a's known) does delete it");
     assert!(default_jar(&app).cookies.is_empty());
 }
 
@@ -207,15 +217,15 @@ fn a_tab_that_never_saw_a_cookie_cannot_delete_it() {
 fn a_seeded_tab_deletes_a_cookie_only_once_it_has_reported_it() {
     let mut app = App::default();
     on_default(&mut app, node(1));
-    app.apply_pulled_cookies(node(1), SID);
+    app.apply_pulled_cookies(node(1), jar::test_cookies(SID));
     let seeded = jar::TabCookies::seeded(&default_jar(&app).cookies);
     let default = app.default_jar().unwrap();
     bind(&mut app, node(2), default, seeded);
-    assert!(!app.apply_pulled_cookies(node(2), "[]"), "the seed may have failed: an empty first pull is no logout");
+    assert!(!app.apply_pulled_cookies(node(2), vec![]), "the seed may have failed: an empty first pull is no logout");
     assert_eq!(default_jar(&app).cookies.len(), 1);
-    assert!(!app.apply_pulled_cookies(node(2), SID), "b now holds sid, unchanged from its seed");
+    assert!(!app.apply_pulled_cookies(node(2), jar::test_cookies(SID)), "b now holds sid, unchanged from its seed");
     assert!(binding(&app, node(2)).unwrap().cookies.reported.contains(&sid_key()));
-    assert!(app.apply_pulled_cookies(node(2), "[]"), "b held sid and lost it: a logout");
+    assert!(app.apply_pulled_cookies(node(2), vec![]), "b held sid and lost it: a logout");
     assert!(default_jar(&app).cookies.is_empty());
 }
 
@@ -225,7 +235,7 @@ fn a_pull_merges_into_the_jar_the_tab_was_spawned_with() {
     let work = add_jar(&mut app, "Work");
     app.ensure_jar_loaded(work);
     bind(&mut app, node(1), work, jar::TabCookies::default());
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     assert_eq!(app.cookies.jars[&work].cookies.len(), 1);
     let default = default_jar_id(&mut app);
     assert!(app.cookies.jars.get(&default).is_none_or(|j| j.cookies.is_empty()), "default untouched");
@@ -234,11 +244,11 @@ fn a_pull_merges_into_the_jar_the_tab_was_spawned_with() {
 #[test]
 fn a_pull_with_no_entry_or_a_deleted_jar_is_dropped() {
     let mut app = App::default();
-    assert!(!app.apply_pulled_cookies(node(9), SID), "no binding: dropped");
+    assert!(!app.apply_pulled_cookies(node(9), jar::test_cookies(SID)), "no binding: dropped");
     let work = add_jar(&mut app, "Work");
     bind(&mut app, node(1), work, jar::TabCookies::default());
     app.remove_remotely_deleted(work);
-    assert!(!app.apply_pulled_cookies(node(1), SID), "its jar was deleted while it ran: dropped");
+    assert!(!app.apply_pulled_cookies(node(1), jar::test_cookies(SID)), "its jar was deleted while it ran: dropped");
     assert!(app.cookies.jars.values().all(|j| j.cookies.is_empty()));
 }
 
@@ -264,7 +274,7 @@ fn an_ephemeral_jar_never_writes_a_file() {
     app.set_jar_ephemeral(tmp, true);
     app.ensure_jar_loaded(tmp);
     bind(&mut app, node(1), tmp, jar::TabCookies::default());
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     assert!(!jar::Jar::path(&dir, tmp).exists());
     app.set_jar_ephemeral(tmp, false);
     assert!(jar::Jar::path(&dir, tmp).exists(), "turned off: saved");
@@ -281,7 +291,7 @@ fn closing_a_jar_keeps_its_file_and_clearing_empties_it() {
     let key = work;
     app.ensure_jar_loaded(key);
     bind(&mut app, node(1), key, jar::TabCookies::default());
-    app.apply_pulled_cookies(node(1), SID);
+    app.apply_pulled_cookies(node(1), jar::test_cookies(SID));
     app.flush_dirty_jars(None); // the round ends
     assert!(jar::Jar::path(&dir, key).exists());
     app.clear_site_data(key);
@@ -298,7 +308,7 @@ fn jar_saved_earlier(name: &str) -> (std::path::PathBuf, App, store::model::Node
     let mut app = App { jars_dir_override: Some(dir.clone()), ..App::default() };
     let work = add_jar(&mut app, "Work");
     let mut jar = jar::Jar::default();
-    jar.cookies = jar::from_json(SID).unwrap();
+    jar.cookies = jar::test_cookies(SID);
     jar.save(&dir, work).unwrap();
     (dir, app, work)
 }
@@ -373,7 +383,7 @@ fn a_burst_of_pulls_saves_the_jar() {
         let tab = node(100 + t);
         bind(&mut app, tab, key, jar::TabCookies::default());
         let dump = SID.replace(r#""value":"1""#, &format!(r#""value":"v{t}""#));
-        assert!(app.apply_pulled_cookies(tab, &dump), "pull {t} changed the jar");
+        assert!(app.apply_pulled_cookies(tab, jar::test_cookies(&dump)), "pull {t} changed the jar");
     }
     assert_eq!(jar_saves(&app) - before, 0, "nothing is written until the round ends");
     app.flush_dirty_jars(None);
@@ -391,7 +401,7 @@ fn a_dirty_jar_is_saved_when_its_pull_round_ends() {
     on_default(&mut app, node(1));
     let t0 = Instant::now();
     app.cookies.jar_pulls.insert(node(2), t0); // b's pull is still out
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     // Deadlines from the jar's own dirty mark, not from `t0`: a loaded machine can take any time between the two.
     let dirty = *app.cookies.jar_dirty.values().next().expect("the pull marked the jar dirty");
     app.flush_dirty_jars(Some(dirty + Duration::from_millis(500)));
@@ -402,7 +412,7 @@ fn a_dirty_jar_is_saved_when_its_pull_round_ends() {
     assert_eq!(jar_saves(&app), 1, "saved jars are clean");
 
     // The round ends before the jar is due (500 ms after its mark): first with b's pull timed out, then with none.
-    assert!(app.apply_pulled_cookies(node(1), "[]"));
+    assert!(app.apply_pulled_cookies(node(1), vec![]));
     let dirty = *app.cookies.jar_dirty.values().next().expect("the pull marked the jar dirty");
     let timed_out = dirty.checked_sub(tabs::JAR_PULL_TIMEOUT).expect("the clock reaches back 10 s");
     app.cookies.jar_pulls.insert(node(2), timed_out);
@@ -410,7 +420,7 @@ fn a_dirty_jar_is_saved_when_its_pull_round_ends() {
     assert!(app.cookies.jar_pulls.contains_key(&node(2)), "a timed-out pull keeps its entry");
     assert_eq!(jar_saves(&app), 2, "but it is not pending: the round is over");
 
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     let dirty = *app.cookies.jar_dirty.values().next().expect("the pull marked the jar dirty");
     app.cookies.jar_pulls.remove(&node(2)); // b answered
     app.flush_dirty_jars(Some(dirty + Duration::from_millis(500)));
@@ -426,7 +436,7 @@ fn ephemeral_on_asks_first_for_a_jar_whose_cookies_are_not_saved_yet() {
     let key = work;
     app.ensure_jar_loaded(key);
     bind(&mut app, node(1), key, jar::TabCookies::default());
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     app.request_jar_ephemeral(work, true);
     assert_eq!(app.confirm, Some(popups::Confirm::Jar(jar::defs::JarConfirm::Ephemeral(work))));
 }
@@ -505,7 +515,7 @@ fn a_host_lands_seeded_with_its_jar_as_it_is_then() {
     let key = default_jar_id(&mut app);
     app.ensure_jar_loaded(key);
     on_default(&mut app, node(1));
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     let sent = land(&mut app, node(2), Some(key), process_manager::ViewKind::Cef);
     assert_eq!(seed_in(&sent).len(), 1);
     assert!(binding(&app, node(2)).unwrap().cookies.baseline.contains_key(&sid_key()));
@@ -518,13 +528,13 @@ fn a_clear_during_a_spawn_leaves_the_host_on_the_old_generation() {
     let mut app = App::default();
     let key = default_jar_id(&mut app);
     on_default(&mut app, node(1));
-    app.apply_pulled_cookies(node(1), SID);
+    app.apply_pulled_cookies(node(1), jar::test_cookies(SID));
     unbind(&mut app, node(1)); // its host ended
     let spawned = jar::ProfileKey { jar: key, gen: app.cookies.site.gens.current(key) };
     app.clear_site_data(key);
     let sent = land_key(&mut app, node(3), Some(spawned), process_manager::ViewKind::Cef);
     assert!(seed_in(&sent).is_empty());
-    assert!(!app.apply_pulled_cookies(node(3), SID), "its generation was cleared: dropped");
+    assert!(!app.apply_pulled_cookies(node(3), jar::test_cookies(SID)), "its generation was cleared: dropped");
     assert!(default_jar(&app).cookies.is_empty());
     assert!(app.will_switch(node(3)));
 }
@@ -544,7 +554,7 @@ fn an_engine_without_jars_is_not_seeded() {
     let mut app = App::default();
     let key = default_jar_id(&mut app);
     on_default(&mut app, node(1));
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     assert!(land(&mut app, node(2), Some(key), process_manager::ViewKind::Servo).is_empty());
     assert_eq!(
         binding(&app, node(2)),
@@ -558,7 +568,7 @@ fn a_jar_deleted_during_a_spawn_seeds_empty() {
     let work = add_jar(&mut app, "Work");
     app.ensure_jar_loaded(work);
     bind(&mut app, node(1), work, jar::TabCookies::default());
-    assert!(app.apply_pulled_cookies(node(1), SID));
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     app.remove_remotely_deleted(work);
     let sent = land(&mut app, node(2), Some(work), process_manager::ViewKind::Cef);
     assert!(seed_in(&sent).is_empty());
@@ -572,11 +582,14 @@ fn a_cleared_jar_is_not_refilled_by_its_old_tabs_pulls() {
     on_default(&mut app, node(1));
     let default = default_jar_id(&mut app);
     app.clear_site_data(default);
-    assert!(!app.apply_pulled_cookies(node(1), SID), "a host still holding the old cookies: dropped");
+    assert!(
+        !app.apply_pulled_cookies(node(1), jar::test_cookies(SID)),
+        "a host still holding the old cookies: dropped"
+    );
     assert!(default_jar(&app).cookies.is_empty());
     app.clear_cookie_state(node(1)); // its replacement host landed
     on_default(&mut app, node(1));
-    assert!(app.apply_pulled_cookies(node(1), SID), "the new host's pulls count again");
+    assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)), "the new host's pulls count again");
 }
 
 #[test]

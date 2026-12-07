@@ -1,6 +1,7 @@
 use super::*;
 use crate::card_id::testutil::node;
 use crate::jar::{HostJar, ProfileKey, TabCookies};
+use crate::process_manager::site_data::ProfileId;
 use std::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -133,9 +134,9 @@ fn ended_applies_the_last_pull_then_releases_the_lease() {
     let (mut tab, _peer) = ViewTab::fake(ViewKind::Webview2);
     tab.lease = Some(profile.lease);
     let mut ended = tab.end_for_test();
-    assert_eq!(app.cookies.site.live(key), (0, 1), "ended: the lease is ending");
-    ended.last = Some((HostJar { key, cookies: TabCookies::default() }, SID.into()));
-    assert_eq!(app.cookies.site.live(key), (0, 1), "still ending before apply_done");
+    assert_eq!(app.cookies.site.live(ProfileId::webview2(key)), (0, 1), "ended: the lease is ending");
+    ended.last = Some((HostJar { key, cookies: TabCookies::default() }, crate::jar::test_pulled(SID)));
+    assert_eq!(app.cookies.site.live(ProfileId::webview2(key)), (0, 1), "still ending before apply_done");
     app.apply_done(vec![ended]);
     assert_eq!(app.cookies.jars[&jar].cookies.len(), 1, "the last pull is in the jar");
     assert!(app.cookies.site.leases.lock().unwrap().live.is_empty(), "then the lease is gone");
@@ -159,7 +160,10 @@ fn sweep_input_after_the_lease_drops_omits_the_ended_profile() {
     let ended = tab.end_for_test();
     app.apply_done(vec![ended]);
     let input = app.build_sweep().expect("a journal and a root: a sweep");
-    assert!(!input.live.lock().unwrap().live.contains_key(&key), "the ended profile is no longer live");
+    assert!(
+        !input.live.lock().unwrap().live.contains_key(&ProfileId::webview2(key)),
+        "the ended profile is no longer live"
+    );
     app.cookies.site = SiteData::default();
     assert!(app.build_sweep().is_none(), "no root, no sweep");
 }

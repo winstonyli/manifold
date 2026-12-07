@@ -1,6 +1,6 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
-use manifold_view_protocol::{SeedBody, ViewToHost};
+use manifold_view_protocol::{PulledBody, SeedBody, ViewToHost};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,8 +38,9 @@ pub fn set_cookies_params(cookies: &[Value]) -> String {
     json!({ "cookies": cookies }).to_string()
 }
 
-/// The neutral JSON array (`jar::Cookie` shape) from a `Network.getAllCookies` result. `None` when the result has no
-/// `cookies` array (an error object, say): that is no read at all, and must not be reported as an empty jar.
+/// The `Pulled` body (`PulledBody` of `jar::Cookie`-shaped cookies, no storage yet) from a `Network.getAllCookies`
+/// result. `None` when the result has no `cookies` array (an error object, say): that is no read at all, and must not
+/// be reported as an empty jar.
 pub fn jar_from_cdp(result: &Value) -> Option<String> {
     let neutral: Vec<Value> = result["cookies"]
         .as_array()?
@@ -53,7 +54,7 @@ pub fn jar_from_cdp(result: &Value) -> Option<String> {
             })
         })
         .collect();
-    Some(Value::Array(neutral).to_string())
+    serde_json::to_string(&PulledBody { cookies: neutral, storage: None }).ok()
 }
 
 /// The DevTools calls a seed makes, in order. `replace` clears the profile's cookies first, even with nothing to set
@@ -99,7 +100,7 @@ pub fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> SeedOutcome {
         eprintln!("jar: unreadable seed");
         return Failed;
     };
-    let mut body = SeedBody { replace: raw.replace, cookies: cdp_cookies_from_jar(&raw.cookies) };
+    let mut body = SeedBody { replace: raw.replace, cookies: cdp_cookies_from_jar(&raw.cookies), storage: raw.storage };
     for step in seed_plan(&body) {
         match step {
             "Network.clearBrowserCookies" if cdp_call(webview, step, "{}").is_none() => {
@@ -199,6 +200,7 @@ mod tests {
                                    "secure":true,"httpOnly":true,"sameSite":"Strict"},
                                   {"name":"t","value":"2","domain":"b.com","path":"/","session":true,"expires":-1,"secure":false,"httpOnly":false}]});
         let out: serde_json::Value = serde_json::from_str(&jar_from_cdp(&r).unwrap()).unwrap();
+        let out = &out["cookies"];
         assert_eq!(out[0]["http_only"], true);
         assert_eq!(out[0]["same_site"], "Strict");
         assert_eq!(out[1]["expires"], serde_json::Value::Null);
@@ -223,7 +225,7 @@ mod tests {
     fn an_error_or_odd_result_is_no_read_not_an_empty_jar() {
         assert_eq!(jar_from_cdp(&json!({"code": -32601, "message": "not found"})), None);
         assert_eq!(jar_from_cdp(&json!({"cookies": null})), None);
-        assert_eq!(jar_from_cdp(&json!({"cookies": []})).as_deref(), Some("[]"), "a real empty store");
+        assert_eq!(jar_from_cdp(&json!({"cookies": []})).as_deref(), Some(r#"{"cookies":[]}"#), "a real empty store");
     }
 
     #[test]
@@ -241,7 +243,7 @@ mod tests {
 
     #[test]
     fn seed_plan_clears_on_replace_even_when_empty() {
-        let body = |replace, cookies: Vec<Value>| SeedBody { replace, cookies };
+        let body = |replace, cookies: Vec<Value>| SeedBody { replace, cookies, storage: None };
         assert_eq!(seed_plan(&body(true, vec![])), ["Network.clearBrowserCookies"]);
         let one = vec![json!({"name":"a","domain":"x","path":"/"})];
         assert_eq!(seed_plan(&body(true, one.clone())), ["Network.clearBrowserCookies", "Network.setCookies"]);

@@ -1,20 +1,27 @@
 use super::*;
 use crate::jar::ProfileKey;
-use crate::process_manager::site_data::{Claim, SiteData};
+use crate::process_manager::site_data::{profile_dir, Claim, ProfileId, SiteData};
 use crate::process_manager::{FakePeer, ViewKind, ViewTab};
 use crate::store::testutil::temp_dir;
 use manifold_view_protocol::SeedBody;
 
 const SID: &str = r#"[{"name":"sid","value":"1","domain":"a.com","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#;
 
-/// An app whose site data is persistent, and its Default jar, holding one cookie.
+/// An app whose site data is persistent, and its Default jar, holding one cookie. The jar's generation-0 folder
+/// exists, as it does once a host has run there: a first claim on a folder that is new replaces (D9).
 fn rig(name: &str) -> (App, NodeId) {
     let mut app = App::default();
     app.cookies.site = SiteData::for_test(temp_dir(name));
     let jar = crate::session_sync::tests::default_jar_id(&mut app);
     app.ensure_jar_loaded(jar);
-    app.cookies.jars.get_mut(&jar).expect("loaded").cookies = crate::jar::from_json(SID).unwrap();
+    app.cookies.jars.get_mut(&jar).expect("loaded").cookies = crate::jar::test_cookies(SID);
+    std::fs::create_dir_all(folder(&app, ProfileKey { jar, gen: 0 })).unwrap();
     (app, jar)
+}
+
+/// `key`'s WebView2 folder under the app's site-data root.
+fn folder(app: &App, key: ProfileKey) -> std::path::PathBuf {
+    profile_dir(app.cookies.site.root.as_deref().unwrap(), ProfileId::webview2(key))
 }
 
 fn key(app: &App, jar: NodeId) -> ProfileKey {
@@ -43,7 +50,11 @@ fn launched(app: &App) -> Vec<NodeId> {
 }
 
 fn waiting(app: &App, key: ProfileKey) -> Vec<NodeId> {
-    app.spawns.seating.get(&key).map(|s| s.waiting.iter().map(|w| w.id).collect()).unwrap_or_default()
+    app.spawns
+        .seating
+        .get(&ProfileId::webview2(key))
+        .map(|s| s.waiting.iter().map(|w| w.id).collect())
+        .unwrap_or_default()
 }
 
 fn joiner(app: &App, id: NodeId) -> bool {
@@ -122,16 +133,24 @@ fn a_first_host_merges_into_an_unmarked_folder_and_replaces_a_synced_one() {
     assert!(pulled(&sent), "and pull the folder's newer cookies back at once");
     app.on_seeded(a);
     end_applied(&mut app, a);
-    std::fs::create_dir_all(crate::process_manager::site_data::profile_dir(
-        app.cookies.site.root.as_deref().unwrap(),
-        k,
-    ))
-    .unwrap();
-    app.cookies.site.mark_synced(k);
+    std::fs::create_dir_all(folder(&app, k)).unwrap();
+    app.cookies.site.mark_synced(ProfileId::webview2(k));
     let b = spawn(&mut app, jar, SpawnPurpose::Restore);
     let sent = land(&mut app, b, k).sent();
     assert_eq!(seed(&sent), (true, 1), "synced: the jar replaces the folder's cookies");
     assert!(!pulled(&sent), "nothing newer to pull");
+}
+
+/// D9: a first host on a folder that does not exist yet replaces, with no mark taken.
+#[test]
+fn a_first_host_on_a_new_folder_replaces() {
+    let (mut app, jar) = rig("seat-new-folder");
+    let k = key(&app, jar);
+    std::fs::remove_dir_all(folder(&app, k)).unwrap();
+    let a = spawn(&mut app, jar, SpawnPurpose::Restore);
+    let sent = land(&mut app, a, k).sent();
+    assert_eq!(seed(&sent), (true, 1), "new: the jar is the whole truth");
+    assert!(!pulled(&sent), "and the folder holds nothing to pull back");
 }
 
 #[test]
@@ -153,7 +172,7 @@ fn seeded_releases_waiters_as_joiners() {
         assert!(baseline.is_empty(), "its baseline is what it was sent");
     }
     // The joiner's first pull lacks a cookie it was never sent: that is no delete.
-    app.apply_pulled_cookies(ids[1], "[]");
+    app.apply_pulled_cookies(ids[1], vec![]);
     assert_eq!(app.cookies.jars[&jar].cookies.len(), 1);
 }
 
@@ -223,7 +242,7 @@ fn first_ending_before_seeded_promotes_the_oldest_waiter() {
     app.seat_sweep();
     assert!(launched(&app).is_empty(), "the profile is still ending");
     assert_eq!(waiting(&app, k), [w], "back at the front");
-    assert_eq!(app.spawns.seating[&k].first, None);
+    assert_eq!(app.spawns.seating[&ProfileId::webview2(k)].first, None);
     app.apply_done(vec![ended]);
     app.seat_sweep();
     assert_eq!(launched(&app), [w]);
@@ -240,7 +259,11 @@ fn new_spawn_queues_behind_a_seating_with_no_first() {
     let ended = end(&mut app, first);
     app.seat_sweep();
     app.apply_done(vec![ended]);
-    assert_eq!((app.spawns.seating[&k].first, app.cookies.site.live(k)), (None, (0, 0)), "no first, idle key");
+    assert_eq!(
+        (app.spawns.seating[&ProfileId::webview2(k)].first, app.cookies.site.live(ProfileId::webview2(k))),
+        (None, (0, 0)),
+        "no first, idle key"
+    );
     let newer = spawn(&mut app, jar, SpawnPurpose::New);
     assert!(launched(&app).is_empty(), "not seated ahead of the waiter");
     assert_eq!(waiting(&app, k), [older, newer]);
@@ -269,8 +292,8 @@ fn clear_while_a_waiter_is_deferred_relaunches_it_on_the_new_generation() {
         }
         assert_eq!(launched(&app), [w], "promoted: {promoted}");
         assert!(!joiner(&app, w), "the first on the new generation");
-        assert_eq!(app.cookies.site.live(new), (1, 0));
-        assert_eq!(app.spawns.seating.get(&new).and_then(|s| s.first), Some(w));
+        assert_eq!(app.cookies.site.live(ProfileId::webview2(new)), (1, 0));
+        assert_eq!(app.spawns.seating.get(&ProfileId::webview2(new)).and_then(|s| s.first), Some(w));
     }
 }
 

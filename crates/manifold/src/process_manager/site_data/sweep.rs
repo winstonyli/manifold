@@ -21,45 +21,42 @@ pub(crate) fn start_sweep(input: SweepInput) {
     super::super::profiles::on_removal_thread(move || sweep(input));
 }
 
-/// Deletes every stale profile folder under `root/webview2` (`remove_if_stale`); other names are left alone. Nothing
-/// is deleted when a named session cannot be read whole (`fetched::full_keep`).
+/// Deletes every stale profile folder under each engine's folder in `root` (`remove_if_stale`); other names are left
+/// alone. Nothing is deleted when a named session cannot be read whole (`fetched::full_keep`).
 pub(crate) fn sweep(input: SweepInput) {
     let Some(keep) = crate::fetched::full_keep(input.base_keep, input.named_dir.as_deref()) else {
         eprintln!("site data: a named session couldn't be read whole; not sweeping profiles");
         return;
     };
-    let Ok(entries) = std::fs::read_dir(input.root.join("webview2")) else { return };
-    for entry in entries.flatten().filter(|e| e.path().is_dir()) {
-        if let Some(key) = parse_profile_name(&entry.file_name().to_string_lossy()) {
-            remove_if_stale(&input.root, key, &keep, &input.gens, input.taken, &input.live);
-        }
+    for id in profile_folders_in(&input.root) {
+        remove_if_stale(&input.root, id, &keep, &input.gens, input.taken, &input.live);
     }
 }
 
-/// Deletes `key`'s folder iff it is stale (its jar is not in `keep`, or a newer generation is current) and no host
+/// Deletes `id`'s folder iff it is stale (its jar is not in `keep`, or a newer generation is current) and no host
 /// holds it, both read under the registry lock, which also refuses an unkept jar when a lease was taken since the
 /// snapshot (`taken`): that jar may be new. The deletion holds a `deleting` lease while it retries outside the lock.
 /// Whether the folder was deleted; a busy give-up is quiet, and the next sweep tries again.
 pub(crate) fn remove_if_stale(
     root: &Path,
-    key: ProfileKey,
+    id: ProfileId,
     keep: &std::collections::HashSet<String>,
     gens: &Gens,
     taken: u64,
     live: &Registry,
 ) -> bool {
-    let stale_gen = key.gen < gens.current(key.jar);
-    if !stale_gen && keep.contains(&key.jar.to_string()) {
+    let stale_gen = id.key.gen < gens.current(id.key.jar);
+    if !stale_gen && keep.contains(&id.key.jar.to_string()) {
         return false;
     }
     let _deleting = {
         let mut leases = lock(live);
-        if leases.live.contains_key(&key) || (!stale_gen && leases.taken != taken) {
+        if leases.live.contains_key(&id) || (!stale_gen && leases.taken != taken) {
             return false;
         }
-        ProfileLease::deleting(live, &mut leases, key)
+        ProfileLease::deleting(live, &mut leases, id)
     };
-    super::super::profiles::remove_while_busy(&profile_dir(root, key))
+    super::super::profiles::remove_while_busy(&profile_dir(root, id))
 }
 
 #[cfg(test)]
