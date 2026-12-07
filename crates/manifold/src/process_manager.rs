@@ -829,7 +829,7 @@ use profiles::{
     webview2_profile_name, webview2_user_data, CEF_CACHE_COUNTER, MAX_TAB_LOG_BYTES,
 };
 #[cfg(test)]
-use profiles::{claim_slot, sweep_cache_dirs, sweep_view_logs_in, WEBVIEW2_PROFILE_POOL};
+use profiles::{claim_slot, sweep_view_logs_in, WEBVIEW2_PROFILE_POOL};
 pub use profiles::{
     finish_cache_removals, sweep_cef_cache, sweep_frame_files, sweep_view_logs, sweep_webview2_profiles,
 };

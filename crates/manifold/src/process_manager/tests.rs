@@ -1217,10 +1217,10 @@ fn sweep_skips_dirs_still_in_use() {
         .open(root.join("1-1").join("Cookies"))
         .unwrap();
 
-    super::sweep_cache_dirs(&root, Duration::from_secs(3600));
+    super::profiles::sweep_cache_dirs(&root, Duration::from_secs(3600));
     assert!(root.join("1-0").exists(), "a dir touched within min_age is kept");
 
-    super::sweep_cache_dirs(&root, Duration::ZERO);
+    super::profiles::sweep_cache_dirs(&root, Duration::ZERO);
     let mut left: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
     left.sort();
     assert_eq!(left, ["1-1"]);

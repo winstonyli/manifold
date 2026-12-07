@@ -41,6 +41,20 @@ fn shutdowns(peer: &mut FakePeer) -> usize {
     peer.sent().iter().filter(|m| matches!(m, HostToView::Shutdown)).count()
 }
 
+/// Fails the test run instead of hanging it: aborts the test binary unless the returned guard drops within 60 s. A
+/// deadlocked slot would otherwise hang `cargo test`, and a scoped thread can't be abandoned.
+#[must_use]
+fn watchdog(what: &'static str) -> std::sync::mpsc::Sender<()> {
+    let (guard, dropped) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if dropped.recv_timeout(Duration::from_secs(60)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            eprintln!("{what}: still running after 60 s, a deadlock");
+            std::process::abort();
+        }
+    });
+    guard
+}
+
 /// Waits until `done`, up to 20 s.
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -52,6 +66,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn two_restarts_after_a_crash_start_one_process() {
+    let _watchdog = watchdog("two_restarts_after_a_crash_start_one_process");
     let dir = temp_dir("cef_hosts_two_restarts");
     let slot = Arc::new(KeySlot::default());
 
@@ -321,6 +336,7 @@ fn a_join_onto_a_dying_process_retries_once() {
 
 #[test]
 fn a_stuck_tab_kills_its_shared_process() {
+    let _watchdog = watchdog("a_stuck_tab_kills_its_shared_process");
     let dir = temp_dir("cef_hosts_stuck");
     let slot = Arc::new(KeySlot::default());
     let child = lingering(&dir);
