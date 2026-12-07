@@ -54,6 +54,19 @@ pub(crate) fn explorer_select_arg(path: &str) -> String {
     format!("/select,\"{path}\"")
 }
 
+/// Explorer's argument to open `folder` itself: quoted, for the same commas as `explorer_select_arg`, without a
+/// trailing backslash, which would escape the closing quote; a drive root (`D:\`) goes bare, since it can hold
+/// neither a space nor a comma.
+#[cfg(windows)]
+pub(crate) fn explorer_folder_arg(folder: &str) -> String {
+    let trimmed = folder.trim_end_matches('\\');
+    if trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        format!("\"{trimmed}\"")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(windows)]
@@ -64,5 +77,14 @@ mod tests {
     fn explorer_select_quotes_the_path() {
         assert_eq!(explorer_select_arg(r"C:\d\a,b.pdf"), r#"/select,"C:\d\a,b.pdf""#);
         assert_eq!(explorer_select_arg(r"C:\d e\a & b.pdf"), r#"/select,"C:\d e\a & b.pdf""#);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_folder_quotes_all_but_a_drive_root() {
+        assert_eq!(explorer_folder_arg(r"C:\d e\a,b"), r#""C:\d e\a,b""#);
+        assert_eq!(explorer_folder_arg(r"C:\d\"), r#""C:\d""#);
+        assert_eq!(explorer_folder_arg(r"D:\"), r"D:\");
+        assert_eq!(explorer_folder_arg(r"\\srv\share\"), r#""\\srv\share""#);
     }
 }

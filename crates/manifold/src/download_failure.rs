@@ -82,10 +82,16 @@ impl App {
     /// Download card `id`'s hover text when it failed (`tooltip`), else `None`. A screen reader hears it after the
     /// card's name (`card::card_label`).
     pub(crate) fn download_tooltip(&self, id: NodeId) -> Option<String> {
+        let failure = self.nodes.get(&id)?.as_download()?.failure()?;
+        Some(tooltip(failure, self.failed_download_folder(id)?.as_deref()))
+    }
+
+    /// The folder failed download `id` was meant for, the one its tooltip names (`Some(None)` when there is none);
+    /// `None` when `id` is not a failed download.
+    pub(crate) fn failed_download_folder(&self, id: NodeId) -> Option<Option<PathBuf>> {
         let download = self.nodes.get(&id)?.as_download()?;
-        let failure = download.failure()?;
-        let folder = folder_of(&download.path, || self.download_folder());
-        Some(tooltip(failure, folder.as_deref()))
+        download.failure()?;
+        Some(folder_of(&download.path, || self.download_folder()))
     }
 }
 
@@ -190,6 +196,11 @@ mod tests {
         app.set_download_directory(b.to_str().unwrap());
         assert!(names_folder(app.download_tooltip(bare), &b), "a bare name follows the setting");
         assert!(names_folder(app.download_tooltip(at_full), &a), "a full path keeps its own folder");
+        // A click shows the folder the tooltip names (its file never landed), and says so when it isn't there.
+        std::fs::create_dir_all(&a).unwrap();
+        assert_eq!(app.reveal_target(at_full), Some(Ok(crate::reveal::Shown::Folder(a.clone()))));
+        assert!(matches!(app.reveal_target(bare), Some(Err(e)) if e.contains("isn't there")), "b doesn't exist");
+        assert_eq!(app.reveal_target(running), Some(Ok(crate::reveal::Shown::File("running.zip".into()))));
         assert_eq!(app.download_tooltip(running), None, "in flight: no tooltip");
         assert_eq!(app.download_tooltip(tab), None, "not a download");
         app.doc.mirror.set(at_full, field::NAME, FieldValue::Str("Mine".into()));
