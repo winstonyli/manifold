@@ -2,6 +2,11 @@
 
 use manifold_view_protocol::{SeedBody, ViewToHost};
 use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
+use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use windows::core::HSTRING;
 
 /// The `Network.setCookies` cookie list from neutral cookies. A cookie without a name or domain is left out: one
 /// cookie CDP cannot build may fail the whole `setCookies` call.
@@ -84,6 +89,72 @@ pub fn seed_done(outcome: SeedOutcome, mut send: impl FnMut(ViewToHost)) {
         eprintln!("jar: seed wait ended: {outcome:?}");
     }
     send(ViewToHost::Seeded);
+}
+
+/// Seeds the profile from a `SeedBody` of neutral cookies, following `seed_plan`; every call is awaited.
+/// Either mode's profile is the jar's own (`Mode`). Never logs cookie values.
+pub fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> SeedOutcome {
+    use SeedOutcome::{Applied, Failed};
+    let Ok(raw) = serde_json::from_str::<SeedBody<serde_json::Value>>(seed_json) else {
+        eprintln!("jar: unreadable seed");
+        return Failed;
+    };
+    let mut body = SeedBody { replace: raw.replace, cookies: cdp_cookies_from_jar(&raw.cookies) };
+    for step in seed_plan(&body) {
+        match step {
+            "Network.clearBrowserCookies" if cdp_call(webview, step, "{}").is_none() => {
+                eprintln!("jar: clearing cookies failed; not seeding");
+                return Failed;
+            }
+            "Network.getAllCookies" => {
+                let live = cdp_call(webview, step, "{}").and_then(|r| serde_json::from_str(&r).ok());
+                let Some(live) = live else {
+                    eprintln!("jar: Network.getAllCookies failed; not seeding");
+                    return Failed;
+                };
+                body.cookies = missing_from(&body.cookies, &live);
+            }
+            "Network.setCookies" => set_all(webview, &body.cookies),
+            _ => {}
+        }
+    }
+    eprintln!("jar: seeded {} cookies (replace {})", body.cookies.len(), body.replace);
+    Applied
+}
+
+/// Sets `cookies`. One cookie CDP rejects may fail the whole batch, so a failed batch is set one at a time and the
+/// rest still go in.
+fn set_all(webview: &ICoreWebView2, cookies: &[serde_json::Value]) {
+    if cookies.is_empty() || set_cookies(webview, cookies) {
+        return;
+    }
+    let ok = cookies.iter().filter(|c| set_cookies(webview, std::slice::from_ref(c))).count();
+    eprintln!("jar: batch seed failed; seeded {ok} of {} one at a time", cookies.len());
+}
+
+/// `Network.setCookies` with `cookies`, awaited. Whether it succeeded. Logs nothing (the params hold cookie values;
+/// the caller logs counts).
+fn set_cookies(webview: &ICoreWebView2, cookies: &[serde_json::Value]) -> bool {
+    cdp_call(webview, "Network.setCookies", &set_cookies_params(cookies)).is_some()
+}
+
+/// Calls DevTools `method` with `params` and waits for it: its result JSON, or `None` when it failed.
+fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<String> {
+    let (webview, method, params) = (webview.clone(), HSTRING::from(method), HSTRING::from(params));
+    let out = Rc::new(RefCell::new(None));
+    let done = out.clone();
+    let res = CallDevToolsProtocolMethodCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe {
+            webview.CallDevToolsProtocolMethod(&method, &params, &handler).map_err(webview2_com::Error::WindowsError)
+        }),
+        Box::new(move |error_code, result| {
+            if error_code.is_ok() {
+                *done.borrow_mut() = Some(result.to_string());
+            }
+            Ok(())
+        }),
+    );
+    res.ok().and_then(|_| out.take())
 }
 
 /// Answers to `Pull`, in the order their reads completed, each with the `last` its own request carried.
