@@ -1,9 +1,12 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
-use manifold_view_protocol::{PulledBody, SeedBody, ViewToHost};
+use manifold_view_protocol::host_env::STORAGE_READ_WAIT;
+use manifold_view_protocol::{PulledBody, SeedBody, StorageBody, ViewToHost};
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Instant;
 use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
 use windows::core::HSTRING;
@@ -38,11 +41,11 @@ pub fn set_cookies_params(cookies: &[Value]) -> String {
     json!({ "cookies": cookies }).to_string()
 }
 
-/// The `Pulled` body (`PulledBody` of `jar::Cookie`-shaped cookies, no storage yet) from a `Network.getAllCookies`
-/// result. `None` when the result has no `cookies` array (an error object, say): that is no read at all, and must not
-/// be reported as an empty jar.
-pub fn jar_from_cdp(result: &Value) -> Option<String> {
-    let neutral: Vec<Value> = result["cookies"]
+/// The neutral cookies (the `PulledBody`'s `jar::Cookie` shape) of a `Network.getAllCookies` result. `None` when the
+/// result has no `cookies` array (an error object, say): that is no read at all, and must not be reported as an empty
+/// jar.
+pub fn jar_from_cdp(result: &Value) -> Option<Vec<Value>> {
+    let neutral = result["cookies"]
         .as_array()?
         .iter()
         .map(|c| {
@@ -54,7 +57,7 @@ pub fn jar_from_cdp(result: &Value) -> Option<String> {
             })
         })
         .collect();
-    serde_json::to_string(&PulledBody { cookies: neutral, storage: None }).ok()
+    Some(neutral)
 }
 
 /// The DevTools calls a seed makes, in order. `replace` clears the profile's cookies first, even with nothing to set
@@ -158,21 +161,95 @@ fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<Strin
     res.ok().and_then(|_| out.take())
 }
 
-/// Answers to `Pull`, in the order their reads completed, each with the `last` its own request carried.
+/// One `Pull` in flight: its two reads, joined (D6).
+struct PullEntry {
+    id: u64,
+    last: bool,
+    started: Instant,
+    /// The cookie read, once it succeeded. A failed one removes the entry (`cookies_done`).
+    cookies: Option<Vec<Value>>,
+    /// The storage read, once it completed: `Some(None)` is a failed or opaque one.
+    storage: Option<Option<StorageBody>>,
+}
+
+impl PullEntry {
+    /// The instant the answer goes without storage, if it is waiting for nothing but storage.
+    fn storage_deadline(&self) -> Option<Instant> {
+        (self.cookies.is_some() && self.storage.is_none()).then(|| self.started + STORAGE_READ_WAIT)
+    }
+
+    /// Whether the answer may go: the cookies are in, and the storage is in or its deadline has passed.
+    fn ready(&self, now: Instant) -> bool {
+        self.cookies.is_some() && (self.storage.is_some() || now >= self.started + STORAGE_READ_WAIT)
+    }
+}
+
+/// The `Pull`s in flight. Each joins a cookie read and a storage read: the answer goes once both are in, or once
+/// `STORAGE_READ_WAIT` has passed since the `Pull` with the cookies alone. A failed cookie read answers nothing,
+/// whatever the storage read did (the app's own hold falls back to the jar's older cookies).
 #[derive(Default)]
-pub struct PullReplies(std::collections::VecDeque<(bool, String)>);
+pub struct PullReplies {
+    entries: VecDeque<PullEntry>,
+    next_id: u64,
+}
 
 impl PullReplies {
-    /// One read done: `json` is `None` when it failed, which answers nothing.
-    pub fn complete(&mut self, last: bool, json: Option<String>) {
-        if let Some(json) = json {
-            self.0.push_back((last, json));
+    /// A `Pull` arrived at `now`: its id, which its two reads complete with.
+    pub fn start(&mut self, last: bool, now: Instant) -> u64 {
+        self.next_id += 1;
+        self.entries.push_back(PullEntry { id: self.next_id, last, started: now, cookies: None, storage: None });
+        self.next_id
+    }
+
+    /// The cookie read of pull `id` is done: `None` when it failed, which answers nothing.
+    pub fn cookies_done(&mut self, id: u64, cookies: Option<Vec<Value>>) {
+        match cookies {
+            Some(cookies) => {
+                if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+                    entry.cookies = Some(cookies);
+                }
+            }
+            None => self.entries.retain(|e| e.id != id),
         }
     }
 
-    /// The replies to send now, oldest first.
-    pub fn drain(&mut self) -> impl Iterator<Item = ViewToHost> + '_ {
-        self.0.drain(..).map(|(last, json)| ViewToHost::Pulled { last, json })
+    /// The storage read of pull `id` is done: `None` when it failed or read an opaque origin. A result for an entry
+    /// that already answered is dropped.
+    pub fn storage_done(&mut self, id: u64, storage: Option<StorageBody>) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.storage = Some(storage);
+        }
+    }
+
+    /// The replies to send at `now`, oldest first, each with the `last` its own `Pull` carried. Logs counts, byte sizes
+    /// and the pull's duration, never values.
+    pub fn drain(&mut self, now: Instant) -> Vec<ViewToHost> {
+        let mut sent = Vec::new();
+        let mut waiting = VecDeque::new();
+        for entry in std::mem::take(&mut self.entries) {
+            if !entry.ready(now) {
+                waiting.push_back(entry);
+                continue;
+            }
+            let PullEntry { last, started, cookies, storage, .. } = entry;
+            let (cookies, storage) = (cookies.unwrap_or_default(), storage.flatten());
+            eprintln!(
+                "jar: reported {} cookies, storage {} bytes, pull took {:?}",
+                cookies.len(),
+                storage.as_ref().map_or(0, StorageBody::payload_bytes),
+                now.saturating_duration_since(started)
+            );
+            if let Ok(json) = serde_json::to_string(&PulledBody { cookies, storage }) {
+                sent.push(ViewToHost::Pulled { last, json });
+            }
+        }
+        self.entries = waiting;
+        sent
+    }
+
+    /// The next instant after `now` at which an entry becomes ready by time alone, so the loop wakes for it.
+    pub fn wake(&self, now: Instant) -> Option<Instant> {
+        self.entries.iter().filter_map(PullEntry::storage_deadline).filter(|at| *at > now).min()
     }
 }
 
@@ -180,6 +257,7 @@ impl PullReplies {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::time::Duration;
 
     #[test]
     fn a_jar_becomes_cdp_set_cookies_params() {
@@ -199,11 +277,10 @@ mod tests {
         let r = json!({"cookies":[{"name":"sid","value":"1","domain":".a.com","path":"/","session":false,"expires":99.0,
                                    "secure":true,"httpOnly":true,"sameSite":"Strict"},
                                   {"name":"t","value":"2","domain":"b.com","path":"/","session":true,"expires":-1,"secure":false,"httpOnly":false}]});
-        let out: serde_json::Value = serde_json::from_str(&jar_from_cdp(&r).unwrap()).unwrap();
-        let out = &out["cookies"];
+        let out = jar_from_cdp(&r).unwrap();
         assert_eq!(out[0]["http_only"], true);
         assert_eq!(out[0]["same_site"], "Strict");
-        assert_eq!(out[1]["expires"], serde_json::Value::Null);
+        assert_eq!(out[1]["expires"], Value::Null);
         assert_eq!(out[1]["same_site"], "Unspecified");
     }
 
@@ -225,7 +302,7 @@ mod tests {
     fn an_error_or_odd_result_is_no_read_not_an_empty_jar() {
         assert_eq!(jar_from_cdp(&json!({"code": -32601, "message": "not found"})), None);
         assert_eq!(jar_from_cdp(&json!({"cookies": null})), None);
-        assert_eq!(jar_from_cdp(&json!({"cookies": []})).as_deref(), Some(r#"{"cookies":[]}"#), "a real empty store");
+        assert_eq!(jar_from_cdp(&json!({"cookies": []})), Some(vec![]), "a real empty store");
     }
 
     #[test]
@@ -260,22 +337,85 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pull_reply_echoes_last() {
-        let mut replies = PullReplies::default();
-        // `Pull { last: false }` then `Pull { last: true }`, both in flight; their completions arrive in order.
-        replies.complete(false, Some("stale".into()));
-        replies.complete(true, Some("fresh".into()));
-        // A failed read answers nothing.
-        replies.complete(true, None);
-        let sent: Vec<_> = replies
-            .drain()
+    /// Every `Pulled` in `sent` as `(last, cookie count, storage origin)` (storage values are never `Debug`).
+    fn pulled(sent: Vec<ViewToHost>) -> Vec<(bool, usize, Option<String>)> {
+        sent.into_iter()
             .map(|m| match m {
-                ViewToHost::Pulled { last, json } => (last, json),
+                ViewToHost::Pulled { last, json } => {
+                    let body: PulledBody<Value> = serde_json::from_str(&json).unwrap();
+                    (last, body.cookies.len(), body.storage.map(|s| s.origin))
+                }
                 _ => panic!("not Pulled"),
             })
-            .collect();
-        assert_eq!(sent, [(false, "stale".to_owned()), (true, "fresh".to_owned())]);
-        assert_eq!(replies.drain().count(), 0);
+            .collect()
+    }
+
+    fn storage(origin: &str) -> StorageBody {
+        StorageBody { origin: origin.into(), local: Some(vec![]), session: vec![["k".into(), "v".into()]] }
+    }
+
+    #[test]
+    fn pull_reply_echoes_last() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        // `Pull { last: false }` then `Pull { last: true }`, both in flight; their reads complete in order.
+        let (stale, fresh, failed) = (replies.start(false, t0), replies.start(true, t0), replies.start(true, t0));
+        replies.cookies_done(stale, Some(vec![json!({})]));
+        replies.storage_done(stale, None);
+        replies.cookies_done(fresh, Some(vec![]));
+        replies.storage_done(fresh, None);
+        // A failed read answers nothing.
+        replies.cookies_done(failed, None);
+        let sent = pulled(replies.drain(t0));
+        assert_eq!(sent, [(false, 1, None), (true, 0, None)]);
+        assert!(replies.drain(t0 + STORAGE_READ_WAIT * 2).is_empty());
+    }
+
+    #[test]
+    fn pull_answers_without_storage_after_the_deadline() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        let id = replies.start(true, t0);
+        replies.cookies_done(id, Some(vec![json!({})]));
+        assert!(replies.drain(t0).is_empty(), "the storage half is still out");
+        let before = t0 + STORAGE_READ_WAIT - Duration::from_millis(1);
+        assert!(replies.drain(before).is_empty());
+        assert_eq!(replies.wake(before), Some(t0 + STORAGE_READ_WAIT), "the loop wakes for the deadline");
+        let sent = pulled(replies.drain(t0 + STORAGE_READ_WAIT));
+        assert_eq!(sent, [(true, 1, None)], "the cookies go without storage");
+        assert_eq!(replies.wake(t0 + STORAGE_READ_WAIT), None);
+        // A storage result that comes after its answer went is dropped.
+        replies.storage_done(id, Some(storage("https://a.test")));
+        assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
+    }
+
+    #[test]
+    fn pull_answers_at_once_when_both_halves_are_in() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        let id = replies.start(true, t0);
+        replies.storage_done(id, Some(storage("https://a.test")));
+        assert!(replies.drain(t0).is_empty(), "the cookies are still out");
+        assert_eq!(replies.wake(t0), None, "no deadline runs while the cookie half is out");
+        replies.cookies_done(id, Some(vec![]));
+        assert_eq!(pulled(replies.drain(t0)), [(true, 0, Some("https://a.test".to_owned()))]);
+    }
+
+    #[test]
+    fn a_failed_cookie_half_answers_nothing_whatever_the_storage_half_did() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        for storage_first in [true, false] {
+            let id = replies.start(true, t0);
+            if storage_first {
+                replies.storage_done(id, Some(storage("https://a.test")));
+            }
+            replies.cookies_done(id, None);
+            if !storage_first {
+                replies.storage_done(id, Some(storage("https://a.test")));
+            }
+        }
+        assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
+        assert_eq!(replies.wake(t0), None);
     }
 }

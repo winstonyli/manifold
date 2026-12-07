@@ -139,6 +139,22 @@ mod cookie_message_tests {
     }
 
     #[test]
+    fn parse_storage_drops_opaque_origins_and_failures() {
+        assert!(parse_storage("null").is_none(), "the script's catch branch");
+        assert!(parse_storage("").is_none(), "a null result a host reads as empty text");
+        assert!(parse_storage("{not json").is_none());
+        assert!(
+            parse_storage(r#"{"origin":"null","local":[["k","v"]],"session":[]}"#).is_none(),
+            "an opaque origin (about:blank, a data: url) is no site"
+        );
+        let real = parse_storage(r#"{"origin":"https://a.test","local":[["k","v"]],"session":[["s","1"]]}"#).unwrap();
+        assert_eq!(real.origin, "https://a.test");
+        assert_eq!(real.local, Some(vec![["k".to_owned(), "v".to_owned()]]));
+        assert_eq!(real.session, [["s".to_owned(), "1".to_owned()]]);
+        assert_eq!(real.payload_bytes(), "https://a.test".len() + 2 + 2, "origin, key and value of each pair");
+    }
+
+    #[test]
     fn open_browser_round_trips() {
         assert!(matches!(
             round_trip(&HostToView::OpenBrowser { socket_id: "s1".into(), initial_url: "https://a.test".into() }),

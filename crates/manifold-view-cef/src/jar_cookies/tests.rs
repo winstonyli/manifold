@@ -93,14 +93,14 @@ fn a_read_back_domain_is_already_neutral() {
 
 #[test]
 fn a_pull_without_a_complete_read_answers_empty_only_for_a_host_that_never_had_cookies() {
-    assert_eq!(no_callback_answer(false, false), PullState::Pending);
-    assert_eq!(no_callback_answer(false, true), PullState::Pending);
+    assert_eq!(no_callback_answer(false, false, None), PullState::Pending);
+    assert_eq!(no_callback_answer(false, true, None), PullState::Pending);
     assert_eq!(
-        no_callback_answer(true, false),
-        PullState::Answer(r#"{"cookies":[]}"#.into()),
+        no_callback_answer(true, false, None),
+        PullState::Answer(answered(Vec::new(), None)),
         "a genuinely empty store"
     );
-    assert_eq!(no_callback_answer(true, true), PullState::Silent, "seeded: slow or failed, never empty");
+    assert_eq!(no_callback_answer(true, true, None), PullState::Silent, "seeded: slow or failed, never empty");
 }
 
 #[test]
@@ -257,4 +257,96 @@ fn missing_cookies_compare_by_name_domain_and_path() {
     let missing = missing_cookies(&seed, &existing);
     assert_eq!(missing.len(), 1);
     assert_eq!(missing[0]["path"], "/other");
+}
+
+const SITE: &str = r#"{"origin":"https://a.test","local":[["k","v"]],"session":[["s","1"]]}"#;
+
+/// A pull whose cookie visitor has (`done`) or has not completed, with `n` cookies seen, and a storage half expecting
+/// `seq` in `slot` (none when `seq` is `None`).
+fn pull_at(started: Instant, done: bool, n: usize, slot: &SharedStorage, seq: Option<u32>) -> JarPull {
+    let seen = (0..n).map(|i| neutral(&format!("c{i}"), "a.com", "/", false)).collect();
+    JarPull {
+        started,
+        seen: Rc::new(RefCell::new(seen)),
+        done: Rc::new(Cell::new(done)),
+        failed: false,
+        storage: seq.map(|seq| {
+            slot.borrow_mut().expect(seq);
+            (slot.clone(), seq)
+        }),
+    }
+}
+
+fn answer_of(state: PullState) -> (PulledBody<Value>, Answered) {
+    let PullState::Answer(a) = state else { panic!("not an answer: {state:?}") };
+    (serde_json::from_str(&a.json).unwrap(), a)
+}
+
+#[test]
+fn a_pull_answers_without_storage_after_the_deadline() {
+    let t0 = Instant::now();
+    let slot = SharedStorage::default();
+    let pull = pull_at(t0, true, 2, &slot, Some(1));
+    assert_eq!(pull.poll(false, t0), PullState::Pending, "the storage half is still out");
+    let before = t0 + STORAGE_READ_WAIT - Duration::from_millis(1);
+    assert_eq!(pull.poll(false, before), PullState::Pending);
+    assert_eq!(pull.wake(before), Some(t0 + STORAGE_READ_WAIT), "the loop wakes for the deadline");
+    let (body, a) = answer_of(pull.poll(false, t0 + STORAGE_READ_WAIT));
+    assert_eq!((body.cookies.len(), body.storage.is_none(), a.storage_bytes), (2, true, None));
+    // The same pull with its storage in before the deadline answers at once, with it.
+    let pull = pull_at(t0, true, 2, &slot, Some(2));
+    slot.borrow_mut().offer(2, SITE);
+    let (body, a) = answer_of(pull.poll(false, t0));
+    assert_eq!(body.storage.map(|s| s.origin).as_deref(), Some("https://a.test"));
+    assert_eq!(a.storage_bytes, Some("https://a.test".len() + 2 + 2));
+    // A storage read that failed in the renderer (an empty reply) does not wait for the deadline either.
+    let pull = pull_at(t0, true, 0, &slot, Some(3));
+    slot.borrow_mut().offer(3, "");
+    assert!(answer_of(pull.poll(true, t0)).0.storage.is_none());
+}
+
+#[test]
+fn a_late_storage_result_never_answers_a_later_pull() {
+    let t0 = Instant::now();
+    let slot = SharedStorage::default();
+    let _first = pull_at(t0, true, 1, &slot, Some(1));
+    // The first pull went without storage and a second began; the first's result arrives now.
+    let second = pull_at(t0, true, 1, &slot, Some(2));
+    slot.borrow_mut().offer(1, SITE);
+    assert_eq!(second.poll(false, t0), PullState::Pending, "the slot is still empty");
+    assert!(answer_of(second.poll(false, t0 + STORAGE_READ_WAIT)).0.storage.is_none());
+    // Its own number fills the slot, once.
+    slot.borrow_mut().offer(2, SITE);
+    assert!(answer_of(second.poll(false, t0)).0.storage.is_some());
+}
+
+#[test]
+fn an_empty_store_answers_with_storage_inside_the_hold() {
+    let t0 = Instant::now();
+    let slot = SharedStorage::default();
+    // No cookie callback (CEF calls none on an empty store), storage in, a host that never held cookies.
+    let pull = pull_at(t0, false, 0, &slot, Some(1));
+    slot.borrow_mut().offer(1, SITE);
+    let wake = pull.wake(t0).expect("a pull waiting on a silent store has a deadline");
+    assert!(wake <= t0 + EMPTY_PULL_TIMEOUT, "the loop looks again no later than the give-up");
+    assert_eq!(pull.poll(false, t0 + EMPTY_PULL_TIMEOUT - Duration::from_millis(1)), PullState::Pending);
+    let (body, _) = answer_of(pull.poll(false, t0 + EMPTY_PULL_TIMEOUT));
+    assert!(body.cookies.is_empty());
+    assert_eq!(body.storage.map(|s| s.origin).as_deref(), Some("https://a.test"));
+    // A host that may hold cookies stays silent, storage or not.
+    assert_eq!(pull.poll(true, t0 + EMPTY_PULL_TIMEOUT), PullState::Silent);
+    // A storage half that never answers does not hold a cookie-less answer past the give-up either.
+    let pull = pull_at(t0, false, 0, &slot, Some(2));
+    assert_eq!(pull.wake(t0), Some(t0 + STORAGE_READ_WAIT), "the first deadline is the storage's");
+    let (body, _) = answer_of(pull.poll(false, t0 + EMPTY_PULL_TIMEOUT));
+    assert!(body.cookies.is_empty() && body.storage.is_none());
+}
+
+#[test]
+fn a_pull_with_cookies_arriving_wakes_for_its_hard_deadline() {
+    let t0 = Instant::now();
+    let slot = SharedStorage::default();
+    let pull = pull_at(t0, false, 1, &slot, None);
+    assert_eq!(pull.wake(t0), Some(t0 + PULL_DEADLINE), "cookies seen: only the hard deadline is left");
+    assert_eq!(pull.wake(t0 + PULL_DEADLINE), None);
 }

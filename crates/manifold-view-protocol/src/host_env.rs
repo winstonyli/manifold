@@ -54,6 +54,15 @@ pub const ENV_WEBKIT_HOST_IP: &str = "VIEW_HOST_IP";
 /// next load on.
 pub const COOKIE_SEED_WAIT: Duration = Duration::from_secs(5);
 
+/// CEF never calls a cookie visitor when the store holds no cookies, so a pull with no callback by then is either empty
+/// or slow (CEF queues the visit until its store is initialised): the host answers an empty store after this long. The
+/// app's sleep and swap hold (`COOKIE_HOLD`) outlasts it, so an empty store's answer still lands inside the hold.
+pub const EMPTY_PULL_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a host's pull answer waits for the storage read after its cookie read is in (D6): the answer then goes
+/// without storage, so a page whose script never completes cannot hold the cookies back.
+pub const STORAGE_READ_WAIT: Duration = Duration::from_millis(500);
+
 /// The URL a host opens when manifold passes none.
 const DEFAULT_URL: &str = "https://example.com";
 

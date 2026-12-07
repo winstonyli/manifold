@@ -18,6 +18,7 @@ use crate::ask::{select_posted, Asks};
 use crate::context_menu_handler::{ContextMenuHandlerBuilder, SharedContextMenuLink, ViewContextMenuHandler};
 use crate::download_handler::{DownloadHandlerBuilder, SharedDownloadPath, ViewDownloadHandler};
 use crate::find_handler::{FindHandlerBuilder, SharedFindResult, ViewFindHandler};
+use crate::jar_cookies::SharedStorage;
 use crate::jsdialog_handler::{JsdialogHandlerBuilder, ViewJsdialogHandler};
 use crate::life_span_handler::{LifeSpanHandlerBuilder, SharedClosed, SharedPendingOpenTab, ViewLifeSpanHandler};
 use crate::nav_handler::{
@@ -27,6 +28,7 @@ use crate::nav_handler::{
 use crate::render_handler::{RenderHandlerBuilder, ViewRenderHandler};
 use crate::render_process_handler::{
     AUDIO_PLAYING_RESULT, JSON_BODY_RESULT, PAGE_STATE_RESULT, PAGE_TEXT_RESULT, REDIRECT_RESULT, SELECT_RESULT,
+    STORAGE_RESULT,
 };
 
 /// The renderer's latest `check-audio-playing` reply -- unlike
@@ -75,6 +77,7 @@ wrap_client! {
         audio_playing: SharedAudioPlaying,
         page_state: SharedPageState,
         page_text: SharedPageText,
+        storage: SharedStorage,
     }
 
     impl Client {
@@ -115,6 +118,13 @@ wrap_client! {
             if name == PAGE_TEXT_RESULT {
                 if let Some(args) = message.argument_list() {
                     *self.page_text.borrow_mut() = Some(CefString::from(&args.string(0)).to_string());
+                }
+                return 1;
+            }
+            if name == STORAGE_RESULT {
+                if let Some(args) = message.argument_list() {
+                    let text = CefString::from(&args.string(1)).to_string();
+                    self.storage.borrow_mut().offer(args.int(0) as u32, &text);
                 }
                 return 1;
             }
@@ -186,6 +196,7 @@ impl ClientBuilder {
         audio_playing: SharedAudioPlaying,
         page_state: SharedPageState,
         page_text: SharedPageText,
+        storage: SharedStorage,
     ) -> Client {
         Self::new(
             RenderHandlerBuilder::build(render_handler),
@@ -204,6 +215,7 @@ impl ClientBuilder {
             audio_playing,
             page_state,
             page_text,
+            storage,
         )
     }
 }

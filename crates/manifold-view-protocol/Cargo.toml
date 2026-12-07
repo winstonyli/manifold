@@ -12,6 +12,7 @@ interprocess.workspace = true
 memmap2.workspace = true
 postcard = { workspace = true, features = ["use-std"] }
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 manifold-pages.workspace = true
 
 # The kill-on-close job (`job.rs`). Windows only: this crate is also built on Linux for the WebKitGTK host.
@@ -37,5 +38,4 @@ test = false
 doc = false
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true

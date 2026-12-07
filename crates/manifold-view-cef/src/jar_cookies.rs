@@ -1,19 +1,17 @@
 //! The cookie jar's seed and pull on the CEF side: neutral JSON (`jar::Cookie` shape) to and from CEF cookies.
 //! Never logs cookie values.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cef::*;
-use manifold_view_protocol::{PulledBody, SeedBody};
+use manifold_view_protocol::host_env::{EMPTY_PULL_TIMEOUT, STORAGE_READ_WAIT};
+use manifold_view_protocol::{parse_storage, PulledBody, SeedBody, StorageBody};
 use serde_json::{json, Value};
 
-/// CEF never calls a cookie visitor when the store holds no cookies, so a pull with no callback by then is either
-/// empty or slow (CEF queues the visit until its store is initialised). `JarPull::poll` decides which.
-const EMPTY_PULL_TIMEOUT: Duration = Duration::from_secs(2);
 /// Microseconds between the Windows epoch (1601-01-01), which CEF's `Basetime` counts from, and the Unix epoch.
 const WINDOWS_TO_UNIX_MICROS: i64 = 11_644_473_600_000_000;
 
@@ -403,9 +401,21 @@ pub fn flush_store() {
     }
 }
 
-/// The `Pulled` body for `cookies`: no storage yet.
-fn pulled_json(cookies: Vec<Value>) -> String {
-    serde_json::to_string(&PulledBody { cookies, storage: None }).unwrap_or_default()
+/// A `Pulled` answer, as the host sends it, with what it logs about it.
+#[derive(Debug, PartialEq)]
+pub struct Answered {
+    /// The `PulledBody` JSON.
+    pub json: String,
+    pub cookies: usize,
+    /// The storage payload's size, `None` when the answer carries no storage.
+    pub storage_bytes: Option<usize>,
+}
+
+/// The answer for `cookies`, with the top frame's `storage` when the read made it in time.
+fn answered(cookies: Vec<Value>, storage: Option<StorageBody>) -> Answered {
+    let (n, storage_bytes) = (cookies.len(), storage.as_ref().map(StorageBody::payload_bytes));
+    let json = serde_json::to_string(&PulledBody { cookies, storage }).unwrap_or_default();
+    Answered { json, cookies: n, storage_bytes }
 }
 
 /// Where a `Pull` stands (`JarPull::poll`).
@@ -414,32 +424,118 @@ pub enum PullState {
     /// No answer yet: poll again.
     Pending,
     /// A complete read: send it as `Pulled`.
-    Answer(String),
+    Answer(Answered),
     /// No complete read and none coming: send nothing (manifold's pull times out). Never an empty body, which would
     /// read as "every cookie this tab held is gone".
     Silent,
 }
 
-/// A running `Pull`, filled by the visitor.
+/// What a browser's renderer answered to its latest `READ_STORAGE`, filled by the client's message handler. A result
+/// counts only for the request it answers (`want`), so one that arrives after its pull went without storage never
+/// answers a later pull.
+#[derive(Default)]
+pub struct StorageSlot {
+    want: Option<u32>,
+    /// The reply to `want`: its parsed storage, `None` for a failed or opaque read.
+    got: Option<Option<StorageBody>>,
+}
+
+pub type SharedStorage = Rc<RefCell<StorageSlot>>;
+
+impl StorageSlot {
+    /// A `READ_STORAGE` numbered `seq` is going out: its reply is the only one the slot takes, and any earlier one is
+    /// forgotten.
+    pub fn expect(&mut self, seq: u32) {
+        self.want = Some(seq);
+        self.got = None;
+    }
+
+    /// The renderer's `STORAGE_RESULT` for request `seq`, its script's text (empty when the script failed).
+    pub fn offer(&mut self, seq: u32, text: &str) {
+        if self.want == Some(seq) && self.got.is_none() {
+            self.got = Some(parse_storage(text));
+        }
+    }
+}
+
+/// A running `Pull`, filled by the visitor and, joined with it, by the storage read.
 pub struct JarPull {
     started: Instant,
     seen: Rc<RefCell<Vec<Value>>>,
-    done: Rc<RefCell<Option<String>>>,
+    /// The visitor reported the last cookie.
+    done: Rc<Cell<bool>>,
     /// `visit_all_cookies` could not be started.
     failed: bool,
+    /// The storage half: the browser's slot and the request number it waits on. `None`: no read was asked for (the
+    /// browser has no main frame), so the answer waits for nothing.
+    storage: Option<(SharedStorage, u32)>,
 }
 
 impl JarPull {
     /// The pull's state. `may_hold_cookies`: this host was seeded with cookies or has reported some, so a store that
     /// stays silent past `EMPTY_PULL_TIMEOUT` (or a read that never started) may be slow rather than empty. A pull
-    /// still incomplete at `PULL_DEADLINE` is given up even while cookies were arriving, and answers silence.
-    pub fn poll(&self, may_hold_cookies: bool) -> PullState {
-        if let Some(json) = self.done.borrow_mut().take() {
-            return PullState::Answer(json);
+    /// still incomplete at `PULL_DEADLINE` is given up even while cookies were arriving, and answers silence. A
+    /// complete cookie read waits for the storage read until `STORAGE_READ_WAIT` from the pull, then answers without
+    /// it (D6); a cookie-less answer takes whatever storage has arrived by then.
+    pub fn poll(&self, may_hold_cookies: bool, now: Instant) -> PullState {
+        let elapsed = now.saturating_duration_since(self.started);
+        if self.done.get() {
+            if self.storage_pending(elapsed) {
+                return PullState::Pending;
+            }
+            return PullState::Answer(answered(self.seen.borrow().clone(), self.storage_arrived()));
         }
         let seen_any = !self.seen.borrow().is_empty();
+        if !given_up(self.failed, seen_any, elapsed) {
+            return PullState::Pending;
+        }
         // Some cookies seen means this host holds cookies: a stalled pull is silence, never `[]`.
-        no_callback_answer(given_up(self.failed, seen_any, self.started.elapsed()), may_hold_cookies || seen_any)
+        no_callback_answer(true, may_hold_cookies || seen_any, self.storage_arrived())
+    }
+
+    /// The storage read's result, if its reply for this pull has come (`None` too for a failed or opaque read).
+    fn storage_arrived(&self) -> Option<StorageBody> {
+        let (slot, seq) = self.storage.as_ref()?;
+        let slot = slot.borrow();
+        if slot.want == Some(*seq) {
+            slot.got.clone().flatten()
+        } else {
+            None
+        }
+    }
+
+    /// Whether a storage read was asked for and its reply for this pull is not in.
+    fn storage_outstanding(&self) -> bool {
+        self.storage.as_ref().is_some_and(|(slot, seq)| {
+            let slot = slot.borrow();
+            !(slot.want == Some(*seq) && slot.got.is_some())
+        })
+    }
+
+    /// Whether the answer still waits for the storage read: outstanding, and its deadline not passed.
+    fn storage_pending(&self, elapsed: Duration) -> bool {
+        self.storage_outstanding() && elapsed < STORAGE_READ_WAIT
+    }
+
+    /// How long the pull has run at `now`.
+    pub fn took(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.started)
+    }
+
+    /// The next instant after `now` at which this pull's state changes by time alone (the storage deadline, the empty
+    /// store's give-up, the hard deadline), so the host's loop wakes for it.
+    pub fn wake(&self, now: Instant) -> Option<Instant> {
+        let mut at = Vec::new();
+        if self.storage_outstanding() {
+            at.push(self.started + STORAGE_READ_WAIT);
+        }
+        if !self.done.get() {
+            if self.seen.borrow().is_empty() {
+                at.push(self.started + EMPTY_PULL_TIMEOUT);
+            }
+            at.push(self.started + PULL_DEADLINE);
+        }
+        at.into_iter().filter(|t| *t > now).min()
     }
 }
 
@@ -455,12 +551,12 @@ fn given_up(failed: bool, seen_any: bool, elapsed: Duration) -> bool {
 }
 
 /// What a pull whose visitor has not completed answers: nothing yet unless `given_up` (the read never started, no
-/// callback came in time, or `PULL_DEADLINE` passed); then an empty body only for a host that never had a cookie (a genuinely
-/// empty store), else silence.
-fn no_callback_answer(given_up: bool, may_hold_cookies: bool) -> PullState {
+/// callback came in time, or `PULL_DEADLINE` passed); then an empty body (with the `storage` that arrived, if any)
+/// only for a host that never had a cookie (a genuinely empty store), else silence.
+fn no_callback_answer(given_up: bool, may_hold_cookies: bool, storage: Option<StorageBody>) -> PullState {
     match (given_up, may_hold_cookies) {
         (false, _) => PullState::Pending,
-        (true, false) => PullState::Answer(pulled_json(Vec::new())),
+        (true, false) => PullState::Answer(answered(Vec::new(), storage)),
         (true, true) => PullState::Silent,
     }
 }
@@ -468,7 +564,7 @@ fn no_callback_answer(given_up: bool, may_hold_cookies: bool) -> PullState {
 wrap_cookie_visitor! {
     struct JarVisitor {
         seen: Rc<RefCell<Vec<Value>>>,
-        done: Rc<RefCell<Option<String>>>,
+        done: Rc<Cell<bool>>,
     }
 
     impl CookieVisitor {
@@ -483,23 +579,24 @@ wrap_cookie_visitor! {
                 self.seen.borrow_mut().push(cookie_to_json(cookie));
             }
             if count + 1 >= total {
-                *self.done.borrow_mut() = Some(pulled_json(self.seen.borrow().clone()));
+                self.done.set(true);
             }
             1
         }
     }
 }
 
-/// Starts reading every cookie from the global manager.
-pub fn start_pull() -> JarPull {
+/// Starts reading every cookie from the global manager. `storage`: the slot and number of the `READ_STORAGE` request
+/// sent with this pull (the browser's `StorageSlot::expect` has been called for it).
+pub fn start_pull(storage: Option<(SharedStorage, u32)>) -> JarPull {
     let seen = Rc::new(RefCell::new(Vec::new()));
-    let done = Rc::new(RefCell::new(None));
+    let done = Rc::new(Cell::new(false));
     let mut visitor = JarVisitor::new(seen.clone(), done.clone());
     let started = cookie_manager_get_global_manager(None).map(|m| m.visit_all_cookies(Some(&mut visitor)));
     if started != Some(1) {
         eprintln!("jar: could not start the cookie read");
     }
-    JarPull { started: Instant::now(), seen, done, failed: started != Some(1) }
+    JarPull { started: Instant::now(), seen, done, failed: started != Some(1), storage }
 }
 
 #[cfg(test)]

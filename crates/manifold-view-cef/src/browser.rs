@@ -20,7 +20,7 @@ use manifold_view_protocol::nav_state::{
 };
 use manifold_view_protocol::transport::{self, LocalTransport};
 use manifold_view_protocol::wake::WakeEvent;
-use manifold_view_protocol::{FrameSink, HostToView, InputEvent, PulledBody, ViewToHost};
+use manifold_view_protocol::{FrameSink, HostToView, InputEvent, ViewToHost};
 
 use crate::ask::{self, Asks};
 use crate::client::{
@@ -32,11 +32,11 @@ use crate::download_handler::{new_shared_download_path, SharedDownloadPath};
 use crate::find_handler::{new_shared_find_result, SharedFindResult};
 use crate::input;
 use crate::input_gate::InputGate;
-use crate::jar_cookies::{self, SeedCalls};
+use crate::jar_cookies::{self, SeedCalls, SharedStorage};
 use crate::life_span_handler::{new_shared_closed, new_shared_pending_open_tab, SharedClosed, SharedPendingOpenTab};
 use crate::nav_handler::{new_shared_cursor, new_shared_muted, SharedCursor, SharedMuted};
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
-use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT};
+use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT, READ_STORAGE};
 
 const DEFAULT_WIDTH: u32 = 1024;
 const DEFAULT_HEIGHT: u32 = 768;
@@ -282,6 +282,8 @@ struct Handles {
     audio_playing: SharedAudioPlaying,
     page_state: SharedPageState,
     page_text: SharedPageText,
+    /// The renderer's answer to the running pull's storage read (`READ_STORAGE`).
+    storage: SharedStorage,
     asks: Asks,
 }
 
@@ -313,6 +315,9 @@ pub(crate) struct Browser {
     /// The running pull and the `last` its request carried. A newer `Pull` replaces an older one, which is then never
     /// answered: the reaper's final request is always the newest.
     pull: Option<(bool, jar_cookies::JarPull)>,
+    /// The number of the latest pull's storage read, so a result that comes after its pull went without it is
+    /// recognised and dropped (`StorageSlot`).
+    pull_seq: u32,
     /// Set once a `Shutdown` has called `close_browser`.
     closing: bool,
     /// Creation failed, or a `Shutdown` ended the seed wait: there is no browser and there never will be.
@@ -343,6 +348,7 @@ impl Browser {
             audio_playing: new_shared_audio_playing(),
             page_state: new_shared_page_state(),
             page_text: new_shared_page_text(),
+            storage: SharedStorage::default(),
             asks: ask::new_asks(),
         };
         let now = Instant::now();
@@ -365,6 +371,7 @@ impl Browser {
             wheel: Default::default(),
             may_hold_cookies: false,
             pull: None,
+            pull_seq: 0,
             closing: false,
             gone: false,
         })
@@ -440,6 +447,7 @@ impl Browser {
                 h.audio_playing.clone(),
                 h.page_state.clone(),
                 h.page_text.clone(),
+                h.storage.clone(),
             )),
             Some(&self.initial_url.as_str().into()),
             Some(&browser_settings),
@@ -538,7 +546,7 @@ impl Browser {
             HostToView::Seed(json) => {
                 self.apply_seed(&json, true);
             }
-            HostToView::Pull { last } => self.pull = Some((last, jar_cookies::start_pull())),
+            HostToView::Pull { last } => self.begin_pull(last),
             HostToView::QueryPageState { leave_guard } => {
                 if let Some(frame) = browser.main_frame() {
                     if let Some(mut message) = process_message_create(Some(&CHECK_PAGE_STATE.into())) {
@@ -636,10 +644,10 @@ impl Browser {
             None => {}
         }
         if let Some(last) = self.wait.take_pull() {
-            self.pull = Some((last, jar_cookies::start_pull()));
+            self.begin_pull(last);
         }
         let may_hold = self.may_hold_cookies || control.may_hold_cookies();
-        self.send_pull(may_hold);
+        self.send_pull(may_hold, now);
         let Some(browser) = self.browser.clone() else {
             // Waiting: until the seed gives up, looking again soon while its calls complete (inside the pump, which does
             // not wake the loop by itself); a gone browser needs no turn.
@@ -668,24 +676,51 @@ impl Browser {
             input::send_input(&browser, event, &mut self.wheel);
         }
         self.reports(&browser, now);
-        Tick { next: self.last_audio_poll + AUDIO_PLAYING_POLL_INTERVAL }
+        // A pull's own deadlines (its storage read, an empty store's give-up, the hard limit) are wakes of their own:
+        // the loop must look again by then, or the answer waits for the audio poll.
+        let audio = self.last_audio_poll + AUDIO_PLAYING_POLL_INTERVAL;
+        Tick { next: self.pull_wake(now).map_or(audio, |at| at.min(audio)) }
+    }
+
+    /// The next instant the running pull changes state by time alone.
+    fn pull_wake(&self, now: Instant) -> Option<Instant> {
+        self.pull.as_ref().and_then(|(_, pull)| pull.wake(now))
+    }
+
+    /// Starts a pull: the cookie read, and the top frame's storage read (`READ_STORAGE` to the main frame, numbered so
+    /// a late result cannot answer a later pull). A newer pull replaces an older one.
+    fn begin_pull(&mut self, last: bool) {
+        self.pull_seq = self.pull_seq.wrapping_add(1);
+        let seq = self.pull_seq;
+        self.h.storage.borrow_mut().expect(seq);
+        let asked = self.browser.as_ref().and_then(|browser| browser.main_frame()).is_some_and(|frame| {
+            let Some(mut message) = process_message_create(Some(&READ_STORAGE.into())) else { return false };
+            let Some(args) = message.argument_list() else { return false };
+            args.set_int(0, seq as i32);
+            frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+            true
+        });
+        self.pull = Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)))));
     }
 
     /// Starts nothing: answers the running pull once it has an answer.
-    fn send_pull(&mut self, may_hold_cookies: bool) {
-        match self.pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies))) {
-            Some((last, jar_cookies::PullState::Answer(json))) => {
-                let n = serde_json::from_str::<PulledBody<serde_json::Value>>(&json).map_or(0, |b| b.cookies.len());
-                eprintln!("jar: reported {n} cookies");
-                self.may_hold_cookies |= n > 0;
-                let _ = self.control.send(&ViewToHost::Pulled { last, json });
+    fn send_pull(&mut self, may_hold_cookies: bool, now: Instant) {
+        match self.pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies, now), p.took(now))) {
+            Some((last, jar_cookies::PullState::Answer(answer), took)) => {
+                eprintln!(
+                    "jar: reported {} cookies, storage {} bytes, pull took {took:?}",
+                    answer.cookies,
+                    answer.storage_bytes.unwrap_or(0)
+                );
+                self.may_hold_cookies |= answer.cookies > 0;
+                let _ = self.control.send(&ViewToHost::Pulled { last, json: answer.json });
                 self.pull = None;
             }
-            Some((_, jar_cookies::PullState::Silent)) => {
+            Some((_, jar_cookies::PullState::Silent, _)) => {
                 eprintln!("jar: no complete cookie read; not answering");
                 self.pull = None;
             }
-            Some((_, jar_cookies::PullState::Pending)) | None => {}
+            Some((_, jar_cookies::PullState::Pending, _)) | None => {}
         }
     }
 

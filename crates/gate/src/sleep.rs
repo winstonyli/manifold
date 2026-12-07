@@ -34,11 +34,12 @@ use crate::windows_main::Ctx;
 
 /// The window in which a tab that must STAY awake is given the chance to sleep (the dirty case's "idle sleep left it
 /// awake"): a negative wait, so a real sleep and never shortened. WebView2 sleeps at once, but a CEF tab's sleep waits
-/// for its last cookies: the host's jar pull answers only after `EMPTY_PULL_TIMEOUT` (2 s, manifold-view-cef
-/// jar_cookies.rs) on an empty jar, and the app holds the page state up to `COOKIE_HOLD` (2 s, tabs.rs) for it, so CEF
-/// sleeps ~2 s after the request. A 1-2 s wait exported a CEF tab before it slept, and the check passed on CEF without
-/// proving it. Positive waits for a tab to sleep or wake poll its exported state instead (`Instance::export_until`).
-const ASLEEP_WAIT: &str = "SLEEP 4";
+/// for its last cookies: the host's jar pull answers only after `EMPTY_PULL_TIMEOUT` (2 s, manifold-view-protocol
+/// host_env.rs) on an empty jar, and the app holds the page state up to `COOKIE_HOLD` (3 s, `tabs/jar_pull.rs`) for it,
+/// so CEF sleeps ~2 s after the request, and as late as 3 s when its host never answers. A 1-2 s wait exported a CEF
+/// tab before it slept, and the check passed on CEF without proving it. Positive waits for a tab to sleep or wake poll
+/// its exported state instead (`Instance::export_until`).
+const ASLEEP_WAIT: &str = "SLEEP 5";
 
 /// The cards in an exported state, "id:label" each.
 fn cards(state: &State) -> String {

@@ -34,7 +34,7 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use manifold_view_protocol::wake::WakeEvent;
-use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, PulledBody, ViewToHost};
+use manifold_view_protocol::{transport, FrameSink, HostToView, InputEvent, ViewToHost};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller3,
     ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2Environment3, ICoreWebView2Environment5,
@@ -477,24 +477,22 @@ fn main() {
                     });
                     wake.set();
                 }
+                // Both reads start now and complete their halves of one entry (`PullReplies`): the cookie dump, and the
+                // top frame's storage, which goes unanswered past `STORAGE_READ_WAIT` and then answers without.
                 HostToView::Pull { last } => {
+                    let id = pending_cookies.borrow_mut().start(last, std::time::Instant::now());
                     let slot = pending_cookies.clone();
                     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
                         // A failed or unreadable read sends nothing: an answer of `[]` would read as a
                         // logout of every cookie this tab held. Manifold's pull just times out.
-                        let json = error
+                        let cookies = error
                             .ok()
                             .and_then(|_| serde_json::from_str::<serde_json::Value>(&result.to_string()).ok())
                             .and_then(|parsed| jar_cdp::jar_from_cdp(&parsed));
-                        match json {
-                            Some(json) => {
-                                let n = serde_json::from_str::<PulledBody<serde_json::Value>>(&json)
-                                    .map_or(0, |b| b.cookies.len());
-                                eprintln!("jar: reported {n} cookies");
-                                slot.borrow_mut().complete(last, Some(json));
-                            }
-                            None => eprintln!("jar: Network.getAllCookies failed; not answering"),
+                        if cookies.is_none() {
+                            eprintln!("jar: Network.getAllCookies failed; not answering");
                         }
+                        slot.borrow_mut().cookies_done(id, cookies);
                         Ok(())
                     }));
                     let _ = unsafe {
@@ -503,6 +501,17 @@ fn main() {
                             &HSTRING::from("{}"),
                             &handler,
                         )
+                    };
+                    let slot = pending_cookies.clone();
+                    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_error, result| {
+                        // `ExecuteScript` returns the script's string JSON-encoded; `null` when it threw or refused.
+                        let text = serde_json::from_str::<Option<String>>(&result.to_string()).ok().flatten();
+                        slot.borrow_mut()
+                            .storage_done(id, text.as_deref().and_then(manifold_view_protocol::parse_storage));
+                        Ok(())
+                    }));
+                    let _ = unsafe {
+                        webview.ExecuteScript(&HSTRING::from(manifold_view_protocol::STORAGE_READ_SCRIPT), &handler)
                     };
                 }
                 HostToView::QueryPageState { leave_guard } => {
@@ -605,7 +614,9 @@ fn main() {
             let _ = control.send(&ViewToHost::JsonBody { body });
         }
 
-        for m in pending_cookies.borrow_mut().drain() {
+        // The table's borrow ends before the sends: a send blocks, and an engine callback may come back to the table.
+        let answers = pending_cookies.borrow_mut().drain(std::time::Instant::now());
+        for m in answers {
             let _ = control.send(&m);
         }
 
@@ -715,7 +726,10 @@ fn main() {
 
         let device_check = last_device_check + DEVICE_CHECK_INTERVAL;
         let flush = pointer.send_due(&comp_controller, std::time::Instant::now());
-        wake.wait(flush.map_or(device_check, |at| at.min(device_check)));
+        // A pull's storage deadline is a wake of its own: the answer goes without storage once it passes.
+        let pull = pending_cookies.borrow().wake(std::time::Instant::now());
+        let due = [flush, pull].into_iter().flatten().fold(device_check, std::cmp::Ord::min);
+        wake.wait(due);
     }
 }
 

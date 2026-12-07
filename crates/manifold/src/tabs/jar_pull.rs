@@ -11,8 +11,11 @@ pub(crate) enum Held {
     Snapshot(ViewKind),
 }
 
-/// How long a sleep or swap waits for the host's `Pulled` reply before going ahead without it.
-const COOKIE_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a sleep or swap waits for the host's `Pulled` reply before going ahead without it: a second past the
+/// longest honest answer, a CEF pull of an empty store (`EMPTY_PULL_TIMEOUT`), so that answer's storage still lands
+/// inside the hold (D6).
+const COOKIE_HOLD: std::time::Duration =
+    manifold_view_protocol::host_env::EMPTY_PULL_TIMEOUT.saturating_add(std::time::Duration::from_secs(1));
 
 /// The jar's cookies as the merge `Seed` a CEF process's start sends on its control link before its first browser
 /// opens (`HostSpawn::process_seed`, plan D2): for a spawn of a control-link engine whose lease is `Join`, which may

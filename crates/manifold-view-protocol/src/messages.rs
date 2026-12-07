@@ -309,6 +309,25 @@ pub struct StorageBody {
     pub session: Vec<[String; 2]>,
 }
 
+impl StorageBody {
+    /// The size of the payload: the origin and every key and value, in bytes. What a host logs for a pull's storage
+    /// (counts and sizes only, never a value).
+    pub fn payload_bytes(&self) -> usize {
+        let pairs = |list: &[[String; 2]]| list.iter().map(|[k, v]| k.len() + v.len()).sum::<usize>();
+        self.origin.len() + self.local.as_deref().map_or(0, pairs) + pairs(&self.session)
+    }
+}
+
+/// One expression, run in the top frame at a pull: its origin and both storage areas as key/value pairs, as JSON text
+/// (`parse_storage` reads it). `null` when the frame refuses (a sandboxed document, storage blocked).
+pub const STORAGE_READ_SCRIPT: &str = "try { JSON.stringify({origin: location.origin, local: Object.entries(localStorage), session: Object.entries(sessionStorage)}) } catch (e) { null }";
+
+/// A `STORAGE_READ_SCRIPT` result as text. `None` for a `null` or empty result, an unreadable one, or an opaque origin
+/// (`"null"`: `about:blank`, a `data:` page), which names no site to write storage back to.
+pub fn parse_storage(result: &str) -> Option<StorageBody> {
+    serde_json::from_str::<StorageBody>(result).ok().filter(|body| body.origin != "null")
+}
+
 /// Messages sent from the manifold process manager to a view host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[rustfmt::skip]
