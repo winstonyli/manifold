@@ -163,3 +163,41 @@ fn process_exits_only_on_control_shutdown() {
     assert_eq!(life.exit(t0 + Duration::from_secs(1), 0), Some(Exit::Clean));
     assert_eq!(life.exit(t0, 0), Some(Exit::Clean));
 }
+
+#[test]
+fn a_last_pull_queued_with_a_shutdown_in_the_seed_wait_still_answers() {
+    let t0 = Instant::now();
+    let none = ControlSeed::default();
+    // The pull behind the shutdown, then the shutdown behind the pull: either way the wait ends closed and hands the
+    // pull out in the same turn.
+    for pull_first in [false, true] {
+        let mut wait = SeedWait::start(t0);
+        let pull = || HostToView::Pull { last: true };
+        if pull_first {
+            assert!(matches!(wait.offer(pull()), Offer::Taken));
+        }
+        assert!(matches!(wait.offer(HostToView::Shutdown), Offer::Taken));
+        if !pull_first {
+            assert!(matches!(wait.offer(pull()), Offer::Taken));
+        }
+        assert!(matches!(wait.poll(t0, &none), Some(Ready::Closed)));
+        assert_eq!(
+            wait.take_pull(),
+            Some(true),
+            "the pull starts in the turn the wait ends (pull first: {pull_first})"
+        );
+    }
+
+    // A browser that was never made stays until that pull has answered, then goes; CEF's own close never waits.
+    assert!(!finished(true, true, false), "never made, pull running: stays");
+    assert!(finished(true, false, false), "never made, pull answered: goes");
+    assert!(!finished(false, false, false), "a live browser");
+    assert!(finished(false, true, true), "closed by CEF");
+
+    // The process leaves once that last browser is dropped, and no sooner than its pull, up to the grace.
+    let mut life = Lifecycle::default();
+    assert!(life.control_shutdown(t0));
+    assert_eq!(life.exit(t0 + Duration::from_millis(100), 1), None, "the pull is still running");
+    assert_eq!(life.exit(t0 + Duration::from_millis(200), 0), Some(Exit::Clean), "answered, browser dropped");
+    assert_eq!(life.exit(t0 + SHUTDOWN_GRACE, 1), Some(Exit::Forced), "a pull that never answers cannot hold it");
+}

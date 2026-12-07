@@ -257,6 +257,11 @@ impl Lifecycle {
     }
 }
 
+/// `Browser::closed`'s rule: CEF closed the browser, or it was never made (`gone`) and no pull is left to answer.
+fn finished(gone: bool, pulling: bool, closed_by_cef: bool) -> bool {
+    closed_by_cef || (gone && !pulling)
+}
+
 /// When a browser next wants a turn if nothing wakes it.
 pub(crate) struct Tick {
     pub(crate) next: Instant,
@@ -365,10 +370,11 @@ impl Browser {
         })
     }
 
-    /// Whether this browser is finished: closed by CEF (`on_before_close`), or never made. The loop drops it, which
-    /// closes its connection.
+    /// Whether this browser is finished: closed by CEF (`on_before_close`), or never made and with no pull left to
+    /// answer. The loop drops it, which closes its connection; a never-made browser stays until its last pull has
+    /// answered (the reaper's final request, D8).
     pub(crate) fn closed(&self) -> bool {
-        self.gone || *self.h.closed.borrow()
+        finished(self.gone, self.pull.is_some(), *self.h.closed.borrow())
     }
 
     /// Reads what the tab sent since the last turn, through the seed wait.
@@ -637,7 +643,9 @@ impl Browser {
         let Some(browser) = self.browser.clone() else {
             // Waiting: until the seed gives up, looking again soon while its calls complete (inside the pump, which does
             // not wake the loop by itself); a gone browser needs no turn.
-            let next = if self.wait.is_over() {
+            let next = if self.pull.is_some() {
+                now + SEED_POLL_INTERVAL
+            } else if self.wait.is_over() {
                 now + AUDIO_PLAYING_POLL_INTERVAL
             } else if self.wait.has_seed() {
                 self.wait.deadline().min(now + SEED_POLL_INTERVAL)

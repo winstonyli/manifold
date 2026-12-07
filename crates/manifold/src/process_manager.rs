@@ -703,6 +703,7 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
     };
     assign_to_view_job(&child);
     let Prepared { cache_dir, profile_slot, lease, .. } = prepared;
+    #[cfg_attr(not(windows), allow(unused_mut, reason = "only the Windows host tree below mutates it"))]
     let mut process = HostProcess::new(child, per_tab_log_path(tab_id), cache_dir, profile_slot);
     // On Windows a control-link process gets a job of the app's own for its whole tree (`HostProcess::tree`); without
     // it a restart on its root is no longer safe, so a process that cannot have one is a failed start.
@@ -783,7 +784,9 @@ use connect::{host_fatal, in_app_terms, log_tail_lines};
 mod first_frame;
 pub(crate) use first_frame::FirstFrame;
 mod host_process;
-use host_process::{end_process, HostProcess, HostRef};
+#[cfg(windows)]
+use host_process::end_process;
+use host_process::{HostProcess, HostRef};
 mod job;
 mod prepare;
 pub(crate) use prepare::Prepared;
