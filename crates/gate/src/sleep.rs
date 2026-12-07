@@ -85,7 +85,7 @@ fn last_segment(state: &State) -> String {
 /// Kills the view hosts that are children of `parent` (only this instance's own: other manifolds may be running).
 /// WebKit's host is no Windows process (manifold's child there is the `wsl.exe` relay), so for WebKit this kills
 /// nothing. A `view` that names no host (`VIEWS` is free text) is an `InvalidInput` error.
-fn kill_hosts(work: &Path, parent: u32, view: &str) -> io::Result<()> {
+pub(crate) fn kill_hosts(work: &Path, parent: u32, view: &str) -> io::Result<()> {
     const SCRIPT: &str = "param([int]$Parent, [string]$Name)
 Get-CimInstance Win32_Process -Filter \"ParentProcessId=$Parent AND Name='$Name'\" | ForEach-Object { $_.ProcessId }
 ";

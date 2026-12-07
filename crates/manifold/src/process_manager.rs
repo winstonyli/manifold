@@ -134,7 +134,7 @@ impl ViewKind {
                 starting_default: false,
                 missing_system_libs: crate::view_install::state::missing_cef_libs,
                 download_note: "",
-                profile_folder: None,
+                profile_folder: Some("cef"),
                 prepare: prepare_cef,
                 color: egui::Color32::from_rgb(66, 133, 244),
                 tier: crate::view_info::ViewTier::Recommended,
@@ -608,6 +608,9 @@ pub(crate) struct HostSpawn {
     pub wake: view_io::Wake,
     /// The persistent profile this host was seated on (`App::seat_for`); `None` for a throwaway one.
     pub profile: Option<site_data::PersistentProfile>,
+    /// For a CEF spawn whose lease is `Join`: the jar's cookies as a merge `Seed` (`tabs::jar_pull::process_seed`),
+    /// which a start sends on its process's control link before its first browser opens (D2). A joiner never sends it.
+    pub process_seed: Option<String>,
 }
 
 /// Each spawn's counter in `fresh_socket_id`.
@@ -661,17 +664,41 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         return Ok(spawn_webkit_tab(runtime, tab_id, &spawn.initial_url, &spawn.settings, spawn.wake)?);
     }
 
-    // The pair the child dials first, named by `ENV_SOCKET_ID`: the tab's own, or for a control-link engine the
-    // process's control pair, after which the tab's own pair is opened with `OpenBrowser`.
-    let control_id = desc.control_link.then(|| fresh_socket_id(tab_id));
-    let first_id = control_id.clone().unwrap_or_else(|| spawn.socket_id.clone());
-    let first_listeners = transport::listen_local_pair(&first_id)?;
+    if desc.control_link {
+        return cef_hosts::spawn_cef_tab(spawn);
+    }
+    // The pair the child dials, named by `ENV_SOCKET_ID`.
+    let listeners = transport::listen_local_pair(&spawn.socket_id)?;
+    let socket_id = spawn.socket_id.clone();
+    let (process, lease) = start_process(&mut spawn, &socket_id)?;
+    // From here every exit releases the process: a `?` drops `host`, which ends it (`end_process`).
+    let host = HostRef::new(process);
+    // The child connects to its sockets right after spawning -- bounded by LOCAL_CONNECT_TIMEOUT rather than an
+    // unbounded accept() (see its own doc comment, and accept_remote's, for why an unbounded wait here would strand the
+    // tab on its "starting" card; this runs on a spawn worker thread (`App::spawn_tab_async`), not the UI thread). On
+    // timeout, or the host crashing or exiting before connecting (e.g. missing runtime DLLs), `connect_host` returns
+    // its error naming the exit code and last log lines, and dropping `host` ends the process. Same cleanup
+    // `spawn_webkit_tab`'s own accept-timeout path does.
+    let (to_view, from_view) = connect_host(&listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?;
+    Ok(tab_on(spawn, host, lease, to_view, from_view))
+}
+
+/// Starts `spawn`'s host process, which dials the pair named `first_id`: its log, its engine's `prepare`, the command
+/// and the child, in the view job and, for a control-link engine on Windows, in a job of its own (`HostProcess::tree`).
+/// Also returns the persistent profile's lease `prepare` took, which the tab holds. A failure after the child exists
+/// ends it first, then drops the lease.
+fn start_process(
+    spawn: &mut HostSpawn,
+    first_id: &str,
+) -> Result<(HostProcess, Option<site_data::ProfileLease>), SpawnError> {
+    let (kind, tab_id) = (spawn.kind, spawn.tab_id);
+    let desc = kind.desc();
     let (stdout_file, stderr_file) = per_tab_log_files(tab_id)?;
-    let prepared = (desc.prepare)(&mut spawn)?;
+    let prepared = (desc.prepare)(spawn)?;
 
     let mut command = Command::new(&prepared.exe);
     command
-        .env(host_env::ENV_SOCKET_ID, &first_id)
+        .env(host_env::ENV_SOCKET_ID, first_id)
         // A host never reads manifold's stdin (the debug-command pipe); `wsl.exe` would, and take commands from it.
         .stdin(Stdio::null())
         .stdout(stdout_file)
@@ -714,37 +741,17 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
             return Err(e.into());
         }
     }
-    // From here every exit releases the process: a `?` drops `host`, which ends it (`end_process`).
-    let mut host = HostRef::new(process);
+    Ok((process, lease))
+}
 
-    // The child connects to its sockets right after spawning -- bounded by LOCAL_CONNECT_TIMEOUT rather than an
-    // unbounded accept() (see its own doc comment, and accept_remote's, for why an unbounded wait here would strand the
-    // tab on its "starting" card; this runs on a spawn worker thread (`App::spawn_tab_async`), not the UI thread). On
-    // timeout, or the host crashing or exiting before connecting (e.g. missing runtime DLLs), `connect_host` returns
-    // its error naming the exit code and last log lines, and dropping `host` ends the process. Same cleanup
-    // `spawn_webkit_tab`'s own accept-timeout path does.
-    let (to_view, from_view) = if let Some(control_id) = &control_id {
-        let (to_host, from_host) = connect_host(&first_listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?;
-        let closed = Arc::clone(&host.process().control_closed);
-        // Nothing comes back on the control link: its reader only notes when it ends.
-        spawn_reader_thread(
-            from_host,
-            view_io::FrameSlot::default(),
-            HostRuntime::Native,
-            Arc::new(|| {}),
-            Some(closed),
-        );
-        let control = view_io::Writer::spawn(to_host, &format!("engine control writer {control_id}"));
-        let tab_listeners = transport::listen_local_pair(&spawn.socket_id)?;
-        control.send(&HostToView::OpenBrowser {
-            socket_id: spawn.socket_id.clone(),
-            initial_url: spawn.initial_url.clone(),
-        });
-        host.process_mut().expect("the process is held by this spawn alone").control = Some(control);
-        connect_host(&tab_listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?
-    } else {
-        connect_host(&first_listeners, host.process(), LOCAL_CONNECT_TIMEOUT)?
-    };
+/// The tab of `spawn` on `host`, whose pair of connections is `to_view` and `from_view`.
+fn tab_on(
+    spawn: HostSpawn,
+    host: HostRef,
+    lease: Option<site_data::ProfileLease>,
+    to_view: LocalTransport,
+    from_view: LocalTransport,
+) -> ViewTab {
     let frame = view_io::FrameSlot::default();
     // A pipe-linked host runs natively (`runtime::tests::a_wsl_host_speaks_tcp`).
     let events_rx = spawn_reader_thread(from_view, Arc::clone(&frame), HostRuntime::Native, spawn.wake, None)
@@ -752,8 +759,8 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
 
     let writer = view_io::Writer::spawn(to_view, &format!("engine writer {}", spawn.socket_id));
     let frame_map = view_io::FrameMap::default();
-    Ok(ViewTab {
-        kind,
+    ViewTab {
+        kind: spawn.kind,
         socket_id: spawn.socket_id,
         writer,
         events_rx,
@@ -771,12 +778,13 @@ pub(crate) fn spawn_tab(mut spawn: HostSpawn) -> Result<ViewTab, SpawnError> {
         jar: None,
         lease,
         ended: false,
-    })
+    }
 }
 
 mod asks;
 pub(crate) use asks::{AskOrigin, PendingAsk};
 mod availability;
+mod cef_hosts;
 mod connect;
 use connect::{connect_host, spawn_header, spawn_reader_thread};
 #[cfg(test)]

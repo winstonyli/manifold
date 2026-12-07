@@ -378,10 +378,56 @@ fn ephemeral_non_webview2_and_lockless_tabs_are_throwaway_and_first() {
     let e = crate::session_sync::tests::add_jar(&mut app, "E");
     app.set_jar_ephemeral(e, true);
     let a = spawn(&mut app, e, SpawnPurpose::New);
-    let b = spawn_kind(&mut app, jar, SpawnPurpose::New, ViewKind::Cef);
+    let b = spawn_kind(&mut app, jar, SpawnPurpose::New, ViewKind::Servo);
     app.cookies.site = SiteData::default();
     let c = spawn(&mut app, jar, SpawnPurpose::New);
     assert_eq!(launched(&app), [a, b, c]);
     assert!(app.spawns.test_leases.is_empty(), "no profile");
     assert!(app.spawns.seating.is_empty());
+}
+
+/// The control `Seed` of a CEF start (D2): the jar as a merge, only for a CEF lease that joins (it may find no process to
+/// join). Over the pure `process_seed`, since a test `launch` returns before it builds a `HostSpawn`.
+#[test]
+fn only_a_cef_join_carries_a_process_seed() {
+    use crate::process_manager::site_data::Seed;
+    let site = SiteData::for_test(temp_dir("process-seed"));
+    let key = ProfileKey { jar: crate::card_id::testutil::node(1), gen: 0 };
+    let cookie = crate::jar::Cookie {
+        name: "sid".into(),
+        value: "1".into(),
+        domain: "a.com".into(),
+        path: "/".into(),
+        expires: None,
+        secure: false,
+        http_only: false,
+        same_site: crate::jar::SameSite::Lax,
+    };
+    let cookies = [cookie];
+    let claim = |kind: ViewKind| match site.claim(kind, Some(key), false) {
+        Claim::Seat(profile) => profile.lease,
+        _ => panic!("a seat"),
+    };
+    let seed = |kind: ViewKind, lease: Option<&crate::process_manager::site_data::ProfileLease>| {
+        crate::tabs::jar_pull::process_seed(&kind.desc(), lease, &cookies)
+    };
+    let first = claim(ViewKind::Cef);
+    assert_eq!(first.seed, Seed::Replace);
+    assert_eq!(seed(ViewKind::Cef, Some(&first)), None, "a Replace start's own Seed carries the jar");
+    let joiner = claim(ViewKind::Cef);
+    assert_eq!(joiner.seed, Seed::Join);
+    let json = seed(ViewKind::Cef, Some(&joiner)).expect("a CEF join carries the jar");
+    let body: SeedBody<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert!(!body.replace, "a merge");
+    assert_eq!(body.cookies.len(), 1);
+    assert_eq!(seed(ViewKind::Cef, None), None, "no lease");
+    let web_first = claim(ViewKind::Webview2);
+    let web_joiner = claim(ViewKind::Webview2);
+    assert_eq!(web_joiner.seed, Seed::Join);
+    assert_eq!(seed(ViewKind::Webview2, Some(&web_joiner)), None, "WebView2 has no process to seed");
+    drop((first, joiner, web_first, web_joiner));
+    std::fs::create_dir_all(profile_dir(site.root.as_deref().unwrap(), ProfileId::cef(key))).unwrap();
+    let merge = claim(ViewKind::Cef);
+    assert_eq!(merge.seed, Seed::Merge);
+    assert_eq!(seed(ViewKind::Cef, Some(&merge)), None, "a Merge start's own Seed carries the jar");
 }

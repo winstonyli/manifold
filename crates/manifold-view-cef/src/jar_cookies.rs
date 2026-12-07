@@ -153,31 +153,247 @@ wrap_completion_callback! {
     }
 }
 
-/// Writes the jar's cookies (a `SeedBody` of neutral cookies) into the global cookie manager. Logs counts only.
-/// `replace` is ignored: a CEF host's profile starts empty and is seeded once, so replacing and adding are the same.
-/// The calls are queued, not done: `SeedCalls` says when they are.
-pub fn seed(seed_json: &str) -> SeedCalls {
-    let list = serde_json::from_str::<SeedBody<Value>>(seed_json).map(|b| b.cookies).unwrap_or_default();
-    let calls = SeedCalls::new(list.len());
-    let Some(manager) = cookie_manager_get_global_manager(None) else {
-        eprintln!("jar: no global cookie manager; seeded 0 of {}", list.len());
-        calls.issued_all();
-        return calls;
-    };
-    // `set_cookie` reports only that the call was queued, not whether the cookie was accepted.
-    let mut queued = 0;
-    for (url, cookie) in list.iter().filter_map(cookie_from_json) {
-        calls.asking();
-        let mut callback = SeedSet::new(calls.clone());
-        let started = manager.set_cookie(Some(&url.as_str().into()), Some(&cookie), Some(&mut callback));
-        if started == 0 {
-            calls.answered();
+/// A cookie's identity in a merge: name, lower-case domain and path, in the form `cookie_to_json` reports a stored
+/// cookie (a host-only cookie by its bare host, a domain cookie with its dot).
+type CookieKey = (String, String, String);
+
+fn key_of(name: &str, domain: &str, path: &str) -> CookieKey {
+    let path = if path.starts_with('/') { path } else { "/" };
+    (name.to_string(), domain.to_ascii_lowercase(), path.to_string())
+}
+
+fn key_of_json(c: &Value) -> CookieKey {
+    key_of(c["name"].as_str().unwrap_or(""), c["domain"].as_str().unwrap_or(""), c["path"].as_str().unwrap_or(""))
+}
+
+/// The seed's cookies the store lacks, in the seed's order: a merge never overwrites a cookie the store holds (D8).
+fn missing_cookies(cookies: &[Value], existing: &[CookieKey]) -> Vec<Value> {
+    cookies.iter().filter(|c| !existing.contains(&key_of_json(c))).cloned().collect()
+}
+
+/// What the cookie manager's callbacks have reported to a running seed (`Run`). Filled inside the CEF pump, read by
+/// `Run::advance` in the loop's next turn.
+#[derive(Default)]
+pub struct Inbox {
+    /// The delete of a `replace` seed completed.
+    cleared: bool,
+    /// The store's cookies, as the visitor reported them so far.
+    seen: Vec<CookieKey>,
+    /// The visitor reported the store's last cookie.
+    visited: bool,
+}
+
+/// The cookie manager as a seed uses it: the three calls, whose answers come back through the `Inbox`.
+pub trait CookieStore {
+    /// Starts deleting every cookie; `false` when it could not start.
+    fn delete_all(&mut self, inbox: &Rc<RefCell<Inbox>>) -> bool;
+    /// Starts reading every cookie; `false` when it could not start.
+    fn visit_all(&mut self, inbox: &Rc<RefCell<Inbox>>) -> bool;
+    /// Queues one cookie's set (its answer is `calls.answered()`); `false` when it was refused or is no cookie.
+    fn set(&mut self, cookie: &Value, calls: &SeedCalls) -> bool;
+}
+
+/// Where a seed stands.
+enum Stage {
+    /// Waiting for the delete's callback (a `replace` seed).
+    Clearing,
+    /// Waiting for the visitor (a merge): since when, and whether the visit could not start.
+    Visiting {
+        since: Instant,
+        failed: bool,
+    },
+    Done,
+}
+
+/// One seed's calls on the cookie manager, in D8's order: a `replace` seed deletes everything and then sets; a merge
+/// reads the store and then sets only what is missing; an empty merge does nothing. It never gives up on its order, so a
+/// seed that outlives its waiters' deadline still runs its sets after its clear. Driven by `advance`.
+pub struct Run {
+    cookies: Vec<Value>,
+    stage: Stage,
+    inbox: Rc<RefCell<Inbox>>,
+    store: Box<dyn CookieStore>,
+    calls: SeedCalls,
+}
+
+impl Run {
+    /// Makes the seed's first call. `replace`: clear the store first.
+    pub fn start(now: Instant, replace: bool, cookies: Vec<Value>, mut store: Box<dyn CookieStore>) -> Run {
+        let calls = SeedCalls::new(cookies.len());
+        let inbox = Rc::new(RefCell::new(Inbox::default()));
+        let stage = if replace {
+            if store.delete_all(&inbox) {
+                Stage::Clearing
+            } else {
+                eprintln!("jar: could not start the cookie clear");
+                Stage::Done
+            }
+        } else if cookies.is_empty() {
+            Stage::Done
+        } else {
+            Stage::Visiting { since: now, failed: !store.visit_all(&inbox) }
+        };
+        let mut run = Run { cookies, stage, inbox, store, calls };
+        if matches!(run.stage, Stage::Done) {
+            // No clear to wait for (a merge with nothing to set, or a clear that never started): every set goes now.
+            let all = std::mem::take(&mut run.cookies);
+            run.issue(if replace { all } else { Vec::new() });
         }
-        queued += started;
+        run
     }
-    calls.issued_all();
-    eprintln!("jar: queued {queued} of {} cookies", list.len());
+
+    /// The seed's counts, shared with the waiters.
+    pub fn calls(&self) -> SeedCalls {
+        self.calls.clone()
+    }
+
+    /// Whether the seed has issued everything.
+    pub fn is_done(&self) -> bool {
+        matches!(self.stage, Stage::Done)
+    }
+
+    /// Takes the next step if its answer has come (or its wait is over).
+    pub fn advance(&mut self, now: Instant) {
+        match self.stage {
+            Stage::Done => {}
+            Stage::Clearing => {
+                if self.inbox.borrow().cleared {
+                    let all = std::mem::take(&mut self.cookies);
+                    self.issue(all);
+                }
+            }
+            Stage::Visiting { since, failed } => {
+                let (visited, seen_any) = {
+                    let inbox = self.inbox.borrow();
+                    (inbox.visited, !inbox.seen.is_empty())
+                };
+                // The pull's own rule: a store that stays silent reads as empty (CEF never calls a visitor on one).
+                if visited || given_up(failed, seen_any, now.saturating_duration_since(since)) {
+                    let existing = std::mem::take(&mut self.inbox.borrow_mut().seen);
+                    let missing = missing_cookies(&self.cookies, &existing);
+                    self.cookies.clear();
+                    self.issue(missing);
+                }
+            }
+        }
+    }
+
+    /// Queues the sets, in order, then marks every call issued.
+    fn issue(&mut self, list: Vec<Value>) {
+        let total = list.len();
+        let mut queued = 0;
+        for cookie in &list {
+            self.calls.asking();
+            if self.store.set(cookie, &self.calls) {
+                queued += 1;
+            } else {
+                self.calls.answered();
+            }
+        }
+        self.calls.issued_all();
+        self.stage = Stage::Done;
+        eprintln!("jar: queued {queued} of {total} cookies");
+    }
+}
+
+wrap_delete_cookies_callback! {
+    struct SeedCleared {
+        inbox: Rc<RefCell<Inbox>>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            self.inbox.borrow_mut().cleared = true;
+        }
+    }
+}
+
+wrap_cookie_visitor! {
+    struct SeedVisitor {
+        inbox: Rc<RefCell<Inbox>>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            count: ::std::os::raw::c_int,
+            total: ::std::os::raw::c_int,
+            _delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let mut inbox = self.inbox.borrow_mut();
+            if let Some(c) = cookie {
+                inbox.seen.push(key_of(&c.name.to_string(), &c.domain.to_string(), &c.path.to_string()));
+            }
+            if count + 1 >= total {
+                inbox.visited = true;
+            }
+            1
+        }
+    }
+}
+
+/// The global cookie manager's `CookieStore`.
+struct CefStore;
+
+impl CookieStore for CefStore {
+    fn delete_all(&mut self, inbox: &Rc<RefCell<Inbox>>) -> bool {
+        let Some(manager) = cookie_manager_get_global_manager(None) else { return false };
+        manager.delete_cookies(None, None, Some(&mut SeedCleared::new(inbox.clone()))) != 0
+    }
+
+    fn visit_all(&mut self, inbox: &Rc<RefCell<Inbox>>) -> bool {
+        let Some(manager) = cookie_manager_get_global_manager(None) else { return false };
+        manager.visit_all_cookies(Some(&mut SeedVisitor::new(inbox.clone()))) == 1
+    }
+
+    fn set(&mut self, cookie: &Value, calls: &SeedCalls) -> bool {
+        let Some((url, cookie)) = cookie_from_json(cookie) else { return false };
+        let Some(manager) = cookie_manager_get_global_manager(None) else { return false };
+        // `set_cookie` reports only that the call was queued, not whether the cookie was accepted.
+        manager.set_cookie(Some(&url.as_str().into()), Some(&cookie), Some(&mut SeedSet::new(calls.clone()))) != 0
+    }
+}
+
+thread_local! {
+    /// The seeds that have not issued everything yet, advanced by `advance_pending` each turn of the host's loop.
+    static PENDING: RefCell<Vec<Run>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a seed may clear the store: not a late one, which merges whatever it says.
+fn clears(late: bool) -> bool {
+    !late
+}
+
+/// Starts a seed (a `SeedBody` of neutral cookies) on the global cookie manager and keeps it running until it has
+/// issued everything, past any waiter's deadline. `late`: the seed arrived after its browser's wait ended, so it merges
+/// whatever it says (a late clear would remove what the page or a sibling set meanwhile). Logs counts only.
+pub fn seed(seed_json: &str, late: bool) -> SeedCalls {
+    let body = serde_json::from_str::<SeedBody<Value>>(seed_json).ok();
+    let replace = body.as_ref().is_some_and(|b| b.replace) && clears(late);
+    let cookies = body.map(|b| b.cookies).unwrap_or_default();
+    let run = Run::start(Instant::now(), replace, cookies, Box::new(CefStore));
+    let calls = run.calls();
+    if !run.is_done() {
+        PENDING.with_borrow_mut(|pending| pending.push(run));
+    }
     calls
+}
+
+/// Takes the next step of every running seed whose answer has come. Called every turn of the host's loop.
+pub fn advance_pending(now: Instant) {
+    PENDING.with_borrow_mut(|pending| {
+        for run in pending.iter_mut() {
+            run.advance(now);
+        }
+        pending.retain(|run| !run.is_done());
+    });
+}
+
+/// Whether a seed is still running: the loop looks again soon (`SEED_POLL_INTERVAL`), since its answers come inside
+/// the pump, which does not wake it.
+pub fn has_pending() -> bool {
+    PENDING.with_borrow(|pending| !pending.is_empty())
 }
 
 /// Asks the global cookie manager to write its store to disk (the control `Shutdown`, D8); the answer is only logged.
@@ -287,142 +503,4 @@ pub fn start_pull() -> JarPull {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn unix_seconds_round_trip_through_cef_basetime() {
-        let t = to_basetime(1_700_000_000.0);
-        assert_eq!(t.val, 1_700_000_000_000_000 + WINDOWS_TO_UNIX_MICROS);
-        assert_eq!(from_basetime(&t), 1_700_000_000.0);
-    }
-
-    #[test]
-    fn fractional_max_age_expiries_round_trip_through_cef_basetime_exactly() {
-        // CDP reports a `Max-Age` cookie's expiry with microseconds; the shift through f64 changed ~90% of these.
-        let mut values = vec![1_790_000_000.123_456, 1_759_420_800.000_001, 1_759_420_800.999_999, 4_102_444_799.5];
-        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
-        for _ in 0..100_000 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            // A microsecond-resolution expiry between 2025 and 2100, as CDP would parse it from its decimal text.
-            let micros = 1_735_689_600_000_000 + (x % 2_366_841_600_000_000) as i64;
-            values.push(format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000).parse().unwrap());
-        }
-        for v in values {
-            assert_eq!(from_basetime(&to_basetime(v)), v, "{v}");
-            // Stable from the CEF side too: a Basetime read back, seeded and read again is unchanged.
-            let read = from_basetime(&to_basetime(v));
-            assert_eq!(to_basetime(read).val, to_basetime(v).val);
-        }
-    }
-
-    #[test]
-    fn a_neutral_cookie_becomes_a_cef_cookie_and_back() {
-        let j = json!({"name":"sid","value":"1","domain":"a.com","path":"/","expires":4102444800.0,
-                       "secure":true,"http_only":true,"same_site":"Strict"});
-        let (url, cookie) = cookie_from_json(&j).unwrap();
-        assert_eq!(url, "https://a.com/");
-        assert_eq!(cookie.httponly, 1);
-        let back = cookie_to_json(&cookie);
-        assert_eq!(back["same_site"], "Strict");
-        assert_eq!(back["http_only"], true);
-        assert!((back["expires"].as_f64().unwrap() - 4102444800.0).abs() < 0.01);
-    }
-
-    fn neutral(name: &str, domain: &str, path: &str, secure: bool) -> Value {
-        json!({"name":name,"value":"v","domain":domain,"path":path,"expires":null,
-               "secure":secure,"http_only":false,"same_site":"Lax"})
-    }
-
-    #[test]
-    fn a_host_only_cookie_is_set_with_an_empty_domain_and_its_host_in_the_url() {
-        let (url, cookie) = cookie_from_json(&neutral("sid", "github.com", "/app", false)).unwrap();
-        assert_eq!(cookie.domain.to_string(), "", "a non-empty domain would make Chromium widen it to .github.com");
-        assert_eq!(url, "http://github.com/app");
-        assert_eq!(cookie.path.to_string(), "/app");
-    }
-
-    #[test]
-    fn a_domain_cookie_keeps_its_dot_and_its_url_drops_it() {
-        let (url, cookie) = cookie_from_json(&neutral("s", ".a.com", "/", false)).unwrap();
-        assert_eq!(cookie.domain.to_string(), ".a.com");
-        assert_eq!(url, "http://a.com/");
-    }
-
-    #[test]
-    fn a_host_prefixed_cookie_is_host_only_secure_at_the_root() {
-        let (url, cookie) = cookie_from_json(&neutral("__Host-sid", "github.com", "/", true)).unwrap();
-        assert_eq!(cookie.domain.to_string(), "", "__Host- forbids a Domain attribute");
-        assert_eq!(url, "https://github.com/");
-        assert_eq!((cookie.secure, cookie.path.to_string()), (1, "/".to_string()));
-    }
-
-    #[test]
-    fn a_secure_prefixed_cookie_gets_an_https_url() {
-        let (url, _) = cookie_from_json(&neutral("__Secure-id", ".a.com", "/x", true)).unwrap();
-        assert_eq!(url, "https://a.com/x");
-    }
-
-    #[test]
-    fn a_missing_or_relative_path_seeds_at_the_root() {
-        let (url, cookie) = cookie_from_json(&json!({"name":"n","domain":"a.com","path":"x"})).unwrap();
-        assert_eq!((url.as_str(), cookie.path.to_string().as_str()), ("http://a.com/", "/"));
-    }
-
-    #[test]
-    fn a_read_back_domain_is_already_neutral() {
-        // What CEF reports for a host-only and for a domain cookie: the bare host, and the dotted domain.
-        for domain in ["github.com", ".github.com"] {
-            let cookie = Cookie { name: "n".into(), domain: domain.into(), path: "/".into(), ..Default::default() };
-            assert_eq!(cookie_to_json(&cookie)["domain"], domain);
-        }
-    }
-
-    #[test]
-    fn a_pull_without_a_complete_read_answers_empty_only_for_a_host_that_never_had_cookies() {
-        assert_eq!(no_callback_answer(false, false), PullState::Pending);
-        assert_eq!(no_callback_answer(false, true), PullState::Pending);
-        assert_eq!(
-            no_callback_answer(true, false),
-            PullState::Answer(r#"{"cookies":[]}"#.into()),
-            "a genuinely empty store"
-        );
-        assert_eq!(no_callback_answer(true, true), PullState::Silent, "seeded: slow or failed, never empty");
-    }
-
-    #[test]
-    fn a_pull_gives_up_when_nothing_comes_or_when_it_stalls_part_way() {
-        let s = Duration::from_secs;
-        assert!(!given_up(false, false, s(1)), "still waiting for the first cookie");
-        assert!(given_up(false, false, EMPTY_PULL_TIMEOUT), "a silent store");
-        assert!(!given_up(false, true, s(3)), "cookies arriving: keep waiting");
-        assert!(given_up(false, true, PULL_DEADLINE), "a visitor that stopped part way");
-        assert!(given_up(true, false, s(0)), "the read never started");
-    }
-
-    #[test]
-    fn a_session_cookie_has_no_expiry() {
-        let j = json!({"name":"s","value":"1","domain":".a.com","path":"/","expires":null,
-                       "secure":false,"http_only":false,"same_site":"Unspecified"});
-        let (url, cookie) = cookie_from_json(&j).unwrap();
-        assert_eq!(url, "http://a.com/");
-        assert_eq!(cookie_to_json(&cookie)["expires"], serde_json::Value::Null);
-    }
-
-    #[test]
-    fn a_cookie_without_a_name_or_domain_is_skipped() {
-        assert!(cookie_from_json(&json!({"name":"","domain":"a.com"})).is_none());
-        assert!(cookie_from_json(&json!({"name":"x","domain":"."})).is_none());
-    }
-
-    #[test]
-    fn every_same_site_value_round_trips() {
-        for s in ["Strict", "Lax", "None", "Unspecified"] {
-            let (_, c) = cookie_from_json(&json!({"name":"n","domain":"a.com","same_site":s})).unwrap();
-            assert_eq!(cookie_to_json(&c)["same_site"], s);
-        }
-    }
-}
+mod tests;

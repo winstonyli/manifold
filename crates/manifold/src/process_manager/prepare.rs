@@ -28,15 +28,27 @@ pub(super) fn prepare_plain(spawn: &mut HostSpawn) -> Result<Prepared, SpawnErro
     })
 }
 
-/// CEF: the host runs from a copy beside the runtime it loads (`host_home`), and each host process gets its own throwaway
-/// cache dir, so CEF tabs don't share cookies or logins and keep none across a restart (see manifold-view-cef's
-/// main.rs for why they can't share one).
+/// CEF: the host runs from a copy beside the runtime it loads (`host_home`). A host seated on a persistent profile
+/// (`HostSpawn::profile`) gets that profile's folder as its root (`ENV_CEF_PROFILE_DIR`, `cache_path` and
+/// `root_cache_path` alike), which stays when it goes. Any other host process gets its own throwaway cache dir, so it
+/// shares no cookies or logins and keeps none across a restart (see manifold-view-cef's main.rs for why they can't
+/// share one).
 pub(super) fn prepare_cef(spawn: &mut HostSpawn) -> Result<Prepared, SpawnError> {
     let (kind, custom) = (spawn.kind, spawn.custom_cef.as_deref());
     let exe = match host_home(custom, cef_sibling_exe().exists(), view_runtime_dir(kind)) {
         Some(dir) => ensure_host_copy(&dir, &shipped_cef_host())?,
         None => view_binary_path(kind),
     };
+    if let Some(site_data::PersistentProfile { dir, lease }) = spawn.profile.take() {
+        return Ok(Prepared {
+            env: vec![(host_env::ENV_CEF_PROFILE_DIR, dir.into_os_string())],
+            cache_dir: None,
+            profile_slot: None,
+            lease: Some(lease),
+            fresh: false,
+            exe,
+        });
+    }
     let n = CEF_CACHE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let cache_dir = cef_cache_root().join(format!("{}-{n}", std::process::id()));
     let env = vec![(host_env::ENV_CEF_CACHE_DIR, cache_dir.clone().into_os_string())];

@@ -3,6 +3,7 @@
 //! `docs/superpowers/plans/2026-12-06-page-asks-phase2.md` D2). A tab holds one `HostRef`; the last release of a process
 //! ends it.
 
+use super::cef_hosts::{self, KeySlot};
 use super::*;
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
@@ -39,6 +40,9 @@ pub(crate) struct HostProcess {
     profile_slot: Option<usize>,
     /// The log of the tab that started the process, read for a failed connect's error text.
     pub(super) log: PathBuf,
+    /// The persistent root's slot (`cef_hosts::KeySlot`): `Some` only for a CEF process on a jar's root, whose last
+    /// release and whose end are serialized with that root's starts and joins.
+    pub(super) slot: Option<Arc<KeySlot>>,
     /// How many times `end_process` ran on this process (a test counts one).
     #[cfg(test)]
     pub(super) ends: Arc<std::sync::atomic::AtomicUsize>,
@@ -58,6 +62,7 @@ impl HostProcess {
             cache_dir,
             profile_slot,
             log,
+            slot: None,
             #[cfg(test)]
             ends: Arc::default(),
             #[cfg(test)]
@@ -201,14 +206,19 @@ impl HostRef {
         HostRef(Some(Arc::new(process)))
     }
 
+    /// A hold on a process `join_or_start` returned.
+    pub(super) fn from_arc(process: Arc<HostProcess>) -> HostRef {
+        HostRef(Some(process))
+    }
+
     pub(super) fn process(&self) -> &HostProcess {
         self.0.as_deref().expect("a live HostRef holds its process")
     }
 
-    /// The process while this is the only hold on it: how `spawn_tab` attaches the control writer it makes after the
-    /// connect that needed the process.
-    pub(super) fn process_mut(&mut self) -> Option<&mut HostProcess> {
-        self.0.as_mut().and_then(Arc::get_mut)
+    /// Kills the process now, under its slot's lock, whatever the other holds (a stuck tab's reaper: the host has
+    /// stopped reading, so every tab on it is lost).
+    pub(super) fn kill_stuck(&self) {
+        cef_hosts::kill_stuck(self.process());
     }
 
     /// Gives up this hold: the last one on a process ends it. The one release function.
@@ -217,10 +227,14 @@ impl HostRef {
     }
 
     fn release_hold(&mut self) {
-        if let Some(held) = self.0.take() {
+        let Some(held) = self.0.take() else { return };
+        match held.slot.clone() {
+            Some(slot) => cef_hosts::release_slotted(held, &slot),
             // Exactly one of any number of simultaneous releases gets the process back.
-            if let Some(process) = Arc::into_inner(held) {
-                end_process(process);
+            None => {
+                if let Some(process) = Arc::into_inner(held) {
+                    end_process(process);
+                }
             }
         }
     }

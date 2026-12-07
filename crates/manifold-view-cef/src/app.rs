@@ -13,11 +13,17 @@ use crate::render_process_handler::{RenderProcessHandlerBuilder, ViewRenderProce
 pub struct ViewApp {
     /// The host loop's wake, which CEF's pump requests set (`ViewBrowserProcessHandler`).
     wake: Arc<WakeEvent>,
+    /// This process keeps a persistent jar's root (`ENV_CEF_PROFILE_DIR`): its disk cache is capped.
+    persistent: bool,
 }
 
+/// A persistent root's disk cache cap, in bytes: the figure WebView2's persistent profiles use
+/// (`manifold-view-webview2/src/scheme.rs`), so a jar's folder stays the same size on either engine.
+const DISK_CACHE_SIZE: u64 = 67_108_864;
+
 impl ViewApp {
-    pub fn new(wake: Arc<WakeEvent>) -> Self {
-        Self { wake }
+    pub fn new(wake: Arc<WakeEvent>, persistent: bool) -> Self {
+        Self { wake, persistent }
     }
 }
 
@@ -45,6 +51,12 @@ wrap_app! {
             // (CHROME_RESULT_CODE_EULA_REFUSED). An embedded engine has no
             // first run at all.
             command_line.append_switch(Some(&"no-first-run".into()));
+            if self.app.persistent {
+                command_line.append_switch_with_value(
+                    Some(&"disk-cache-size".into()),
+                    Some(&DISK_CACHE_SIZE.to_string().as_str().into()),
+                );
+            }
             command_line.append_switch_with_value(Some(&"enable-logging".into()), Some(&"stderr".into()));
             // Chromium's verbose log is a debugging aid, and per-tab logs append across spawns:
             // only on request.

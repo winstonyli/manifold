@@ -1,10 +1,12 @@
-//! `gate jar` runs on a jar generation's persistent WebView2 folder (spec 2026-12-04, phase 1): `reopen`, `restore`,
-//! `synced`, `sleepls`, `renew`, `clear` and `second` (site data survives what it should and goes with what it should), and the
-//! explicit-only `respawn50` and `memory`. The module doc of `jar.rs` lists what each checks.
+//! `gate jar` runs on a jar generation's persistent folder (specs 2026-12-04 and 2026-12-06): `reopen`, `restore`, `sleepls`,
+//! `renew` and `clear` run on the engine `VIEWS` names (`probes::engine`, WebView2 by default, CEF in `jar-cef`) and
+//! look under `site-data/<engine>`; `synced`, `second`, `privatetwo` and the explicit-only `respawn50` and `memory` are
+//! WebView2's own (seating is engine-independent). The module doc of `jar.rs` lists what each checks.
 
 use std::time::Instant;
 
 use super::*;
+use crate::probes;
 use crate::state::State;
 use crate::stress::{powershell, MEMORY};
 
@@ -61,7 +63,7 @@ impl Probe {
         Ok(inst.export_state(&format!("stored-{key}"))?.focused_id().to_owned())
     }
 
-    /// `ROUNDS` (default 1) rounds of one WebView2 tab on the default jar's folder: it stores `k = i`, closes and is
+    /// `ROUNDS` (default 1) rounds of one tab on the default jar's folder: it stores `k = i`, closes and is
     /// reopened, and its page must read `i` back, signed in since `/login`. Then a sibling round: two tabs on the jar
     /// store `a` and `b`, B closes and then A (the folder's last host, whose browser exit flushes both), and each
     /// reopened page reads its key back.
@@ -69,7 +71,7 @@ impl Probe {
         let rounds: usize = std::env::var("ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
         self.rm_jars();
         let mut got = Vec::new();
-        self.run("reopen", "webview2", "/login", |inst, _| {
+        self.run("reopen", &probes::engine(), "/login", |inst, _| {
             for i in 1..=rounds {
                 let id = self.store(inst, "k", &i.to_string())?;
                 inst.send("CLOSETAB")?;
@@ -148,10 +150,10 @@ impl Probe {
     /// must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`jar: seed Join`).
     pub(super) fn restore(&self) -> io::Result<()> {
         self.rm_jars();
-        self.run("restore-login", "webview2", "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;
+        self.run("restore-login", &probes::engine(), "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;
         let jar = self.default_jar()?;
         check_eq("the quit wrote the sign-in into the default jar's file", "default".to_owned(), jar_user(&jar));
-        let folders = self.jar_folders(&jar);
+        let folders = self.jar_folders(&probes::engine(), &jar);
         for dir in &folders {
             fs::remove_dir_all(dir)?;
         }
@@ -178,10 +180,10 @@ impl Probe {
         Ok(())
     }
 
-    /// The WebView2 folders of the jar whose cookie file is `jar` (`<id>-<generation>` under `site-data/webview2`).
-    fn jar_folders(&self, jar: &Path) -> Vec<PathBuf> {
+    /// The `engine`'s folders of the jar whose cookie file is `jar` (`<id>-<generation>` under `site-data/<engine>`).
+    fn jar_folders(&self, engine: &str, jar: &Path) -> Vec<PathBuf> {
         let prefix = format!("{}-", jar.file_stem().unwrap_or_default().to_string_lossy());
-        let listing = fs::read_dir(self.profile.join("site-data").join("webview2")).into_iter().flatten().flatten();
+        let listing = fs::read_dir(self.profile.join("site-data").join(engine)).into_iter().flatten().flatten();
         listing.filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| e.path()).collect()
     }
 
@@ -217,7 +219,7 @@ impl Probe {
         self.rm_jars();
         self.run("synced-quit", "webview2", "/login", |inst, _| self.navigate(inst, "/whoami?ya"))?;
         let jar = self.default_jar()?;
-        let marked = self.jar_folders(&jar).iter().any(|d| d.join(MARK).exists());
+        let marked = self.jar_folders("webview2", &jar).iter().any(|d| d.join(MARK).exists());
         fs::remove_file(&jar)?;
         let replaced = restored("synced-replace", "/whoami?ya")?;
 
@@ -230,11 +232,11 @@ impl Probe {
         let signed_in = SystemTime::now();
         self.navigate(&mut inst, "/whoami?yb")?;
         let flushed = poll("the folder's cookie store to reach disk", PULL_TIMEOUT, || {
-            self.jar_folders(&jar).iter().any(|d| Self::cookies_written(d, signed_in))
+            self.jar_folders("webview2", &jar).iter().any(|d| Self::cookies_written(d, signed_in))
         });
         inst.kill();
         flushed?;
-        let unmarked = !self.jar_folders(&jar).iter().any(|d| d.join(MARK).exists());
+        let unmarked = !self.jar_folders("webview2", &jar).iter().any(|d| d.join(MARK).exists());
         match fs::remove_file(&jar) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -254,7 +256,7 @@ impl Probe {
     pub(super) fn sleepls(&self) -> io::Result<()> {
         self.rm_jars();
         let mut got = (String::new(), (String::new(), false));
-        self.run("sleepls", "webview2", "/whoami?s", |inst, _| {
+        self.run("sleepls", &probes::engine(), "/whoami?s", |inst, _| {
             let id = self.store(inst, "s", "1")?;
             // Out of Tab view first: a tab open there refuses to sleep (`request_sleep`).
             inst.send("ESCAPE")?;
@@ -280,7 +282,7 @@ impl Probe {
         let port = self.base.rsplit(':').next().unwrap_or_default();
         let typed = format!("ADDRESSBAR http://jar2.localhost:{port}/rp?h={}", self.host);
         let n0 = self.seen();
-        self.run("renew", "webview2", "/login?samesite=none", |inst, _| {
+        self.run("renew", &probes::engine(), "/login?samesite=none", |inst, _| {
             self.navigate(inst, "/whoami?rn")?;
             self.step(inst, &[&typed, "WAITIDLE", "ENTER"], "/renew")
         })?;
@@ -299,7 +301,7 @@ impl Probe {
     pub(super) fn clear(&self) -> io::Result<()> {
         self.rm_jars();
         let mut got = Default::default();
-        self.run("clear", "webview2", "/login", |inst, jar| {
+        self.run("clear", &probes::engine(), "/login", |inst, jar| {
             self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
             inst.send("NEXTTAB")?;
             let b = self.store(inst, "c", "1")?;
@@ -317,7 +319,7 @@ impl Probe {
             let old = self
                 .profile
                 .join("site-data")
-                .join("webview2")
+                .join(probes::engine())
                 .join(format!("{}-0", jar.file_stem().unwrap_or_default().to_string_lossy()));
             let gone = poll("the old generation's folder to go", PULL_TIMEOUT, || !old.exists()).is_ok();
             got = (signed, slept, read, no_sid, gone);

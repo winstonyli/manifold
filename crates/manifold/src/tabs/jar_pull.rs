@@ -14,6 +14,24 @@ pub(crate) enum Held {
 /// How long a sleep or swap waits for the host's `Pulled` reply before going ahead without it.
 const COOKIE_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The jar's cookies as the merge `Seed` a CEF process's start sends on its control link before its first browser
+/// opens (`HostSpawn::process_seed`, plan D2): for a spawn of a control-link engine whose lease is `Join`, which may
+/// find no live process to join (every sibling crashed but not yet ended) and would otherwise hold no cookies and look
+/// signed out. Whether it starts is known only under the root's slot lock, so every such spawn carries it. `None`
+/// for any other spawn.
+pub(crate) fn process_seed(
+    desc: &process_manager::ViewDesc,
+    lease: Option<&process_manager::site_data::ProfileLease>,
+    cookies: &[crate::jar::Cookie],
+) -> Option<String> {
+    let joins = lease.is_some_and(|lease| lease.seed == process_manager::site_data::Seed::Join);
+    if !desc.control_link || !joins {
+        return None;
+    }
+    let body = SeedBody { replace: false, cookies: cookies.iter().collect(), storage: None };
+    serde_json::to_string(&body).ok()
+}
+
 /// A `Pull` unanswered this long is given up on, so the next pull may ask again.
 pub(crate) const JAR_PULL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 

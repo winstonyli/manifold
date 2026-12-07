@@ -20,6 +20,7 @@ use std::time::Instant;
 
 use cef::args::Args;
 use cef::*;
+use manifold_view_protocol::host_env::{ENV_CEF_CACHE_DIR, ENV_CEF_PROFILE_DIR};
 #[cfg(windows)]
 use manifold_view_protocol::job;
 use manifold_view_protocol::wake::WakeEvent;
@@ -73,7 +74,10 @@ fn main() {
     // What the loop below waits on: CEF's pump requests (`app.rs`) and the readers set it. Subprocesses make one too,
     // and nothing sets it there.
     let wake = Arc::new(WakeEvent::new().expect("wake event"));
-    let mut cef_app = AppBuilder::build(ViewApp::new(wake.clone()));
+    // A persistent jar's root (`ENV_CEF_PROFILE_DIR`) or a throwaway one (`ENV_CEF_CACHE_DIR`), by which env name carries
+    // it (D8); the subprocesses inherit the env, so every process sees the same.
+    let persistent = std::env::var_os(ENV_CEF_PROFILE_DIR).is_some();
+    let mut cef_app = AppBuilder::build(ViewApp::new(wake.clone(), persistent));
     let ret = execute_process(Some(args.as_main_args()), Some(&mut cef_app), std::ptr::null_mut());
 
     if !is_browser_process {
@@ -114,18 +118,20 @@ fn main() {
     // spawn's and are ignored here: a browser's URL comes with its `OpenBrowser`, and its seed over its own pair.
     let host_env = manifold_view_protocol::HostEnv::from_env();
     manifold_view_protocol::host_env::apply(&host_env.settings);
-    // VIEW_CACHE_DIR is this process's own `root_cache_path`, fresh per
-    // spawn and deleted by manifold once the process has ended (see
-    // process_manager::spawn_tab). Chromium's process singleton lets one
-    // browser process at a time use a given root, so CEF's machine-wide default
-    // would allow one CEF process at a time. `cache_path` stays empty:
-    // browsing data lives in memory, since the directory doesn't outlive the
-    // process anyway.
-    use manifold_view_protocol::host_env::ENV_CEF_CACHE_DIR;
-    let cache_dir = std::env::var(ENV_CEF_CACHE_DIR).unwrap_or_else(|_| panic!("{ENV_CEF_CACHE_DIR} env var required"));
+    // A persistent root (`ENV_CEF_PROFILE_DIR`, a jar's folder shared by every browser of this process, kept after it
+    // ends) is both `root_cache_path` and `cache_path`: cookies, localStorage and IndexedDB live on disk there.
+    // `ENV_CEF_CACHE_DIR` is a throwaway root, fresh per spawn and deleted by manifold once the process has ended
+    // (`process_manager::spawn_tab`): `cache_path` stays empty, so browsing data lives in memory. Chromium's process
+    // singleton lets one browser process at a time use a given root, so CEF's machine-wide default would allow one CEF
+    // process at a time.
+    let root = std::env::var(ENV_CEF_PROFILE_DIR)
+        .or_else(|_| std::env::var(ENV_CEF_CACHE_DIR))
+        .unwrap_or_else(|_| panic!("{ENV_CEF_PROFILE_DIR} or {ENV_CEF_CACHE_DIR} env var required"));
+    let cache_path = if persistent { root.as_str() } else { "" };
 
     let settings = Settings {
-        root_cache_path: cache_dir.as_str().into(),
+        root_cache_path: root.as_str().into(),
+        cache_path: cache_path.into(),
         windowless_rendering_enabled: true as _,
         external_message_pump: true as _,
         // The `sandbox` cargo feature is off (it needs a separate bootstrap
@@ -159,7 +165,7 @@ fn main() {
         // What manifold sent on the control link: the process's cookie seed, the browsers to open and the end.
         while let Ok(msg) = control_rx.try_recv() {
             match msg {
-                HostToView::Seed(json) => control_seed.arrive(now, jar_cookies::seed(&json)),
+                HostToView::Seed(json) => control_seed.arrive(now, jar_cookies::seed(&json, false)),
                 HostToView::OpenBrowser { socket_id, initial_url } => {
                     if life.deadline().is_some() {
                         eprintln!("browser {socket_id}: not opened, the process is shutting down");
@@ -185,7 +191,12 @@ fn main() {
             }
         }
 
+        // The seeds' next steps, whose answers came inside the last pump, before the browsers' waits read their state.
+        jar_cookies::advance_pending(now);
         let mut next = now + AUDIO_PLAYING_POLL_INTERVAL;
+        if jar_cookies::has_pending() {
+            next = next.min(now + SEED_POLL_INTERVAL);
+        }
         for browser in &mut browsers {
             browser.drain();
             next = next.min(browser.tick(now, &control_seed).next);

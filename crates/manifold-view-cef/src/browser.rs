@@ -402,7 +402,7 @@ impl Browser {
     /// Applies a seed. Logs counts only. A late seed (after the wait ended) is a merge whatever it says, and its
     /// storage is dropped: a late clear would remove cookies the page, or a sibling, already set.
     fn apply_seed(&mut self, json: &str, late: bool) -> SeedCalls {
-        let calls = jar_cookies::seed(json);
+        let calls = jar_cookies::seed(json, late);
         self.may_hold_cookies |= calls.cookies > 0;
         if late {
             eprintln!("jar: late seed applied");

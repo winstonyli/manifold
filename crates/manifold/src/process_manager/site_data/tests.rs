@@ -106,11 +106,12 @@ fn lease_moves_from_running_to_ending_and_clears_on_drop() {
 }
 
 #[test]
-fn ephemeral_non_webview2_and_lockless_claims_are_throwaway() {
+fn ephemeral_engine_without_a_profile_folder_and_lockless_claims_are_throwaway() {
     let site = SiteData::for_test(temp_dir("lease-throwaway"));
     let key = Some(ProfileKey { jar: node(1), gen: 0 });
     assert!(matches!(site.claim(ViewKind::Webview2, key, true), Claim::Throwaway));
-    assert!(matches!(site.claim(ViewKind::Cef, key, false), Claim::Throwaway));
+    assert!(matches!(site.claim(ViewKind::Cef, key, true), Claim::Throwaway), "an ephemeral jar's CEF stays off disk");
+    assert!(matches!(site.claim(ViewKind::Servo, key, false), Claim::Throwaway));
     assert!(matches!(site.claim(ViewKind::Webview2, None, false), Claim::Throwaway));
     assert!(matches!(SiteData::default().claim(ViewKind::Webview2, key, false), Claim::Throwaway));
     assert_eq!(site.leases.lock().unwrap().taken, 0);
@@ -161,6 +162,48 @@ fn a_new_folder_is_claimed_as_replace() {
     std::fs::remove_dir_all(first_dir(&site, key)).unwrap();
     let Claim::Seat(first) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a first seat") };
     assert_eq!(first.lease.seed, Seed::Replace, "a folder the sweep removed is new again");
+}
+
+/// CEF persists since it has a profile folder: a rooted claim seats, in `cef/`, and its leases of one root share the
+/// root's process slot (`cef_hosts`); WebView2's carry none.
+#[test]
+fn a_rooted_cef_claim_seats_in_its_own_folder_with_the_roots_slot() {
+    let site = SiteData::for_test(temp_dir("lease-cef"));
+    let key = ProfileKey { jar: node(1), gen: 0 };
+    let Claim::Seat(first) = site.claim(ViewKind::Cef, Some(key), false) else { panic!("a CEF seat") };
+    assert_eq!(first.dir, site.root.as_deref().unwrap().join("cef").join(format!("{}-0", node(1))));
+    assert_eq!(first.lease.id(), ProfileId::cef(key));
+    let Claim::Seat(joiner) = site.claim(ViewKind::Cef, Some(key), false) else { panic!("a CEF joiner") };
+    assert_eq!(joiner.lease.seed, Seed::Join);
+    let (a, b) = (first.lease.slot.as_ref().unwrap(), joiner.lease.slot.as_ref().unwrap());
+    assert!(Arc::ptr_eq(a, b), "one slot per root");
+    let Claim::Seat(other_root) = site.claim(ViewKind::Cef, Some(ProfileKey { jar: node(2), gen: 0 }), false) else {
+        panic!("another root")
+    };
+    assert!(!Arc::ptr_eq(a, other_root.lease.slot.as_ref().unwrap()), "another root, another slot");
+    let Claim::Seat(web) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a WebView2 seat") };
+    assert!(web.lease.slot.is_none());
+}
+
+/// A jar's folders for two engines are two profiles: each claim is the first on its own, and a synced mark is one
+/// folder's.
+#[test]
+fn two_folders_of_one_jar_lease_apart() {
+    let site = SiteData::for_test(temp_dir("lease-two-folders"));
+    let key = ProfileKey { jar: node(1), gen: 0 };
+    let Claim::Seat(web) = site.claim(ViewKind::Webview2, Some(key), false) else { panic!("a WebView2 seat") };
+    let Claim::Seat(cef) = site.claim(ViewKind::Cef, Some(key), false) else { panic!("a CEF seat") };
+    assert_eq!((web.lease.seed, cef.lease.seed), (Seed::Replace, Seed::Replace), "each is the first on its folder");
+    assert_eq!(site.live(ProfileId::webview2(key)), (1, 0));
+    assert_eq!(site.live(ProfileId::cef(key)), (1, 0));
+    drop((web, cef));
+    let root = site.root.as_deref().unwrap();
+    for id in [ProfileId::webview2(key), ProfileId::cef(key)] {
+        std::fs::create_dir_all(profile_dir(root, id)).unwrap();
+    }
+    site.mark_synced(ProfileId::cef(key));
+    assert!(profile_dir(root, ProfileId::cef(key)).join(SYNCED).exists());
+    assert!(!profile_dir(root, ProfileId::webview2(key)).join(SYNCED).exists(), "only the CEF folder is marked");
 }
 
 /// The mark is written only while no host holds the folder, and only into a folder that exists.

@@ -5,12 +5,16 @@
 //! the jar's sid must still be host-only (no dotted copy).
 //!
 //! `RUNS` (space separated; default all) picks from the list below, and `SKIP_RUNS` drops from what `RUNS` picked (`gate all`
-//! skips `cef`, so its `jar` step needs no CEF host and a run added here joins it unasked):
+//! skips `cef`, so its `jar` step needs no CEF host: a run that needs CEF goes in `SKIP_RUNS` there, and a run added here
+//! joins it unasked). `VIEWS` (default `webview2`; the first word) picks the engine of the runs marked "engine" below:
+//! the `jar` step pins it to `webview2`, `jar-cef` to `cef`.
 //!
 //! - `login` `fresh` `cef` `webview2`: the login run and the three that follow it (they share state, so a subset of them
 //!   is not meaningful, except that `cef` can be left out)
-//! - `twotab`: two WebView2 tabs on the default jar share its generation's folder, so share a login: tab A logs in, tab B
-//!   asks `/whoami?b`, A (the folder's first host) closes, and B asks `/whoami?b2`; both must be signed in.
+//! - `twotab` (engine): two tabs on the default jar share its generation's folder, so share a login: tab A logs in, tab B
+//!   asks `/whoami?b`, A (the folder's first host) closes, and B asks `/whoami?b2`; both must be signed in. On CEF the two
+//!   tabs also share one process, and a second run kills it with both open: both tabs crash, restart into one new process
+//!   and read a session cookie (`/login?session`) through the seed; ending one tab then leaves the other live.
 //! - `reuse`, `ten`: on an ephemeral jar, WebView2 hosts take turns with a pool of InPrivate profile names (manifold_0..7).
 //!   `reuse`: a tab closed and replaced while another keeps the browser alive (the replacement may reuse its slot); the
 //!   reused profile must start empty. `ten`: ten tabs opened and closed in turn; WebView2's Local State must gain no
@@ -22,16 +26,17 @@
 //! - `switchnow`: (then `switchclear` on its profile) the replacing host of Switch Jar Now and Clear Site Data must not
 //!   start with the old jar's sign-ins (it opens another jar's folder, or the cleared jar's new generation), and no pull
 //!   may write them into a jar.
-//! - `reopen` (`profiles.rs`): a tab's site data (a cookie, `localStorage`) survives closing and reopening it, alone and
+//! - `reopen` (`profiles.rs`, engine): a tab's site data (a cookie, `localStorage`) survives closing and reopening it, alone and
 //!   beside a sibling on the same jar; `ROUNDS` (default 1) repeats the single-tab round.
-//! - `restore` (`profiles.rs`): the jar's folder is deleted between two runs, and the restored tab must still be
+//! - `restore` (`profiles.rs`, engine): the jar's folder is deleted between two runs, and the restored tab must still be
 //!   signed in (seeded from the jar file alone); two tabs opened back to back then join it, signed in, as joiners.
 //! - `synced` (`profiles.rs`): a first host replaces its folder's cookies with the jar's only after a clean end left
 //!   the folder marked in sync; after a kill it merges, so a login the jar file lacks survives.
-//! - `sleepls` (`profiles.rs`): a tab's `localStorage` survives a sleep and wake.
-//! - `renew` (`profiles.rs`): a hidden iframe on a second local site renews with the first site's `SameSite=None`
-//!   session cookie (WebView2 only in phase 1; CEF's half lands with CEF persistence in phase 2).
-//! - `clear` (`profiles.rs`): Clear Site Data with a tab just closed signs the jar's other tab out and empties its
+//! - `sleepls` (`profiles.rs`, engine): a tab's `localStorage` survives a sleep and wake (on CEF the sleep ends the
+//!   folder's only process, so it also checks that the host's exit flushes `localStorage` to the folder).
+//! - `renew` (`profiles.rs`, engine): a hidden iframe on a second local site renews with the first site's
+//!   `SameSite=None` session cookie.
+//! - `clear` (`profiles.rs`, engine): Clear Site Data with a tab just closed signs the jar's other tab out and empties its
 //!   `localStorage` when it switches, drops the sid from the jar file, and removes the old generation's folder.
 //! - `privatetwo` (`profiles.rs`): two InPrivate tabs share the app's InPrivate folder's browser; once the first host has
 //!   closed and exited, the second must not crash and must still load.
@@ -58,7 +63,9 @@ use serde_json::{json, Value};
 use crate::check::{check, check_eq, check_is, note_failure, Section};
 use crate::http::{self, response};
 use crate::instance::{poll, seed_settings, wait_file, Instance};
-use crate::probes::{default_jar_id, default_jar_node, guarded, import_session};
+use crate::probes::{self, default_jar_id, default_jar_node, guarded, import_session};
+use crate::procs;
+use crate::sleep::kill_hosts;
 use crate::state::{JAR, TAB};
 use crate::suggest::{query_param, url_query};
 use crate::windows_main::Ctx;
@@ -297,15 +304,16 @@ impl Probe {
         Ok(())
     }
 
-    /// Two WebView2 tabs on the default jar, from an empty jar file: A logs in, then B (NEWTAB opens the home page in a
+    /// Two tabs on the default jar, from an empty jar file: A logs in, then B (NEWTAB opens the home page in a
     /// second host on the same generation folder, a joiner seeded with no cookies) asks /whoami?b. Nothing pulls in
     /// between (the first 30 s pull ran before A existed), so B is signed in only through the shared folder. Then A, the
     /// folder's first host, closes (NEWTAB leaves focus on A) and B (NEXTTAB from nothing lands on it) asks /whoami?b2:
     /// the browser the two hosts share must outlive its first host.
     fn twotab(&self) -> io::Result<()> {
+        let engine = probes::engine();
         self.rm_jars();
         let n0 = self.seen();
-        self.run("twotab", "webview2", "/login", |inst, _| {
+        self.run("twotab", &engine, "/login", |inst, _| {
             self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
             inst.send("CLOSETAB")?;
             inst.send("NEXTTAB")?;
@@ -323,6 +331,68 @@ impl Probe {
             ("user=default".to_owned(), "user=default".to_owned()),
             (b, b2),
         );
+        if engine == "cef" {
+            self.twotab_crash()?;
+        }
+        Ok(())
+    }
+
+    /// `twotab`'s CEF crash leg: tab A (on `/whoami?ca`) and tab B (the home page) share one process. Once a pull has
+    /// put A's session cookie (`/login?session`: no `Max-Age`, so no disk copy of the root holds it) in the jar file,
+    /// the process and its tree are killed. Both tabs must report the crash, restart into one new process, and ask
+    /// their pages signed in (the new process's seed carries the cookie); then `ENDVIEW` on one tab must leave the other
+    /// live in the same process.
+    fn twotab_crash(&self) -> io::Result<()> {
+        self.rm_jars();
+        let n0 = self.seen();
+        let live = format!("{TAB};loaded");
+        let mut got = Default::default();
+        self.run("twotab-crash", "cef", "/login?session", |inst, jar| {
+            let app = inst.pid();
+            let hosts = || -> Vec<u32> {
+                let mut pids: Vec<u32> = procs::snapshot()
+                    .iter()
+                    .filter(|p| p.ppid == app && p.name.starts_with("manifold-view-cef"))
+                    .map(|p| p.pid)
+                    .collect();
+                pids.sort_unstable();
+                pids
+            };
+            self.navigate(inst, "/whoami?ca")?;
+            self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
+            poll("the pull to write the session cookie", PULL_TIMEOUT, || jar_user(jar) == "default")?;
+            let before = hosts();
+            let tabs = inst.export_state("twotab-crash-pre")?.tabs();
+            let (a_hits, b_hits) = (self.hits("/whoami?ca"), self.hits("/whoami?b"));
+            kill_hosts(&self.work, app, "cef")?;
+            poll("both tabs to restart", RUN_TIMEOUT, || {
+                self.hits("/whoami?ca") > a_hits && self.hits("/whoami?b") > b_hits
+            })?;
+            let after = hosts();
+            let crashes = fs::read_to_string(&inst.log)?.matches("view-host crashed").count();
+            let [ended, kept] = <[String; 2]>::try_from(tabs).map_err(|t| io::Error::other(format!("tabs: {t:?}")))?;
+            inst.send(&format!("ENDVIEW {ended}"))?;
+            let s = inst.export_until("twotab-crash-end", |s| s.label(&ended) != live)?;
+            let left = (s.label(&ended) != live, s.label(&kept) == live, hosts() == after);
+            got = (before, after, crashes, left);
+            Ok(())
+        })?;
+        let (before, after, crashes, left) = got;
+        let log = self.since(n0);
+        let (a, b) = (Self::nth_user(&log, "/whoami?ca", 2), Self::nth_user(&log, "/whoami?b", 2));
+        println!(
+            "twotab-crash: processes {before:?} then {after:?}; crashed tabs {crashes}; restarted A {a}, B {b}; \
+             after ENDVIEW (ended, other live, same process) {left:?}"
+        );
+        check_eq("both tabs shared one process", 1, before.len());
+        check("the restart made one new process", after.len() == 1 && !before.contains(&after[0]));
+        check_eq("both tabs reported the crash", 2, crashes);
+        check_is(
+            "both restarted tabs read the session cookie",
+            ("user=default".to_owned(), "user=default".to_owned()),
+            (a, b),
+        );
+        check_is("ENDVIEW ended one tab only, and the process stayed", (true, true, true), left);
         Ok(())
     }
 
@@ -631,7 +701,7 @@ pub(crate) fn jar(ctx: &mut Ctx) -> io::Result<()> {
     let cef = exe.with_file_name(CEF_RUNTIME_DIR).display().to_string().replace('\\', "/");
     // The home page is what NEWTAB opens: tab B of the two-tab run.
     let more = format!(", \"home_page\": \"{base}/whoami?b\", \"cef_directory\": \"{cef}\"");
-    seed_settings(&profile, "webview2", &more).map_err(|e| io::Error::other(format!("settings: {e}")))?;
+    seed_settings(&profile, &probes::engine(), &more).map_err(|e| io::Error::other(format!("settings: {e}")))?;
     let words = |name| std::env::var(name).unwrap_or_default().split_whitespace().map(str::to_owned).collect();
     let (runs, skip) = (words("RUNS"), words("SKIP_RUNS"));
     let p = Probe { exe: exe.to_path_buf(), work: work.to_path_buf(), profile, base, host, log, runs, skip };

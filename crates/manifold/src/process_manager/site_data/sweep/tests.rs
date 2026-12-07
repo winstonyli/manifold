@@ -32,6 +32,40 @@ fn hold_open(dir: &std::path::Path) -> std::fs::File {
 }
 
 #[test]
+fn sweep_lists_every_engine_folder() {
+    let site = SiteData::for_test(temp_dir("sweep-engines"));
+    let root = site.root.clone().unwrap();
+    let (stale, live, other) = (node(1), node(2), node(3));
+    let cef_dir = |jar, gen| profile_dir(&root, ProfileId::cef(ProfileKey { jar, gen }));
+    for dir in [cef_dir(stale, 0), cef_dir(live, 0)] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cookies"), b"x").unwrap();
+    }
+    let junk = root.join("cef").join("notes");
+    std::fs::create_dir_all(&junk).unwrap();
+    let web = make_profile(&root, ProfileKey { jar: other, gen: 1 });
+    // A live host holds `cef/<live>-0`; the other jars are not kept by the session.
+    let Claim::Seat(held) = site.claim(ViewKind::Cef, Some(ProfileKey { jar: live, gen: 0 }), false) else {
+        panic!("a CEF seat")
+    };
+    let mut listed: Vec<_> = profile_folders_in(&root).map(|id| (id.folder, id.key.jar)).collect();
+    listed.sort_by_key(|(folder, jar)| (*folder, jar.to_string()));
+    assert_eq!(listed.len(), 3, "the junk name is no profile: {listed:?}");
+    sweep(sweep_input(&site, &[], Gens::default()));
+    assert!(!cef_dir(stale, 0).exists(), "a stale CEF folder with no host is removed");
+    assert!(cef_dir(live, 0).exists(), "a CEF folder with a live host is kept");
+    assert!(junk.exists(), "a name that is no profile is left");
+    assert!(!web.exists());
+    drop(held);
+    let mut gens = Gens::load(Some(&root));
+    assert_eq!(gens.current(live), 0);
+    std::fs::create_dir_all(cef_dir(other, 3)).unwrap();
+    std::fs::create_dir_all(profile_dir(&root, ProfileId::webview2(ProfileKey { jar: other, gen: 1 }))).unwrap();
+    gens = Gens::load(Some(&root));
+    assert_eq!(gens.current(other), 3, "a CEF folder raises its jar's generation as WebView2's does");
+}
+
+#[test]
 fn profile_name_round_trips_through_the_folder_name() {
     let key = ProfileKey { jar: node(4), gen: 12 };
     let dir = profile_dir(std::path::Path::new("site"), ProfileId::webview2(key));

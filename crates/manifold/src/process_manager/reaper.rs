@@ -80,7 +80,7 @@ impl Ending {
         }
         if let Some(host) = self.host.take() {
             if self.stuck {
-                host.process().kill_now();
+                host.kill_stuck();
             }
             host.release();
         }

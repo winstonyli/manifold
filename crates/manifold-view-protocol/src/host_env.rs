@@ -33,6 +33,9 @@ pub const HOST_WINDOW_CLASS: &str = "ManifoldWebView2Host";
 // (`gate`'s `host_variables_are_named_only_in_host_env`).
 /// CEF: this host's own `root_cache_path`, a folder no other CEF process uses.
 pub const ENV_CEF_CACHE_DIR: &str = "VIEW_CACHE_DIR";
+/// CEF: a persistent jar's root, used as both `root_cache_path` and `cache_path` by every browser of this process (a
+/// jar's CEF tabs share one process). Read before `ENV_CEF_CACHE_DIR`; its presence is what makes a host persistent.
+pub const ENV_CEF_PROFILE_DIR: &str = "VIEW_CEF_PROFILE_DIR";
 /// WebView2: the profile name this host uses, one no other live host of this manifold uses.
 pub const ENV_WEBVIEW2_PROFILE: &str = "VIEW_WEBVIEW2_PROFILE";
 /// WebView2: the user-data folder this manifold's WebView2 hosts share, and no other manifold's.

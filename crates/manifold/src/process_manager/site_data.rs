@@ -1,6 +1,7 @@
 //! Persistent engine profiles: the site-data root and its lock, each jar's generation (`gens.json`), and the
 //! leases that seat hosts on a jar generation's folder. The stale-folder sweep is in `sweep.rs`.
 
+use super::cef_hosts::KeySlot;
 use super::*;
 use crate::jar::ProfileKey;
 use std::collections::HashMap;
@@ -149,8 +150,10 @@ impl SiteData {
             Seed::Merge
         };
         live.running += 1;
+        // A control-link engine shares one process per root: its leases carry the root's slot (`cef_hosts`).
+        let slot = kind.desc().control_link.then(|| Arc::clone(&live.slot));
         leases.taken += 1;
-        let lease = ProfileLease { registry: Arc::clone(&self.leases), id, ending: false, seed };
+        let lease = ProfileLease { registry: Arc::clone(&self.leases), id, ending: false, seed, slot };
         Claim::Seat(PersistentProfile { dir, lease })
     }
 
@@ -184,6 +187,9 @@ impl SiteData {
 pub(crate) struct Live {
     pub(crate) running: usize,
     pub(crate) ending: usize,
+    /// The root's process slot, made with the entry and gone with it: the entry outlives its process, since the last
+    /// lease drops only once the process has ended.
+    pub(crate) slot: Arc<KeySlot>,
 }
 
 /// Every persistent profile with a host, and how many claims were ever made (the stale sweep's staleness check).
@@ -223,6 +229,9 @@ pub(crate) struct ProfileLease {
     id: ProfileId,
     ending: bool,
     pub(crate) seed: Seed,
+    /// The root's process slot, for an engine whose hosts share one process per root (`ViewDesc::control_link`); `None`
+    /// for every other engine and for the sweep's deleting lease.
+    pub(crate) slot: Option<Arc<KeySlot>>,
 }
 
 impl ProfileLease {
@@ -231,7 +240,7 @@ impl ProfileLease {
     /// a deletion never looks like a lease taken since a sweep's snapshot.
     fn deleting(registry: &Registry, leases: &mut Leases, id: ProfileId) -> ProfileLease {
         leases.live.entry(id).or_default().ending += 1;
-        ProfileLease { registry: Arc::clone(registry), id, ending: true, seed: Seed::Merge }
+        ProfileLease { registry: Arc::clone(registry), id, ending: true, seed: Seed::Merge, slot: None }
     }
 
     pub(crate) fn id(&self) -> ProfileId {
@@ -276,6 +285,11 @@ impl ProfileId {
     /// `key` in WebView2's folder.
     pub(crate) fn webview2(key: ProfileKey) -> ProfileId {
         ProfileId { folder: "webview2", key }
+    }
+
+    /// `key` in CEF's folder.
+    pub(crate) fn cef(key: ProfileKey) -> ProfileId {
+        ProfileId { folder: "cef", key }
     }
 }
 

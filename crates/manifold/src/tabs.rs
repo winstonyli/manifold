@@ -438,6 +438,10 @@ impl App {
         let settings = self.host_settings(runtime);
         // Read here: the worker has no window access, and headless hosts are not owned.
         let owner_hwnd = self.page_input.native.owner_hwnd(self.headless);
+        let jar_cookies =
+            jar.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
+        let process_seed =
+            jar_pull::process_seed(&spawn.kind.desc(), profile.as_ref().map(|profile| &profile.lease), jar_cookies);
         let request = process_manager::HostSpawn {
             kind: spawn.kind,
             tab_id: spawn.id,
@@ -448,6 +452,7 @@ impl App {
             owner_hwnd,
             wake,
             profile,
+            process_seed,
         };
         std::thread::spawn(move || {
             let result = process_manager::spawn_tab(request);
