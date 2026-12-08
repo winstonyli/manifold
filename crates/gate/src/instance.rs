@@ -168,7 +168,8 @@ fn silent_failure(log: &str) -> Option<String> {
     })
 }
 
-/// How long `send` gives a timed-out wait's "still waiting on" line to follow it (the app prints it from its frame loop).
+/// How long `send` gives a timed-out wait's "still waiting on" line to follow it (the app prints it from its frame
+/// loop).
 const EXPLAIN_GRACE: Duration = Duration::from_secs(5);
 
 /// A silent failure in the whole lines `log` gained past byte `seen`, which moves past them. A found line gets up to

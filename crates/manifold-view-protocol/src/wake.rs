@@ -24,8 +24,8 @@ fn wait_for(deadline: Instant) -> Duration {
 ///   its result, and the wait would then block on an empty queue. `MWMO_INPUTAVAILABLE` returns at once for anything
 ///   already queued, and the dispatch after the wait runs it.
 /// - The dispatch after waking runs the engine's callbacks (WGC `FrameArrived`, WebView2's events) before the caller
-///   looks at their results. WebView2's message routing and its `DispatcherQueue` need the thread's messages
-///   dispatched too.
+///   looks at their results. WebView2's message routing and its `DispatcherQueue` need the thread's messages dispatched
+///   too.
 /// - The deadline is a high-resolution waitable timer in the handle list, because the wait's own timeout argument
 ///   rounds up to the 15.6 ms system tick (run `2026-11-09-timer-quantization`).
 #[cfg(windows)]

@@ -789,8 +789,9 @@ mod tests {
     /// Frame cost of the level scan (timing, not correctness, so ignored):
     /// `cargo test -p manifold --bins level_pass_cost -- --ignored --nocapture`. Times `level_scan` over 2000 nodes and
     /// where its per-node cost goes. That it buckets like per-layer `card_kind` filters is pinned by
-    /// `level::level_scan_buckets_every_node_on_the_level_by_layer_in_node_order`; the timings of the passes it replaced
-    /// are in the 2b-6 plan's Outcome (`docs/superpowers/plans/2026-10-06-node-model-2b-6-enums-to-type.md`).
+    /// `level::level_scan_buckets_every_node_on_the_level_by_layer_in_node_order`; the timings of the passes it
+    /// replaced are in the 2b-6 plan's Outcome
+    /// (`docs/superpowers/plans/2026-10-06-node-model-2b-6-enums-to-type.md`).
     #[test]
     #[ignore]
     fn level_pass_cost() {

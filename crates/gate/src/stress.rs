@@ -85,8 +85,8 @@ pub(crate) fn unresponsive(ctx: &mut Ctx) -> io::Result<()> {
         if !check("a view host was suspended", !first.is_empty()) {
             return Ok(());
         }
-        // The stall reads after UNRESPONSIVE_AFTER (2 s) of a blocked write, so wait 3 s; then back in Graph view before
-        // exporting (the cards are the graph's), and within the toast's 4 s.
+        // The stall reads after UNRESPONSIVE_AFTER (2 s) of a blocked write, so wait 3 s; then back in Graph view
+        // before exporting (the cards are the graph's), and within the toast's 4 s.
         for line in [format!("TYPE {}", "a".repeat(1000)), "SLEEP 3".into(), "ESCAPE".into(), "SLEEP 1".into()] {
             inst.send(&line)?;
         }

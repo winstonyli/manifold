@@ -1,9 +1,9 @@
-//! A minimal HTTP/1.0 server on 127.0.0.1 (or `SITE_HOST`) with an ephemeral port, for the gate's local sites: the smoke test's
-//! suggestions endpoint (suggest.rs) and the two-instance test's nonce site (nonce.rs). Each connection gets a thread;
-//! the handler turns the request line into the whole response, which is written before the connection closes.
-//! Dropping the server stops its accept loop. `SITE_HOST=<ip>` binds and addresses the site at that local address instead,
-//! for a view host that cannot reach loopback: WebKit runs in WSL, and the Windows address it sees is the gateway
-//! from `ip route` in WSL (`ip route | awk '/default/ {print $3}'`).
+//! A minimal HTTP/1.0 server on 127.0.0.1 (or `SITE_HOST`) with an ephemeral port, for the gate's local sites: the
+//! smoke test's suggestions endpoint (suggest.rs) and the two-instance test's nonce site (nonce.rs). Each connection
+//! gets a thread; the handler turns the request line into the whole response, which is written before the connection
+//! closes. Dropping the server stops its accept loop. `SITE_HOST=<ip>` binds and addresses the site at that local
+//! address instead, for a view host that cannot reach loopback: WebKit runs in WSL, and the Windows address it sees is
+//! the gateway from `ip route` in WSL (`ip route | awk '/default/ {print $3}'`).
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};

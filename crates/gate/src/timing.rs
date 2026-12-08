@@ -1,7 +1,7 @@
 //! `TIMING` lines joined with the CPU load around each step (was scripts/gate-timing.sh): `gate all` collects each
-//! stage's `TIMING name secs start` lines as `TIMING tag/name secs start cpu_start=% cpu_mean=%`, then lists the slowest.
-//! `cpu_start` is the last sample taken at or before the step began, `cpu_mean` the mean of the samples taken during
-//! it; `-` where there is none. Samples are the lines of the sampler's file, `<unix seconds> <total cpu %>`.
+//! stage's `TIMING name secs start` lines as `TIMING tag/name secs start cpu_start=% cpu_mean=%`, then lists the
+//! slowest. `cpu_start` is the last sample taken at or before the step began, `cpu_mean` the mean of the samples taken
+//! during it; `-` where there is none. Samples are the lines of the sampler's file, `<unix seconds> <total cpu %>`.
 
 /// One CPU sample: when it was taken and the reading as the sampler wrote it.
 pub struct Sample {

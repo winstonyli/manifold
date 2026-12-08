@@ -1096,7 +1096,8 @@ mod tests {
         assert!(texts > 20, "the page drew its text ({texts})");
     }
 
-    /// A row named by `SettingsState::focus` is outlined for one frame and the field is cleared; an unknown id only clears.
+    /// A row named by `SettingsState::focus` is outlined for one frame and the field is cleared; an unknown id only
+    /// clears.
     #[test]
     fn the_focused_row_is_outlined_once() {
         let ctx = crate::theme::testutil::ctx(true);

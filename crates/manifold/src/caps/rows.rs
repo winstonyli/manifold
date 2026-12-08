@@ -303,8 +303,8 @@ impl Registry {
 
 /// What `worth_reopening` decides per type: only a completed download and a blank note are not recorded when closed
 /// (a type this build doesn't know comes back as a shell, spec decision 4). Also the draw layer of each type
-/// (`draw_layer`), its icon, its kind word and whether the omnibar lists it. A string no row matches gets the `Caps` default; `card_kind::canonical_type` maps every stored
-/// type to a row first.
+/// (`draw_layer`), its icon, its kind word and whether the omnibar lists it. A string no row matches gets the `Caps`
+/// default; `card_kind::canonical_type` maps every stored type to a row first.
 pub(crate) fn builtin_rows() -> Vec<Row> {
     use crate::store::model::{
         TYPE_DOWNLOAD, TYPE_GROUP, TYPE_JAR, TYPE_JSON_LEVEL, TYPE_NOTE, TYPE_TAB, TYPE_TRAIL_PAGE, TYPE_UNKNOWN,
@@ -328,7 +328,9 @@ pub(crate) fn builtin_rows() -> Vec<Row> {
             .menu(false)
             .stored_controls(false)
             .draw_layer(8),
-        Row::new(TYPE_TRAIL_PAGE).drag_source(true).menu(true).framed(false), // dragged out to open as a card; a long trail must not tip the level of detail
+        Row::new(TYPE_TRAIL_PAGE).drag_source(true).menu(true).framed(false), /* dragged out to open as a card; a
+                                                                               * long trail must not tip the level
+                                                                               * of detail */
         // A JSON level's card (`draw_json_level` draws it and handles its input): the shared chrome leaves it alone.
         Row::new(TYPE_JSON_LEVEL)
             .selectable(false)
@@ -414,8 +416,8 @@ pub(crate) fn builtin_rows() -> Vec<Row> {
     .collect()
 }
 
-/// The virtual-card tests' kinds (`virtual_source::fake`): `fake-all` has every ability and each other grants one; a kind
-/// with no row (the bare prefix) has none. `caps::registry()` is a `OnceLock`, so a test cannot add a row itself.
+/// The virtual-card tests' kinds (`virtual_source::fake`): `fake-all` has every ability and each other grants one; a
+/// kind with no row (the bare prefix) has none. `caps::registry()` is a `OnceLock`, so a test cannot add a row itself.
 #[cfg(test)]
 fn test_rows() -> [Row; 4] {
     let fake = |name: &str| Row::new(&format!("{}{name}", crate::store::model::TYPE_VIRTUAL_PREFIX));

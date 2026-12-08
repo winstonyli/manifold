@@ -88,8 +88,8 @@ fn flag_tags_len(rest: &str) -> usize {
 
 /// Each character of `s` with its byte offset and its class. A hidden character (`is_hidden`) is `Hidden` except
 /// inside an emoji sequence, which is kept whole:
-/// - a zero-width joiner between two emoji, the first of which may carry skin-tone modifiers and selectors
-///   (👩‍💻, 👩🏽‍💻, ❤️‍🔥; UAX #29 rule GB11);
+/// - a zero-width joiner between two emoji, the first of which may carry skin-tone modifiers and selectors (👩‍💻, 👩🏽‍💻, ❤️‍🔥;
+///   UAX #29 rule GB11);
 /// - U+FE0E or U+FE0F directly after an emoji (☺️), or between a keycap base (0-9, `#`, `*`) and U+20E3 (1️⃣);
 /// - the tags of a subdivision flag: 🏴, tags, U+E007F (🏴󠁧󠁢󠁥󠁮󠁧󠁿).
 ///

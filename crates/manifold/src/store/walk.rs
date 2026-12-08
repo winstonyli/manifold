@@ -40,8 +40,8 @@ impl<K: Clone + Eq + Hash, F: FnMut(&K) -> Option<K>> Iterator for Ancestors<K, 
     }
 }
 
-/// Every node below `root` at any depth (`root` excluded), each once, in a stack order. `children` lists a node's direct members; only those `expands` accepts are
-/// searched further (a group, not a tab). A cycle can't hang it.
+/// Every node below `root` at any depth (`root` excluded), each once, in a stack order. `children` lists a node's
+/// direct members; only those `expands` accepts are searched further (a group, not a tab). A cycle can't hang it.
 pub(crate) fn descendants<K: Clone + Eq + Hash>(
     root: K,
     children: impl Fn(&K) -> Vec<K>,

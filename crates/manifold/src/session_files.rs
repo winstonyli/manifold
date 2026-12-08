@@ -105,8 +105,8 @@ impl App {
     }
 
     /// The personal state Save As gives its copy: this profile's, or none while startup's is still unread
-    /// (`App::local_persist`.`local_unread`). The live view then lacks what the file holds (its view state, say); a copy
-    /// with none opens with defaults rather than a partial state passed off as this profile's.
+    /// (`App::local_persist`.`local_unread`). The live view then lacks what the file holds (its view state, say); a
+    /// copy with none opens with defaults rather than a partial state passed off as this profile's.
     pub(crate) fn local_state_for_copy(&self) -> Option<Vec<u8>> {
         self.doc.local_persist.local_unread.is_none().then(|| self.local_state().to_bytes())
     }
@@ -311,25 +311,20 @@ impl App {
     /// Session, Import Group and Reopen Closed. Groups come first, so no
     /// member names a group that doesn't exist yet, and a `group` link is
     /// kept only when it names a group in the same file.
-    /// - With `root`, the file's first node lands at `root.group` (at
-    ///   `root.pos`, when given), and so does every other node whose group
-    ///   isn't in the file. Without it (a whole session replacing the old
-    ///   one), such a node goes to the top level.
-    /// - A `parent` outside the file keeps its id through `import`: it
-    ///   names some other session's tab, or an unrelated live one. It's
-    ///   dropped, unless `keep_live_parents` and that node is live.
+    /// - With `root`, the file's first node lands at `root.group` (at `root.pos`, when given), and so does every other
+    ///   node whose group isn't in the file. Without it (a whole session replacing the old one), such a node goes to
+    ///   the top level.
+    /// - A `parent` outside the file keeps its id through `import`: it names some other session's tab, or an unrelated
+    ///   live one. It's dropped, unless `keep_live_parents` and that node is live.
     ///
-    /// - A jar in the file is always a new jar under its fresh id, never
-    ///   matched to an existing one by name (jar name labels): `import` already rewrote the file's
-    ///   tabs' `jar` and groups' `default_jar` to that id (and, for a
-    ///   `Trust::Foreign` file, dropped any naming a jar outside it).
-    ///   Same-named jars
-    ///   are told apart by their labels (`jar::defs::named_jar_label`).
+    /// - A jar in the file is always a new jar under its fresh id, never matched to an existing one by name (jar name
+    ///   labels): `import` already rewrote the file's tabs' `jar` and groups' `default_jar` to that id (and, for a
+    ///   `Trust::Foreign` file, dropped any naming a jar outside it). Same-named jars are told apart by their labels
+    ///   (`jar::defs::named_jar_label`).
     ///
-    /// - A Link is created only when its `from` and `to` each name a card in
-    ///   the same batch or a live one; otherwise it is skipped, so no junk
-    ///   link reaches the store (`import` already dropped ends outside a
-    ///   foreign file, or naming a jar, a link or the link itself).
+    /// - A Link is created only when its `from` and `to` each name a card in the same batch or a live one; otherwise it
+    ///   is skipped, so no junk link reaches the store (`import` already dropped ends outside a foreign file, or naming
+    ///   a jar, a link or the link itself).
     ///
     /// Tabs arrive asleep (`materialize`). Toasts from missing files are
     /// collapsed into one.

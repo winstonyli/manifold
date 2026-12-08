@@ -3,7 +3,11 @@
 //! served by this process (every page titled by its path). From A, NEWTAB opens tab B (parented to the focused tab) at
 //! the home page /b1; B goes to /b2 and /b3. Back twice walks B's pages, a third Back focuses A (opened-from, and A
 //! records `left_to`), Forward on A returns to B, and a new page from /b1 makes a sibling of /b2 (EXPORTSTATE
-//! `trail`). In Graph view the focused tab's trail is drawn as one strip card per page, and a screenshot there (at 60%) and one in Tab view each hold the engine-colored icon tiles (`engine_pixels`). A real press-and-drag of tab A's card over the strip's second page is held for a screenshot (`drag-over-strip.png` in `RUN_DIR`) and released back. A page that calls history.back() itself must read as a Back. `ENGINE=servo` (etc.) tests another engine; for WebKit add `SITE_HOST` (http.rs).
+//! `trail`). In Graph view the focused tab's trail is drawn as one strip card per page, and a screenshot there (at 60%)
+//! and one in Tab view each hold the engine-colored icon tiles (`engine_pixels`). A real press-and-drag of tab A's card
+//! over the strip's second page is held for a screenshot (`drag-over-strip.png` in `RUN_DIR`) and released back. A page
+//! that calls history.back() itself must read as a Back. `ENGINE=servo` (etc.) tests another engine; for WebKit add
+//! `SITE_HOST` (http.rs).
 //!
 //! A failing check does not stop the run; a runner error (a timeout, a launch failure) prints an `ERROR:` line, counts
 //! as a failure and ends the run early. The instance is killed on every exit path (`Instance`'s Drop plus the job).
@@ -429,7 +433,8 @@ pub fn trail(ctx: &mut Ctx) -> io::Result<()> {
     let site = |e: io::Error| io::Error::other(format!("site: {e}"));
     let server = Server::start(Arc::new(move |line: &str| response("200 OK", &[], "text/html", page(line).as_bytes())))
         .map_err(site)?;
-    // A second origin (another port) whose `/favicon.ico` is a red 16x16 PNG; the first origin's pages keep their tiles.
+    // A second origin (another port) whose `/favicon.ico` is a red 16x16 PNG; the first origin's pages keep their
+    // tiles.
     let mut png = Vec::new();
     let red = image::RgbaImage::from_pixel(16, 16, image::Rgba([220, 40, 40, 255]));
     red.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(io::Error::other)?;

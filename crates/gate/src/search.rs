@@ -1,7 +1,7 @@
 //! `gate search`: a word that only a page's text holds finds that page's card. Two tabs are seeded, `/text` (the one
 //! that loads) and `/` (asleep), `WAITINDEX` waits for the page-text index to catch up, and the Graph omnibar's text
-//! (`GRAPHFILTERTEXT`) is a word from `/text`: `EXPORTSTATE`'s `omni_matches` must list that tab and not the other. Build first:
-//! `cargo build -p manifold -p manifold-view-webview2`.
+//! (`GRAPHFILTERTEXT`) is a word from `/text`: `EXPORTSTATE`'s `omni_matches` must list that tab and not the other.
+//! Build first: `cargo build -p manifold -p manifold-view-webview2`.
 
 use std::io;
 

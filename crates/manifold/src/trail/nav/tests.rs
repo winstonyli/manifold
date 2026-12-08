@@ -797,7 +797,8 @@ fn escape_closes_an_open_page_menu_and_leaves_the_popup() {
     let at = page_centre(&app, tab, 1);
     popup_run(&mut app, tab, vec![egui::Event::PointerMoved(at)]);
     popup_run(&mut app, tab, right_click(at));
-    ui_frame(&mut app, vec![key(egui::Key::Escape)]); // the full UI hosts no popup here: this tests only build_ui's guard
+    ui_frame(&mut app, vec![key(egui::Key::Escape)]); // the full UI hosts no popup here: this tests only build_ui's
+                                                      // guard
     assert!(app.menus.trail_menu.is_none(), "Escape closed the menu");
     assert_eq!(app.menus.open_popup, Some(AnchoredPopup::BackBranches), "and only the menu");
     ui_frame(&mut app, vec![key(egui::Key::Escape)]);

@@ -32,10 +32,11 @@ const POPUP_WINDOW_MARGIN: f32 = 8.0;
 /// `App::anchored_popup_fade`) sets the whole popup's opacity, so it fades
 /// in/out instead of popping instantly. `interactable` is whether the popup
 /// is open: while fading out it is click-through, so the rest of a
-/// double-click on an item can't run it twice. `page` names the page the popup shows (`None` for a popup with one): when
-/// it changes, the popup counts as just opened, so `list_row_nav` focuses its first (or `nav_row_opens_on`) row, and the
-/// rest starts afresh too: the popup is measured again and its scroll state is the page's own. Else the new page keeps
-/// the room the old one needed (a scroll bar's), by an amount that depends on how many frames drew the old page.
+/// double-click on an item can't run it twice. `page` names the page the popup shows (`None` for a popup with one):
+/// when it changes, the popup counts as just opened, so `list_row_nav` focuses its first (or `nav_row_opens_on`) row,
+/// and the rest starts afresh too: the popup is measured again and its scroll state is the page's own. Else the new
+/// page keeps the room the old one needed (a scroll bar's), by an amount that depends on how many frames drew the old
+/// page.
 #[allow(clippy::too_many_arguments, reason = "egui builder: each is a plain knob")]
 pub(crate) fn build_list_popup_frame(
     ctx: &egui::Context,
@@ -202,8 +203,8 @@ fn reopened(last_open_pass: Option<u64>, pass: u64) -> bool {
     last_open_pass.is_none_or(|p| p + 1 < pass)
 }
 
-/// Whether the popup keyed `key` was just opened this pass (call once per pass, drawn or not): remembers the pass of its
-/// last interactable draw in `ctx`'s temp data.
+/// Whether the popup keyed `key` was just opened this pass (call once per pass, drawn or not): remembers the pass of
+/// its last interactable draw in `ctx`'s temp data.
 pub(crate) fn popup_just_opened(ctx: &egui::Context, key: egui::Id, interactable: bool) -> bool {
     let pass = ctx.cumulative_pass_nr();
     let just_opened = interactable && reopened(ctx.data(|d| d.get_temp::<u64>(key)), pass);
@@ -295,8 +296,8 @@ pub(crate) fn step_focused_row(ui: &egui::Ui, rows: &[Vec<egui::Id>], partial: b
     true
 }
 
-/// After a list popup's rows are laid out: focuses the first row (or the `nav_row_opens_on` one) when the popup opens, and moves
-/// focus between rows on Up/Down (wrapping, unless the rows are a window: `mark_list_partial`).
+/// After a list popup's rows are laid out: focuses the first row (or the `nav_row_opens_on` one) when the popup opens,
+/// and moves focus between rows on Up/Down (wrapping, unless the rows are a window: `mark_list_partial`).
 pub(crate) fn list_row_nav(ui: &mut egui::Ui, interactable: bool) {
     let key = list_rows_key(ui);
     let ListRows { rows, opens_on, partial, page } = take_list_rows(ui);

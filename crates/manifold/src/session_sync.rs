@@ -38,7 +38,8 @@ pub(crate) const SAVE_RETRY: std::time::Duration = std::time::Duration::from_sec
 /// changes stay local (`App::shares_url_change`), when the engine doesn't
 /// say how they started: a script redirect can come just after the page
 /// reports loaded.
-/// The least time between two looks at the store file for another instance's edits (none under test, which polls by hand).
+/// The least time between two looks at the store file for another instance's edits (none under test, which polls by
+/// hand).
 const STORE_STAT_GAP: std::time::Duration =
     if cfg!(test) { std::time::Duration::ZERO } else { std::time::Duration::from_millis(100) };
 

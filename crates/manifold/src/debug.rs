@@ -6,8 +6,8 @@
 //! `VERBS` is the one table: each row is a verb's usage, its help line, whether it is pointer input, and a parser
 //! from the rest of the line to a `Parsed`. `HELP`, the line parser and the sync test all read it, so adding a
 //! command is adding a row. A row's parser yields either a `Job` (a closure run on the UI thread, with the already
-//! parsed arguments captured) or a `ReaderOp` (`WAITTABS`, `WAITIDLE`, `WAITINDEX`, `SLEEP`, `SCREENSHOT`: the stdin reader
-//! blocks on those itself, so later lines stay in order behind them).
+//! parsed arguments captured) or a `ReaderOp` (`WAITTABS`, `WAITIDLE`, `WAITINDEX`, `SLEEP`, `SCREENSHOT`: the stdin
+//! reader blocks on those itself, so later lines stay in order behind them).
 //!
 //! Mouse commands are genuine synthetic `winit::event::WindowEvent`s (`App::dispatch_window_event`), deliberately
 //! not a logic-bypassing shortcut, since that is the only way to exercise egui's real hit-testing and render timing.

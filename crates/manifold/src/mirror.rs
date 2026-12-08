@@ -36,8 +36,8 @@ pub(crate) struct Mirror {
     links: HashMap<NodeId, Links>,
     /// `field::VIEW` of `nodes`, decoded (`view`); only non-empty views.
     views: HashMap<NodeId, JsonView>,
-    /// The ids of the nodes whose `IS_DEFAULT` is true (`default_jar_ids`), kept by `set` and `retain` like `views`. It may hold
-    /// a removed jar until the next `retain`; `App::default_jar` checks liveness.
+    /// The ids of the nodes whose `IS_DEFAULT` is true (`default_jar_ids`), kept by `set` and `retain` like `views`.
+    /// It may hold a removed jar until the next `retain`; `App::default_jar` checks liveness.
     defaults: BTreeSet<NodeId>,
     /// Every stored-only node (a link, a label) this replica knows (`stored_ids`). A link's ends are plain fields of
     /// `nodes` (`link_ends`).
@@ -314,7 +314,8 @@ impl Mirror {
         self.links.entry(id).or_default().group = group;
     }
 
-    /// Drops the entries `keep` rejects, except a stored-only node's: it is not a graph node, and only `forget_stored` drops it.
+    /// Drops the entries `keep` rejects, except a stored-only node's: it is not a graph node, and only `forget_stored`
+    /// drops it.
     pub(crate) fn retain(&mut self, keep: impl Fn(NodeId) -> bool) {
         let stored_nodes = &self.stored_nodes;
         let keep = |id: NodeId| keep(id) || stored_nodes.contains(&id);
@@ -421,9 +422,9 @@ impl Mirror {
         Carried { parent: self.parent(id), group: self.group(id), trees: self.trees_of(id), ..carried }
     }
 
-    /// `init` for everything a node carries; absent values (no pos, an empty string, engine code 0, `false`, no jar) are
-    /// left out, as `Carried::with` never holds them. The type alone is `init_field`: an entry made before the node
-    /// was placed (a remote op naming it ahead of its `Create`, a link cascade) must not leave the placed node
+    /// `init` for everything a node carries; absent values (no pos, an empty string, engine code 0, `false`, no jar)
+    /// are left out, as `Carried::with` never holds them. The type alone is `init_field`: an entry made before the
+    /// node was placed (a remote op naming it ahead of its `Create`, a link cascade) must not leave the placed node
     /// untyped, and the store never changes a type. The entry exists afterwards even when nothing was
     /// seeded: a placed node is known here.
     pub(crate) fn seed(&mut self, id: NodeId, carried: &Carried) {

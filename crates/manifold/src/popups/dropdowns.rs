@@ -1,4 +1,5 @@
-//! The anchored toolbar dropdowns: Recently Closed, Bookmarks, History, Downloads, Tab actions, the engine pickers and the Back/Forward branch popup.
+//! The anchored toolbar dropdowns: Recently Closed, Bookmarks, History, Downloads, Tab actions, the engine pickers and
+//! the Back/Forward branch popup.
 
 use super::*;
 

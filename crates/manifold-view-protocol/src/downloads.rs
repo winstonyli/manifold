@@ -25,14 +25,12 @@ pub fn folder() -> Option<PathBuf> {
 
 /// A server-suggested file name made safe to create in the downloads folder,
 /// on every platform alike (one rule for every engine):
-/// - only its last component, split on `/` and `\` both, so `..` or an
-///   absolute name can't leave the folder;
-/// - control characters and the ones Windows refuses (`<>:"/\|?*`) become
-///   `_`, so a `:` can't name an alternate data stream (`a.txt:x`);
-/// - trailing dots and spaces dropped (Windows drops them itself, and the
-///   file would then not be at the path this returns);
-/// - at most `MAX_NAME_UNITS` UTF-16 units, cut from the stem so the
-///   extension stays (`cap_length`);
+/// - only its last component, split on `/` and `\` both, so `..` or an absolute name can't leave the folder;
+/// - control characters and the ones Windows refuses (`<>:"/\|?*`) become `_`, so a `:` can't name an alternate data
+///   stream (`a.txt:x`);
+/// - trailing dots and spaces dropped (Windows drops them itself, and the file would then not be at the path this
+///   returns);
+/// - at most `MAX_NAME_UNITS` UTF-16 units, cut from the stem so the extension stays (`cap_length`);
 /// - a Windows device name (`is_windows_device_name`) gets a leading `_`, within that length;
 /// - "download" if nothing is left, or only `.`/`..`.
 pub(crate) fn safe_name(suggested: &str) -> String {

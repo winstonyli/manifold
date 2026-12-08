@@ -4,9 +4,10 @@
 //!
 //! Each entry has a parent (Back) and `fwd`, the child the cursor last left it for (Forward). An engine report
 //! (`observe`) moves the cursor, rewrites a redirect, or forks a child. A Back or Forward (`go`), or a url the host
-//! sends (`navigate`), is a pending move that commits when the engine reports its arrival and hides the page it left. `lin`/`lin_at` shadow the engine's own linear list: a move uses the
-//! engine's `GoBack`/`GoForward` (scroll and form state kept) only when the engine's neighbour is the tree's, else it
-//! is a plain `Navigate` to the entry's URL. Back at the root is the opened-from step (`trail/nav.rs`).
+//! sends (`navigate`), is a pending move that commits when the engine reports its arrival and hides the page it left.
+//! `lin`/`lin_at` shadow the engine's own linear list: a move uses the engine's `GoBack`/`GoForward` (scroll and form
+//! state kept) only when the engine's neighbour is the tree's, else it is a plain `Navigate` to the entry's URL. Back
+//! at the root is the opened-from step (`trail/nav.rs`).
 //!
 //! The trees are saved to `tab-history.json`, keyed by node id: machine-local, not part of the shared session store
 //! (a trail changes on every navigation; the store shares only user-started URL changes).

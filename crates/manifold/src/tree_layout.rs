@@ -80,7 +80,8 @@ mod tests {
     fn a_fork_stacks_children_and_centres_the_parent() {
         let nodes = [node(None, 10.0, 4.0), node(Some(0), 10.0, 4.0), node(Some(0), 10.0, 4.0)];
         let pos = tree_layout(&nodes, 5.0, 3.0);
-        // Children span 4 + 3 + 4 = 11, so the root (height 4) is centred 3.5 below their top; rebased, the root is at 0.
+        // Children span 4 + 3 + 4 = 11, so the root (height 4) is centred 3.5 below their top; rebased, the root is at
+        // 0.
         assert_eq!(pos[1], egui::pos2(15.0, -3.5));
         assert_eq!(pos[2], egui::pos2(15.0, 3.5));
         assert_eq!(pos[0].y, 0.0, "the root's top is the origin");

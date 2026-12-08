@@ -11,7 +11,8 @@ pub(crate) struct Prepared {
     pub(super) profile_slot: Option<usize>,
     /// A persistent profile's lease (`HostSpawn::profile`), which the tab then holds (`ViewTab::lease`).
     pub(super) lease: Option<site_data::ProfileLease>,
-    /// The exe was just extracted from the copy embedded in `manifold.exe` (`view_install::embedded_host::spawn_fresh`).
+    /// The exe was just extracted from the copy embedded in `manifold.exe`
+    /// (`view_install::embedded_host::spawn_fresh`).
     pub(super) fresh: bool,
 }
 

@@ -1,4 +1,5 @@
-//! Frame pacing: the event loop's user events, the idle and minimize state, and the wake coalescing a view host's messages go through.
+//! Frame pacing: the event loop's user events, the idle and minimize state, and the wake coalescing a view host's
+//! messages go through.
 
 use super::*;
 
@@ -64,9 +65,9 @@ impl Default for FramePacing {
     }
 }
 
-/// Whether `event` counts as activity that ends idle pacing (`App::mark_active`). A foreground report does not (the hook
-/// is system-wide; `note_foreground` wakes the loop itself on the edge that gains the foreground). An engine wake does
-/// not: the drain it runs marks the loop active only when it applies a message, as a tick's drain does.
+/// Whether `event` counts as activity that ends idle pacing (`App::mark_active`). A foreground report does not (the
+/// hook is system-wide; `note_foreground` wakes the loop itself on the edge that gains the foreground). An engine wake
+/// does not: the drain it runs marks the loop active only when it applies a message, as a tick's drain does.
 pub(super) fn is_activity(event: &UserEvent) -> bool {
     !matches!(event, UserEvent::ViewMessage | UserEvent::Foreground(_))
 }
@@ -91,8 +92,8 @@ fn coalesced_wake(
     post: impl Fn() -> bool + Send + Sync + 'static,
 ) -> crate::process_manager::view_io::Wake {
     std::sync::Arc::new(move || {
-        // A post that was not queued (the loop is gone, or the OS refused) clears the flag again: left set, it would mute
-        // every later wake.
+        // A post that was not queued (the loop is gone, or the OS refused) clears the flag again: left set, it would
+        // mute every later wake.
         if !pending.swap(true, std::sync::atomic::Ordering::SeqCst) && !post() {
             pending.store(false, std::sync::atomic::Ordering::SeqCst);
         }

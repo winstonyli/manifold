@@ -235,9 +235,9 @@ fn answer_time(inst: &mut Instance, site: &Site, log: &mut LogTail, target: &str
     inst.send("WAITIDLE")?;
     inst.barrier()?;
     let before = site.hits(target);
-    // Send soon after a host turn (`SETTLE`): a host with no wake then waits nearly a whole device-check period. A turn some window
-    // message woke would leave it less, so wait for a line after a quiet stretch; a polling host never goes quiet,
-    // so after 3 s take the next line.
+    // Send soon after a host turn (`SETTLE`): a host with no wake then waits nearly a whole device-check period. A turn
+    // some window message woke would leave it less, so wait for a line after a quiet stretch; a polling host never
+    // goes quiet, so after 3 s take the next line.
     log.new_lines()?;
     let (begin, mut last) = (Instant::now(), Instant::now());
     loop {

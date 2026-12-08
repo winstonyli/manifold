@@ -494,8 +494,9 @@ pub fn page_state_script(leave_guard: bool) -> String {
 /// WebKitGTK it ends cancelled and swallows the release (or kills the host on Wayland; spike v1), and on WebView2 a
 /// real OS drag starts an OLE `DoDragDrop` loop that never sees the release, because manifold's window holds the
 /// capture, so the tab takes no input until it ends (spike s2). Pages see `dragstart` with `defaultPrevented` and
-/// keep their pointer and mouse events. CEF needs none: it cancels the drag itself (s2). The `auxclick` listener swallows
-/// the button-0 `auxclick` a WebKitGTK cancel (`PointerCancel`) would otherwise deliver to the page (spec "Cancel", g1).
+/// keep their pointer and mouse events. CEF needs none: it cancels the drag itself (s2). The `auxclick` listener
+/// swallows the button-0 `auxclick` a WebKitGTK cancel (`PointerCancel`) would otherwise deliver to the page (spec
+/// "Cancel", g1).
 pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preventDefault(), true);addEventListener('auxclick', e => { if (e.button === 0) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);";
 
 /// The page script that takes a single-choice `<select>` from the engine on WebView2 and CEF (spec "Hosts", `<select>`

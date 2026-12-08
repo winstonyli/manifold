@@ -1,4 +1,5 @@
-//! The Graph view's camera: its transform, easing, pan momentum, zoom requests and minimap, and the level-of-detail count.
+//! The Graph view's camera: its transform, easing, pan momentum, zoom requests and minimap, and the level-of-detail
+//! count.
 
 use super::*;
 
@@ -31,10 +32,10 @@ impl GraphCamera {
         self.momentum = None;
     }
 
-    /// Zooms with `zoom` (a rect to the zoomed rect): `rect` now, and a running ease's ends too, so the rest of the ease
-    /// runs at the new zoom rather than writing its old frames back over it. A zoom asked for mid-ease would otherwise
-    /// be lost (`trail`'s `GRAPHZOOM 100` during the strip's pan, 2026-11-13), and zooming only the target would jump
-    /// back toward the old scale for a frame.
+    /// Zooms with `zoom` (a rect to the zoomed rect): `rect` now, and a running ease's ends too, so the rest of the
+    /// ease runs at the new zoom rather than writing its old frames back over it. A zoom asked for mid-ease would
+    /// otherwise be lost (`trail`'s `GRAPHZOOM 100` during the strip's pan, 2026-11-13), and zooming only the
+    /// target would jump back toward the old scale for a frame.
     pub(crate) fn zoom(&mut self, zoom: impl Fn(egui::Rect) -> egui::Rect) {
         self.rect = zoom(self.rect);
         if let Some(tween) = &mut self.tween {
@@ -43,8 +44,8 @@ impl GraphCamera {
         }
     }
 
-    /// Where the camera is headed: the running ease's target, else where it is. A frame of a running ease is not a place
-    /// the user chose (`App::live_level_view`, the JSON level's reveal check).
+    /// Where the camera is headed: the running ease's target, else where it is. A frame of a running ease is not a
+    /// place the user chose (`App::live_level_view`, the JSON level's reveal check).
     pub(crate) fn target(&self) -> egui::Rect {
         self.tween.as_ref().map_or(self.rect, |t| t.to)
     }

@@ -1,45 +1,46 @@
-//! `gate jar` (was scripts/jar-probe.sh and scripts/cookie_server.py): an end-to-end probe of the cookie jar. A WebView2
-//! tab logs in, the 30 s pull writes the jar file, and a fresh run's CEF tab, then WebView2 tab, must be authenticated on
-//! their first request. The host is a name (`jar.localhost`, which Chromium resolves to loopback; `JAR_PROBE_HOST=127.0.0.1`
-//! uses an IP instead), not an IP, so a host-only cookie can be told apart from a domain cookie: after the CEF round trip
-//! the jar's sid must still be host-only (no dotted copy).
+//! `gate jar` (was scripts/jar-probe.sh and scripts/cookie_server.py): an end-to-end probe of the cookie jar. A
+//! WebView2 tab logs in, the 30 s pull writes the jar file, and a fresh run's CEF tab, then WebView2 tab, must be
+//! authenticated on their first request. The host is a name (`jar.localhost`, which Chromium resolves to loopback;
+//! `JAR_PROBE_HOST=127.0.0.1` uses an IP instead), not an IP, so a host-only cookie can be told apart from a domain
+//! cookie: after the CEF round trip the jar's sid must still be host-only (no dotted copy).
 //!
-//! `RUNS` (space separated; default all) picks from the list below, and `SKIP_RUNS` drops from what `RUNS` picked (`gate all`
-//! skips `cef`, so its `jar` step needs no CEF host: a run that needs CEF goes in `SKIP_RUNS` there, and a run added here
-//! joins it unasked). `VIEWS` (default `webview2`; the first word) picks the engine of the runs marked "engine" below:
-//! the `jar` step pins it to `webview2`, `jar-cef` to `cef`.
+//! `RUNS` (space separated; default all) picks from the list below, and `SKIP_RUNS` drops from what `RUNS` picked
+//! (`gate all` skips `cef`, so its `jar` step needs no CEF host: a run that needs CEF goes in `SKIP_RUNS` there, and a
+//! run added here joins it unasked). `VIEWS` (default `webview2`; the first word) picks the engine of the runs marked
+//! "engine" below: the `jar` step pins it to `webview2`, `jar-cef` to `cef`.
 //!
-//! - `login` `fresh` `cef` `webview2`: the login run and the three that follow it (they share state, so a subset of them
-//!   is not meaningful, except that `cef` can be left out)
-//! - `twotab` (engine): two tabs on the default jar share its generation's folder, so share a login: tab A logs in, tab B
-//!   asks `/whoami?b`, A (the folder's first host) closes, and B asks `/whoami?b2`; both must be signed in. On CEF the two
-//!   tabs also share one process, and a second run kills it with both open: both tabs crash, restart into one new process
-//!   and read a session cookie (`/login?session`) through the seed; ending one tab then leaves the other live.
-//! - `reuse`, `ten`: on an ephemeral jar, WebView2 hosts take turns with a pool of InPrivate profile names (manifold_0..7).
-//!   `reuse`: a tab closed and replaced while another keeps the browser alive (the replacement may reuse its slot); the
-//!   reused profile must start empty. `ten`: ten tabs opened and closed in turn; WebView2's Local State must gain no
-//!   profile names outside the pool.
-//! - `perjar`: per-tab jars (spec 2026-10-03-per-tab-jars-design.md): two tabs on the named jars Alice and Bob sign in as
-//!   two probe users, and each login must land in its own jar's file with the default jar untouched
+//! - `login` `fresh` `cef` `webview2`: the login run and the three that follow it (they share state, so a subset of
+//!   them is not meaningful, except that `cef` can be left out)
+//! - `twotab` (engine): two tabs on the default jar share its generation's folder, so share a login: tab A logs in, tab
+//!   B asks `/whoami?b`, A (the folder's first host) closes, and B asks `/whoami?b2`; both must be signed in. On CEF
+//!   the two tabs also share one process, and a second run kills it with both open: both tabs crash, restart into one
+//!   new process and read a session cookie (`/login?session`) through the seed; ending one tab then leaves the other
+//!   live.
+//! - `reuse`, `ten`: on an ephemeral jar, WebView2 hosts take turns with a pool of InPrivate profile names
+//!   (manifold_0..7). `reuse`: a tab closed and replaced while another keeps the browser alive (the replacement may
+//!   reuse its slot); the reused profile must start empty. `ten`: ten tabs opened and closed in turn; WebView2's Local
+//!   State must gain no profile names outside the pool.
+//! - `perjar`: per-tab jars (spec 2026-10-03-per-tab-jars-design.md): two tabs on the named jars Alice and Bob sign in
+//!   as two probe users, and each login must land in its own jar's file with the default jar untouched
 //! - `jarswitch`: restarts on perjar's profile (so it needs `perjar` first), moves Alice's tab to Bob with SETJAR and
 //!   SWITCHJARNOW, and its next request must be Bob's
 //! - `switchnow`: (then `switchclear` on its profile) the replacing host of Switch Jar Now and Clear Site Data must not
-//!   start with the old jar's sign-ins (it opens another jar's folder, or the cleared jar's new generation), and no pull
-//!   may write them into a jar.
-//! - `reopen` (`profiles.rs`, engine): a tab's site data (a cookie, `localStorage`) survives closing and reopening it, alone and
-//!   beside a sibling on the same jar; `ROUNDS` (default 1) repeats the single-tab round.
-//! - `restore` (`profiles.rs`, engine): the jar's folder is deleted between two runs, and the restored tab must still be
-//!   signed in (seeded from the jar file alone); two tabs opened back to back then join it, signed in, as joiners.
+//!   start with the old jar's sign-ins (it opens another jar's folder, or the cleared jar's new generation), and no
+//!   pull may write them into a jar.
+//! - `reopen` (`profiles.rs`, engine): a tab's site data (a cookie, `localStorage`) survives closing and reopening it,
+//!   alone and beside a sibling on the same jar; `ROUNDS` (default 1) repeats the single-tab round.
+//! - `restore` (`profiles.rs`, engine): the jar's folder is deleted between two runs, and the restored tab must still
+//!   be signed in (seeded from the jar file alone); two tabs opened back to back then join it, signed in, as joiners.
 //! - `synced` (`profiles.rs`): a first host replaces its folder's cookies with the jar's only after a clean end left
 //!   the folder marked in sync; after a kill it merges, so a login the jar file lacks survives.
 //! - `sleepls` (`profiles.rs`, engine): a tab's `localStorage` survives a sleep and wake (on CEF the sleep ends the
 //!   folder's only process, so it also checks that the host's exit flushes `localStorage` to the folder).
 //! - `renew` (`profiles.rs`, engine): a hidden iframe on a second local site renews with the first site's
 //!   `SameSite=None` session cookie.
-//! - `clear` (`profiles.rs`, engine): Clear Site Data with a tab just closed signs the jar's other tab out and empties its
-//!   `localStorage` when it switches, drops the sid from the jar file, and removes the old generation's folder.
-//! - `privatetwo` (`profiles.rs`): two InPrivate tabs share the app's InPrivate folder's browser; once the first host has
-//!   closed and exited, the second must not crash and must still load.
+//! - `clear` (`profiles.rs`, engine): Clear Site Data with a tab just closed signs the jar's other tab out and empties
+//!   its `localStorage` when it switches, drops the sid from the jar file, and removes the old generation's folder.
+//! - `privatetwo` (`profiles.rs`): two InPrivate tabs share the app's InPrivate folder's browser; once the first host
+//!   has closed and exited, the second must not crash and must still load.
 //! - `second` (`profiles.rs`): a second app on the same profile runs throwaway: the notice, InPrivate hosts, and the
 //!   `site-data` folders untouched.
 //! - `respawn50` (`profiles.rs`, explicit only: `gate all` skips it): fifty restarts of one tab on a persistent folder,
@@ -47,8 +48,9 @@
 //! - `memory` (`profiles.rs`, explicit only): the app tree's settled memory with three jars of one tab each against one
 //!   jar of three tabs; writes `headline.txt` in `RUN_DIR`.
 //!
-//! The cookie server prints and logs probe usernames and counts only, never cookie values. Uses a throwaway profile (never
-//! the real one). Build first (`cargo build`); this runs the existing target/debug exes, the app at below-normal priority.
+//! The cookie server prints and logs probe usernames and counts only, never cookie values. Uses a throwaway profile
+//! (never the real one). Build first (`cargo build`); this runs the existing target/debug exes, the app at below-normal
+//! priority.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -117,8 +119,8 @@ impl Probe {
         self.log.lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|r| r.path == path).count()
     }
 
-    /// One headless app run on the profile's session as it stands: `drive` talks to the live app, then QUIT. Returns the
-    /// hosts' `jar:` log lines, printed as it goes, and what `drive` returned.
+    /// One headless app run on the profile's session as it stands: `drive` talks to the live app, then QUIT. Returns
+    /// the hosts' `jar:` log lines, printed as it goes, and what `drive` returned.
     fn start<T>(
         &self,
         name: &str,
@@ -147,7 +149,8 @@ impl Probe {
         self.step(inst, &[&typed, "WAITIDLE", "ENTER"], path)
     }
 
-    /// One headless app run with a single tab, opened and loaded before `then` (which gets the Default jar's file) runs.
+    /// One headless app run with a single tab, opened and loaded before `then` (which gets the Default jar's file)
+    /// runs.
     fn run(
         &self,
         name: &str,
@@ -158,9 +161,9 @@ impl Probe {
         self.run_on(name, engine, path, false, then)
     }
 
-    /// `run`, with every jar ephemeral when asked, so every host gets an InPrivate profile instead of a jar's persistent
-    /// folder: the first tab on its own jar "Keeper", the tabs NEWTAB opens on the Default (they take their group's jar,
-    /// not the opener's), which a run can then clear without touching the first tab.
+    /// `run`, with every jar ephemeral when asked, so every host gets an InPrivate profile instead of a jar's
+    /// persistent folder: the first tab on its own jar "Keeper", the tabs NEWTAB opens on the Default (they take
+    /// their group's jar, not the opener's), which a run can then clear without touching the first tab.
     fn run_on(
         &self,
         name: &str,
@@ -271,8 +274,9 @@ impl Probe {
             poll("the pull to write the sign-in", PULL_TIMEOUT, || jar_user(jar) == "default")
         })?;
         self.jar_summary(&self.default_jar()?);
-        // Fresh jar: no file, so no sign-in to seed. Each import mints a new Default id, so the tab opens a new generation
-        // folder; over an existing one the first host's replace seed would clear its cookies the same way.
+        // Fresh jar: no file, so no sign-in to seed. Each import mints a new Default id, so the tab opens a new
+        // generation folder; over an existing one the first host's replace seed would clear its cookies the
+        // same way.
         let kept = self.profile.join("jars.kept");
         fs::rename(self.jars_dir(), &kept)?;
         let n0 = self.seen();
@@ -306,9 +310,9 @@ impl Probe {
 
     /// Two tabs on the default jar, from an empty jar file: A logs in, then B (NEWTAB opens the home page in a
     /// second host on the same generation folder, a joiner seeded with no cookies) asks /whoami?b. Nothing pulls in
-    /// between (the first 30 s pull ran before A existed), so B is signed in only through the shared folder. Then A, the
-    /// folder's first host, closes (NEWTAB leaves focus on A) and B (NEXTTAB from nothing lands on it) asks /whoami?b2:
-    /// the browser the two hosts share must outlive its first host.
+    /// between (the first 30 s pull ran before A existed), so B is signed in only through the shared folder. Then A,
+    /// the folder's first host, closes (NEWTAB leaves focus on A) and B (NEXTTAB from nothing lands on it) asks
+    /// /whoami?b2: the browser the two hosts share must outlive its first host.
     fn twotab(&self) -> io::Result<()> {
         let engine = probes::engine();
         self.rm_jars();
@@ -340,8 +344,8 @@ impl Probe {
     /// `twotab`'s CEF crash leg: tab A (on `/whoami?ca`) and tab B (the home page) share one process. Once a pull has
     /// put A's session cookie (`/login?session`: no `Max-Age`, so no disk copy of the root holds it) in the jar file,
     /// the process and its tree are killed. Both tabs must report the crash, restart into one new process, and ask
-    /// their pages signed in (the new process's seed carries the cookie); then `ENDVIEW` on one tab must leave the other
-    /// live in the same process.
+    /// their pages signed in (the new process's seed carries the cookie); then `ENDVIEW` on one tab must leave the
+    /// other live in the same process.
     fn twotab_crash(&self) -> io::Result<()> {
         self.rm_jars();
         let n0 = self.seen();
@@ -400,9 +404,10 @@ impl Probe {
     /// stays open; tab A logs in and closes; tab B then takes the lowest free profile name, A's if its folder could be
     /// deleted. A's last pull carries its login into the Default jar, so the jar is cleared (CLEARJAR) before B opens:
     /// B is then seeded with nothing, and a sign-in can only come from the reused profile. NEWTAB leaves focus on C,
-    /// so NEXTTAB (tabs cycle in creation order) moves it to the new tab before ADDRESSBAR and CLOSETAB. A's slot is freed
-    /// only after `remove_cache_dir` gives up on its folder, which C's live browser holds: 50 tries, measured 5.1 to 9.6 s
-    /// (2026-10-04), so B waits 14 s: the one fixed sleep left here, since nothing outside the app shows the slot freed.
+    /// so NEXTTAB (tabs cycle in creation order) moves it to the new tab before ADDRESSBAR and CLOSETAB. A's slot is
+    /// freed only after `remove_cache_dir` gives up on its folder, which C's live browser holds: 50 tries, measured
+    /// 5.1 to 9.6 s (2026-10-04), so B waits 14 s: the one fixed sleep left here, since nothing outside the app
+    /// shows the slot freed.
     fn reuse(&self) -> io::Result<()> {
         self.rm_jars();
         let n0 = self.seen();
@@ -524,8 +529,8 @@ impl Probe {
     }
 
     /// Per-tab jars: named jars Alice and Bob, a WebView2 tab on each signing in as its own probe user. A 30 s pull
-    /// (waited for, not slept) and the quit pull carry each login into its tab's jar file; the default jar must get none.
-    /// GRAPHOPEN opens the first tab and NEXTTAB the second, so both are live and both log in.
+    /// (waited for, not slept) and the quit pull carry each login into its tab's jar file; the default jar must get
+    /// none. GRAPHOPEN opens the first tab and NEXTTAB the second, so both are live and both log in.
     fn perjar(&self) -> io::Result<bool> {
         self.rm_jars();
         self.import(&[
@@ -554,8 +559,9 @@ impl Probe {
     }
 
     /// Jar switch on a live tab: restart on perjar's profile (both tabs restored, each seeded from its own jar), focus
-    /// Alice's tab explicitly (the quick switcher, by its url; restored focus is not relied on), ask /whoami?switch, then
-    /// SETJAR Bob and SWITCHJARNOW: the host is replaced by one seeded from Bob's jar, so /whoami?switch2 must be Bob's.
+    /// Alice's tab explicitly (the quick switcher, by its url; restored focus is not relied on), ask /whoami?switch,
+    /// then SETJAR Bob and SWITCHJARNOW: the host is replaced by one seeded from Bob's jar, so /whoami?switch2 must
+    /// be Bob's.
     fn jarswitch(&self) -> io::Result<()> {
         let n0 = self.seen();
         println!("--- run jarswitch (Alice's tab moves to jar Bob)");
@@ -572,9 +578,11 @@ impl Probe {
         log.iter().for_each(|r| println!("    {} {} auth={} {}", r.engine, r.path, r.auth, r.user_field()));
         let users = |p: &str| log.iter().filter(|r| r.path == p).map(Req::user_field).collect::<Vec<_>>();
         let (u1, u2) = (users("/whoami?switch").first().cloned(), users("/whoami?switch2").first().cloned());
-        // The switched host reloads /whoami?switch, now as Bob: the tab that asked it as Alice is the one that switched.
+        // The switched host reloads /whoami?switch, now as Bob: the tab that asked it as Alice is the one that
+        // switched.
         let reload = users("/whoami?switch").get(1).cloned();
-        // And the session agrees: Alice's tab (the one not on /login?u=bob) now names jar Bob; Bob's tab still does too.
+        // And the session agrees: Alice's tab (the one not on /login?u=bob) now names jar Bob; Bob's tab still does
+        // too.
         let names: BTreeMap<String, String> = Self::jar_ids(&doc).into_iter().map(|(n, i)| (i, n)).collect();
         let tabs: Vec<&Value> = doc["nodes"].as_array().into_iter().flatten().filter(|n| n["type"] == TAB).collect();
         let jar_of = |bob: bool| {
@@ -612,10 +620,10 @@ impl Probe {
     /// Switch Jar Now and Clear Site Data on a live WebView2 tab: the replacing host must not start with the old jar's
     /// sign-ins (each jar generation has its own folder, so no keeper tab is needed), and no pull may write them into a
     /// jar. switchnow: a tab on jar Alice signs in as alice and moves to the
-    /// empty jar Bob with SWITCHJARNOW; its reload (at once) and its next /whoami must be signed out. It then signs in as
-    /// bob and stays past a 30 s pull. switchclear restarts on that profile (the tab seeded from Bob's jar, so signed in as
-    /// bob), clears Bob (CLEARJAR) and switches now: its reload and next /whoami must be signed out, and after another pull
-    /// and the quit pull Bob's jar must hold no sid, Alice's still hers.
+    /// empty jar Bob with SWITCHJARNOW; its reload (at once) and its next /whoami must be signed out. It then signs in
+    /// as bob and stays past a 30 s pull. switchclear restarts on that profile (the tab seeded from Bob's jar, so
+    /// signed in as bob), clears Bob (CLEARJAR) and switches now: its reload and next /whoami must be signed out,
+    /// and after another pull and the quit pull Bob's jar must hold no sid, Alice's still hers.
     fn switchnow(&self) -> io::Result<()> {
         self.rm_jars();
         self.import(&[

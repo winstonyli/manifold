@@ -243,12 +243,13 @@ impl App {
     /// The app stopped being the active window: the true-to-false edge of `app_active` (`note_foreground`; winit's
     /// `Focused(false)` headless and off Windows, `on_focused`), not a page click that hands the foreground to a host.
     /// A key's up can be lost while the window is in the background (Alt-Tab mid-chord): the
-    /// page gets a `KeyUp` for each key it saw go down, or it would see the key stuck. A mouse button's up can be lost the same way, and
-    /// egui keeps it down: a connect-drag (and a line press) ends here, or the next ordinary click would link. A card
-    /// drag ends as a release where the card is (`release_drag` saves its pos), never as a drop onto what is under it,
-    /// and egui's own drag stops too: with the button still down it would carry on, the card following the pointer
-    /// again (or a pan going on) until the next real release, which would then drop it. The page's press is forgotten
-    /// likewise; its engine gets no release (one outside the view clicks, page cursor spec "Cancel").
+    /// page gets a `KeyUp` for each key it saw go down, or it would see the key stuck. A mouse button's up can be lost
+    /// the same way, and egui keeps it down: a connect-drag (and a line press) ends here, or the next ordinary
+    /// click would link. A card drag ends as a release where the card is (`release_drag` saves its pos), never as a
+    /// drop onto what is under it, and egui's own drag stops too: with the button still down it would carry on, the
+    /// card following the pointer again (or a pan going on) until the next real release, which would then drop it.
+    /// The page's press is forgotten likewise; its engine gets no release (one outside the view clicks, page cursor
+    /// spec "Cancel").
     pub(crate) fn on_window_focus(&mut self, focused: bool) {
         if !focused {
             self.release_page_keys();

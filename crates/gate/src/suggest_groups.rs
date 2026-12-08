@@ -1,6 +1,7 @@
-//! `gate suggest-groups`: six notes, three about cats and three about rust. "Suggest groups" (`SUGGEST`) offers two groups
-//! of three (`EXPORTSTATE`'s `group_suggestions`), and accepting one (`ACCEPTSUGGESTION 0`) moves its three cards off
-//! the level under a new group card. No page loads, so no engine is needed. Build first: `cargo build -p manifold`.
+//! `gate suggest-groups`: six notes, three about cats and three about rust. "Suggest groups" (`SUGGEST`) offers two
+//! groups of three (`EXPORTSTATE`'s `group_suggestions`), and accepting one (`ACCEPTSUGGESTION 0`) moves its three
+//! cards off the level under a new group card. No page loads, so no engine is needed. Build first: `cargo build -p
+//! manifold`.
 
 use std::io;
 

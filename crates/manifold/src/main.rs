@@ -173,7 +173,8 @@ struct App {
     /// once a frame regardless (this app's winit loop runs `ControlFlow::
     /// Poll`, redrawing continuously).
     last_window_title: String,
-    /// The theme `sync_host_settings` last saw (`None` before the first frame): a later change reloads the tabs showing a `manifold://` page.
+    /// The theme `sync_host_settings` last saw (`None` before the first frame): a later change reloads the tabs
+    /// showing a `manifold://` page.
     last_theme: Option<egui::Theme>,
     gpu: Option<GpuState>,
     /// Every graph node -- tabs, downloads, and groups alike (see
@@ -225,8 +226,8 @@ struct App {
     /// `Some(parent_group_id)`: walking group links upward from any node
     /// forms the whole ancestor chain (`App::group_breadcrumb`), with no
     /// separate path/stack type. This field names whichever group's
-    /// subgraph is currently showing (`None` at the true top level); leaving a group (the toolbar's "◀" button) goes to that
-    /// group's own parent, not straight to the top, so leaving a deeply-nested
+    /// subgraph is currently showing (`None` at the true top level); leaving a group (the toolbar's "◀" button) goes
+    /// to that group's own parent, not straight to the top, so leaving a deeply-nested
     /// group takes as many "◀" clicks as it took to get there (or one
     /// breadcrumb click to jump straight to any ancestor). Dissolving a nested
     /// group reparents its members to *its own* parent (`App::take_out`),
@@ -549,7 +550,8 @@ impl App {
     }
 
     /// The app as a run starts it: `new` on what the profile holds (`Loaded::read`: settings, bookmarks, history,
-    /// trails, the text log, the fetchers' directories). Nothing else reads the profile, so `default()` touches no file.
+    /// trails, the text log, the fetchers' directories). Nothing else reads the profile, so `default()` touches no
+    /// file.
     fn load() -> Self {
         // Before constructing anything that might make its own first real
         // HTTPS request (search suggestions, favicons) -- see `suggestions::

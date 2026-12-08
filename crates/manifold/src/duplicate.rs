@@ -31,9 +31,9 @@ pub(crate) fn tab_title(app: &App, id: NodeId) -> Option<String> {
     (!title.is_empty()).then(|| title.clone())
 }
 
-/// `fields` (`id`'s snapshot's, `App::snapshot`) as the user saw the node: a tab's `url` replaced by its live one, a note's
-/// `text` by what its card shows (`App::note_text`: a box being typed in holds text no save has committed), and `pos`
-/// by where its card was drawn (`App::layout`), and a file card's `path` by the one resolved on this machine (the
+/// `fields` (`id`'s snapshot's, `App::snapshot`) as the user saw the node: a tab's `url` replaced by its live one, a
+/// note's `text` by what its card shows (`App::note_text`: a box being typed in holds text no save has committed), and
+/// `pos` by where its card was drawn (`App::layout`), and a file card's `path` by the one resolved on this machine (the
 /// payload's). A copy is the page that was shown, not the shared url the mirror holds, where it was
 /// shown, not at its document pos, from the file this machine read.
 fn live_fields(app: &App, id: NodeId, fields: &session_sync::Fields) -> session_sync::Fields {
@@ -127,11 +127,11 @@ pub(crate) fn subtree_json(app: &App, roots: &[NodeId], offset: egui::Vec2) -> O
 }
 
 impl App {
-    /// Duplicate: a copy of each of `ids` beside it. A tab is a fresh page at its saved url and engine (`duplicate_tab`),
-    /// sharing no session state. Any other node, with everything under it for a group, is copied through an export
-    /// and paste (`subtree_json`, `paste_copy`): fresh ids, content and name kept, links between the copied cards
-    /// remapped, tabs inside a group arriving asleep. A node whose group is also in `ids` is copied with that group,
-    /// not again.
+    /// Duplicate: a copy of each of `ids` beside it. A tab is a fresh page at its saved url and engine
+    /// (`duplicate_tab`), sharing no session state. Any other node, with everything under it for a group, is copied
+    /// through an export and paste (`subtree_json`, `paste_copy`): fresh ids, content and name kept, links between
+    /// the copied cards remapped, tabs inside a group arriving asleep. A node whose group is also in `ids` is
+    /// copied with that group, not again.
     pub(crate) fn duplicate_nodes(&mut self, ids: &[NodeId]) {
         let covered = |app: &App, id: NodeId| {
             let mut group = app.doc.mirror.group(id);

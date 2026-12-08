@@ -1,6 +1,6 @@
-//! `gate sleep` (was scripts/sleep-probe.sh): "Sleep" per engine. Sleep is two-phase: `App::request_sleep` asks the page
-//! for its state (`QueryPageState`) and `finish_sleep` sleeps on the reply. `CASES` (default `manual idle scroll dirty`)
-//! picks from:
+//! `gate sleep` (was scripts/sleep-probe.sh): "Sleep" per engine. Sleep is two-phase: `App::request_sleep` asks the
+//! page for its state (`QueryPageState`) and `finish_sleep` sleeps on the reply. `CASES` (default `manual idle scroll
+//! dirty`) picks from:
 //!
 //! - `manual`: the menu action (headless `SLEEPNODE id`): tab, asleep, woken
 //! - `idle`: idle auto-sleep (`App::sweep_idle_tabs`, headless `IDLESWEEP secs`, run twice 3 s apart: the first sweep
@@ -9,8 +9,8 @@
 //!   at the position it had (|before - after| <= 2 px, before > 0)
 //! - `history`: two more pages, then sleep and wake; Back twice and Forward once must retrace them (the host keeps the
 //!   trail, `nav_history`)
-//! - `crash`: as history, but the view host is killed instead of slept: the app restarts the tab and Back and
-//!   Forward must still work
+//! - `crash`: as history, but the view host is killed instead of slept: the app restarts the tab and Back and Forward
+//!   must still work
 //! - `restart`: as history, but the app is quit and started again on the same profile (`tab-history.json`)
 //! - `dirty`: `/tall?dirty=1` has an input changed from its default: idle sleep must leave it awake, manual Sleep must
 //!   still sleep it
@@ -247,8 +247,8 @@ fn run_case(exe: &Path, work: &Path, case: &str, view: &str) -> io::Result<()> {
             );
         }
         "dirty" => {
-            // Both waits are the app's timers or a negative window: the 3 s outlasts the idle threshold, and the tab must
-            // then STAY awake for `ASLEEP_WAIT`.
+            // Both waits are the app's timers or a negative window: the 3 s outlasts the idle threshold, and the tab
+            // must then STAY awake for `ASLEEP_WAIT`.
             send_all(&mut inst, &["IDLESWEEP 9999", "SLEEP 3", "IDLESWEEP 2", ASLEEP_WAIT])?;
             let stay = inst.export_state(&format!("{name}-stay"))?;
             inst.send(&format!("SLEEPNODE {id}"))?;

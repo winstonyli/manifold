@@ -1,4 +1,5 @@
-//! Applying a finished tab spawn (`spawn_tab_async`) to App: the new node, a failed card, or a toast, per `SpawnPurpose`.
+//! Applying a finished tab spawn (`spawn_tab_async`) to App: the new node, a failed card, or a toast, per
+//! `SpawnPurpose`.
 
 use super::*;
 
@@ -265,7 +266,8 @@ impl App {
     }
 
     /// A tab for `url` landed (`landed`): failed cards for the same url in the landing tab's group (any engine),
-    /// other than `landed`, are resolved. Each is deleted outright (not closed, so never in Recently Closed), and removed without a save: the landing's own save commits the delete, after the parked remote changes
+    /// other than `landed`, are resolved. Each is deleted outright (not closed, so never in Recently Closed), and
+    /// removed without a save: the landing's own save commits the delete, after the parked remote changes
     /// land. Another url's card, or the same url's card in another group, stays.
     fn clear_failed_cards(&mut self, url: &str, landed: NodeId) {
         let group = self.doc.mirror.group(landed);

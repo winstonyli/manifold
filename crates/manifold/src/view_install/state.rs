@@ -1,4 +1,5 @@
-//! On-disk state of an install: what the marker says is there, CEF runtime compatibility, bring-your-own CEF directories.
+//! On-disk state of an install: what the marker says is there, CEF runtime compatibility, bring-your-own CEF
+//! directories.
 
 use crate::process_manager::ViewKind;
 use crate::view_install::host_pin::Component as HostFile;
@@ -196,10 +197,10 @@ pub(crate) type DirCheck = (String, std::time::Instant, Result<(), String>);
 pub(super) const CEF_DIR_CHECK_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The CEF version a bring-your-own directory names. Two sources, on every platform:
-/// - `archive.json` (a runtime exported by the `cef` crate's tool): its `name` is the archive the build
-///   came from (`cef_binary_<version>_<platform>_<distribution>.tar.bz2`); the version has no `_`.
-/// - our own `MARKER`, which holds the pin's version (a runtime this app installed; the CDN archives on
-///   Windows and Linux carry no `archive.json`).
+/// - `archive.json` (a runtime exported by the `cef` crate's tool): its `name` is the archive the build came from
+///   (`cef_binary_<version>_<platform>_<distribution>.tar.bz2`); the version has no `_`.
+/// - our own `MARKER`, which holds the pin's version (a runtime this app installed; the CDN archives on Windows and
+///   Linux carry no `archive.json`).
 ///
 /// `archive.json` wins when present (an invalid one is an error, not a fall-through); with neither, it
 /// is refused.

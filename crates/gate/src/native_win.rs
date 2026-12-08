@@ -1,7 +1,8 @@
 //! The gate's window calls (`gate native`, `gate frame`): real input by `SendInput`, the foreground, a window's
 //! rect and clip region, and the frame's messages (`nc_hit_test`, `post_nc_button`). Every coordinate is physical px
-//! (the stage makes the process per-monitor aware first, `per_monitor_aware`). Handles travel as `u64`, the form `EXPORTSTATE`'s `native` key carries them in. An input call
-//! that Windows does not take returns an error, so a case stops instead of typing into the user's desktop.
+//! (the stage makes the process per-monitor aware first, `per_monitor_aware`). Handles travel as `u64`, the form
+//! `EXPORTSTATE`'s `native` key carries them in. An input call that Windows does not take returns an error, so a case
+//! stops instead of typing into the user's desktop.
 
 use std::io;
 use std::mem::{size_of, zeroed};
@@ -401,9 +402,9 @@ pub(crate) fn minimize(h: u64) {
     unsafe { ShowWindowAsync(hwnd(h), SW_MINIMIZE) };
 }
 
-/// Restores `h` and gives it the foreground, as a click on its taskbar button does (a bare restore leaves the foreground
-/// with whatever window Windows activated on the minimize, so the app would stay inactive). False when the window
-/// does not come up or Windows refuses it the foreground.
+/// Restores `h` and gives it the foreground, as a click on its taskbar button does (a bare restore leaves the
+/// foreground with whatever window Windows activated on the minimize, so the app would stay inactive). False when the
+/// window does not come up or Windows refuses it the foreground.
 pub(crate) fn restore_and_activate(h: u64) -> io::Result<bool> {
     // SAFETY: a plain call.
     unsafe { ShowWindowAsync(hwnd(h), SW_RESTORE) };

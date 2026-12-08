@@ -457,12 +457,12 @@ impl App {
         Some(crate::identity::from_global(ui.ctx(), ui.layer_id(), pointer))
     }
 
-    /// Where a connect-drag released at screen point `pointer` ends (`DragEnd`). A card (`DragEnd::Card`) is the topmost one under it,
-    /// or else the nearest one within `DROP_TOLERANCE_PX` of its edge (`card_within`), never the source; all of it
-    /// only inside `scene_outer_rect`, off the `minimap` (painted over the Scene, not a widget) and
-    /// under no interactable egui Area above the graph (a popup or menu, by `Context::layer_id_at`, the layer test
-    /// egui's own hit-test uses, so a click there would reach no card either; a non-interactable toast lets both
-    /// through). `transform` maps world to screen (`GraphCamera::transform`). Both the bright
+    /// Where a connect-drag released at screen point `pointer` ends (`DragEnd`). A card (`DragEnd::Card`) is the
+    /// topmost one under it, or else the nearest one within `DROP_TOLERANCE_PX` of its edge (`card_within`), never
+    /// the source; all of it only inside `scene_outer_rect`, off the `minimap` (painted over the Scene, not a
+    /// widget) and under no interactable egui Area above the graph (a popup or menu, by `Context::layer_id_at`, the
+    /// layer test egui's own hit-test uses, so a click there would reach no card either; a non-interactable toast
+    /// lets both through). `transform` maps world to screen (`GraphCamera::transform`). Both the bright
     /// target ring and the release read this, so the ring shows exactly where a release links. egui hovers only the
     /// dragged handle meanwhile, so the card's own hover cannot say so.
     pub(crate) fn connect_drag_end(

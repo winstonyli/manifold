@@ -19,8 +19,8 @@ pub(crate) struct Press {
 }
 
 impl App {
-    /// Linux: whether `event` is a left press the window frame took (a drag or a resize the window manager now owns), so
-    /// neither egui nor the page may see it; the grab takes the release.
+    /// Linux: whether `event` is a left press the window frame took (a drag or a resize the window manager now owns),
+    /// so neither egui nor the page may see it; the grab takes the release.
     #[cfg(not(windows))]
     pub(super) fn frame_press_taken(&self, event: &WindowEvent) -> bool {
         let WindowEvent::MouseInput { state: ElementState::Pressed, button: winit::event::MouseButton::Left, .. } =

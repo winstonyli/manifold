@@ -217,7 +217,8 @@ pub(crate) const SYNCED: &str = "manifold-synced";
 pub(crate) enum Seed {
     /// The first host on a folder that is new or marked `SYNCED`: the folder's cookies are replaced by the jar's.
     Replace,
-    /// The first host on an existing, unmarked folder: the jar's cookies the folder lacks are added, then it is pulled at once.
+    /// The first host on an existing, unmarked folder: the jar's cookies the folder lacks are added, then it is pulled
+    /// at once.
     Merge,
     /// Another host runs on the folder: it joins it as it is and is pulled at once.
     Join,
@@ -229,8 +230,8 @@ pub(crate) struct ProfileLease {
     id: ProfileId,
     ending: bool,
     pub(crate) seed: Seed,
-    /// The root's process slot, for an engine whose hosts share one process per root (`ViewDesc::control_link`); `None`
-    /// for every other engine and for the sweep's deleting lease.
+    /// The root's process slot, for an engine whose hosts share one process per root (`ViewDesc::control_link`);
+    /// `None` for every other engine and for the sweep's deleting lease.
     pub(crate) slot: Option<Arc<KeySlot>>,
 }
 

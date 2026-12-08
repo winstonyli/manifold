@@ -7,10 +7,11 @@
 //!   and the sign of each axis is the right way round; a touchpad's pixel scroll moves the page back up
 //! - `key` (was key-probe.sh): the keys `KEYPAGE` sends arrive at the page with the code/key/keyCode `key_codes!` says
 //! - `bad-url` (was bad-url-probe.sh): a view host given an initial URL it cannot open shows about:blank, no panic
-//! - `failed-spawn` (was failed-spawn-probe.sh): a spawn the OS refuses leaves one failed tab card, kept by New and Retry
+//! - `failed-spawn` (was failed-spawn-probe.sh): a spawn the OS refuses leaves one failed tab card, kept by New and
+//!   Retry
 //!
-//! `VIEWS="webview2 cef servo"` picks the view kinds (default `webview2`; CEF and Servo need their hosts built). The local site is served
-//! in process (was scripts/probe_server.py).
+//! `VIEWS="webview2 cef servo"` picks the view kinds (default `webview2`; CEF and Servo need their hosts built). The
+//! local site is served in process (was scripts/probe_server.py).
 
 use std::fs;
 use std::io::{self, Cursor};
@@ -82,8 +83,8 @@ if (location.search.includes('dirty')) document.getElementById('i').value = 'dra
 fetch('/s?e=load&y=' + Math.round(scrollY));\nlet t;\n\
 addEventListener('scroll', () => {\n  clearTimeout(t);\n  t = setTimeout(() => fetch('/s?e=scroll&y=' + Math.round(scrollY)), 300);\n});\n</script>";
 
-/// The cursor page's grid: cells of `CURSOR_CELL` CSS px in rows of `CURSOR_COLS`, from the page's top left, in the order
-/// of `cursor_cells`.
+/// The cursor page's grid: cells of `CURSOR_CELL` CSS px in rows of `CURSOR_COLS`, from the page's top left, in the
+/// order of `cursor_cells`.
 pub(crate) const CURSOR_COLS: usize = 8;
 pub(crate) const CURSOR_CELL: (u32, u32) = (100, 70);
 
@@ -102,8 +103,8 @@ pub(crate) fn cursor_cells() -> Vec<&'static str> {
 /// (its href counts up, `#hit1`, `#hit2`, so each click is seen) beside text; `drag-grab` is `grab` and `grabbing`
 /// while `:active`; `switch` turns `wait` when the page is hidden after the pointer has been over it (a page loaded
 /// hidden would turn it before the cell is visited); `nav` links to `/cursor-next`. Every move, press and release
-/// beacons `/m?c=<cell>&t=<type>` (`move`, `mousedown`, `mouseup`), and the `scroll` cell's scrolling `scroll scroll`; a
-/// release counts for the cell its press
+/// beacons `/m?c=<cell>&t=<type>` (`move`, `mousedown`, `mouseup`), and the `scroll` cell's scrolling `scroll scroll`;
+/// a release counts for the cell its press
 /// began on, so a release outside the page still reads as one on that cell. The page zooms itself by
 /// `1 / devicePixelRatio`, so a CSS pixel is a window pixel on every engine: WebView2 alone keeps its own CSS scale
 /// (the host monitor's DPI, `InputEvent`'s doc), and the headless window may sit nearest a scaled monitor.
@@ -193,8 +194,8 @@ pub(crate) fn jump_page(to: &str) -> String {
 const ARRIVE: &str =
     "<!doctype html><title>arrive</title><script>alert('arrived'); fetch('/m?t=arrive&c=done');</script>";
 
-/// The outer page of the `asks` stage's `frame-nav` row: `select_page`'s select and an iframe on `src` (another origin's
-/// `/frgo`), which keeps navigating itself.
+/// The outer page of the `asks` stage's `frame-nav` row: `select_page`'s select and an iframe on `src` (another
+/// origin's `/frgo`), which keeps navigating itself.
 pub(crate) fn asks_frame_outer(src: &str) -> String {
     format!(
         "{}<iframe src=\"{}\" style=\"position:absolute;left:300px;top:10px;width:300px;height:100px\"></iframe>",
@@ -272,8 +273,10 @@ addEventListener('mousemove', () => fetch('/m?c=next&t=move'));</script>";
 
 /// The local site: `/` reports keydowns (`/k`), `/plane` scroll positions (`/w`), `/tall` vertical scrolls (`/s`),
 /// `/text` a fixed page for the page-text probe (and a still page for `hostrate`), `/animate` a page that changes every
-/// frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real content types; `/cursor` (with `/cursor-next` and the beacon `/m`) the `cursor` stage's cell grid, `/slow`, `/color`, `/hop`,
-/// `/go`, `/swap` (with `/armed`, `/swapped`), `/spa` (with `/fetched`) and `/deep` are the `loads` stage's. Everything the page reports lands in `lines`.
+/// frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real content types; `/cursor` (with
+/// `/cursor-next` and the beacon `/m`) the `cursor` stage's cell grid, `/slow`, `/color`, `/hop`, `/go`, `/swap` (with
+/// `/armed`, `/swapped`), `/spa` (with `/fetched`) and `/deep` are the `loads` stage's. Everything the page reports
+/// lands in `lines`.
 pub(crate) struct Site {
     server: http::Server,
     lines: Arc<Mutex<Vec<String>>>,
@@ -396,8 +399,9 @@ impl Site {
                         "<!doctype html><body>go<script>setTimeout(() => { location.href = '/slow'; }, 1000)</script>";
                     response("200 OK", &[], "text/html", page.as_bytes())
                 }
-                // The page binds a new body once `/slow` has been requested, so the old document sends `HeadParsed` while
-                // that load is pending (once: libservo passes on a load status only when it changes).
+                // The page binds a new body once `/slow` has been requested, so the old document sends `HeadParsed`
+                // while that load is pending (once: libservo passes on a load status only when it
+                // changes).
                 "/swap" => {
                     let page = "<!doctype html><body>swap<script>let done = false; \
                                 const t = setInterval(async () => { \
@@ -566,9 +570,9 @@ pub(crate) fn guarded(label: &str, body: impl FnOnce() -> io::Result<()>) {
     }
 }
 
-/// The per-view probe skeleton. For each of `views()`: a section `{stage}-{view}` and a guard labelled `{view} {stage}`;
-/// `prepare` (starts a site, say) gives its own state and the tabs to seed `appdata-{view}` with; an instance is
-/// launched on that profile (log `{stage}-{view}.log`) and handed to `body` with the state. `body` quits it.
+/// The per-view probe skeleton. For each of `views()`: a section `{stage}-{view}` and a guard labelled `{view}
+/// {stage}`; `prepare` (starts a site, say) gives its own state and the tabs to seed `appdata-{view}` with; an instance
+/// is launched on that profile (log `{stage}-{view}.log`) and handed to `body` with the state. `body` quits it.
 pub(crate) fn for_each_view<S>(
     stage: &str,
     exe: &Path,

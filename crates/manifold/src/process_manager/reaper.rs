@@ -84,9 +84,9 @@ impl Ending {
             }
             host.release();
         }
-        // Ours is unmapped first; the host's mapping goes with its browser or process. Each tab names its files by its own
-        // `socket_id`, so this never takes a sibling's. A file still mapped after `FRAME_FILE_WAIT` is the startup
-        // sweep's.
+        // Ours is unmapped first; the host's mapping goes with its browser or process. Each tab names its files by its
+        // own `socket_id`, so this never takes a sibling's. A file still mapped after `FRAME_FILE_WAIT` is the
+        // startup sweep's.
         self.frame_map.clear();
         while manifold_view_protocol::remove_unused_frame_files(&self.socket_id) > 0
             && shutdown.elapsed() < FRAME_FILE_WAIT
@@ -134,7 +134,8 @@ impl ViewTab {
         let label = self.kind.desc().label;
         match spawn(Ending::take(self, stuck)) {
             Ok(reaper) => REAPERS.lock().unwrap_or_else(|e| e.into_inner()).push(reaper),
-            // Out of threads: the unstarted reaper's drop released the host (`HostRef`'s `Drop`), here on the UI thread.
+            // Out of threads: the unstarted reaper's drop released the host (`HostRef`'s `Drop`), here on the UI
+            // thread.
             Err(e) => eprintln!("couldn't start the {label} host reaper ({e}); released the host"),
         }
     }

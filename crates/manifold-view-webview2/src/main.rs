@@ -639,8 +639,8 @@ fn main() {
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
         }
 
-        // Chords the host took (`accel.rs`): the app gets the key; a Windows key also the foreground. Drained before sending, as a
-        // send blocks.
+        // Chords the host took (`accel.rs`): the app gets the key; a Windows key also the foreground. Drained before
+        // sending, as a send blocks.
         let accel_work: Vec<_> = pending_accel.borrow_mut().drain(..).collect();
         for action in accel_work {
             match action {
@@ -801,7 +801,8 @@ fn startup_failure(what: &str, err: &webview2_com::Error) -> String {
 }
 
 /// Ends a host that connected but cannot start, so manifold leaves a failed card naming `reason` instead of
-/// respawning (`tabs::after_crash`): `Crashed` with `manifold_view_protocol::HOST_FATAL` before it, and the same line in the log.
+/// respawning (`tabs::after_crash`): `Crashed` with `manifold_view_protocol::HOST_FATAL` before it, and the same line
+/// in the log.
 fn exit_fatal(control: &mut transport::LocalTransport, reason: &str) -> ! {
     let reason = format!("{}{}", manifold_view_protocol::HOST_FATAL, reason.replace(['\r', '\n'], " "));
     eprintln!("{reason}");

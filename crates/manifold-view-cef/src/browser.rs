@@ -216,8 +216,8 @@ impl ControlSeed {
 pub(crate) enum Exit {
     /// Every browser closed: CEF's documented order, then `cef::shutdown()`.
     Clean,
-    /// A browser never closed within `SHUTDOWN_GRACE`: leave without `cef::shutdown()`, which can hang in libcef with a
-    /// live browser, and let the job object take the subprocesses.
+    /// A browser never closed within `SHUTDOWN_GRACE`: leave without `cef::shutdown()`, which can hang in libcef with
+    /// a live browser, and let the job object take the subprocesses.
     Forced,
 }
 
@@ -649,8 +649,8 @@ impl Browser {
         let may_hold = self.may_hold_cookies || control.may_hold_cookies();
         self.send_pull(may_hold, now);
         let Some(browser) = self.browser.clone() else {
-            // Waiting: until the seed gives up, looking again soon while its calls complete (inside the pump, which does
-            // not wake the loop by itself); a gone browser needs no turn.
+            // Waiting: until the seed gives up, looking again soon while its calls complete (inside the pump, which
+            // does not wake the loop by itself); a gone browser needs no turn.
             let next = if self.pull.is_some() {
                 now + SEED_POLL_INTERVAL
             } else if self.wait.is_over() {

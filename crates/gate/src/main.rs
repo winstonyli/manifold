@@ -1,10 +1,11 @@
-//! `gate <stage>`: the headless gate flows as one Rust program (plan docs/superpowers/plans/2026-10-10-rust-gate-runner.md).
-//! It launches `manifold --headless` itself, drives it over stdin, reads the exported state back and prints the
-//! `PASS:`/`FAIL:`/`TIMING` lines the shell scripts print, so `gate all` can run it as a stage. The exit code is
-//! 0 when no check failed.
+//! `gate <stage>`: the headless gate flows as one Rust program (plan
+//! docs/superpowers/plans/2026-10-10-rust-gate-runner.md). It launches `manifold --headless` itself, drives it over
+//! stdin, reads the exported state back and prints the `PASS:`/`FAIL:`/`TIMING` lines the shell scripts print, so `gate
+//! all` can run it as a stage. The exit code is 0 when no check failed.
 //! Stages are the `STAGES` table below (`gate` with no arguments prints their usage); each module's own header says
 //! what its stage checks. Run from the repo after
-//! `cargo build -p manifold -p manifold-view-webview2 -p manifold-view-pdfium -p gate`; the exe is `manifold.exe` beside `gate.exe`.
+//! `cargo build -p manifold -p manifold-view-webview2 -p manifold-view-pdfium -p gate`; the exe is `manifold.exe`
+//! beside `gate.exe`.
 
 #[cfg(windows)]
 mod ab;
@@ -366,7 +367,8 @@ mod windows_main {
         };
         ctx.marks.end();
         let failed = stage_failed(errored, before, failures());
-        // Only a failed run drains the registry (one process runs one stage); a passing run, e.g. a unit test, leaves it.
+        // Only a failed run drains the registry (one process runs one stage); a passing run, e.g. a unit test, leaves
+        // it.
         let logs = if failed { take_logs() } else { Vec::new() };
         if failed {
             print!("{}", log_tails(&logs));

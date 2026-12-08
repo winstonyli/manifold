@@ -521,8 +521,8 @@ fn every_stored_name_reaches_the_screen_through_a_name_rule() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut offenders = Vec::new();
     let mut seen = Vec::new();
-    // Every `.rs` file under `src/` is scanned as `<folder>/<file>`, except the store layer and test modules (`production` cuts
-    // a file's own `mod tests`, and a `tests.rs` and a `tests/` folder are).
+    // Every `.rs` file under `src/` is scanned as `<folder>/<file>`, except the store layer and test modules
+    // (`production` cuts a file's own `mod tests`, and a `tests.rs` and a `tests/` folder are).
     for path in crate::src_scan::src_files() {
         let file = path.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/");
         if file == "names.rs" || file.starts_with("store/") || file.ends_with("/tests.rs") || file.contains("/tests/") {

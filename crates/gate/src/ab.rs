@@ -2,11 +2,13 @@
 //! --visible` once per arm per repeat, interleaved (arm a, arm b, arm a, ...) so load from other sessions hits every
 //! arm alike, and prints the median frame time and CPU of each phase per arm. An ARM is `label:VAR=value[,VAR=value]`:
 //! the environment the run gets on top of this process's own (`GRAPH_NOTES=400` is shared by setting it before
-//! `gate ab`). An arm is an environment switch, so two builds of the code are not an A/B here; put the switch in the code.
+//! `gate ab`). An arm is an environment switch, so two builds of the code are not an A/B here; put the switch in the
+//! code.
 //!
 //! Each run goes through `~/.claude/runs/run.ps1` as `ab-NAME-LABEL-rN` (RUNS.md), which records its conditions and
-//! takes the headline `gate profile` writes. A run waits for the machine to be quiet first (total CPU under PCT, default
-//! 15, for up to 10 minutes); one that starts anyway says so in the summary. Needs the release exe `gate profile` needs.
+//! takes the headline `gate profile` writes. A run waits for the machine to be quiet first (total CPU under PCT,
+//! default 15, for up to 10 minutes); one that starts anyway says so in the summary. Needs the release exe `gate
+//! profile` needs.
 
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};

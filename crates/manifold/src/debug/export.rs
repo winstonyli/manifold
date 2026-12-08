@@ -6,13 +6,13 @@
 //! the network show up only once a frame has drained them, and every command draws one, so a test can poll
 //! `suggestions` until it fills.
 //!
-//! - `cards`: the current level's cards in draw order, each with `type` (the mime type; `stored_type` is the raw
-//!   stored string, `TYPE_UNKNOWN` in `type` for one this build doesn't know), `loaded` (a running engine only),
-//!   `json_card` (a JSON level's card, which is no stored node and has only `id`, `type`, `loaded`, `unresponsive`,
-//!   `json_card`, `screen` and `rect`), `screen` (its center) and `rect`.
+//! - `cards`: the current level's cards in draw order, each with `type` (the mime type; `stored_type` is the raw stored
+//!   string, `TYPE_UNKNOWN` in `type` for one this build doesn't know), `loaded` (a running engine only), `json_card`
+//!   (a JSON level's card, which is no stored node and has only `id`, `type`, `loaded`, `unresponsive`, `json_card`,
+//!   `screen` and `rect`), `screen` (its center) and `rect`.
 //! - `mirror_*`: the replica's group, name, text and pos per node id, null where EXPORTSESSION leaves the field out.
-//! - `edges`: `screen` is the point halfway along the curve (t = 0.5); `near_from` and `near_to` are t = 0.2 and
-//!   0.8, where a probe grabs a link's end.
+//! - `edges`: `screen` is the point halfway along the curve (t = 0.5); `near_from` and `near_to` are t = 0.2 and 0.8,
+//!   where a probe grabs a link's end.
 //! - `trail`: per tab, `NavHistory::export` plus the chips' enablement (`App::trail_state`).
 //! - `native`: the focused tab's host window: `lifted`, its `hwnd` and `origin_px` (client pixels), the page scale
 //!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`), the app window's `app_hwnd` and `app_active` (the foreground
@@ -60,8 +60,8 @@ impl App {
         Value::Object(state)
     }
 
-    /// `export_state`'s `tab_view`, `transition`, `focused` (the focused tab's id), `focused_url` and `page_cursor` (the CSS keyword of the focused live
-    /// tab's last reported cursor, else null).
+    /// `export_state`'s `tab_view`, `transition`, `focused` (the focused tab's id), `focused_url` and `page_cursor`
+    /// (the CSS keyword of the focused live tab's last reported cursor, else null).
     fn focus_state(&self) -> Value {
         let focused_url =
             self.focused.as_ref().and_then(|id| self.nodes.get(id)).and_then(|n| n.as_tab()).map(|t| t.url.clone());

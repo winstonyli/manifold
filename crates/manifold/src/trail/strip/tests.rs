@@ -498,8 +498,9 @@ impl Lcg {
     }
 }
 
-/// The forked trail's rig with nine cards (tab, download, group, note, image and PDF in turn) scattered around the strip's first page by
-/// `rng`, and a random one selected half the time; each card's id maps to the title its text carries.
+/// The forked trail's rig with nine cards (tab, download, group, note, image and PDF in turn) scattered around the
+/// strip's first page by `rng`, and a random one selected half the time; each card's id maps to the title its text
+/// carries.
 fn random_layout(rng: &mut Lcg) -> (Rig, std::collections::HashMap<CardId, String>) {
     let mut rig = forked();
     let anchor = pages(&rig)[0].rect.center().to_vec2();
@@ -581,8 +582,9 @@ fn titles_behind_later_cards(
         for (at, bounds, _) in shown_text_at(shapes, title) {
             checked += 1;
             kinds.insert(title[..4].to_string());
-            // `bounds` is the text's line box, taller than its ink: a card edge within a pixel of it is not a show-through.
-            // Only the scene area counts: the card pane beside it names the selected card over cards it covers.
+            // `bounds` is the text's line box, taller than its ink: a card edge within a pixel of it is not a
+            // show-through. Only the scene area counts: the card pane beside it names the selected card
+            // over cards it covers.
             let ink = bounds.intersect(rig.app.graph_scene_outer_rect()).shrink2(egui::vec2(0.0, 1.0));
             // Text that sticks out past a later card's edge is fine: only the part inside that card must be hidden.
             let shows = |h: &&crate::level::CardEntry| {
@@ -609,7 +611,8 @@ fn strip_label_heights(rig: &Rig, shapes: &[egui::epaint::ClippedShape]) -> Vec<
 }
 
 /// Random layouts at random zooms: no card's text shows inside a card drawn after it (the strip's pages
-/// included; text painted under an opaque fill does not show), and the strip's labels keep one on-screen height at every zoom.
+/// included; text painted under an opaque fill does not show), and the strip's labels keep one on-screen height at
+/// every zoom.
 #[test]
 fn random_layouts_never_show_a_cards_text_through_a_later_card_or_rescale_the_strip_label() {
     let (mut checked, mut label_heights, mut kinds) = (0, Vec::new(), std::collections::HashSet::new());

@@ -45,7 +45,8 @@ impl crate::App {
     /// How `kind` is available now: the disk, then this app's running install (a cancelled one doesn't
     /// count) and its last failure.
     ///
-    /// Cached for the frame (`view_status_cache`); the disk answers under it are reused for a few seconds (`view_on_disk`).
+    /// Cached for the frame (`view_status_cache`); the disk answers under it are reused for a few seconds
+    /// (`view_on_disk`).
     pub(crate) fn view_status(&self, kind: ViewKind) -> ViewStatus {
         if let Some(state) = self.view_ui.view_status_cache.borrow().get(&kind) {
             return state.clone();

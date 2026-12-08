@@ -297,8 +297,8 @@ fn tab_steps_through_cards_in_creation_order() {
 
 /// Cards paint in layer order, not Tab order: once a click raises the first card above the last, egui's own Tab from
 /// the last card would land on the first, and Tab would circle the cards for good, never reaching the toolbar. So past
-/// the last card focus drops (`chrome-shots`, 2026-11-06: `tab-graph` after `graph-menu-chip`); before the first it goes
-/// to the widget drawn before the cards.
+/// the last card focus drops (`chrome-shots`, 2026-11-06: `tab-graph` after `graph-menu-chip`); before the first it
+/// goes to the widget drawn before the cards.
 #[test]
 fn tab_past_either_end_leaves_the_cards_whatever_their_paint_order() {
     let mut app = App::default();

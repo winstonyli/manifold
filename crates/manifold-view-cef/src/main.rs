@@ -74,8 +74,8 @@ fn main() {
     // What the loop below waits on: CEF's pump requests (`app.rs`) and the readers set it. Subprocesses make one too,
     // and nothing sets it there.
     let wake = Arc::new(WakeEvent::new().expect("wake event"));
-    // A persistent jar's root (`ENV_CEF_PROFILE_DIR`) or a throwaway one (`ENV_CEF_CACHE_DIR`), by which env name carries
-    // it (D8); the subprocesses inherit the env, so every process sees the same.
+    // A persistent jar's root (`ENV_CEF_PROFILE_DIR`) or a throwaway one (`ENV_CEF_CACHE_DIR`), by which env name
+    // carries it (D8); the subprocesses inherit the env, so every process sees the same.
     let persistent = std::env::var_os(ENV_CEF_PROFILE_DIR).is_some();
     let mut cef_app = AppBuilder::build(ViewApp::new(wake.clone(), persistent));
     let ret = execute_process(Some(args.as_main_args()), Some(&mut cef_app), std::ptr::null_mut());

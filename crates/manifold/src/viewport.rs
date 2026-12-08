@@ -206,7 +206,8 @@ impl App {
 
     /// Loads `url` in tab `tab_id`, shown and shared at once, with the trail left to its caller.
     pub(crate) fn load_url(&mut self, tab_id: NodeId, url: String) {
-        // The browsing history gets the page when the engine reports it (the trail's arrival, `NavigationStateChanged`).
+        // The browsing history gets the page when the engine reports it (the trail's arrival,
+        // `NavigationStateChanged`).
         if let Some(node) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             node.url = url.clone();
             node.tab.send(&HostToView::Navigate { url: url.clone(), referrer: None });

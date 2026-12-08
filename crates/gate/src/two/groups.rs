@@ -38,7 +38,8 @@ pub(super) fn s2(t: &mut Two) -> Step {
         let path = t.write_json("big.json", &json!({ "nodes": nodes }))?;
         t.send(Who::A, &format!("IMPORTGROUP {}", path.display()))?;
         t.send(Who::A, "WAITTABS")?;
-        // B edits only once A has compacted (the fresh profile had no `.prev`), so the edit lands on the rewritten file.
+        // B edits only once A has compacted (the fresh profile had no `.prev`), so the edit lands on the rewritten
+        // file.
         let prev = t.profile.join("session.mnf.prev");
         require(
             "scenario 2: A's save after the import compacts the store (session.mnf.prev appears)",

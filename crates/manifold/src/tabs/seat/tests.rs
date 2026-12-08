@@ -386,8 +386,8 @@ fn ephemeral_non_webview2_and_lockless_tabs_are_throwaway_and_first() {
     assert!(app.spawns.seating.is_empty());
 }
 
-/// The control `Seed` of a CEF start (D2): the jar as a merge, only for a CEF lease that joins (it may find no process to
-/// join). Over the pure `process_seed`, since a test `launch` returns before it builds a `HostSpawn`.
+/// The control `Seed` of a CEF start (D2): the jar as a merge, only for a CEF lease that joins (it may find no process
+/// to join). Over the pure `process_seed`, since a test `launch` returns before it builds a `HostSpawn`.
 #[test]
 fn only_a_cef_join_carries_a_process_seed() {
     use crate::process_manager::site_data::Seed;

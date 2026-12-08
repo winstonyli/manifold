@@ -6,9 +6,9 @@
 //! - *inside the window*: every new `popups` entry of the exported state (`App::popups_state`) lies within `window`.
 //!   Catches a dialog taller than a short window, a menu opened past an edge.
 //! - *nothing shows through*: the popup is shot twice, once over the demo cards and once with every other card moved
-//!   far away, and its rect must come out pixel-identical (headless mode draws a steady caret). A card's
-//!   text or chip painting over a popup, or a popup drawn under the cards (as the empty-canvas menu once was, inside
-//!   the Scene), makes the two differ. Pixels are compared in the screenshot, so this sees what a person sees.
+//!   far away, and its rect must come out pixel-identical (headless mode draws a steady caret). A card's text or chip
+//!   painting over a popup, or a popup drawn under the cards (as the empty-canvas menu once was, inside the Scene),
+//!   makes the two differ. Pixels are compared in the screenshot, so this sees what a person sees.
 //!
 //! What it cannot see: a layer problem under a popup that looks identical both ways, and anything that needs the
 //! popup to be opened by a toolbar click (the commands that open those are coordinates, not names).
@@ -168,8 +168,8 @@ fn right_click(inst: &mut Instance, x: f64, y: f64) -> io::Result<()> {
     inst.send(&format!("MOUSEUP {x:.0} {y:.0} right"))
 }
 
-/// Opens `sc`; returns the id of the card it is anchored to (kept in place for the second shot). `anchor` names the card
-/// to use again (the first of its type otherwise).
+/// Opens `sc`; returns the id of the card it is anchored to (kept in place for the second shot). `anchor` names the
+/// card to use again (the first of its type otherwise).
 fn open(
     inst: &mut Instance,
     sc: &Scenario,

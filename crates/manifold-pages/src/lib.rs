@@ -4,8 +4,8 @@
 //! See `docs/superpowers/specs/2026-09-19-manifold-scheme-design.md`.
 
 /// The app's colors, as `[r, g, b]`: the one place they are defined. `manifold`'s `theme` builds its egui colors from
-/// these, and every page below gets them as CSS variables (`--bg`, `--panel`, `--raised`, `--hover`, `--outline`, `--text`,
-/// `--weak`, `--accent`, `--danger`), so the chrome and the pages cannot drift apart.
+/// these, and every page below gets them as CSS variables (`--bg`, `--panel`, `--raised`, `--hover`, `--outline`,
+/// `--text`, `--weak`, `--accent`, `--danger`), so the chrome and the pages cannot drift apart.
 pub mod palette {
     #[derive(Debug, PartialEq, Eq)]
     pub struct Colors {

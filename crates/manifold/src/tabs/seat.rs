@@ -1,6 +1,7 @@
 //! Seating spawns on persistent profiles (spec "One folder per jar generation"; plan D5, D8): the first host
-//! of an idle profile seeds it from the jar (replacing or merging, `site_data::Seed`); spawns that arrive before it has (`Seeded`) wait, then
-//! join it; a spawn onto a profile whose last host is still ending waits for it to end, then is its first.
+//! of an idle profile seeds it from the jar (replacing or merging, `site_data::Seed`); spawns that arrive before it has
+//! (`Seeded`) wait, then join it; a spawn onto a profile whose last host is still ending waits for it to end, then is
+//! its first.
 
 use super::*;
 use crate::jar::ProfileKey;

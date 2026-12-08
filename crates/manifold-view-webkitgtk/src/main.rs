@@ -291,7 +291,8 @@ fn main() {
         });
     }
 
-    // The page cursor from the hit test under the pointer (a link, an editable, or neither); drained and sent each tick.
+    // The page cursor from the hit test under the pointer (a link, an editable, or neither); drained and sent each
+    // tick.
     let pending_cursor: Rc<RefCell<Option<manifold_view_protocol::PageCursor>>> = Rc::new(RefCell::new(None));
     {
         let pending_cursor = pending_cursor.clone();

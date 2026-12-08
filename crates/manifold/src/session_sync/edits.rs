@@ -75,7 +75,8 @@ impl App {
     }
 
     /// The one writer of a group's name: the rename commit (`NodeAction::CommitRename`), with the
-    /// name already cleaned. A new group's is seeded at placement instead (`place_group`). A jar's is `commit_rename`'s.
+    /// name already cleaned. A new group's is seeded at placement instead (`place_group`). A jar's is
+    /// `commit_rename`'s.
     pub(crate) fn edit_name(&mut self, id: NodeId, name: &str) {
         // name rule: compares stored names
         if self.doc.mirror.name(id) != name {
@@ -262,7 +263,8 @@ impl App {
         self.doc.mirror.set_parent(id, parent);
     }
 
-    /// The one writer of a node's group: shown at once, committed as a `Move` by the next save; releases an implicit anchor.
+    /// The one writer of a node's group: shown at once, committed as a `Move` by the next save; releases an implicit
+    /// anchor.
     pub(crate) fn edit_group(&mut self, id: NodeId, group: Option<NodeId>) {
         if self.doc.mirror.group(id) == group {
             return;

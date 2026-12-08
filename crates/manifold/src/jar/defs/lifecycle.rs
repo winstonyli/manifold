@@ -130,7 +130,8 @@ impl App {
     pub(crate) fn after_jar_ephemeral_changed(&mut self, id: NodeId, on: bool) {
         if on {
             // A new generation: the running tabs keep theirs but no longer pull into the jar, and the next host starts
-            // with no folder of saved site data. Turning it off needs no bump: the generation bumped here never had one.
+            // with no folder of saved site data. Turning it off needs no bump: the generation bumped here never had
+            // one.
             let root = self.cookies.site.root.clone();
             self.cookies.site.gens.bump(id, root.as_deref());
             if let (false, Some(dir)) = (self.cookies.jars.contains_key(&id), self.jars_dir()) {
@@ -298,7 +299,8 @@ impl App {
     }
 
     pub(crate) fn is_ephemeral(&self, id: NodeId) -> bool {
-        // The mirror, not `jar_defs`: a jar being removed (`forget_jar_memory`) has left `nodes` but not yet the mirror.
+        // The mirror, not `jar_defs`: a jar being removed (`forget_jar_memory`) has left `nodes` but not yet the
+        // mirror.
         self.doc.mirror.jar_def(id).ephemeral
     }
 

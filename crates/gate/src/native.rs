@@ -18,13 +18,14 @@
 //!   is restarted behind a toast.
 //! - `drag`, `edge-resize`, `switch-away`: the custom window frame with the real pointer (`native/frame_cases.rs`): a
 //!   press on the caption band moves the window, a press on the right edge widens it, and the app reports inactive
-//!   while another window is in front and active again once it is back. Win+arrows, Alt+Tab and the snap-layouts
-//!   flyout are the shell's, which the gate's desktop does not run; they stay checks by hand.
+//!   while another window is in front and active again once it is back. Win+arrows, Alt+Tab and the snap-layouts flyout
+//!   are the shell's, which the gate's desktop does not run; they stay checks by hand.
 //!
 //! WARNING: takes the screen and the OS foreground and types and clicks for real, a minute or two. It runs on a desktop
 //! switched to the screen (`on_input_desktop`, `desktop::switched`; the gate's own has no foreground and refuses
-//! input), is not in `gate all`, and runs on request: real input meanwhile voids the run. It uses WebView2 whatever `VIEWS` says. Input goes out only while the
-//! foreground is the app or its host (`Rig::aimed`); otherwise the case stops with a failure.
+//! input), is not in `gate all`, and runs on request: real input meanwhile voids the run. It uses WebView2 whatever
+//! `VIEWS` says. Input goes out only while the foreground is the app or its host (`Rig::aimed`); otherwise the case
+//! stops with a failure.
 
 use std::cell::Cell;
 use std::io;

@@ -41,7 +41,8 @@ const CARET_SIZE: egui::Vec2 = egui::vec2(16.0, 16.0);
 /// The bar's selected-path label's widest, in points.
 const PATH_LABEL_MAX_WIDTH: f32 = 240.0;
 
-/// The JSON level's outline panel and copy-path settings (`App::json_ui`), all local state; `json_level` stays on `App`.
+/// The JSON level's outline panel and copy-path settings (`App::json_ui`), all local state; `json_level` stays on
+/// `App`.
 pub(crate) struct JsonLevelUi {
     /// The JSON outline panel shows (local state).
     pub(crate) json_outline_visible: bool,

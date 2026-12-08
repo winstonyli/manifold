@@ -205,9 +205,10 @@ impl App {
         entries
     }
 
-    /// The current level's edges, in `node_order` (not hash order): each stored node's `parent` link, then each Link node, whose two ends are both on
-    /// this level, then each `jar` edge whose two ends are. Between stored nodes an edge runs between the facing side midpoints of the two cards
-    /// (`links::gestures::facing_sides`), not their centres. Link lines come in `link_ids` order, so the last of two on one pair is the greater id
+    /// The current level's edges, in `node_order` (not hash order): each stored node's `parent` link, then each Link
+    /// node, whose two ends are both on this level, then each `jar` edge whose two ends are. Between stored nodes
+    /// an edge runs between the facing side midpoints of the two cards (`links::gestures::facing_sides`), not their
+    /// centres. Link lines come in `link_ids` order, so the last of two on one pair is the greater id
     /// (`nearest_link`'s tie rule).
     pub(crate) fn level_edges(&self) -> Vec<LevelEdge> {
         self.level_edges_from(&self.level_items())

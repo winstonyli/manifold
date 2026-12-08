@@ -1,10 +1,10 @@
 //! App chords through WebView2's `AcceleratorKeyPressed`: while the host window holds the foreground the page gets the
 //! keys, so a chord the app owns (`APP_CHORDS`) is taken here before the page sees it, sent to the app as
-//! `ViewToHost::AppKey`; the app's frame takes the foreground if the chord opened a field or modal (`ForegroundToApp`). A
-//! Windows key (`Shell`) hands the foreground back here, before the shell applies Win+arrow. A key
+//! `ViewToHost::AppKey`; the app's frame takes the foreground if the chord opened a field or modal (`ForegroundToApp`).
+//! A Windows key (`Shell`) hands the foreground back here, before the shell applies Win+arrow. A key
 //! is read as the app's egui reads it (`chord_key`): by the text it types on the current layout (`typed_text`), else
-//! by its scan code (`key_from_scan`). The handler only decides and queues; `main.rs` sends, and hands back for a Windows
-//! key, after its wait (as `popup.rs` queues).
+//! by its scan code (`key_from_scan`). The handler only decides and queues; `main.rs` sends, and hands back for a
+//! Windows key, after its wait (as `popup.rs` queues).
 
 use std::cell::RefCell;
 use std::rc::Rc;

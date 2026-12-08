@@ -222,7 +222,8 @@ impl State {
         Self::center(self.0["controls"].as_array()?.iter().find(|c| c["name"] == name)?)
     }
 
-    /// The name of the Recently Closed button: it carries the count of the `closed` entries, which earlier views change.
+    /// The name of the Recently Closed button: it carries the count of the `closed` entries, which earlier views
+    /// change.
     pub fn recently_closed_name(&self) -> String {
         format!("Recently Closed ({})", self.0["closed"].as_array().map_or(0, Vec::len))
     }

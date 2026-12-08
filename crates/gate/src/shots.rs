@@ -30,8 +30,8 @@
 //! installed, Failed, Installing, Installed and Update needed with nothing mocked in the app (the runtime is files in
 //! the profile's data dir; the download goes through `HTTPS_PROXY` to `shots_net::Proxy`, which refuses or stalls), and
 //! two more name a bring-your-own folder that matches the pin or not (Custom). A release pins its hosts through a
-//! manifest compiled into the exe; a debug build reads one from `MANIFOLD_HOST_PINS_FILE`, so the block writes a fixture
-//! manifest with a made-up CEF host (`fake_cef_host`) and needs no real download.
+//! manifest compiled into the exe; a debug build reads one from `MANIFOLD_HOST_PINS_FILE`, so the block writes a
+//! fixture manifest with a made-up CEF host (`fake_cef_host`) and needs no real download.
 //!
 //! `gate chrome-shots-sizes` runs it at each of `SIZES` (`"400 300,800 600,1920 1080"`) into `OUT/<W>x<H>/`, with
 //! `VIEWS` defaulting to the ones that need no click on a fixed coordinate. `gate layout` checks the popups' bounds
@@ -42,9 +42,11 @@
 //! on 2026-10-27 (60412333; run `chrome-shots-aa-5` in `docs/runs.md`): all 67 default views matched. What made that
 //! possible: headless mode's caret doesn't blink, the download server keeps one port (`shots_net`; a busy port is
 //! logged, and then the two download views won't match), and the address bar's suggestions come from the local
-//! `suggest::Server`. Later runs showed three more: a view's toast outlived it and showed in the next view's shot or not
-//! by timing (`shot` drops toasts, `toast_shot` holds its own), the graph layout summed forces in an order set by each launch's random
-//! actor, so cards settled a ulp apart (`graph_ui::layout::ExactSum`), and a real site's favicon landed before a popup's shot or after it (`shots_net::Offline`). `gate shots-aa` is that A/A as one stage, run by `gate all` in `full`. Build first: `cargo build -p manifold -p manifold-view-webview2 -p gate`.
+//! `suggest::Server`. Later runs showed three more: a view's toast outlived it and showed in the next view's shot or
+//! not by timing (`shot` drops toasts, `toast_shot` holds its own), the graph layout summed forces in an order set by
+//! each launch's random actor, so cards settled a ulp apart (`graph_ui::layout::ExactSum`), and a real site's favicon
+//! landed before a popup's shot or after it (`shots_net::Offline`). `gate shots-aa` is that A/A as one stage, run by
+//! `gate all` in `full`. Build first: `cargo build -p manifold -p manifold-view-webview2 -p gate`.
 
 use std::fs;
 use std::io;
@@ -606,7 +608,8 @@ impl Shots {
             s.shot("graph-newnode-menu")?;
             s.reset()
         })?;
-        // The same card zoomed far out: its rows keep a constant screen size (they once scaled with zoom and overflowed).
+        // The same card zoomed far out: its rows keep a constant screen size (they once scaled with zoom and
+        // overflowed).
         self.view("newnode-zoom", |s| {
             for _ in 0..6 {
                 s.click_named(crate::state::ZOOM_OUT)?;
@@ -622,7 +625,8 @@ impl Shots {
             s.shot("graph-tooltip")?;
             send!(s, "MOUSEMOVE 5 790")
         })?;
-        // A download card and a sleeping tab beside the live cards (header F on cards with no seeded kind of their own).
+        // A download card and a sleeping tab beside the live cards (header F on cards with no seeded kind of their
+        // own).
         self.view("cards-f", |s| {
             let tab = s.card_id(TAB)?;
             send!(s, format!("ADDDOWNLOAD {}", seed.join("data.json").display()), format!("SLEEPNODE {tab}"))?;
@@ -801,7 +805,8 @@ impl Shots {
                 if s.has("graph-link") {
                     s.shot("graph-link")?;
                 }
-                // The pointer on the link line: the line drawn thicker (the cursor, a pointing hand, is not in a screenshot).
+                // The pointer on the link line: the line drawn thicker (the cursor, a pointing hand, is not in a
+                // screenshot).
                 if s.has("graph-link-hover") {
                     let st = s.state()?;
                     let edge = st.0["edges"]

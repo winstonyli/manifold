@@ -451,7 +451,8 @@ fn export_session_is_written_through_the_atomic_replace() {
     assert_eq!(written.nodes, app.export_session_json().unwrap().nodes);
 }
 
-/// A link end must be a card, a jar included: a file's link naming another link or itself loses that end, and is skipped.
+/// A link end must be a card, a jar included: a file's link naming another link or itself loses that end, and is
+/// skipped.
 #[test]
 fn an_import_keeps_a_link_to_a_jar_and_drops_one_whose_end_is_a_link_or_itself() {
     let mut app = app_on(&temp_dir("link-bad-ends").join("session.mnf"), 1);

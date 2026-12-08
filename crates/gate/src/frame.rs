@@ -15,10 +15,9 @@
 //! - A posted `WM_NCLBUTTONDBLCLK` and `WM_NCLBUTTONUP` on the maximize button restore it, and close the shortcuts
 //!   popup the same way.
 //!
-//! - The DWM border is removed: the export's `native.border_none`, the result of the app's own `DWMWA_BORDER_COLOR`
-//!   set call (`DwmGetWindowAttribute` answers `E_INVALIDARG` for that attribute on every window, 2026-11-29, so it
-//!   cannot be read back). It needs Windows 11, so this check fails on Windows 10. How the edge looks stays a check
-//!   by hand.
+//! - The DWM border is removed: the export's `native.border_none`, the result of the app's own `DWMWA_BORDER_COLOR` set
+//!   call (`DwmGetWindowAttribute` answers `E_INVALIDARG` for that attribute on every window, 2026-11-29, so it cannot
+//!   be read back). It needs Windows 11, so this check fails on Windows 10. How the edge looks stays a check by hand.
 //!
 //! Button rects are the export's `controls` entries "Minimize window", "Maximize window" (named "Restore window"
 //! while maximized) and "Close window".

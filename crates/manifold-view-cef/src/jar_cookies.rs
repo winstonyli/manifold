@@ -204,8 +204,8 @@ enum Stage {
 }
 
 /// One seed's calls on the cookie manager, in D8's order: a `replace` seed deletes everything and then sets; a merge
-/// reads the store and then sets only what is missing; an empty merge does nothing. It never gives up on its order, so a
-/// seed that outlives its waiters' deadline still runs its sets after its clear. Driven by `advance`.
+/// reads the store and then sets only what is missing; an empty merge does nothing. It never gives up on its order, so
+/// a seed that outlives its waiters' deadline still runs its sets after its clear. Driven by `advance`.
 pub struct Run {
     cookies: Vec<Value>,
     stage: Stage,

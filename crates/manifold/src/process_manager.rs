@@ -1,7 +1,7 @@
 //! Engine kinds and the view-host child process behind a tab: spawn, connect, read and reap. Its child modules hold
 //! the kill-on-exit job (`job`), profile and cache folders (`profiles`), engine availability (`availability`), the
-//! WSL-hosted WebKit spawn (`webkit`), the connect and reader thread of a local host (`connect`) and the control channel
-//! (`view_io`).
+//! WSL-hosted WebKit spawn (`webkit`), the connect and reader thread of a local host (`connect`) and the control
+//! channel (`view_io`).
 
 use crate::caps::{Tag, TagSet};
 use crate::store::model::NodeId;
@@ -505,7 +505,8 @@ fn ensure_host_copy(custom_dir: &Path, host_exe: &Path) -> std::io::Result<PathB
 }
 
 /// The CEF host exe to copy next to a runtime that has no host: beside `manifold.exe` in a packaged build, else the
-/// `cef-runtime/` copy a dev build keeps, else the one `view_install::unpack::install_host` downloaded into `engine-hosts/`.
+/// `cef-runtime/` copy a dev build keeps, else the one `view_install::unpack::install_host` downloaded into
+/// `engine-hosts/`.
 fn shipped_cef_host() -> PathBuf {
     sibling_host(ViewKind::Cef)
         .or_else(|| view_hosts_dir().map(|dir| CEF.installed_in(Os::here(), &dir)).filter(|path| path.exists()))
@@ -842,7 +843,8 @@ use webkit::{webkit_env, webkit_shell_command};
 mod tests;
 
 /// The PDF view exe: in place beside `manifold.exe` when built there (dev trees, the gate; `run_in_place`), else the
-/// copy embedded in this build, extracted on first use (`view_install::embedded_host::ensure`). `None` when neither exists.
+/// copy embedded in this build, extracted on first use (`view_install::embedded_host::ensure`). `None` when neither
+/// exists.
 pub(crate) fn pdf_view_exe() -> std::io::Result<Option<std::path::PathBuf>> {
     if let Some(exe) = run_in_place(&manifold_hosts::PDFIUM) {
         return Ok(Some(exe));

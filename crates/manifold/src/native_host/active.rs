@@ -36,8 +36,8 @@ impl App {
         self.page_input.native.app_active = active;
     }
 
-    /// Reacts to the foreground window being `foreground`, from the hook's event or the per-frame read: the only writer of
-    /// `last_foreground` and the only place a foreground change acts. On the edge to another application it runs
+    /// Reacts to the foreground window being `foreground`, from the hook's event or the per-frame read: the only writer
+    /// of `last_foreground` and the only place a foreground change acts. On the edge to another application it runs
     /// `on_window_focus(false)`; on a host-to-app edge it settles the hand-over (`host_to_app_edge`); it always
     /// places the hosts (`place_native_on_edge`, which moves nothing to a host), so a background app, which draws no
     /// frames, parks its host. Headless it does nothing (`on_focused`).
@@ -110,17 +110,18 @@ pub(crate) fn foreground_window() -> Foreground {
 #[cfg(windows)]
 fn foreground_of(hwnd: u64) -> Foreground {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOTOWNER};
-    // SAFETY: a plain Win32 call on a handle that may have gone (it then returns null, and `foreground_edge` reads that as
-    // no change).
+    // SAFETY: a plain Win32 call on a handle that may have gone (it then returns null, and `foreground_edge` reads that
+    // as no change).
     let root_owner = if hwnd == 0 { 0 } else { unsafe { GetAncestor(hwnd as _, GA_ROOTOWNER) as u64 } };
     Foreground { hwnd, root_owner }
 }
 
 /// Whether a click at screen point `point` that is about to activate the app window `app` belongs to the host in front:
-/// the foreground is a window the app owns and the point is on its visible part (its window rect, less the holes its region cuts for app
-/// popups). Only a click-through host passes such a click to the app, which forwards it to the page; activating the app
-/// would take the foreground from the host mid-click and split the next keys between them (PARKED, gate native's lost
-/// keys). The frame subclass answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` when this holds.
+/// the foreground is a window the app owns and the point is on its visible part (its window rect, less the holes its
+/// region cuts for app popups). Only a click-through host passes such a click to the app, which forwards it to the
+/// page; activating the app would take the foreground from the host mid-click and split the next keys between them
+/// (PARKED, gate native's lost keys). The frame subclass answers `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` when this
+/// holds.
 #[cfg(windows)]
 pub(crate) fn click_stays_with_host(app: u64, point: (i32, i32)) -> bool {
     use windows_sys::Win32::{

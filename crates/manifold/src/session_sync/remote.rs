@@ -13,12 +13,11 @@ impl App {
     /// in place, but only in the fields where the store differs from what
     /// the mirror shows (`mirror_remote`, which takes them), so an unsaved local
     /// value in another field survives (it is held, and keeps the mirror's value):
-    /// - a tab's url change navigates, unless a local url edit is pending
-    ///   (it wins);
-    /// - an engine change is the mirror's; a live tab swaps to it, unless a
-    ///   local engine edit is pending or a swap is in flight (they win);
-    /// - a jar change is the mirror's alone: `apply_remote`'s
-    ///   `sweep_jar_switches` then switches the live tabs it moved.
+    /// - a tab's url change navigates, unless a local url edit is pending (it wins);
+    /// - an engine change is the mirror's; a live tab swaps to it, unless a local engine edit is pending or a swap is
+    ///   in flight (they win);
+    /// - a jar change is the mirror's alone: `apply_remote`'s `sweep_jar_switches` then switches the live tabs it
+    ///   moved.
     ///
     /// A node or jar whose delete is pending (`queue_delete`) was closed here
     /// and the save deletes it: another replica's edit to it is dropped
@@ -402,7 +401,8 @@ impl App {
         self.end_content_pass(pass);
         self.collapse_toasts_since(toasts);
         // Two Defaults arriving from replicas' concurrent first launches converge, and a remote delete of the Default
-        // is repaired. Only once this replica has had a Default, so a sync test that never made one gets no surprise card.
+        // is repaired. Only once this replica has had a Default, so a sync test that never made one gets no surprise
+        // card.
         if had_default && self.ensure_default_jar() {
             self.save_session();
         }

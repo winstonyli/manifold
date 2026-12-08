@@ -82,7 +82,8 @@ fn is_false(b: &bool) -> bool {
 /// A level's view as it was left (`LocalState::levels`, `App::level_views`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct LevelView {
-    /// The camera rect `[min x, min y, max x, max y]`; `None` once a non-finite one was dropped (`LocalState::finite`).
+    /// The camera rect `[min x, min y, max x, max y]`; `None` once a non-finite one was dropped
+    /// (`LocalState::finite`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<[f32; 4]>,
     /// Collapse Groups: this level's group cards hide their member-thumbnail grid (`card/group_body.rs`).

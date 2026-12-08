@@ -367,13 +367,13 @@ impl App {
     }
 
     /// What releasing the free end of link `retarget.link` at `end` does, its other end staying on `fixed`:
-    /// - the link gone or no longer holding `fixed` at that end, a release not over the canvas
-    ///   (`DragEnd::Abandoned`), or one on the end's own card: `Cancelled`, the link untouched, silently;
-    /// - empty canvas, or a card `check_connect` says is already joined to `fixed` (`ConnectError::Exists`):
-    ///   `Deleted`, the link goes as a click on it would;
+    /// - the link gone or no longer holding `fixed` at that end, a release not over the canvas (`DragEnd::Abandoned`),
+    ///   or one on the end's own card: `Cancelled`, the link untouched, silently;
+    /// - empty canvas, or a card `check_connect` says is already joined to `fixed` (`ConnectError::Exists`): `Deleted`,
+    ///   the link goes as a click on it would;
     /// - the fixed end's own card, or a card `check_connect` refuses for any other reason: `Refused`, link kept;
-    /// - otherwise `Retargeted`: the free end moves there by rewriting that one field, so the Link node keeps its
-    ///   id, other end and direction.
+    /// - otherwise `Retargeted`: the free end moves there by rewriting that one field, so the Link node keeps its id,
+    ///   other end and direction.
     fn retarget_outcome(&self, retarget: &LinkRetarget, fixed: NodeId, end: &DragEnd) -> RetargetOutcome {
         let link_is_live = self.doc.mirror.is_link(retarget.link);
         let (from, to) = self.doc.mirror.link_ends(retarget.link);

@@ -5,12 +5,12 @@
 //! recorded outlives it:
 //!
 //! - `manifold`: the instance is force-killed; its own job must take the host and the host's subprocesses
-//!   (msedgewebview2, CEF renderer and GPU processes) with it. The host's own job cannot fail this case alone: manifold's
-//!   job already ends a direct child, and Windows ends whatever sat in that child's tree.
+//!   (msedgewebview2, CEF renderer and GPU processes) with it. The host's own job cannot fail this case alone:
+//!   manifold's job already ends a direct child, and Windows ends whatever sat in that child's tree.
 //! - `host`: only the host is force-killed and manifold stays up; its subprocesses can only die through the host's own
 //!   job (`Job::assign_self`). A WebView2 host has no job of its own (its folder's browser serves every host on the
-//!   folder, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so there the instance is killed next
-//!   and its job must end the browser (`owner`).
+//!   folder, plan `docs/superpowers/plans/2026-12-04-page-asks-phase1.md` D9), so there the instance is killed next and
+//!   its job must end the browser (`owner`).
 //!
 //! WebView2 runs each case twice (`sites`): with the instance holding its site-data lock (saved jars, per-jar
 //! folders) and with the stage holding it first (`-unsaved`: every tab InPrivate, on the app's one InPrivate folder).

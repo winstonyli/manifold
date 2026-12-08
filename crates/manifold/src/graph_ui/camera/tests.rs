@@ -342,8 +342,8 @@ fn a_change_of_height_keeps_the_centred_fit() {
     assert_eq!(camera.rect, egui::Rect::from_center_size(egui::pos2(250.0, 0.0), egui::vec2(1000.0, 800.0)));
 }
 
-/// A zoom asked for while an ease runs holds once the ease is over, at the ease's target: the ease does not write its old
-/// target back over it (`trail`'s `GRAPHZOOM 100` came during the strip's pan and was lost, 2026-11-13).
+/// A zoom asked for while an ease runs holds once the ease is over, at the ease's target: the ease does not write its
+/// old target back over it (`trail`'s `GRAPHZOOM 100` came during the strip's pan and was lost, 2026-11-13).
 #[test]
 fn a_zoom_during_an_ease_holds() {
     let mut app = App::default();

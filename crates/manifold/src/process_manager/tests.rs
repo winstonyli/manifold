@@ -224,7 +224,8 @@ fn frame(n: u32) -> ViewToHost {
     ViewToHost::FrameReady { generation: 1, width: n, height: 1, damage: None, pixels: None }
 }
 
-/// Frames never wait in the events channel (they take the newest-wins `frame` slot instead): a burst of them ahead of a message leaves the message first.
+/// Frames never wait in the events channel (they take the newest-wins `frame` slot instead): a burst of them ahead of a
+/// message leaves the message first.
 #[test]
 fn frames_never_queue_on_the_events_channel() {
     let (rx, frame, wakes) = reader_fed(HostRuntime::Native, |stream| {
@@ -760,8 +761,8 @@ fn the_dev_folder_is_searched_four_parents_up_and_no_further() {
 }
 
 /// A build that pins its hosts (a release) never runs a host from a dev build folder: any user can create a folder in a
-/// drive root, so a walk up from a release's folder could reach a host nobody pinned, and a host in place skips the hash
-/// check. A host beside `manifold.exe` still runs in place.
+/// drive root, so a walk up from a release's folder could reach a host nobody pinned, and a host in place skips the
+/// hash check. A host beside `manifold.exe` still runs in place.
 #[test]
 fn a_pinned_build_runs_no_host_from_a_dev_folder() {
     let root = crate::store::testutil::temp_dir("host-pinned");
@@ -1298,7 +1299,8 @@ fn sends_to_a_view_that_stopped_reading_never_block() {
     }
     let start = std::time::Instant::now();
     drop(tab);
-    // `fake_fed` has no child process, so `Drop` returns before its stuck-tab rule: this only bounds the rest of `Drop`.
+    // `fake_fed` has no child process, so `Drop` returns before its stuck-tab rule: this only bounds the rest of
+    // `Drop`.
     assert!(start.elapsed() < Duration::from_secs(1), "dropping a stuck tab does not block");
 }
 

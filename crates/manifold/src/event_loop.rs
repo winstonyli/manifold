@@ -165,8 +165,8 @@ impl ApplicationHandler<UserEvent> for App {
     /// A clean exit (a window close, or headless `QUIT`): a window geometry
     /// change still waiting (`flush_pending_settings`), every host ended at
     /// once and its reaper joined with its last cookies (`end_all_hosts`,
-    /// `HOST_EXIT_WAIT` at most), the jars and the store's last save and close, then everything tied to the window, while the event
-    /// loop still exists. `run_app` drops the event loop (on Wayland, its
+    /// `HOST_EXIT_WAIT` at most), the jars and the store's last save and close, then everything tied to the window,
+    /// while the event loop still exists. `run_app` drops the event loop (on Wayland, its
     /// display connection) before `main` drops `App`, and egui-winit's
     /// clipboard worker releases its Wayland objects on that connection when
     /// dropped: dropped after it, it crashed with SIGSEGV on every quit under

@@ -258,7 +258,8 @@ fn main() {
             let _ = control.send(&ViewToHost::JsonBody { body });
         }
 
-        // Polled each tick for the shown view: a switch of the shown view, or a load, changes it without a callback here.
+        // Polled each tick for the shown view: a switch of the shown view, or a load, changes it without a callback
+        // here.
         if let Some(m) = cursor_report(&mut last_cursor, page_cursor(webview.cursor())) {
             let _ = control.send(&m);
         }

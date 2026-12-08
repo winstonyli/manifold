@@ -163,7 +163,8 @@ impl Waiters {
     }
 }
 
-/// The headless debug channel's pending work (`App::debug`): synthetic input, deferred quits and the capture/idle waiters.
+/// The headless debug channel's pending work (`App::debug`): synthetic input, deferred quits and the capture/idle
+/// waiters.
 #[derive(Default)]
 pub(crate) struct HeadlessDebug {
     /// Key events from headless `ENTER`/`ESCAPE`/`ARROWDOWN`/`ARROWUP`,
@@ -188,8 +189,8 @@ pub(crate) struct HeadlessDebug {
     /// a screenshot on a stalled surface might never land).
     pub(crate) quit_after_redraws: Option<u8>,
     /// How far the next frame moves the headless clock (`frame_time`), when the debug commands asked for it
-    /// (`App::ask_frame`, `App::draw_asked_frame`, plus what a `SLEEP` slept); `None` holds it, for a frame an engine or
-    /// the OS caused.
+    /// (`App::ask_frame`, `App::draw_asked_frame`, plus what a `SLEEP` slept); `None` holds it, for a frame an engine
+    /// or the OS caused.
     pub(crate) clock_step: Option<f64>,
     /// Set by a headless `SCREENSHOT` command; consumed on the next
     /// `RedrawRequested` and passed into `gpu::GpuState::render` (`render_frame`).

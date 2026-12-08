@@ -1,5 +1,5 @@
-//! The write queue (`PendingWrites`: what local edits owe the store), `build_ops` that turns it into ops, and `save_session`
-//! and its aftermath, which commit it.
+//! The write queue (`PendingWrites`: what local edits owe the store), `build_ops` that turns it into ops, and
+//! `save_session` and its aftermath, which commit it.
 
 use super::*;
 
@@ -356,10 +356,10 @@ impl App {
     /// tab's spawn started with (`spawning`, for one not shown yet). A tab's url is the shared one, not the live one
     /// its payload holds; its engine is the one a swap in progress already shows as its target
     /// (`start_swap_to`); a file card's path is the stored one, not the one its payload resolved here.
-    /// Its type is the mirror's string (`Mirror::ty`, the one source of a node's type), kept as written. `None` for an in-progress download
-    /// (it can't resume, so it isn't created until it completes), for a node with no type yet, and for an id that is
-    /// none of these. A type this build doesn't know is snapshotted with its string and the generic fields
-    /// (`Kind::fields`).
+    /// Its type is the mirror's string (`Mirror::ty`, the one source of a node's type), kept as written. `None` for an
+    /// in-progress download (it can't resume, so it isn't created until it completes), for a node with no type yet,
+    /// and for an id that is none of these. A type this build doesn't know is snapshotted with its string and the
+    /// generic fields (`Kind::fields`).
     pub(crate) fn snapshot(&self, id: NodeId) -> Option<Snapshot> {
         if self.nodes.contains_key(&id) {
             if self.is_running_download(id) {

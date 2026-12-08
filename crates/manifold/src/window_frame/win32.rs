@@ -38,9 +38,9 @@ const SUBCLASS_ID: usize = 1;
 static MAX_HOVERED: AtomicBool = AtomicBool::new(false);
 /// A press landed on the maximize button and has not been released or left yet.
 static MAX_PRESSED: AtomicBool = AtomicBool::new(false);
-/// The screen point of the last `WM_NCHITTEST`, packed (`x` high, `y` low), for `WM_MOUSEACTIVATE`: the system hit-tests
-/// a click at its own point just before asking whether it activates, while the cursor may have moved on since (the
-/// gate's injected click puts it back at once, so `GetCursorPos` reads the old place).
+/// The screen point of the last `WM_NCHITTEST`, packed (`x` high, `y` low), for `WM_MOUSEACTIVATE`: the system
+/// hit-tests a click at its own point just before asking whether it activates, while the cursor may have moved on since
+/// (the gate's injected click puts it back at once, so `GetCursorPos` reads the old place).
 static LAST_HIT: AtomicU64 = AtomicU64::new(0);
 /// Windows accepted `install`'s `DWMWA_BORDER_COLOR` = `DWMWA_COLOR_NONE` (false before `install`, and on Windows 10,
 /// which lacks the attribute).

@@ -6,8 +6,8 @@
 //! - `drag`: a press on a caption-band point clear of every control, moved by (+120, +80), moves the window by that.
 //! - `edge-resize`: a press just inside the right edge, moved by +120, widens the window by that.
 //! - `switch-away`: with another window (`charmap.exe`) given the foreground the app reports inactive (`app_active`,
-//!   which the caption draws from); given the foreground back, the app or its host is in front, the app reports
-//!   active, and the page is still lifted in its pane.
+//!   which the caption draws from); given the foreground back, the app or its host is in front, the app reports active,
+//!   and the page is still lifted in its pane.
 //!
 //! Not here: Win+arrows, Alt+Tab and the snap-layouts flyout are handled by the shell (Explorer), which does not run on
 //! the desktop the gate creates, so they stay checks by hand (run `2026-11-29-decorations-x1-gate-native`: Win+Up did

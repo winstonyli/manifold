@@ -206,8 +206,8 @@ pub enum Trust {
     Own,
     /// Anything else (Import Session/Group, `--import`): a `path` of any kind
     /// is dropped (a Download's would point "Show in folder" anywhere; a file
-    /// card's would make restore open a UNC share the file's author chose), and a `jar` is kept only when it names a node in the same file
-    /// (an export re-imported on its source machine must not re-link tabs to
+    /// card's would make restore open a UNC share the file's author chose), and a `jar` is kept only when it names a
+    /// node in the same file (an export re-imported on its source machine must not re-link tabs to
     /// that machine's logins); so are a link's `from` and `to` (it must not
     /// join the file's cards to this session's).
     Foreign,

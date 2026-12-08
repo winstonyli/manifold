@@ -130,8 +130,8 @@ impl NodeMenu {
 pub(crate) struct MenuPopups {
     /// The right-click context menu of a node's card -- one for every kind, so at most one menu is ever open by
     /// construction (`NodeMenu`). Right-click is otherwise the rectangle-select gesture over the graph panel (see that
-    /// gesture's own doc comment on `handle_rect_select`); a press landing on any card opens this instead of starting a
-    /// marquee. Drawn by `App::build_node_menu`, which dispatches on the node's kind.
+    /// gesture's own doc comment on `handle_rect_select`); a press landing on any card opens this instead of starting
+    /// a marquee. Drawn by `App::build_node_menu`, which dispatches on the node's kind.
     pub(crate) node_menu: NodeMenu,
     /// The right-click menu of a trail strip page: its virtual card id and the screen point (`App::build_trail_menu`,
     /// which closes it when its page is gone).
@@ -235,7 +235,8 @@ impl App {
 mod tests {
     use super::*;
 
-    /// The shortcut reference owns the keyboard like a popup: the page behind must not act on the Escape that closes it.
+    /// The shortcut reference owns the keyboard like a popup: the page behind must not act on the Escape that closes
+    /// it.
     #[test]
     fn the_shortcuts_help_owns_the_keyboard() {
         let mut app = App::default();

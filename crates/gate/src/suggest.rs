@@ -1,5 +1,5 @@
-//! The smoke test's local suggestions endpoint: what the old `scripts/probe_server.py` answered on `GET /ac/?q=X` (the only
-//! route `scripts/headless-smoke-test.sh` uses), as a `std::net` server on an ephemeral port. The app reaches it
+//! The smoke test's local suggestions endpoint: what the old `scripts/probe_server.py` answered on `GET /ac/?q=X` (the
+//! only route `scripts/headless-smoke-test.sh` uses), as a `std::net` server on an ephemeral port. The app reaches it
 //! through `MANIFOLD_SUGGESTIONS_URL` (crates/manifold/src/suggestions.rs), so the address-bar checks need no
 //! network. The body is DuckDuckGo's `type=list` shape: `[q, [q one, q two, q three]]`.
 //!
@@ -86,7 +86,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// Listens on `127.0.0.1` (or `SITE_HOST`) with an ephemeral port and answers each connection on a thread of its own.
+    /// Listens on `127.0.0.1` (or `SITE_HOST`) with an ephemeral port and answers each connection on a thread of its
+    /// own.
     pub fn start() -> io::Result<Server> {
         let http = http::Server::start(Arc::new(respond))?;
         Ok(Server { http })

@@ -110,7 +110,8 @@ impl Corpus for AppCorpus<'_> {
             .filter(|&&id| Some(id) != self.exclude)
             .filter_map(|&id| {
                 let (label, url) = (app.listed_tab_label(id)?, app.listed_tab_url(id)?);
-                let jar = app.effective_jar(id).map(|(jar, _)| app.doc.mirror.name(jar).to_owned()); // name rule: stored
+                let jar = app.effective_jar(id).map(|(jar, _)| app.doc.mirror.name(jar).to_owned()); // name rule:
+                                                                                                     // stored
                 Some(CardInfo { id, label, url, jar, labels: app.label_names(id), closed: false })
             })
             .collect()
@@ -173,8 +174,8 @@ impl App {
         ids.into_iter().zip(qualifiers).filter_map(|(id, q)| Some((id, q?))).collect()
     }
 
-    /// Whether `text` matches card `id`: its title, url, file name or text, its stored name, or the page text the index holds. The one test the
-    /// Graph view dims by, over every node and uncapped (the dropdown's rows are capped).
+    /// Whether `text` matches card `id`: its title, url, file name or text, its stored name, or the page text the index
+    /// holds. The one test the Graph view dims by, over every node and uncapped (the dropdown's rows are capped).
     pub(crate) fn node_matches(&self, text: &str, id: NodeId) -> bool {
         let Some(node) = self.nodes.get(&id) else { return false };
         let labels = self.label_names(id);
@@ -183,7 +184,8 @@ impl App {
             return false;
         }
         let mut needles = crate::card::card_filter_text(&node.runtime, self.own_text(id));
-        needles.push(self.doc.mirror.name(id)); // name rule: the filter matches the stored text (a rename; a group is matched twice)
+        needles.push(self.doc.mirror.name(id)); // name rule: the filter matches the stored text (a rename; a group is
+                                                // matched twice)
         needles.extend(labels.iter().map(String::as_str));
         crate::text::filter_matches(&plain, &needles) || self.search.hits(&plain).set.contains(&id)
     }

@@ -359,7 +359,8 @@ impl App {
                         text.draw(overlay_painter, project(text.center));
                     }));
                 }
-                // Below `MIN_LABEL_CARD_SCREEN_WIDTH` (`label_fits`) the label would be a sliver; the icon alone remains.
+                // Below `MIN_LABEL_CARD_SCREEN_WIDTH` (`label_fits`) the label would be a sliver; the icon alone
+                // remains.
                 if show_text {
                     let label_font = egui::FontId::proportional(14.0);
                     // Screen width left for the label: the strip's, less the 16px left offset and some room on

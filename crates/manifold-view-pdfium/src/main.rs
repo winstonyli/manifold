@@ -1,6 +1,6 @@
 //! One-shot PDF view: `manifold-view-pdfium <path>` renders the first page and writes one frame to stdout
-//! (`manifold_view_protocol::render`). A failure prints one line on stderr and exits 1; a PDFium crash is the process dying,
-//! which the app reports as a crashed renderer instead of dying itself.
+//! (`manifold_view_protocol::render`). A failure prints one line on stderr and exits 1; a PDFium crash is the process
+//! dying, which the app reports as a crashed renderer instead of dying itself.
 
 use manifold_view_protocol::render::{write_frame, Frame};
 use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};

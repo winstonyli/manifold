@@ -1,8 +1,9 @@
 use crate::store::model::NodeId;
 use std::collections::{HashMap, HashSet};
-/// The present mode asked for: `Immediate` shows a frame without queueing it behind a vsync (key to screen 33 ms against
-/// 100 for `Fifo`, `docs/devlog.md` "View latency, measured"); the event loop then caps its own frame rate (`GpuState::present_blocks`).
-/// The surface falls back to `Fifo`, which every backend supports, when it lacks the mode.
+/// The present mode asked for: `Immediate` shows a frame without queueing it behind a vsync (key to screen 33 ms
+/// against 100 for `Fifo`, `docs/devlog.md` "View latency, measured"); the event loop then caps its own frame rate
+/// (`GpuState::present_blocks`). The surface falls back to `Fifo`, which every backend supports, when it lacks the
+/// mode.
 const PREFERRED_PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::Immediate;
 
 use std::sync::Arc;
@@ -388,7 +389,8 @@ impl GpuState {
             present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
-            // One frame queued, not two: key-to-screen measured 99-100 ms against 100 or 116 ms (scripts/keylat.ps1, README).
+            // One frame queued, not two: key-to-screen measured 99-100 ms against 100 or 116 ms (scripts/keylat.ps1,
+            // README).
             desired_maximum_frame_latency: 1,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
@@ -530,9 +532,10 @@ impl GpuState {
     /// Re-uploads a live tab frame plus its graph-view thumbnail.
     ///
     /// **Reuses last frame's GPU texture in place (`queue.write_texture`) whenever this frame's size and format match
-    /// it**: allocating a texture per uploaded frame was the dominant per-frame cost of a live tab (a resize is the only
-    /// thing that changes dimensions). The main frame's `bind_group` is recreated only alongside a new texture; the
-    /// thumbnail's `egui_id` is re-pointed at a replacement texture, so callers holding it never see it change.
+    /// it**: allocating a texture per uploaded frame was the dominant per-frame cost of a live tab (a resize is the
+    /// only thing that changes dimensions). The main frame's `bind_group` is recreated only alongside a new
+    /// texture; the thumbnail's `egui_id` is re-pointed at a replacement texture, so callers holding it never see
+    /// it change.
     ///
     /// `rows` is the band of rows that changed since the previous upload (`None`: all of them). Only a texture that
     /// exists, is not `stale` and keeps its size takes just that band.
@@ -651,14 +654,14 @@ impl GpuState {
     /// Downsamples `tab_id`'s already-uploaded main frame texture directly into its thumbnail texture via a render
     /// pass (`fs_downsample` in `SHADER`), with no pixel download to the CPU.
     ///
-    /// - **sRGB.** The main texture is `Bgra8UnormSrgb`/`Rgba8UnormSrgb` (see `upload_frame`'s doc on `format`),
-    ///   and sampling an sRGB texture linearizes the color. Writing that into the thumbnail's plain (non-sRGB)
-    ///   `Rgba8Unorm` target would store linear-light bytes where gamma-encoded ones belong. So the pass samples
-    ///   through a *reinterpreting* view in the non-sRGB counterpart format (`Bgra8Unorm`/`Rgba8Unorm`, via
+    /// - **sRGB.** The main texture is `Bgra8UnormSrgb`/`Rgba8UnormSrgb` (see `upload_frame`'s doc on `format`), and
+    ///   sampling an sRGB texture linearizes the color. Writing that into the thumbnail's plain (non-sRGB) `Rgba8Unorm`
+    ///   target would store linear-light bytes where gamma-encoded ones belong. So the pass samples through a
+    ///   *reinterpreting* view in the non-sRGB counterpart format (`Bgra8Unorm`/`Rgba8Unorm`, via
     ///   `non_srgb_view_format`), which returns the stored bytes unconverted. That needs the main texture's
     ///   `view_formats` to declare the counterpart at creation time (see `upload_frame`).
-    /// - **BGRA vs RGBA.** Not handled here: `textureSample` returns `(r,g,b,a)` order whatever the bound
-    ///   texture's channel layout, so no byte swap is needed.
+    /// - **BGRA vs RGBA.** Not handled here: `textureSample` returns `(r,g,b,a)` order whatever the bound texture's
+    ///   channel layout, so no byte swap is needed.
     ///
     /// Skipping sRGB decoding (rather than decoding, then re-encoding) leaves the thumbnail very slightly washed
     /// out compared to the live content pipeline. That gap is accepted.

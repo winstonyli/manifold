@@ -91,7 +91,8 @@ impl App {
             .show(ui.ctx(), |ui| {
                 bar_frame(ui).inner_margin(egui::Margin::symmetric(4, 3)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        // Joined like the toolbar's chips: the buttons touch, and the bar's own padding is the only gap.
+                        // Joined like the toolbar's chips: the buttons touch, and the bar's own padding is the only
+                        // gap.
                         ui.spacing_mut().item_spacing.x = 0.0;
                         // The toolbar's button size: the app-wide padding makes a button 32 px tall, so the 26 px
                         // count slot sat 3 px above the buttons' centre line.

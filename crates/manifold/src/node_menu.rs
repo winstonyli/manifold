@@ -62,7 +62,8 @@ pub(crate) enum NodeAction {
     /// Delete for a file card, "Remove from List" for a download, Close
     /// for a tab, "Close Group and Contents" for a group.
     Delete,
-    /// A tab's or group's jar row: draw its `jar` edge to that jar, or (`None`, "Inherit") clear it (`App::set_jar_edge`).
+    /// A tab's or group's jar row: draw its `jar` edge to that jar, or (`None`, "Inherit") clear it
+    /// (`App::set_jar_edge`).
     SetJar(Option<NodeId>),
     /// "New Jar...": swaps the tab menu's items for a name field (`App::naming_jar`); the menu stays open.
     StartNewJar,

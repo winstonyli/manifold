@@ -13,8 +13,8 @@ impl App {
         self.toasts.save_toast_queue.push_back(message);
     }
 
-    /// A spawn-failure toast: held a moment so failures with one cause (engine and `error`) read as one message, counted
-    /// by distinct intent (`url`, engine, `group`; `failure_toasts`).
+    /// A spawn-failure toast: held a moment so failures with one cause (engine and `error`) read as one message,
+    /// counted by distinct intent (`url`, engine, `group`; `failure_toasts`).
     pub(crate) fn queue_failure_toast(
         &mut self,
         kind: ViewKind,
@@ -45,8 +45,8 @@ impl App {
     /// `TOAST_FADE_IN` and out over its last `TOAST_FADE_OUT` rather than
     /// popping on and cutting off instantly -- driven directly off the frame time
     /// since it was first drawn (`frame_time`), not `ctx.animate_bool` -- unlike the toggle-bool dropdown popups,
-    /// this already has a lifetime to derive opacity from directly. Despite the field's own name, the message is the caller's
-    /// full text, so it also carries unrelated short-lived messages
+    /// this already has a lifetime to derive opacity from directly. Despite the field's own name, the message is the
+    /// caller's full text, so it also carries unrelated short-lived messages
     /// (e.g. a crash/respawn notice, see `ViewToHost` handling below).
     fn build_save_toast(&mut self, ui: &mut egui::Ui) {
         const TOAST_FADE_IN: std::time::Duration = std::time::Duration::from_millis(150);

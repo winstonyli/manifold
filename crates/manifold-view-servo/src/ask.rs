@@ -74,7 +74,8 @@ pub(crate) fn flatten(options: &[SelectElementOptionOrOptgroup]) -> (Vec<SelectI
     out.into_iter().unzip()
 }
 
-/// The ask and handle for a select (a multiple select reports only its first selected option). The rect is the element's `position()` as is: device pixels are the surface's.
+/// The ask and handle for a select (a multiple select reports only its first selected option). The rect is the
+/// element's `position()` as is: device pixels are the surface's.
 pub(crate) fn select_ask(select: SelectElement) -> (ServoAsk, Ask) {
     let (items, ids) = flatten(select.options());
     let selected = select.selected_options().first().and_then(|id| ids.iter().position(|i| *i == Some(*id)));
@@ -134,7 +135,8 @@ pub(crate) fn held_until(url_pending: bool, at: Instant, now: Instant) -> Option
 /// Moves a shown view's queued events into the table, in order. While `url_pending` (`LoadState::url_pending`) a
 /// dialog, and everything after it, waits (`held_until`): the app titles a dialog with the tab's url when it arrives
 /// and the loop sends the url first, so a new page's inline dialog does not name the page it left. Returns when the
-/// held dialog stops waiting, `None` when nothing is held. A dialog let go by the cap, the url still pending, is logged.
+/// held dialog stops waiting, `None` when nothing is held. A dialog let go by the cap, the url still pending, is
+/// logged.
 pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks, url_pending: bool) -> Option<Instant> {
     while let Some(event) = queue.pop_front() {
         match event {

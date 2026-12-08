@@ -1,8 +1,8 @@
 //! `gate labels`: labels end to end in a headless instance. Two notes carry one raw `color` from an old session, which
 //! is ignored (a card has no colour of its own). Two topic notes accept a suggestion as a label
-//! (`ACCEPTSUGGESTIONLABEL`), a second label goes on two selected notes (`SELECTCARDS`, `LABELSELECTED`), which show the card pane (`right_panel`), one undo
-//! clears it, deleting a label and undoing that brings it back, and after a restart the labels are still there. No page loads, so no engine is needed. Build first:
-//! `cargo build -p manifold`.
+//! (`ACCEPTSUGGESTIONLABEL`), a second label goes on two selected notes (`SELECTCARDS`, `LABELSELECTED`), which show
+//! the card pane (`right_panel`), one undo clears it, deleting a label and undoing that brings it back, and after a
+//! restart the labels are still there. No page loads, so no engine is needed. Build first: `cargo build -p manifold`.
 
 use std::io;
 

@@ -1,7 +1,7 @@
-//! `gate jar` runs on a jar generation's persistent folder (specs 2026-12-04 and 2026-12-06): `reopen`, `restore`, `sleepls`,
-//! `renew` and `clear` run on the engine `VIEWS` names (`probes::engine`, WebView2 by default, CEF in `jar-cef`) and
-//! look under `site-data/<engine>`; `synced`, `second`, `privatetwo` and the explicit-only `respawn50` and `memory` are
-//! WebView2's own (seating is engine-independent). The module doc of `jar.rs` lists what each checks.
+//! `gate jar` runs on a jar generation's persistent folder (specs 2026-12-04 and 2026-12-06): `reopen`, `restore`,
+//! `sleepls`, `renew` and `clear` run on the engine `VIEWS` names (`probes::engine`, WebView2 by default, CEF in
+//! `jar-cef`) and look under `site-data/<engine>`; `synced`, `second`, `privatetwo` and the explicit-only `respawn50`
+//! and `memory` are WebView2's own (seating is engine-independent). The module doc of `jar.rs` lists what each checks.
 
 use std::time::Instant;
 
@@ -40,10 +40,10 @@ impl Probe {
     }
 
     /// Reopens the newest closed tab, `id` (REOPENTAB, once Recently Closed lists it: a close reaches the document a
-    /// frame later, and a reopen before that finds nothing), and opens it: with `next`, by NEXTTAB from the focused tab in
-    /// Tab view; otherwise by a double-click on its card (a reopened card is not focused, and may come back asleep).
-    /// Then returns what its `/ls` page reports for `key` (`read_ls`). Reports are counted from before the reopen, so
-    /// one from a tab that came back live counts too.
+    /// frame later, and a reopen before that finds nothing), and opens it: with `next`, by NEXTTAB from the focused tab
+    /// in Tab view; otherwise by a double-click on its card (a reopened card is not focused, and may come back
+    /// asleep). Then returns what its `/ls` page reports for `key` (`read_ls`). Reports are counted from before the
+    /// reopen, so one from a tab that came back live counts too.
     fn reopen_read(&self, inst: &mut Instance, id: &str, key: &str, next: bool) -> io::Result<(String, bool)> {
         let before = self.ls_reports(key).len();
         let listed =
@@ -146,8 +146,9 @@ impl Probe {
 
     /// `restore`: a real restart whose only source of the sign-in is the jar file. A tab signs in and is left on
     /// `/whoami?r0`; after QUIT the default jar's folders are deleted, and the app started again on the same profile
-    /// restores the tab, which must ask `/whoami?r0` signed in (the first host's seed). Then two NEWTABs sent back to back
-    /// must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`jar: seed Join`).
+    /// restores the tab, which must ask `/whoami?r0` signed in (the first host's seed). Then two NEWTABs sent back to
+    /// back must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`jar: seed
+    /// Join`).
     pub(super) fn restore(&self) -> io::Result<()> {
         self.rm_jars();
         self.run("restore-login", &probes::engine(), "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;
@@ -274,9 +275,9 @@ impl Probe {
         Ok(())
     }
 
-    /// `renew`: a tab signs in with a `SameSite=None` session cookie, as an identity provider sets one, then loads a page
-    /// of a second local site (`jar2.localhost`) that renews in a hidden iframe on the first (`/rp`); the iframe's
-    /// `/renew` request must carry the cookie (InPrivate blocked it: spec "Silent renew").
+    /// `renew`: a tab signs in with a `SameSite=None` session cookie, as an identity provider sets one, then loads a
+    /// page of a second local site (`jar2.localhost`) that renews in a hidden iframe on the first (`/rp`); the
+    /// iframe's `/renew` request must carry the cookie (InPrivate blocked it: spec "Silent renew").
     pub(super) fn renew(&self) -> io::Result<()> {
         self.rm_jars();
         let port = self.base.rsplit(':').next().unwrap_or_default();
@@ -294,10 +295,10 @@ impl Probe {
         Ok(())
     }
 
-    /// `clear`: tabs A and B of the default jar are signed in (they share its folder) and B stores `c = 1`. A closes and
-    /// CLEARJAR follows at once. B, out of sight, switches to the new generation (it sleeps, and wakes into it): opened,
-    /// its `/ls?c` report must be signed out and read `none`. The jar file must lose its sid by the next pull, and the
-    /// old generation's folder must go once its hosts have ended (both polled with a deadline).
+    /// `clear`: tabs A and B of the default jar are signed in (they share its folder) and B stores `c = 1`. A closes
+    /// and CLEARJAR follows at once. B, out of sight, switches to the new generation (it sleeps, and wakes into
+    /// it): opened, its `/ls?c` report must be signed out and read `none`. The jar file must lose its sid by the
+    /// next pull, and the old generation's folder must go once its hosts have ended (both polled with a deadline).
     pub(super) fn clear(&self) -> io::Result<()> {
         self.rm_jars();
         let mut got = Default::default();
@@ -387,8 +388,8 @@ impl Probe {
     }
 
     /// `privatetwo`: two InPrivate WebView2 tabs (ephemeral jars) share the app's one InPrivate folder, so one browser
-    /// process, started by the first host. Once that host has closed and exited, the other tab must not have crashed and
-    /// must still load a page.
+    /// process, started by the first host. Once that host has closed and exited, the other tab must not have crashed
+    /// and must still load a page.
     pub(super) fn privatetwo(&self) -> io::Result<()> {
         self.rm_jars();
         let mut crashes = None;

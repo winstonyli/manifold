@@ -346,8 +346,8 @@ pub(crate) const SCRIM_TEXT_WEAK: egui::Color32 = egui::Color32::from_gray(190);
 /// The yellow entry of `TAG_COLOR_PALETTE`: the one hue that is far from both the blue accent and the red danger.
 pub(crate) const TAG_YELLOW: egui::Color32 = TAG_COLOR_PALETTE[2];
 
-/// A drag that a release would refuse (keeping what it holds): the theme's yellow tag color, a hue far from the accent (a valid drop) and the danger red (a deletion), so the outcomes differ by hue, not
-/// brightness.
+/// A drag that a release would refuse (keeping what it holds): the theme's yellow tag color, a hue far from the accent
+/// (a valid drop) and the danger red (a deletion), so the outcomes differ by hue, not brightness.
 pub(crate) fn refused_color(visuals: &egui::Visuals) -> egui::Color32 {
     tag_shown(TAG_YELLOW, visuals.dark_mode)
 }
@@ -566,8 +566,8 @@ pub(crate) fn apply_fonts(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
 }
 
-/// A dialog title or settings-section header — `bold_family()` at a size that reads as a real step up from body text, in
-/// the primary text color. Every such title in this app's chrome goes through this
+/// A dialog title or settings-section header — `bold_family()` at a size that reads as a real step up from body text,
+/// in the primary text color. Every such title in this app's chrome goes through this
 /// one helper rather than each popup separately picking a size/weight, so
 /// they stay visually identical to each other by construction.
 pub(crate) fn heading_text(visuals: &egui::Visuals, text: impl Into<String>) -> egui::RichText {

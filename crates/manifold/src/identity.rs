@@ -37,9 +37,9 @@ impl IdentityText {
     }
 }
 
-/// Draws `text` at `size` points centred on `at`. A single character (an icon glyph, a letter, a digit) is centred on its
-/// ink: egui's `CENTER_CENTER` centres the line box, which sits a descender's height too low for it. Longer text is a
-/// line and is centred on its line box, so it does not shift with the letters it happens to hold.
+/// Draws `text` at `size` points centred on `at`. A single character (an icon glyph, a letter, a digit) is centred on
+/// its ink: egui's `CENTER_CENTER` centres the line box, which sits a descender's height too low for it. Longer text is
+/// a line and is centred on its line box, so it does not shift with the letters it happens to hold.
 pub(crate) fn paint_centered(painter: &egui::Painter, at: egui::Pos2, text: &str, size: f32, color: egui::Color32) {
     let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(size), color);
     let mut chars = text.chars();
@@ -134,8 +134,8 @@ pub(crate) struct DrawnControl {
 }
 
 /// The named controls of the pass `ctx` just finished, from its accesskit tree `update`: a widget's name is the text
-/// of what it is `labelled_by`, else its own label (a button's text, a `NamedTip`), else its placeholder (a text field's
-/// hint, which egui gives accesskit only as that). A label is not a control (a list
+/// of what it is `labelled_by`, else its own label (a button's text, a `NamedTip`), else its placeholder (a text
+/// field's hint, which egui gives accesskit only as that). A label is not a control (a list
 /// row that is one says it is a button, `popups::list_row`), and a widget clipped away (scrolled out of its area) is
 /// left out. Frontmost layer first, in paint order within a layer.
 pub(crate) fn controls_in(ctx: &egui::Context, update: &egui::accesskit::TreeUpdate) -> Vec<DrawnControl> {
@@ -246,14 +246,15 @@ impl App {
         gpu?.favicon_id(&UrlParts::parse(url).origin()?)
     }
 
-    /// What `url` shows in its icon slot (`Identity::of_tab`), in a tab's card, the address bar and the trail strip alike.
+    /// What `url` shows in its icon slot (`Identity::of_tab`), in a tab's card, the address bar and the trail strip
+    /// alike.
     pub(crate) fn tab_identity(&self, url: &str, loading: bool, kind: ViewKind) -> Identity {
         Identity::of_tab(loading, self.favicon_texture(url), kind, url)
     }
 }
 
-/// The icon size in points: a header or the address bar (`ICON_SIZE`), and the smaller one for a title strip, a list row
-/// or the trail strip (`ICON_SIZE_SMALL`).
+/// The icon size in points: a header or the address bar (`ICON_SIZE`), and the smaller one for a title strip, a list
+/// row or the trail strip (`ICON_SIZE_SMALL`).
 pub(crate) const ICON_SIZE: f32 = 16.0;
 pub(crate) const ICON_SIZE_SMALL: f32 = 12.0;
 /// The gap between a row's icon and its text.
@@ -281,7 +282,8 @@ pub(crate) fn row_label(ui: &egui::Ui, label: &str, qualifier: Option<&str>, ins
     job.into()
 }
 
-/// Paints `identity` in the room `row_label` left at the left of a row's `rect`, `pad` points in (a button's padding, or `LIST_ROW_INSET`).
+/// Paints `identity` in the room `row_label` left at the left of a row's `rect`, `pad` points in (a button's padding,
+/// or `LIST_ROW_INSET`).
 pub(crate) fn paint_row_icon(ui: &egui::Ui, rect: egui::Rect, pad: f32, identity: Identity) {
     let center = egui::pos2(rect.left() + pad + ICON_SIZE_SMALL / 2.0, rect.center().y);
     if let Some(text) = identity.paint(ui, center, ICON_SIZE_SMALL, 1.0, ui.visuals().weak_text_color()) {

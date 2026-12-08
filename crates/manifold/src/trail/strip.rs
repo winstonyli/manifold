@@ -52,7 +52,8 @@ fn label_font() -> egui::FontId {
     egui::FontId::proportional(12.0)
 }
 
-/// Each page's size: its label's width plus the icon slot and insets, within `MIN_PAGE_WIDTH` and `cell.x`, at `cell.y` high.
+/// Each page's size: its label's width plus the icon slot and insets, within `MIN_PAGE_WIDTH` and `cell.x`, at `cell.y`
+/// high.
 pub(crate) fn page_sizes(ctx: &egui::Context, pages: &[TrailPage], cell: egui::Vec2) -> Vec<egui::Vec2> {
     pages
         .iter()
@@ -64,8 +65,8 @@ pub(crate) fn page_sizes(ctx: &egui::Context, pages: &[TrailPage], cell: egui::V
         .collect()
 }
 
-/// Every page's rect (`sizes[i]` is page `i`'s size), rebased so the strip's bounding box starts at the origin (a parent
-/// centres on its children, so the tree's first lane can sit above the root).
+/// Every page's rect (`sizes[i]` is page `i`'s size), rebased so the strip's bounding box starts at the origin (a
+/// parent centres on its children, so the tree's first lane can sit above the root).
 pub(crate) fn page_rects(pages: &[TrailPage], sizes: &[egui::Vec2], column_gap: f32, row_gap: f32) -> Vec<egui::Rect> {
     let nodes: Vec<TreeNode> = pages.iter().zip(sizes).map(|(p, &size)| TreeNode { parent: p.parent, size }).collect();
     let rects: Vec<egui::Rect> = tree_layout(&nodes, column_gap, row_gap)
@@ -78,10 +79,10 @@ pub(crate) fn page_rects(pages: &[TrailPage], sizes: &[egui::Vec2], column_gap: 
 }
 
 /// One page's body, under the same convention as every card: shapes are sized in screen points times `pass.inv_zoom`,
-/// and the label is queued on the overlay layer at its real screen size, cut with an ellipsis at the page's inner screen
-/// width and skipped (`labelled` false, or the page narrower than a card label may be) when the graph is zoomed out. The
-/// card loop already drew the frame and its border over the page, so only a hover fills it and the cursor's ring is
-/// drawn outside the page, clear of that border; the label is dimmed off the path.
+/// and the label is queued on the overlay layer at its real screen size, cut with an ellipsis at the page's inner
+/// screen width and skipped (`labelled` false, or the page narrower than a card label may be) when the graph is zoomed
+/// out. The card loop already drew the frame and its border over the page, so only a hover fills it and the cursor's
+/// ring is drawn outside the page, clear of that border; the label is dimmed off the path.
 pub(crate) fn paint_trail_page(
     painter: &egui::Painter,
     pass: &mut CardPass,

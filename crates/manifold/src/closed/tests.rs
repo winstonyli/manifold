@@ -277,7 +277,8 @@ fn a_reopen_concurrent_with_its_eviction_loses() {
     // B opens now, so it still sees notes[0] closed and has not seen A's 21st close.
     let mut b = store::journal::Journal::open(&path, store::model::ActorId(2)).unwrap();
     a.close_node(notes[MAX_CLOSED]); // A's 21st close evicts notes[0] ...
-    crate::session_sync::tests::remote_set(&mut b, notes[0], field::CLOSED, FieldValue::Replica(0)); // ... B's stale reopen.
+    crate::session_sync::tests::remote_set(&mut b, notes[0], field::CLOSED, FieldValue::Replica(0)); // ... B's stale
+                                                                                                     // reopen.
     assert!(a.save_session());
     assert!(a.doc.journal.as_ref().unwrap().doc().nodes[&notes[0]].deleted, "Delete wins");
     assert!(!a.nodes.contains_key(&notes[0]));

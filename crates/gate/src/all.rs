@@ -1,30 +1,32 @@
-//! `gate all LOG [full|light|ui]`: the pre-merge gate (was scripts/gate.sh), sequential so load from other sessions is the
-//! only thing that stretches it. A Git Bash fork costs seconds on this machine and the old script forked per stage for
-//! the clock, the log counts and the timing join; here only the stages and one PowerShell call for Defender are spawned.
+//! `gate all LOG [full|light|ui]`: the pre-merge gate (was scripts/gate.sh), sequential so load from other sessions is
+//! the only thing that stretches it. A Git Bash fork costs seconds on this machine and the old script forked per stage
+//! for the clock, the log counts and the timing join; here only the stages and one PowerShell call for Defender are
+//! spawned.
 //!
 //! What runs is the `STEPS` table below (add a stage there, nowhere else in this file); each step's `from` is the least
 //! mode that runs it.
 //! - `full` (default): `gate two` x3, then every step. For any change to sync, the store, the mirror, session
 //!   save/restore or the view hosts.
-//! - `light`: `two` once, and the steps from `light` up (`kill-check`, `jar` and `shots-aa` are `full` only). For UI code that writes the
-//!   store or reaches a view, and scripts. The repeats in `full` exist to catch flaky ordering in sync, which UI-only
-//!   changes cannot reach.
+//! - `light`: `two` once, and the steps from `light` up (`kill-check`, `jar` and `shots-aa` are `full` only). For UI
+//!   code that writes the store or reaches a view, and scripts. The repeats in `full` exist to catch flaky ordering in
+//!   sync, which UI-only changes cannot reach.
 //! - `ui`: `cargo test` of the five crates it names (`manifold`, `manifold-view-protocol`, `manifold-pages`,
-//!   `manifold-view-webview2`, `gate`; CI tests more, and the hook's clippy covers seven), then the steps marked `ui`. For
-//!   drawing, input and view-state modules that import no store, sync or network module (the list is in tier.rs), and docs.
+//!   `manifold-view-webview2`, `gate`; CI tests more, and the hook's clippy covers seven), then the steps marked `ui`.
+//!   For drawing, input and view-state modules that import no store, sync or network module (the list is in tier.rs),
+//!   and docs.
 //!
-//! `WITH_ENGINES="servo webkit cef"` adds an engine's steps to any mode; a step's `engine` field names which. `cef` needs
-//! the CEF host built (`gate sync-runtime-deps`; README "Engine setup for the gate"), `servo` the Servo host built in `target-servo` with
-//! its DLLs beside it (`gate sync-runtime-deps`; README "Building Servo on its own"), and `webkit` the WebKit host built
-//! in WSL plus `SITE_HOST=<ip>`, the WSL gateway as Windows sees it (`wsl.exe -d Ubuntu -- ip route`, the default
-//! route's `via`; README "WebKit under the gate"); without it the webkit steps fail. A listed host older than its sources
-//! stops the gate before it starts (`fresh::stale_host`).
+//! `WITH_ENGINES="servo webkit cef"` adds an engine's steps to any mode; a step's `engine` field names which. `cef`
+//! needs the CEF host built (`gate sync-runtime-deps`; README "Engine setup for the gate"), `servo` the Servo host
+//! built in `target-servo` with its DLLs beside it (`gate sync-runtime-deps`; README "Building Servo on its own"), and
+//! `webkit` the WebKit host built in WSL plus `SITE_HOST=<ip>`, the WSL gateway as Windows sees it (`wsl.exe -d Ubuntu
+//! -- ip route`, the default route's `via`; README "WebKit under the gate"); without it the webkit steps fail. A listed
+//! host older than its sources stops the gate before it starts (`fresh::stale_host`).
 //!
 //! Build first (`cargo build -j 8 -p manifold -p manifold-view-webview2 -p manifold-view-pdfium -p gate`) and run from
 //! the repo root, detached and low priority: `cmd //c start "" //b //belownormal target/debug/gate.exe all LOG [mode]`.
-//! Progress and verdicts go to LOG; each step's own output to `LOG.<step>.log` (`two` as `LOG.two-N.log`, the unit tests
-//! as `LOG.unit.log`). After each stage LOG gets its `TIMING` lines (see timing.rs) and at the end the slowest ten;
-//! `LOG.cpu` holds the machine's CPU load sampled every few seconds. Running the stages in parallel was tried
+//! Progress and verdicts go to LOG; each step's own output to `LOG.<step>.log` (`two` as `LOG.two-N.log`, the unit
+//! tests as `LOG.unit.log`). After each stage LOG gets its `TIMING` lines (see timing.rs) and at the end the slowest
+//! ten; `LOG.cpu` holds the machine's CPU load sampled every few seconds. Running the stages in parallel was tried
 //! (2026-10-07) and was worse: 53 min, all four runs failed on timing waits under load.
 
 use std::fs::{self, File, OpenOptions};
@@ -299,7 +301,8 @@ pub(crate) fn all(log: Option<PathBuf>, mode: Option<String>) -> ExitCode {
     };
     let with_engines: Vec<String> =
         std::env::var("WITH_ENGINES").map(|v| v.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
-    // Before anything runs: the stale host would otherwise show only at the end of a half-hour run, or pass on old code.
+    // Before anything runs: the stale host would otherwise show only at the end of a half-hour run, or pass on old
+    // code.
     let stale = stale_hosts(mode, &with_engines, &repo());
     if !stale.is_empty() {
         for line in stale {
@@ -423,8 +426,8 @@ mod tests {
         }
     }
 
-    /// Each mode runs its own steps and every smaller mode's: `light` adds the store's, `full` the kill check, the jar probe
-    /// and the A/A of the shots.
+    /// Each mode runs its own steps and every smaller mode's: `light` adds the store's, `full` the kill check, the jar
+    /// probe and the A/A of the shots.
     #[test]
     fn a_mode_runs_the_steps_from_it_and_below() {
         let runs = |mode: Mode| STEPS.iter().filter(|s| s.from <= mode).count();

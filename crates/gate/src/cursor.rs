@@ -36,10 +36,11 @@ macro_rules! kinds {
 const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 
 /// The kinds each cell must show, per engine (`ENGINES`), from the spec's host sections. WebView2 reports 13 named
-/// kinds, folds `all-scroll`, `no-drop` and the eight edge resizes into them, shows its ten unnamed kinds and `context-menu`
-/// (the arrow, with a handle) as the arrow and `none` and a transparent `url()` image as no pointer; CEF is 1:1 except `all-scroll` as `Move` and an image cursor as the
-/// arrow; Servo is 1:1 (its rows are inferred until its first run); WebKitGTK asserts only what its hit test sees.
-/// The extra rows (`switch-hidden`, `nav-next`) are for the parts below.
+/// kinds, folds `all-scroll`, `no-drop` and the eight edge resizes into them, shows its ten unnamed kinds and
+/// `context-menu` (the arrow, with a handle) as the arrow and `none` and a transparent `url()` image as no pointer; CEF
+/// is 1:1 except `all-scroll` as `Move` and an image cursor as the arrow; Servo is 1:1 (its rows are inferred until its
+/// first run); WebKitGTK asserts only what its hit test sees. The extra rows (`switch-hidden`, `nav-next`) are for the
+/// parts below.
 const EXPECT: &[(&str, [Want; 4])] = &[
     ("none", [kinds!(None), kinds!(None), kinds!(None), BLIND]),
     ("default", [kinds!(Default), kinds!(Default), kinds!(Default), kinds!(Default)]),
@@ -101,12 +102,12 @@ const EXPECT: &[(&str, [Want; 4])] = &[
 ];
 
 /// The cells the stage drives by hand, not as plain hovers.
-/// In the order the stage runs them: `switch` before `drag`, whose part 3 hides the page and so turns `switch` to `wait`;
-/// `nav` last, it leaves the page.
+/// In the order the stage runs them: `switch` before `drag`, whose part 3 hides the page and so turns `switch` to
+/// `wait`; `nav` last, it leaves the page.
 const PARTS: [&str; 5] = ["scroll", "switch", "drag", "drag-grab", "nav"];
 
-/// How far a re-sent move alternates from the cell point: WebView2 floors a point to CSS px (a scale of 1.25 here), so one
-/// window px can be the same point to the engine and the move is dropped.
+/// How far a re-sent move alternates from the cell point: WebView2 floors a point to CSS px (a scale of 1.25 here), so
+/// one window px can be the same point to the engine and the move is dropped.
 const RETRY_STEP: f64 = 3.0;
 
 /// Longest a report is awaited: the host sends it asynchronously (and WebKitGTK from WSL).
@@ -164,8 +165,8 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// Polls `page_cursor` until it is one of `want` or `REPORT_TIMEOUT` passes, re-sending a move at `again` each
-    /// time when given (a dropped move is retried; the point alternates by `RETRY_STEP` so it is always a move). Returns
-    /// whether it matched and the last cursor seen.
+    /// time when given (a dropped move is retried; the point alternates by `RETRY_STEP` so it is always a move).
+    /// Returns whether it matched and the last cursor seen.
     fn poll(&mut self, again: Option<(f64, f64)>, want: &[P]) -> io::Result<(bool, String)> {
         let deadline = Instant::now() + REPORT_TIMEOUT;
         let mut flip = 0.0;
@@ -209,7 +210,8 @@ impl Run<'_> {
     /// WebView2 reports nothing for the first cell the pointer enters after one that hid it (run
     /// 2026-11-12-pc-cursor-webview2-8: the link after `none`, the input after `url-crosshair`, with 26 moves in the
     /// cell and no event; the next cell reports at once). So the pointer visits the `default` cell first, unchecked,
-    /// and the separator after it is the first change that counts. PARKED.md "WebView2 reports no cursor after a hidden one".
+    /// and the separator after it is the first change that counts. PARKED.md "WebView2 reports no cursor after a hidden
+    /// one".
     fn leave_hidden(&mut self) -> io::Result<()> {
         let at = centre("default");
         let moves = count(self.site, "move default");
@@ -261,8 +263,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// With the pointer resting on the plain area one wheel notch scrolls the cell and brings the link under it, with no
-    /// further move.
+    /// With the pointer resting on the plain area one wheel notch scrolls the cell and brings the link under it, with
+    /// no further move.
     fn scroll(&mut self) -> io::Result<()> {
         let (at, plain, link) = (centre("scroll"), want("scroll", self.view), want("scroll-link", self.view));
         let Some(plain) = plain else { return Ok(()) };
@@ -373,8 +375,8 @@ impl Run<'_> {
         if !self.visit(at, "the switch cell", rest)? {
             return Ok(());
         }
-        // The polls' last re-sent move may still be on its way to the page: take the baseline once the count holds still
-        // across round trips to the app.
+        // The polls' last re-sent move may still be on its way to the page: take the baseline once the count holds
+        // still across round trips to the app.
         let mut moves = count(self.site, "move switch");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

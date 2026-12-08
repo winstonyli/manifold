@@ -1,13 +1,16 @@
 //! `gate download`: a tab restored at a URL that answers an attachment starts a download, on each of `VIEWS` (default
-//! `webview2`; `VIEWS="webview2 cef webkit"` adds CEF and WebKit, whose hosts must be built; WebKit also needs `SITE_HOST`,
-//! see `gate all`). `CASES` (default `saved refused broken stalled`) picks the cases, four per view, each on its own profile and server: the profile's own download folder, where
-//! the one card must complete and save `real.zip` with the server's bytes; a folder that cannot be made (a path under a
-//! regular file), where the host refuses the download and the one card must show it failed as `FolderUnusable`
-//! (`downloads::refused`); and the server dying mid-transfer (`/slow`, 300 KB of 1 MB), where the one card must show it
-//! failed as `Network`, the engine's own failure code as the host maps it. The stalled case (`/slow` again, the server holding the connection open; `DOWNLOAD_STALL_SECS=3` shortens the hosts' 60 s timeout) must end the same way, failed as `Network` by the host's own stall watch, with no `slow.zip` left in the folder. The refused case also checks that no
-//! `real*.zip*` appears in the folder the engine would save to on its own: CEF's refusal (return 0) used to leave the
-//! file in the user's Downloads, and the host now cancels it. For WebKit that folder is `~/Downloads` in WSL, and its
-//! folder reaches the host as `/mnt/<drive>/...`.
+//! `webview2`; `VIEWS="webview2 cef webkit"` adds CEF and WebKit, whose hosts must be built; WebKit also needs
+//! `SITE_HOST`, see `gate all`). `CASES` (default `saved refused broken stalled`) picks the cases, four per view, each
+//! on its own profile and server: the profile's own download folder, where the one card must complete and save
+//! `real.zip` with the server's bytes; a folder that cannot be made (a path under a regular file), where the host
+//! refuses the download and the one card must show it failed as `FolderUnusable` (`downloads::refused`); and the server
+//! dying mid-transfer (`/slow`, 300 KB of 1 MB), where the one card must show it failed as `Network`, the engine's own
+//! failure code as the host maps it. The stalled case (`/slow` again, the server holding the connection open;
+//! `DOWNLOAD_STALL_SECS=3` shortens the hosts' 60 s timeout) must end the same way, failed as `Network` by the host's
+//! own stall watch, with no `slow.zip` left in the folder. The refused case also checks that no `real*.zip*` appears in
+//! the folder the engine would save to on its own: CEF's refusal (return 0) used to leave the file in the user's
+//! Downloads, and the host now cancels it. For WebKit that folder is `~/Downloads` in WSL, and its folder reaches the
+//! host as `/mnt/<drive>/...`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -139,9 +142,9 @@ fn set_download_folder(profile: &Path, folder: &Path) -> io::Result<()> {
     fs::write(path, settings.to_string())
 }
 
-/// The names `real*.zip*` (also a partial `.crdownload`) in the folder `view`'s engine saves to when it ignores the app's
-/// folder: WebKit's `~/Downloads` in WSL, the user's Downloads folder for the others; empty if there is no such folder.
-/// Only these names, so another program's downloads don't count.
+/// The names `real*.zip*` (also a partial `.crdownload`) in the folder `view`'s engine saves to when it ignores the
+/// app's folder: WebKit's `~/Downloads` in WSL, the user's Downloads folder for the others; empty if there is no such
+/// folder. Only these names, so another program's downloads don't count.
 fn engine_downloads(view: &str) -> BTreeSet<String> {
     let names: Vec<String> = if view == "webkit" {
         let listed = Command::new("wsl.exe")

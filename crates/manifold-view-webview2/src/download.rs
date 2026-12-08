@@ -22,9 +22,9 @@
 //! download Edge ends `INTERRUPTED` says why by its `InterruptReason` (`failure_kind`).
 //!
 //! A download that stops receiving bytes is cancelled and reported failed (`downloads::StallWatch`, checked by the
-//! `StallCheck` `register` returns, once per loop tick; the clock restarts only when the byte count rises). The card says
-//! how long it waited and that the server may just be slow. The host's own cancel makes Edge send a `StateChanged`,
-//! which `StallWatch::finish` suppresses.
+//! `StallCheck` `register` returns, once per loop tick; the clock restarts only when the byte count rises). The card
+//! says how long it waited and that the server may just be slow. The host's own cancel makes Edge send a
+//! `StateChanged`, which `StallWatch::finish` suppresses.
 //!
 //! A transfer that breaks is retried by the engine as a second `DownloadStarting`, whose operation starts with the
 //! first one's `InterruptReason` rather than none (runs 2026-10-28-dldir-result2, -result-etag2). The retry takes the
@@ -109,9 +109,9 @@ fn interrupted(operation: &ICoreWebView2DownloadOperation) -> bool {
 
 /// What the user can do about a download Edge ended `INTERRUPTED` for `reason` (webview2-com-sys 0.39.1 names 0-29;
 /// any other is `Other`). Most `FILE_*` codes are an unusable folder, except `FILE_NO_SPACE` (a full disk) and the
-/// malware and policy codes (blocked); `FILE_TRANSIENT_ERROR`, `FILE_TOO_SHORT`, `FILE_HASH_MISMATCH` (a resumed file that doesn't match), the `USER_*`
-/// codes and a crash say nothing the user can act on. A server that dies mid-transfer ends the retry
-/// `NETWORK_FAILED` (run 2026-10-27-dl-probe-hold).
+/// malware and policy codes (blocked); `FILE_TRANSIENT_ERROR`, `FILE_TOO_SHORT`, `FILE_HASH_MISMATCH` (a resumed file
+/// that doesn't match), the `USER_*` codes and a crash say nothing the user can act on. A server that dies mid-transfer
+/// ends the retry `NETWORK_FAILED` (run 2026-10-27-dl-probe-hold).
 /// A download into `C:\`, where a normal user can't create files, ends `FILE_ACCESS_DENIED` (2, run
 /// 2026-10-28-dl-fail-croot).
 fn failure_kind(reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> FailureKind {

@@ -606,8 +606,8 @@ fn a_fresh_navigation_during_a_plain_move_leaves_the_target_alone() {
     assert_eq!((h.at, h.entries[2].parent), (2, Some(1)));
 }
 
-/// `a`, then `b` loading, then a discarded loading `a` (4b) and a settled `a` that is no Back (no Forward flag): a redirect
-/// of b's load, so b's entry is rewritten to `a` and the cursor shares its parent's URL.
+/// `a`, then `b` loading, then a discarded loading `a` (4b) and a settled `a` that is no Back (no Forward flag): a
+/// redirect of b's load, so b's entry is rewritten to `a` and the cursor shares its parent's URL.
 fn equal_parent(now: Instant) -> NavHistory {
     let mut h = NavHistory::visited(&["a"]);
     h.observe("b", "", true, false, now);
@@ -990,8 +990,9 @@ fn a_move_with_no_report_expires_at_its_deadline_to_the_cursors_url() {
     assert_eq!(h.expire(later + MOVE_WINDOW + Duration::from_secs(1)), None, "a committed move arrived");
 }
 
-/// A move the engine hasn't answered yet waits as long as a load may (a slow server, Servo reporting only at commit), so
-/// a late arrival is the move's and not a fork; once the engine reports, its quiet time is measured from that report.
+/// A move the engine hasn't answered yet waits as long as a load may (a slow server, Servo reporting only at commit),
+/// so a late arrival is the move's and not a fork; once the engine reports, its quiet time is measured from that
+/// report.
 #[test]
 fn a_move_waits_the_loading_window_for_its_first_report() {
     let now = Instant::now();

@@ -1,9 +1,9 @@
-//! `gate profile SCENARIO [SECONDS] [--samply] [--visible]` (was scripts/json-pan-profile.sh and .py): times, or profiles with
-//! samply, one scripted scenario. SCENARIO is `json-pan`, `json-zoom`, `json-reveal-numbers`, `json-reveal-objects`
-//! (panning, zooming and paging a big JSON level) or `graph-frames` (the Graph view with `GRAPH_NOTES` (default 80) notes at 25% zoom: pointer
-//! moves, typing in a note and in the quick switcher, scrolling and a pan drag, a fifth of SECONDS each). SECONDS
-//! (default 20) sets how long the pan, zoom or frames run, one command per frame
-//! (60 a second).
+//! `gate profile SCENARIO [SECONDS] [--samply] [--visible]` (was scripts/json-pan-profile.sh and .py): times, or
+//! profiles with samply, one scripted scenario. SCENARIO is `json-pan`, `json-zoom`, `json-reveal-numbers`,
+//! `json-reveal-objects` (panning, zooming and paging a big JSON level) or `graph-frames` (the Graph view with
+//! `GRAPH_NOTES` (default 80) notes at 25% zoom: pointer moves, typing in a note and in the quick switcher, scrolling
+//! and a pan drag, a fifth of SECONDS each). SECONDS (default 20) sets how long the pan, zoom or frames run, one
+//! command per frame (60 a second).
 //!
 //! `graph-idle` adds the notes and then does nothing for SECONDS: its `idle` phase shows the redraws and CPU of a
 //! loop with nothing to do. Without `--samply` the app also writes a timing trace (`MANIFOLD_TRACE`, target/profile/
@@ -25,10 +25,11 @@
 //! level never opened and nothing was timed, or the card count of `graph-frames`). The cost per command is the
 //! difference between two runs of different SECONDS divided by the difference in commands, so the ~6 s setup cancels
 //! out. With `--samply` it records through the elevated `Samply` task (~/.claude/SAMPLY.md) to
-//! target/profile/profile.json.gz; keep SECONDS near 10, since samply's kernel trace wrote 7 GB in 15 minutes for a 20 s
-//! run. Needs a release exe (`CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p manifold` for names in a
-//! profile); it refuses an exe older than a source its dep-info (`target/release/manifold.d`) lists (so a manifest edit alone does not count, and no `.d` passes). Check the machine is quiet first (CPU under ~20%) and say so with any numbers. The run is at
-//! BelowNormal.
+//! target/profile/profile.json.gz; keep SECONDS near 10, since samply's kernel trace wrote 7 GB in 15 minutes for a 20
+//! s run. Needs a release exe (`CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p manifold` for names in a
+//! profile); it refuses an exe older than a source its dep-info (`target/release/manifold.d`) lists (so a manifest edit
+//! alone does not count, and no `.d` passes). Check the machine is quiet first (CPU under ~20%) and say so with any
+//! numbers. The run is at BelowNormal.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -110,9 +111,10 @@ fn script(fixture: &Path, state: &Path, seconds: f64, mode: &str, branch: usize,
 
 /// The command file of `graph-frames`: `notes` notes, the camera at 25%, then five phases of `seconds / 5` each, a
 /// command per frame: the pointer moving over the cards, typing into the last note (a new note has the
-/// keyboard), typing into the quick switcher (each keystroke filters every card), scrolling (which zooms in the Graph view) and a drag on the empty canvas (a pan). `state` is where it
-/// exports the state to count the cards. `paced` holds a frame (`SLEEP`) after each command, as a visible window
-/// needs for the run to last `seconds`; a headless run takes them as fast as it can.
+/// keyboard), typing into the quick switcher (each keystroke filters every card), scrolling (which zooms in the Graph
+/// view) and a drag on the empty canvas (a pan). `state` is where it exports the state to count the cards. `paced`
+/// holds a frame (`SLEEP`) after each command, as a visible window needs for the run to last `seconds`; a headless run
+/// takes them as fast as it can.
 fn graph_script(state: &Path, seconds: f64, paced: bool, notes: usize) -> String {
     let mut s = String::from("WAITIDLE\n");
     s.push_str(&"NEWNOTE\n".repeat(notes));

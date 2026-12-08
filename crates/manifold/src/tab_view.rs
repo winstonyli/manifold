@@ -74,9 +74,10 @@ impl App {
         let mut shortcuts_help_button_rect = None;
         let mut actions = ItemToolbarActions::default();
         toolbar_panel("toolbar", ui, |ui| {
-            // Top-aligned, not `horizontal_centered`: `egui::ComboBox` paints ~4.5pt lower than a `Button` or `TextEdit` of
-            // the same reported height (its nested `ui.horizontal` misestimates its size), and every item here is the
-            // same height, so aligning tops avoids the mismatch without a pixel offset that fonts or padding could break.
+            // Top-aligned, not `horizontal_centered`: `egui::ComboBox` paints ~4.5pt lower than a `Button` or
+            // `TextEdit` of the same reported height (its nested `ui.horizontal` misestimates its size),
+            // and every item here is the same height, so aligning tops avoids the mismatch without a pixel
+            // offset that fonts or padding could break.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 // A Tab's Graph button lives in its nav chip (see
                 // `render_tab_toolbar_content`); other kinds keep it standalone.
@@ -383,7 +384,8 @@ impl App {
 
         self.build_context_menu(ui);
 
-        // The omnibar's dropdown is drawn by `omni_ui` in the toolbar above; Escape closes it here, in the layered chain.
+        // The omnibar's dropdown is drawn by `omni_ui` in the toolbar above; Escape closes it here, in the layered
+        // chain.
         let has_suggestions = self.omni.open;
         // Neutralized while the Ctrl+K popup is open: it does its own, separate Escape check in `build_omni_popup` to
         // close itself, and `key_pressed` is a non-consuming peek -- without this, the same Escape press would also

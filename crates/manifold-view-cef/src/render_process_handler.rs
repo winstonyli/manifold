@@ -32,8 +32,8 @@ pub const REDIRECT_RESULT: &str = "redirect-content-result";
 pub const CHECK_AUDIO_PLAYING: &str = "check-audio-playing";
 pub const AUDIO_PLAYING_RESULT: &str = "audio-playing-result";
 /// See `manifold_view_protocol::ViewToHost::PageState`: the renderer evals
-/// `manifold_view_protocol::page_state_script` (with the message's bool argument as its `leave_guard`) and replies with its raw text, which
-/// `main.rs` parses with `manifold_view_protocol::PageState::parse`.
+/// `manifold_view_protocol::page_state_script` (with the message's bool argument as its `leave_guard`) and replies with
+/// its raw text, which `main.rs` parses with `manifold_view_protocol::PageState::parse`.
 pub const CHECK_PAGE_STATE: &str = "check-page-state";
 pub const PAGE_STATE_RESULT: &str = "page-state-result";
 /// See `manifold_view_protocol::ViewToHost::PageText`: the renderer evals `PAGE_TEXT_SCRIPT` and replies with its raw
@@ -42,8 +42,8 @@ pub const CHECK_PAGE_TEXT: &str = "check-page-text";
 pub const PAGE_TEXT_RESULT: &str = "page-text-result";
 
 /// The pull's storage read (`manifold_view_protocol::STORAGE_READ_SCRIPT`): the browser sends `READ_STORAGE` to the
-/// main frame with the pull's number as its one int argument, and the renderer answers `STORAGE_RESULT` with that number
-/// and the script's text (empty when it threw or returned null). `client.rs` offers the pair to the browser's
+/// main frame with the pull's number as its one int argument, and the renderer answers `STORAGE_RESULT` with that
+/// number and the script's text (empty when it threw or returned null). `client.rs` offers the pair to the browser's
 /// `StorageSlot`, which takes it only for the pull it still waits on.
 pub const READ_STORAGE: &str = "read-storage";
 pub const STORAGE_RESULT: &str = "storage-result";

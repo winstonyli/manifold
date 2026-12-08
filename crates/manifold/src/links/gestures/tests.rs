@@ -1235,9 +1235,9 @@ fn pressing_a_handle_without_moving_ends_the_gesture_and_clicks_nothing() {
     assert!(!app.nodes[&a].as_note().unwrap().editing, "the press was the handle's, not a click on the note");
 }
 
-/// a's right handle sits where the a-b line starts (a's right side midpoint). A press and release there is the handle's: it records
-/// no line press, so the release is no line click, and the line stays. A handle drag released on a line's middle
-/// deletes nothing either.
+/// a's right handle sits where the a-b line starts (a's right side midpoint). A press and release there is the
+/// handle's: it records no line press, so the release is no line click, and the line stays. A handle drag released on a
+/// line's middle deletes nothing either.
 #[test]
 fn a_handle_over_a_link_line_takes_the_press_from_the_line() {
     let (h, mut app, [a, b, c]) = three_notes();

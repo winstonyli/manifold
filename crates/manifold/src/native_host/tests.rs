@@ -297,7 +297,8 @@ fn the_mailbox_acts_on_the_newest_post_and_ends_when_dropped() {
     });
     let thread = thread.expect("the thread started");
     mailbox.post(desired(1, (5, 6), vec![]));
-    // The thread is inside its first call; these two arrive before it can take either, and the second replaces the first.
+    // The thread is inside its first call; these two arrive before it can take either, and the second replaces the
+    // first.
     assert_eq!(calls.recv_timeout(wait).unwrap(), region(1, vec![]));
     mailbox.post(desired(2, (5, 6), vec![]));
     mailbox.post(desired(3, (5, 6), vec![]));

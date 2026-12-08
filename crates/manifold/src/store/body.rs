@@ -1,9 +1,10 @@
 //! The BODY tree: an inline Json card's document (spec 2026-10-24-properties-design.md section 4).
 //!
 //! The document sits at `[Key("v")]`. A scalar is a leaf; an object has `Key` children; an empty object or array is
-//! `Leaf::EmptyObj` / `Leaf::EmptyArr`; a non-empty array has `Id(e)` children, each with `Key("o")` = `Leaf::Str(order)`
-//! and `Key("v")` = the element. A container with any `Id` child reads as an array (its `Key` children are ignored);
-//! elements sort by `(o, id)`; an element with no `v` is skipped and one with no `o` sorts first.
+//! `Leaf::EmptyObj` / `Leaf::EmptyArr`; a non-empty array has `Id(e)` children, each with `Key("o")` =
+//! `Leaf::Str(order)` and `Key("v")` = the element. A container with any `Id` child reads as an array (its `Key`
+//! children are ignored); elements sort by `(o, id)`; an element with no `v` is skipped and one with no `o` sorts
+//! first.
 
 use std::collections::BTreeMap;
 

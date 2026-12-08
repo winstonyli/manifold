@@ -213,7 +213,8 @@ impl Rig {
 
     /// The stored tab's id.
     pub(crate) fn tab(&self) -> NodeId {
-        // `node_order`, not `nodes.keys()`: a HashMap's order is random per map, and a test may add a group beside the tab.
+        // `node_order`, not `nodes.keys()`: a HashMap's order is random per map, and a test may add a group beside the
+        // tab.
         self.app.node_order.first().copied().expect("the rig's tab")
     }
 

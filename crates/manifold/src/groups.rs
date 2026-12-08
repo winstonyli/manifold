@@ -49,8 +49,9 @@ impl App {
     }
 
     /// Moves group `id`'s members into `dest` (`None`: the top level) and closes the emptied group, recording where
-    /// they went and who they were in `field::HELD` so `regroup_held` can put them back. Records no undo step itself (redo of a fold calls it too): go through `fold_groups`.
-    /// Returns the drop anchors it released (`Folded::anchors`).
+    /// they went and who they were in `field::HELD` so `regroup_held` can put them back. Records no undo step itself
+    /// (redo of a fold calls it too): go through `fold_groups`. Returns the drop anchors it released
+    /// (`Folded::anchors`).
     pub(crate) fn fold_group(&mut self, id: NodeId, dest: Option<NodeId>) -> Vec<(NodeId, Anchor)> {
         let members: Vec<NodeId> = self.members_of(id).collect();
         let released = self.clear_anchors(&members, false);
@@ -111,7 +112,8 @@ impl App {
 
     /// `destroy_group`'s removal, with no save: `below` is everything under group `id` (`members_under`, each once, so
     /// a group cycle in the mirror can't loop it). A tab is `remove_tab`d (not `destroy_tab`, which saves), every
-    /// other member `destroy_node`d, then the groups removed, the innermost first (a group's members move up, `take_out`).
+    /// other member `destroy_node`d, then the groups removed, the innermost first (a group's members move up,
+    /// `take_out`).
     fn destroy_group_members(&mut self, id: NodeId, below: Vec<NodeId>) {
         let (groups, members): (Vec<NodeId>, Vec<NodeId>) = below.into_iter().partition(|&m| self.is_container(m));
         for tid in members {

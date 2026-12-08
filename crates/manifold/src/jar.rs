@@ -441,8 +441,8 @@ fn remove_key(slots: &mut [Option<Cookie>], index: &mut HashMap<Key, usize>, k: 
     true
 }
 
-/// The cookie jars and their runtime bookkeeping (`App::cookies`): the pull rounds and the holds parked for a tab's last
-/// cookies. Which jar each host was spawned with lives on the host (`ViewTab::jar`).
+/// The cookie jars and their runtime bookkeeping (`App::cookies`): the pull rounds and the holds parked for a tab's
+/// last cookies. Which jar each host was spawned with lives on the host (`ViewTab::jar`).
 #[derive(Default)]
 pub(crate) struct CookieState {
     /// The cookie jars WebView2 and CEF tabs share, by jar card id. A jar loads the first time a tab spawns with it

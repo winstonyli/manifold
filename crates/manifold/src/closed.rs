@@ -178,9 +178,9 @@ impl App {
     /// included, so nothing under it resurfaces. Idempotent across replicas; the only place `closed` becomes
     /// `deleted`. After a local close, after remote ops (`apply_remote`) and at load.
     pub(crate) fn evict_closed(&mut self) {
-        // The document lags this replica's own queued close and reopen writes (`PendingWrites::closed`): counting it now could
-        // evict the very node being reopened. The save that commits them evicts afterwards (`apply_visibility`'s
-        // `apply_remote`, or the caller's own call).
+        // The document lags this replica's own queued close and reopen writes (`PendingWrites::closed`): counting it
+        // now could evict the very node being reopened. The save that commits them evicts afterwards
+        // (`apply_visibility`'s `apply_remote`, or the caller's own call).
         if self.doc.writes.has_closed() {
             return;
         }

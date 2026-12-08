@@ -1,6 +1,7 @@
-//! Reads a `MANIFOLD_TRACE` file (`telemetry.rs` in the `manifold` crate: Chrome trace events, one per line) into numbers
-//! per phase of a script, the phases being what its `MARK label` lines cut the run into: frame time, input latency (an
-//! input's arrival to the end of the first frame that started after it, and the `wait` before that frame starts), redraws a second and CPU per second.
+//! Reads a `MANIFOLD_TRACE` file (`telemetry.rs` in the `manifold` crate: Chrome trace events, one per line) into
+//! numbers per phase of a script, the phases being what its `MARK label` lines cut the run into: frame time, input
+//! latency (an input's arrival to the end of the first frame that started after it, and the `wait` before that frame
+//! starts), redraws a second and CPU per second.
 
 use serde_json::Value;
 use std::fmt::Write as _;

@@ -40,11 +40,11 @@ pub(super) fn user_of(cookie: &str) -> Option<String> {
 }
 
 /// `/login` sets an HttpOnly session cookie, a SameSite=Strict one and a `__Host-` one (Secure; browsers accept it over
-/// http only on localhost names, if at all). `/login?u=X` signs in probe user X (`sid=PROBE-SESSION-X`); `/whoami` answers
-/// `AUTH <user>` or `ANON` by whether a session cookie arrived. `/ls?k=v` stores `localStorage.k = v` and `/ls?k` stores
-/// nothing; either then shows `localStorage.k` and reports it by fetching `/lsr?k=<value>` (`none` if unset). A login
-/// whose query has `samesite=none` sets the session cookie `SameSite=None; Secure` (Chromium takes Secure over http on
-/// localhost names), as an identity provider does; `/rp?h=<host>` loads `http://<host>:<this port>/renew` in a hidden
+/// http only on localhost names, if at all). `/login?u=X` signs in probe user X (`sid=PROBE-SESSION-X`); `/whoami`
+/// answers `AUTH <user>` or `ANON` by whether a session cookie arrived. `/ls?k=v` stores `localStorage.k = v` and
+/// `/ls?k` stores nothing; either then shows `localStorage.k` and reports it by fetching `/lsr?k=<value>` (`none` if
+/// unset). A login whose query has `samesite=none` sets the session cookie `SameSite=None; Secure` (Chromium takes
+/// Secure over http on localhost names), as an identity provider does; `/rp?h=<host>` loads `http://<host>:<this port>/renew` in a hidden
 /// iframe, the renew request an identity provider's script makes from another site. `/login?session` sets the session
 /// cookie with no `Max-Age`.
 pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
@@ -72,7 +72,8 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
                 None => "sid=PROBE-SESSION".to_owned(),
             };
             let same = if url_query(target).contains("samesite=none") { "None; Secure" } else { "Lax" };
-            // `session` leaves the sid with no `Max-Age`: a session cookie, which only a live process or a jar seed carries.
+            // `session` leaves the sid with no `Max-Age`: a session cookie, which only a live process or a jar seed
+            // carries.
             let age = if url_query(target).split('&').any(|p| p == "session") { "" } else { "; Max-Age=3600" };
             headers.push(("Set-Cookie", format!("{sid}; Path=/; HttpOnly; SameSite={same}{age}")));
             headers.push(("Set-Cookie", "pref=dark; Path=/; SameSite=Strict; Max-Age=3600".to_owned()));
@@ -114,7 +115,8 @@ pub(super) fn dpapi_unprotect(data: &[u8]) -> io::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr().cast_mut() };
     let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
     #[allow(unsafe_code, reason = "DPAPI has no safe wrapper here; the blobs outlive the call and the output is freed")]
-    // SAFETY: `input` points at `data`, which outlives the call; `out` is filled by the call and freed with `LocalFree`.
+    // SAFETY: `input` points at `data`, which outlives the call; `out` is filled by the call and freed with
+    // `LocalFree`.
     unsafe {
         if CryptUnprotectData(
             &input,
@@ -169,8 +171,8 @@ pub(super) fn jar_user(path: &Path) -> String {
     }
 }
 
-/// The `jar:` lines the view hosts logged to `%TEMP%/manifold-<tab id>-<manifold pid>.log` since `since` (process_manager::
-/// per_tab_log_path), as (count, line) sorted by line.
+/// The `jar:` lines the view hosts logged to `%TEMP%/manifold-<tab id>-<manifold pid>.log` since `since`
+/// (process_manager:: per_tab_log_path), as (count, line) sorted by line.
 pub(super) fn host_jar_lines(since: SystemTime) -> Vec<(usize, String)> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for entry in fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {

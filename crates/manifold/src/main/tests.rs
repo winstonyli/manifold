@@ -153,8 +153,8 @@ fn on_default(app: &mut App, tab: NodeId) {
     bind(app, tab, default, jar::TabCookies::default());
 }
 
-/// Binds tab `tab` to `jar` at its current generation, believed to hold `cookies`, as its landing does; a missing tab becomes a live fake
-/// WebView2 host first.
+/// Binds tab `tab` to `jar` at its current generation, believed to hold `cookies`, as its landing does; a missing tab
+/// becomes a live fake WebView2 host first.
 fn bind(app: &mut App, tab: NodeId, jar: NodeId, cookies: jar::TabCookies) {
     if app.nodes.get(&tab).and_then(|n| n.as_tab()).is_none() {
         drop(crate::session_sync::tests::live_tab_at(app, tab, process_manager::ViewKind::Webview2, "https://a/"));

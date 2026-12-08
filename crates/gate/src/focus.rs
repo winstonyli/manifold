@@ -1,5 +1,5 @@
-//! `gate focus-loss` (was scripts/focus-loss-probe.sh; `CASES="connect card"`, `NO_STEAL=1` is the control run that must
-//! FAIL): losing window focus mid-drag ends the drag. In these headless runs winit's `WindowEvent::Focused(false)`
+//! `gate focus-loss` (was scripts/focus-loss-probe.sh; `CASES="connect card"`, `NO_STEAL=1` is the control run that
+//! must FAIL): losing window focus mid-drag ends the drag. In these headless runs winit's `WindowEvent::Focused(false)`
 //! reaches `App::on_window_focus` (a visible Windows run uses the `app_active` edge instead, spec
 //! 2026-11-22-native-hosting §3), so the button-up that went to another window cannot act
 //! when it arrives (spec 2026-10-07-link-gestures). Each case is one headless instance on its own fresh profile
@@ -7,19 +7,19 @@
 //!
 //! - `connect`: a MOUSEDOWN on a's right handle and MOUSEMOVEs halfway to b: `connect_drag` is a. The steal; then,
 //!   polled, `connect_drag` is null and there are no links. A late MOUSEUP over b, then a click on b: still no link.
-//! - `card`: a MOUSEDOWN on a's centre and MOUSEMOVEs until a's centre is over b: `dragging` is a and a moved. The steal;
-//!   then, polled, `dragging` is null and a's document pos was saved (`mirror_pos`). MOUSEMOVEs down and away with the
-//!   button still "down" (egui keeps it down across a focus loss): a stays put. Then back over b and a late MOUSEUP: a
-//!   and b are still in no group and a hasn't moved.
+//! - `card`: a MOUSEDOWN on a's centre and MOUSEMOVEs until a's centre is over b: `dragging` is a and a moved. The
+//!   steal; then, polled, `dragging` is null and a's document pos was saved (`mirror_pos`). MOUSEMOVEs down and away
+//!   with the button still "down" (egui keeps it down across a focus loss): a stays put. Then back over b and a late
+//!   MOUSEUP: a and b are still in no group and a hasn't moved.
 //!
 //! The steal (scripts/foreground.ps1, one process): gives the instance's (off-screen) window the OS foreground and
 //! checks `GetForegroundWindow`, then at once takes it for a throwaway off-screen form, holds it 1 s, hands it back and
 //! closes the form. Refused: that case is a `check::skip`, and the stage ends `skipped`. EXPORTSTATE has no
 //! window-focus field, so the app's side of the focus change is seen only through the drag state.
 //!
-//! WARNING: steals the OS foreground for a few seconds per case. Keystrokes typed meanwhile go to the probe's off-screen
-//! windows. So it runs on a desktop switched to the screen (`on_input_desktop`, `desktop::switched`; the gate's own
-//! desktop has no foreground), is not in `gate all`, and runs on request.
+//! WARNING: steals the OS foreground for a few seconds per case. Keystrokes typed meanwhile go to the probe's
+//! off-screen windows. So it runs on a desktop switched to the screen (`on_input_desktop`, `desktop::switched`; the
+//! gate's own desktop has no foreground), is not in `gate all`, and runs on request.
 
 use std::io;
 use std::path::Path;
@@ -197,7 +197,8 @@ fn case_connect(exe: &Path, work: &Path, script: &Path) -> io::Result<()> {
         check_eq("connect: losing focus cancelled the connect-drag", "None".to_owned(), field(&s2, "connect_drag"));
         check_eq("connect: and linked nothing", 0, nlinks(&s2));
 
-        // The button-up that went elsewhere, arriving late over b: with the drag still live (NO_STEAL) this links a -> b.
+        // The button-up that went elsewhere, arriving late over b: with the drag still live (NO_STEAL) this links a ->
+        // b.
         send_all(&mut inst, &[format!("MOUSEMOVE {} {}", c.bx, c.by), format!("MOUSEUP {} {}", c.bx, c.by)])?;
         inst.send("SLEEP 1")?;
         let s3 = inst.export_state("s3")?;

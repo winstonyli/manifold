@@ -525,7 +525,8 @@ impl App {
     /// match). Returns the new tab's id, allocated synchronously even
     /// though the real view-host process spawn (and thus the node's own
     /// insertion into `self.nodes`) completes asynchronously -- see
-    /// `spawn_tab_async`'s own doc comment. `jar` is the opener's choice to copy; `None` inherits from `group`.  `pos` (world) replaces the position next to `parent`.
+    /// `spawn_tab_async`'s own doc comment. `jar` is the opener's choice to copy; `None` inherits from `group`.  `pos`
+    /// (world) replaces the position next to `parent`.
     #[allow(
         clippy::too_many_arguments,
         reason = "every caller names its own parent, group, engine, purpose, jar and position"

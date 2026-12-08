@@ -232,8 +232,9 @@ impl Writer {
         writer
     }
 
-    /// Queues a copy of `msg` (none when dropped for being closed); never blocks. Dropped once closed or finished, and when the queue is full (the tab then reads as
-    /// unresponsive once a write is stuck). Returns whether `msg` was queued or merged.
+    /// Queues a copy of `msg` (none when dropped for being closed); never blocks. Dropped once closed or finished, and
+    /// when the queue is full (the tab then reads as unresponsive once a write is stuck). Returns whether `msg` was
+    /// queued or merged.
     pub(crate) fn send(&self, msg: &HostToView) -> bool {
         let mut state = self.0.lock();
         if state.finished || state.closed_at.is_some() {

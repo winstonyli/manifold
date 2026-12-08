@@ -169,8 +169,9 @@ pub(crate) fn hwnd_of(window: &winit::window::Window) -> Option<u64> {
 }
 
 /// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, no split is open,
-/// the app is active and not headless, the tab's host has reported its window, and the pane has an area. The pane is the single-pane quad
-/// (`content_panes_points`), rounded as `content_size_px` rounds. Pure: it reads `app` and `ctx` and calls nothing.
+/// the app is active and not headless, the tab's host has reported its window, and the pane has an area. The pane is
+/// the single-pane quad (`content_panes_points`), rounded as `content_size_px` rounds. Pure: it reads `app` and `ctx`
+/// and calls nothing.
 pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
     if app.headless || !app.page_input.native.app_active || app.split_tab.is_some() {
         return None;
@@ -206,8 +207,8 @@ pub(crate) fn visible_areas(
 }
 
 /// The cut-outs, relative to the pane at `pane_px` (window pixels), where an egui layer above the background draws
-/// over it: each area's rect joined with its popup shadow (the margin's positive sides), scaled by `ppp`, rounded outward and clipped to the
-/// pane. Sorted, so an unchanged set compares equal frame to frame.
+/// over it: each area's rect joined with its popup shadow (the margin's positive sides), scaled by `ppp`, rounded
+/// outward and clipped to the pane. Sorted, so an unchanged set compares equal frame to frame.
 pub(crate) fn holes(ctx: &egui::Context, pane_px: RectPx, ppp: f32) -> Vec<RectPx> {
     let margin = ctx.global_style().visuals.popup_shadow.margin();
     let pane = egui::Rect::from_min_size(

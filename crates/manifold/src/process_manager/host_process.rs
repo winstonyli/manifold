@@ -1,7 +1,7 @@
 //! The process behind a view host, owned by the tabs it serves: `HostProcess` (its child, its tree job, its control
 //! link and its folders), `HostRef` (a tab's hold on it) and `end_process`, the one way a process ends (plan
-//! `docs/superpowers/plans/2026-12-06-page-asks-phase2.md` D2). A tab holds one `HostRef`; the last release of a process
-//! ends it.
+//! `docs/superpowers/plans/2026-12-06-page-asks-phase2.md` D2). A tab holds one `HostRef`; the last release of a
+//! process ends it.
 
 use super::cef_hosts::{self, KeySlot};
 use super::*;

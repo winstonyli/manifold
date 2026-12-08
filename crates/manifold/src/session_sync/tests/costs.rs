@@ -135,10 +135,10 @@ fn teardown_cost() {
     report("teardown, 2000 notes and 300 links", best_median(times));
 }
 
-/// What landing a session restore costs the UI thread now that it seeds each host: 50 Restore spawns on one 5,000-cookie
-/// jar, from the first `handle_tab_spawn_result` to the last, each with its real `save_session`. Fake hosts only queue
-/// the seed, so this is the landing and not its delivery. A later host waits for the landings ahead of it, out of a
-/// margin of its start-up plus `COOKIE_SEED_WAIT`. Timing, not correctness, so ignored:
+/// What landing a session restore costs the UI thread now that it seeds each host: 50 Restore spawns on one
+/// 5,000-cookie jar, from the first `handle_tab_spawn_result` to the last, each with its real `save_session`. Fake
+/// hosts only queue the seed, so this is the landing and not its delivery. A later host waits for the landings ahead of
+/// it, out of a margin of its start-up plus `COOKIE_SEED_WAIT`. Timing, not correctness, so ignored:
 /// `cargo test --release -j 12 -p manifold -- --ignored --nocapture restore_landing_costs`
 #[test]
 #[ignore]

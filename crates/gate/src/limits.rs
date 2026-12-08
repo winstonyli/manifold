@@ -130,8 +130,8 @@ fn shots_do_not_wait_on_the_clock() {
     assert!(sleepers.is_empty(), "{sleepers:?} send SLEEP: wait on a state instead (`Shots::await_state`)");
 }
 
-/// The app processes the gate starts outside `Instance`, which keeps them offline (`shots_net::Offline`), with the count
-/// of `Command::new(exe` / `Command::new(&exe` in the file. The list only shrinks.
+/// The app processes the gate starts outside `Instance`, which keeps them offline (`shots_net::Offline`), with the
+/// count of `Command::new(exe` / `Command::new(&exe` in the file. The list only shrinks.
 const RAW_APP_SPAWNS: &[(&str, usize)] = &[
     ("gate/src/launch_forms.rs", 1), // the command-line forms' exit codes; no tab loads
     ("gate/src/probes.rs", 2),       // `--import-json` and `--dump`: no window, no engine

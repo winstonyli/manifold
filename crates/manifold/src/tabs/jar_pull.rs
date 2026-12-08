@@ -41,7 +41,8 @@ pub(crate) const JAR_PULL_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// The longest a jar a pull changed waits for its pull round to end before it is saved anyway (`flush_dirty_jars`).
 pub(crate) const JAR_FLUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A tab whose last `MAX_SILENT_PULLS` pulls all went unanswered is given up on: its host cannot answer (a CDP error), so it is no longer asked and nothing waits on it.
+/// A tab whose last `MAX_SILENT_PULLS` pulls all went unanswered is given up on: its host cannot answer (a CDP error),
+/// so it is no longer asked and nothing waits on it.
 const MAX_SILENT_PULLS: u8 = 3;
 
 /// Records a new `Pull` to `id` and returns whether to send it: not while one is pending, and not once the host
@@ -160,9 +161,9 @@ impl App {
         }
     }
 
-    /// Asks one jar engine's tab (`Tag::Jars`) for its cookies; the answer arrives as `ViewToHost::Pulled`. Best effort:
-    /// a host may never answer, so nothing waits on it, and a pull still pending (under `JAR_PULL_TIMEOUT`) is not
-    /// stacked.
+    /// Asks one jar engine's tab (`Tag::Jars`) for its cookies; the answer arrives as `ViewToHost::Pulled`. Best
+    /// effort: a host may never answer, so nothing waits on it, and a pull still pending (under `JAR_PULL_TIMEOUT`)
+    /// is not stacked.
     pub(crate) fn pull_cookies(&mut self, id: NodeId) {
         let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if node.tab.kind.has(crate::caps::Tag::Jars)
@@ -205,11 +206,11 @@ impl App {
         }
     }
 
-    /// A new host for tab `id` landed (`handle_tab_spawn_result`): forgets the old host's cookie state, then seeds a jar
-    /// engine with its jar as it is now and binds the host to it (`ViewTab::jar`). Sent before anything else, as the
-    /// host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A Clear Site
-    /// Data during the spawn leaves this host on the old generation (its key was read when the spawn started): its
-    /// pulls are dropped and it switches when out of sight.
+    /// A new host for tab `id` landed (`handle_tab_spawn_result`): forgets the old host's cookie state, then seeds a
+    /// jar engine with its jar as it is now and binds the host to it (`ViewTab::jar`). Sent before anything else,
+    /// as the host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A
+    /// Clear Site Data during the spawn leaves this host on the old generation (its key was read when the spawn
+    /// started): its pulls are dropped and it switches when out of sight.
     ///
     /// A persistent profile's host seeds as its claim decided (`site_data::Seed`): only the first host on a folder
     /// that is new or marked synced replaces its cookies (a new folder holds nothing the jar lacks). Any other gets
@@ -294,9 +295,9 @@ impl App {
     ///
     /// A folder whose last host's last pull is now in the jar, with the jar written to its file, holds nothing the jar
     /// lacks: it is marked synced (`SiteData::mark_synced`), so the next first host replaces its cookies with the
-    /// jar's (as does the first host on a folder that is new). A host that ended unanswered, a dropped pull or a jar not written leaves no mark, and the next first
-    /// host merges; so does one host of several ending together on a folder, since a sibling may have set cookies
-    /// after the answer's dump.
+    /// jar's (as does the first host on a folder that is new). A host that ended unanswered, a dropped pull or a jar
+    /// not written leaves no mark, and the next first host merges; so does one host of several ending together on a
+    /// folder, since a sibling may have set cookies after the answer's dump.
     pub(crate) fn apply_done(&mut self, done: Vec<crate::process_manager::Ended>) {
         let mut synced = std::collections::HashMap::new();
         for crate::process_manager::Ended { last, lease } in done {

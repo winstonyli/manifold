@@ -203,7 +203,8 @@ fn nodes_show_at_their_nearest_live_group_never_inside_another_card() {
     doc.nodes.insert(id(2), node(Kind::Group, Some(1), true)); // deleted, in 1
     doc.nodes.insert(id(3), node(Kind::Tab, Some(2), false)); // shown in 1
     doc.nodes.insert(id(4), node(Kind::Tab, Some(99), false)); // group missing
-    doc.nodes.insert(id(5), at(Node::with_type("application/x-future"), Some(1), false)); // a newer build's container: live, not a group
+    doc.nodes.insert(id(5), at(Node::with_type("application/x-future"), Some(1), false)); // a newer build's container:
+                                                                                          // live, not a group
     doc.nodes.insert(id(6), node(Kind::Tab, Some(5), false)); // shown in 1
     doc.nodes.insert(id(7), node(Kind::Group, Some(8), true)); // 7 and 8: a damaged cycle
     doc.nodes.insert(id(8), node(Kind::Group, Some(7), true));

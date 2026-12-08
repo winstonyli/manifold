@@ -43,7 +43,8 @@ pub(crate) struct NodeScoped {
     pub(crate) pending_closes: Vec<crate::closed::PendingClose>,
     /// Scroll positions of woken tabs, restored once their first load finishes.
     pub(crate) saved_scroll: HashMap<NodeId, tabs::sleep::state::SavedScroll>,
-    /// Each tab's trail (`nav_history`): its pages as a tree, kept across an engine replacement, a close and a restart.
+    /// Each tab's trail (`nav_history`): its pages as a tree, kept across an engine replacement, a close and a
+    /// restart.
     pub(crate) nav_history: HashMap<NodeId, trail::history::NavHistory>,
     /// The view each level was left at (`None` the top level), restored on the way back and written to personal
     /// state (`LocalState::levels`). The level in view lives in `camera` and `groups_collapsed` (`live_level_view`),
@@ -292,11 +293,10 @@ impl App {
     /// The one removal of a node from the graph. `Removal::Local` edits the document (the re-parents, a group's
     /// members moving up, the queued delete); `Removal::Remote` follows another replica's delete, which the document
     /// already holds, so it only moves the mirror. In order:
-    /// - what the node opened (a tab from Open as Tab) is opened from its own `parent`, so the forest stays
-    ///   connected;
-    /// - a group's members move to the group's own group, and the level leaves it if it was showing: no live node
-    ///   names a removed group (`current_group` must never name a node that is gone, or `insertion_group` would
-    ///   orphan new nodes). A remote delete also fixes a member change still waiting for a spawn;
+    /// - what the node opened (a tab from Open as Tab) is opened from its own `parent`, so the forest stays connected;
+    /// - a group's members move to the group's own group, and the level leaves it if it was showing: no live node names
+    ///   a removed group (`current_group` must never name a node that is gone, or `insertion_group` would orphan new
+    ///   nodes). A remote delete also fixes a member change still waiting for a spawn;
     /// - `unshow` takes it out of the live graph (a tab's engine shuts down, an image's or PDF's texture is freed, a
     ///   PDF's render not yet started is cancelled; a download's file on disk is left alone);
     /// - local: the delete is queued, and a member whose `jar` edge now reaches nothing it did before loses it

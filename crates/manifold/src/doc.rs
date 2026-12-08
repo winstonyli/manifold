@@ -1,5 +1,6 @@
 //! The document and everything that tracks its sync with the store, held apart from the UI so `App`'s other
-//! `impl`s reach it through one name. Its id-holding fields are forgotten by `Doc::forget`, which destructures `Doc` exhaustively.
+//! `impl`s reach it through one name. Its id-holding fields are forgotten by `Doc::forget`, which destructures `Doc`
+//! exhaustively.
 
 use std::collections::HashMap;
 
@@ -10,8 +11,8 @@ pub(crate) struct Doc {
     /// The session store (spec "Journal"): `None` before `open_store`, when
     /// `%APPDATA%` is unset, or when the file couldn't be opened (toasted).
     pub(crate) journal: Option<store::journal::Journal>,
-    /// This installation's replica id (`profile::replica_id`): what a close writes to `closed`, and what `Ctrl+Shift+T`
-    /// matches. Persisted, unlike the journal's per-launch actor.
+    /// This installation's replica id (`profile::replica_id`): what a close writes to `closed`, and what
+    /// `Ctrl+Shift+T` matches. Persisted, unlike the journal's per-launch actor.
     pub(crate) replica: u64,
     /// Ids for nodes made while there is no journal (unit tests, a failed
     /// open): this launch's own actor, so they parse as store ids.
