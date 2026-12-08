@@ -2,8 +2,7 @@ use crate::store::model::NodeId;
 use std::collections::{HashMap, HashSet};
 /// The present mode asked for: `Immediate` shows a frame without queueing it behind a vsync (key to screen 33 ms
 /// against 100 for `Fifo`, `docs/devlog.md` "View latency, measured"); the event loop then caps its own frame rate
-/// (`GpuState::present_blocks`). The surface falls back to `Fifo`, which every backend supports, when it lacks the
-/// mode.
+/// (`GpuState::present_blocks`). A surface without it falls back to `Fifo`, which every backend supports.
 const PREFERRED_PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::Immediate;
 
 use std::sync::Arc;
@@ -389,8 +388,7 @@ impl GpuState {
             present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
-            // One frame queued, not two: key-to-screen measured 99-100 ms against 100 or 116 ms (scripts/keylat.ps1,
-            // README).
+            // One frame queued, not two: key-to-screen 99-100 ms against 100 or 116 ms (scripts/keylat.ps1, README).
             desired_maximum_frame_latency: 1,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
@@ -532,10 +530,9 @@ impl GpuState {
     /// Re-uploads a live tab frame plus its graph-view thumbnail.
     ///
     /// **Reuses last frame's GPU texture in place (`queue.write_texture`) whenever this frame's size and format match
-    /// it**: allocating a texture per uploaded frame was the dominant per-frame cost of a live tab (a resize is the
-    /// only thing that changes dimensions). The main frame's `bind_group` is recreated only alongside a new
-    /// texture; the thumbnail's `egui_id` is re-pointed at a replacement texture, so callers holding it never see
-    /// it change.
+    /// it**: allocating a texture per uploaded frame was the dominant per-frame cost of a live tab (only a resize
+    /// changes dimensions). The main frame's `bind_group` is recreated only with a new texture; the thumbnail's
+    /// `egui_id` is re-pointed at a replacement texture, so callers holding it never see it change.
     ///
     /// `rows` is the band of rows that changed since the previous upload (`None`: all of them). Only a texture that
     /// exists, is not `stale` and keeps its size takes just that band.

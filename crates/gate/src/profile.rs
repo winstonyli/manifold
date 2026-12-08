@@ -25,8 +25,8 @@
 //! level never opened and nothing was timed, or the card count of `graph-frames`). The cost per command is the
 //! difference between two runs of different SECONDS divided by the difference in commands, so the ~6 s setup cancels
 //! out. With `--samply` it records through the elevated `Samply` task (~/.claude/SAMPLY.md) to
-//! target/profile/profile.json.gz; keep SECONDS near 10, since samply's kernel trace wrote 7 GB in 15 minutes for a 20
-//! s run. Needs a release exe (`CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p manifold` for names in a
+//! target/profile/profile.json.gz; keep SECONDS near 10, since samply's kernel trace wrote 7 GB in 15 minutes for a
+//! 20 s run. Needs a release exe (`CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p manifold` for names in a
 //! profile); it refuses an exe older than a source its dep-info (`target/release/manifold.d`) lists (so a manifest edit
 //! alone does not count, and no `.d` passes). Check the machine is quiet first (CPU under ~20%) and say so with any
 //! numbers. The run is at BelowNormal.

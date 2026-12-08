@@ -1,8 +1,7 @@
 //! `gate smoke` (was scripts/headless-smoke-test.sh): one headless instance on a fresh profile, driven through its
 //! sections (one `mark` each; labels and TIMING names as the script had them), with the suggestions endpoint of
-//! `suggest.rs` standing in for DuckDuckGo. Each check is an inline closure over the exported `State`; the expression's
-//! text rides along only for the FAIL line. `HEADLESS_TEST_OUT` overrides the output folder (default
-//! `target\headless-test-output`).
+//! `suggest.rs` standing in for DuckDuckGo. Each check is a closure over the exported `State`, its text shown only on
+//! a FAIL line. `HEADLESS_TEST_OUT` overrides the output folder (default `target\headless-test-output`).
 //!
 //! The script's waits are kept as they are (this is a port, not a tuning pass): `wait_for_file`'s 30 s window and
 //! size-stability rule apply to every export, `settle` re-exports until two in a row agree (0.3 s apart, 40 tries),
@@ -1241,7 +1240,7 @@ pub fn smoke(ctx: &mut Ctx) -> io::Result<()> {
         })
         .map_err(|e| bad(format!("{}: {e}", out.display())))?;
     // A fresh profile of its own, so the real %APPDATA%\manifold is never read or written.
-    // `has_shown_first_launch_demo` skips the demo scene, so the app starts with just the root tab.
+    // `has_shown_first_launch_demo` skips the demo scene: the app starts with just the root tab.
     let profile = ctx.work.join("profile");
     seed_settings(&profile, "webview2", "")?;
     let inst = Instance::launch(&ctx.exe, &profile, &out, "smoke.log")?;

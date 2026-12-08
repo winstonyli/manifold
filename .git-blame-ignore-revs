@@ -9,3 +9,5 @@ db79f32bc9f7ea325d7beec7df821cb2cce37f37
 0ec92abd1282c022ca37a2a63c11926c2f7905ce
 4d4ae5af3904c6f01bf0d87bf7179f034e08d014
 b392b7ce429adb5ed0005abd43b64ab38962a318
+# Comments wrapped at 120 (rustfmt wrap_comments): mechanical.
+e8c4598fd64577b47ea9f0b09cfe767a3ebad6c4

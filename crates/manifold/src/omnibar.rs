@@ -110,8 +110,8 @@ impl Corpus for AppCorpus<'_> {
             .filter(|&&id| Some(id) != self.exclude)
             .filter_map(|&id| {
                 let (label, url) = (app.listed_tab_label(id)?, app.listed_tab_url(id)?);
-                let jar = app.effective_jar(id).map(|(jar, _)| app.doc.mirror.name(jar).to_owned()); // name rule:
-                                                                                                     // stored
+                // name rule: stored
+                let jar = app.effective_jar(id).map(|(jar, _)| app.doc.mirror.name(jar).to_owned());
                 Some(CardInfo { id, label, url, jar, labels: app.label_names(id), closed: false })
             })
             .collect()
@@ -184,8 +184,8 @@ impl App {
             return false;
         }
         let mut needles = crate::card::card_filter_text(&node.runtime, self.own_text(id));
-        needles.push(self.doc.mirror.name(id)); // name rule: the filter matches the stored text (a rename; a group is
-                                                // matched twice)
+        // name rule: the filter matches the stored text (a rename; a group is matched twice)
+        needles.push(self.doc.mirror.name(id));
         needles.extend(labels.iter().map(String::as_str));
         crate::text::filter_matches(&plain, &needles) || self.search.hits(&plain).set.contains(&id)
     }

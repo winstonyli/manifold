@@ -304,8 +304,7 @@ pub(crate) fn card_style(kind: CardKind, visuals: &egui::Visuals) -> CardStyle {
     match kind.ty {
         // The accent at rest, as group cards have always been.
         TYPE_GROUP => CardStyle { border_idle: accent(visuals), ..themed },
-        // Every other type, an unknown one and a virtual kind (`TYPE_VIRTUAL_PREFIX`) included, takes the themed
-        // default.
+        // Every other type, unknown and virtual kinds (`TYPE_VIRTUAL_PREFIX`) included, takes the themed default.
         _ => themed,
     }
 }
@@ -681,8 +680,7 @@ pub(crate) fn paint_pinned_mark(
         return;
     }
     let (accent, backing) = (accent(ui.visuals()), ui.visuals().window_fill);
-    // A dense view (`Detail::Simple`) gets an accent dot: the glyph would be unreadable and cost a text layout per
-    // card.
+    // A dense view (`Detail::Simple`) gets an accent dot: a glyph would be unreadable and cost a layout per card.
     if !detail.content() {
         let center = card_rect.left_bottom() + egui::vec2(7.0, -7.0) * inv_zoom;
         deferred_overlays.push(Box::new(move |overlay_painter, project| {

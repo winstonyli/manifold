@@ -80,8 +80,8 @@ impl App {
                 let rec = self.search.texts.get(id);
                 if let Some(node) = self.nodes.get(&id) {
                     card_filter_text(&node.runtime, self.own_text(id)).hash(&mut h);
-                    self.doc.mirror.name(id).hash(&mut h); // name rule: the index holds the stored text, as the filter
-                                                           // does
+                    // name rule: the index holds the stored text, as the filter does
+                    self.doc.mirror.name(id).hash(&mut h);
                     self.label_names(id).hash(&mut h);
                     self.doc.mirror.tree_version(id, field::PROPS).hash(&mut h);
                 } else {
@@ -111,8 +111,8 @@ impl App {
                 let mut parts: Vec<&str> = Vec::new();
                 if let Some(node) = self.nodes.get(&id) {
                     parts.extend(card_filter_text(&node.runtime, self.own_text(id)));
-                    parts.push(self.doc.mirror.name(id)); // name rule: the index holds the stored text, as the filter
-                                                          // does
+                    // name rule: the index holds the stored text, as the filter does
+                    parts.push(self.doc.mirror.name(id));
                     parts.extend(labels.iter().map(String::as_str));
                     parts.push(&props);
                 } else if let Some(rec) = rec {
