@@ -1,7 +1,7 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
 use manifold_view_protocol::host_env::STORAGE_READ_WAIT;
-use manifold_view_protocol::{PulledBody, SeedBody, StorageBody, ViewToHost};
+use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, ViewToHost};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -233,12 +233,8 @@ impl PullReplies {
             }
             let PullEntry { last, started, cookies, storage, .. } = entry;
             let (cookies, storage) = (cookies.unwrap_or_default(), storage.flatten());
-            eprintln!(
-                "jar: reported {} cookies, storage {} bytes, pull took {:?}",
-                cookies.len(),
-                storage.as_ref().map_or(0, StorageBody::payload_bytes),
-                now.saturating_duration_since(started)
-            );
+            let took = now.saturating_duration_since(started);
+            eprintln!("{}", pull_log_line(cookies.len(), storage.as_ref().map(StorageBody::sized), took));
             if let Ok(json) = serde_json::to_string(&PulledBody { cookies, storage }) {
                 sent.push(ViewToHost::Pulled { last, json });
             }

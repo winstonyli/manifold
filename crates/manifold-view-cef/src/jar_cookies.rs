@@ -407,15 +407,15 @@ pub struct Answered {
     /// The `PulledBody` JSON.
     pub json: String,
     pub cookies: usize,
-    /// The storage payload's size, `None` when the answer carries no storage.
-    pub storage_bytes: Option<usize>,
+    /// The storage's origin and payload size (`StorageBody::sized`), `None` when the answer carries no storage.
+    pub storage: Option<(String, usize)>,
 }
 
 /// The answer for `cookies`, with the top frame's `storage` when the read made it in time.
 fn answered(cookies: Vec<Value>, storage: Option<StorageBody>) -> Answered {
-    let (n, storage_bytes) = (cookies.len(), storage.as_ref().map(StorageBody::payload_bytes));
+    let (n, sized) = (cookies.len(), storage.as_ref().map(|s| (s.origin.clone(), s.payload_bytes())));
     let json = serde_json::to_string(&PulledBody { cookies, storage }).unwrap_or_default();
-    Answered { json, cookies: n, storage_bytes }
+    Answered { json, cookies: n, storage: sized }
 }
 
 /// Where a `Pull` stands (`JarPull::poll`).

@@ -316,6 +316,21 @@ impl StorageBody {
         let pairs = |list: &[[String; 2]]| list.iter().map(|[k, v]| k.len() + v.len()).sum::<usize>();
         self.origin.len() + self.local.as_deref().map_or(0, pairs) + pairs(&self.session)
     }
+
+    /// The origin and `payload_bytes`, what `pull_log_line` reports.
+    pub fn sized(&self) -> (&str, usize) {
+        (&self.origin, self.payload_bytes())
+    }
+}
+
+/// The line a host logs for each `Pulled` it sends, the same for every engine: the cookie count, the storage's size
+/// and origin (`StorageBody::sized`), and how long the pull took. Never a value.
+pub fn pull_log_line(cookies: usize, storage: Option<(&str, usize)>, took: std::time::Duration) -> String {
+    let storage = match storage {
+        Some((origin, bytes)) => format!("storage {bytes} bytes from {origin}"),
+        None => "no storage".to_owned(),
+    };
+    format!("jar: reported {cookies} cookies, {storage}, pull took {took:?}")
 }
 
 /// One expression, run in the top frame at a pull: its origin and both storage areas as key/value pairs, as JSON text

@@ -845,3 +845,19 @@ o",
         assert!(s.trim_start().starts_with("function(post)"), "a function expression taking `post`");
     }
 }
+
+#[test]
+fn a_pull_log_line_names_the_storage_origin_and_size_but_no_value() {
+    let storage = StorageBody {
+        origin: "https://a.test".into(),
+        local: Some(vec![["k".into(), "secret".into()]]),
+        session: vec![],
+    };
+    let line = pull_log_line(3, Some(storage.sized()), std::time::Duration::from_millis(42));
+    assert_eq!(line, "jar: reported 3 cookies, storage 21 bytes from https://a.test, pull took 42ms");
+    assert!(!line.contains("secret"));
+    assert_eq!(
+        pull_log_line(0, None, std::time::Duration::from_millis(5)),
+        "jar: reported 0 cookies, no storage, pull took 5ms"
+    );
+}

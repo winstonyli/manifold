@@ -292,13 +292,13 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     assert_eq!(pull.poll(false, before), PullState::Pending);
     assert_eq!(pull.wake(before), Some(t0 + STORAGE_READ_WAIT), "the loop wakes for the deadline");
     let (body, a) = answer_of(pull.poll(false, t0 + STORAGE_READ_WAIT));
-    assert_eq!((body.cookies.len(), body.storage.is_none(), a.storage_bytes), (2, true, None));
+    assert_eq!((body.cookies.len(), body.storage.is_none(), a.storage), (2, true, None));
     // The same pull with its storage in before the deadline answers at once, with it.
     let pull = pull_at(t0, true, 2, &slot, Some(2));
     slot.borrow_mut().offer(2, SITE);
     let (body, a) = answer_of(pull.poll(false, t0));
     assert_eq!(body.storage.map(|s| s.origin).as_deref(), Some("https://a.test"));
-    assert_eq!(a.storage_bytes, Some("https://a.test".len() + 2 + 2));
+    assert_eq!(a.storage, Some(("https://a.test".into(), "https://a.test".len() + 2 + 2)));
     // A storage read that failed in the renderer (an empty reply) does not wait for the deadline either.
     let pull = pull_at(t0, true, 0, &slot, Some(3));
     slot.borrow_mut().offer(3, "");
