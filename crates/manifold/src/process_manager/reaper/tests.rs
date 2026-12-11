@@ -168,24 +168,25 @@ fn sweep_input_after_the_lease_drops_omits_the_ended_profile() {
     assert!(app.build_sweep().is_none(), "no root, no sweep");
 }
 
+/// The process ends only after the tab's last pull and both `Shutdown`s, and the frame file and the lease outlive it.
+/// The exit wait is a minute, so nothing here races it: the test ends the child itself once it has checked the order,
+/// as a host that obeys `Shutdown` would, and the release follows (the wait-then-kill path is `host_process::tests`).
 #[test]
 fn a_tab_reaper_sends_last_pull_then_shutdown_then_ends_its_process() {
     use crate::process_manager::tests::{fake_host, process_alive};
     let dir = crate::store::testutil::temp_dir("reaper_ends_process");
-    let wait = Duration::from_millis(1500);
     let child = fake_host("ping -n 30 127.0.0.1 >nul", "sleep 30", &dir.join("host.log"));
     let pid = child.id();
     let (control_tab, mut control_peer) = ViewTab::fake(ViewKind::Cef);
     let mut process = HostProcess::new(child, dir.join("host.log"), None, None);
     process.control = Some(control_tab.writer.clone());
-    process.exit_wait = Some(wait);
+    process.exit_wait = Some(Duration::from_secs(60));
     let (mut tab, mut peer, feed) = ViewTab::fake_fed(ViewKind::Cef);
     tab.jar = Some(HostJar { key: ProfileKey { jar: node(7), gen: 0 }, cookies: TabCookies::default() });
     tab.socket_id = fresh_socket_id(node(9));
     let file = manifold_view_protocol::frame_path(&tab.socket_id, 3);
     std::fs::write(&file, b"frame").unwrap();
     tab.host = Some(HostRef::new(process));
-    let started = Instant::now();
     let reaper = spawn(Ending::from_fake(&mut tab)).unwrap();
     await_msg(&mut peer, is_last_pull);
     assert_eq!(shutdowns(&control_peer.sent()), 0, "the process hears nothing while the tab's last pull is out");
@@ -193,9 +194,19 @@ fn a_tab_reaper_sends_last_pull_then_shutdown_then_ends_its_process() {
     await_msg(&mut peer, |m| matches!(m, HostToView::Shutdown));
     await_msg(&mut control_peer, |m| matches!(m, HostToView::Shutdown));
     assert!(file.exists() && process_alive(pid), "the frame file stays and the child lives until the release is done");
+    assert!(!reaper.is_finished(), "the release waits for the child to exit");
+    end_child(pid);
     let ended = reaper.join().unwrap();
-    assert!(started.elapsed() >= wait, "the lease came back only after the exit wait");
     assert!(!process_alive(pid) && !file.exists());
     assert!(ended.last.is_some());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Ends the process `pid` and its children, as a host that exits on `Shutdown` would.
+fn end_child(pid: u32) {
+    #[cfg(windows)]
+    let status = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output();
+    #[cfg(not(windows))]
+    let status = std::process::Command::new("kill").args(["-9", &pid.to_string()]).output();
+    assert!(status.unwrap().status.success(), "ended child {pid}");
 }
