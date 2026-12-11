@@ -56,16 +56,21 @@ As built:
 > jar generation's folder seeds with `replace: true` only when the folder is marked in sync with the jar, else
 > `replace: false` (page-asks spec, "Cookies"); hosts that join it while it seeds wait for its `Seeded` and then
 > seed with `replace: false`. There is a pull on close: every ending host gets a last pull on its reaper thread
-> (`process_manager/reaper.rs`), and quit joins those reapers, one shared 2 s budget (`HOST_EXIT_WAIT`). Steps 1 and 2
-> below describe the mechanism before that.
+> (`process_manager/reaper.rs`), and quit joins those reapers, each host with its own `HOST_EXIT_WAIT` (4 s since phase 2).
+> Steps 1 and 2 below describe the mechanism before that.
+>
+> **Superseded in part (2026-12-10, page-asks phase 2, plan `docs/superpowers/plans/2026-12-06-page-asks-phase2.md`
+> D6, D8):** the hold before a sleep or swap waits up to 3 s (`COOKIE_HOLD`), not 2 s, and a pull carries the page's
+> storage too (D10). CEF hosts are no longer started with `AWAIT_COOKIES`: a browser waits for its `Seed` from its
+> `OpenBrowser` on, for at most `COOKIE_SEED_WAIT`.
 
-1. **Tab start:** WebView2 and CEF hosts are started with `ENGINE_AWAIT_COOKIES=1`. Manifold sends the jar's cookies
+1. **Tab start:** WebView2 hosts are started with `VIEW_AWAIT_COOKIES=1` (a CEF browser waits from its `OpenBrowser`, see the note above). Manifold sends the jar's cookies
    (`SetCookies`, a JSON array of neutral cookies) as its first message once the host connects, and the host waits up to
    5 s for it before its first navigation. The snapshot is read at connect time, so it is at most one pull old. Servo and
    WebKit are neither seeded nor pulled.
 2. **During use:** the engine's own store is the working copy. Manifold pulls it back (`GetCookies`, answered by `Cookies`)
-   every 30 s for every live WebView2 and CEF tab, before a sleep or an engine swap (which wait up to 2 s for the reply),
-   and once at quit (waiting up to 1 s). There is no pull on tab close or on navigation.
+   every 30 s for every live WebView2 and CEF tab, before a sleep or an engine swap (which wait up to 3 s for the reply, `COOKIE_HOLD`; was 2 s),
+   and at quit by each host's reaper (up to `HOST_EXIT_WAIT`, 4 s since phase 2). There is no pull on tab close or on navigation.
 3. **Merge**, per tab, against two sets manifold keeps for that tab: its *baseline* (the cookies it was seeded with,
    updated by each of its pulls) and the keys it has itself *reported* in a pull (empty at spawn: a seed is not proof the
    engine holds a cookie). A pulled cookie equal to the tab's baseline is unchanged and ignored, so an idle tab's stale copy
@@ -205,7 +210,7 @@ browsing data" command. Storage has no verified engine-agnostic read or write pa
 
 What was built answers some of these; each says so.
 
-- Sync cadence versus cost: built as a 30 s timer plus a pull before sleep and swap (2 s wait) and at quit (1 s wait). Whether
+- Sync cadence versus cost: built as a 30 s timer plus a pull before sleep and swap (3 s wait since phase 2, plan D6; first built as 2 s) and at quit (each reaper, 4 s since phase 2, plan D8). Whether
   a pull on every navigation commit is cheaper than a timer is still open.
 - Whether missing never-visited path-scoped cookies on WebKit and Servo is acceptable (it is a small gap).
 - No delta broadcast in v1: a running tab, CEF or WebView2, does not receive cookies another tab added later; it gets them

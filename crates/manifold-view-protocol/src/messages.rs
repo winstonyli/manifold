@@ -465,8 +465,9 @@ pub enum HostToView {
     /// whether the page has a `beforeunload` guard; sleep leaves it off, so no page handler runs.
     QueryPageState { leave_guard: bool },
     /// Seeds the engine's cookie jar: a JSON `SeedBody` of `jar::Cookie`s. Sent once, first, when the app takes in the
-    /// connected host, to hosts started with `VIEW_AWAIT_COOKIES=1`, which wait for it before their first navigation.
-    /// With `replace` the engine's cookies are cleared first; without it only cookies the profile lacks are added.
+    /// connected host, to hosts started with `VIEW_AWAIT_COOKIES=1`, which wait for it before their first navigation
+    /// (a CEF browser waits for it from its `OpenBrowser`). With `replace` the engine's cookies are cleared first;
+    /// without it only cookies the profile lacks are added.
     ///
     /// The payload holds cookie values (session credentials): the derived `Debug` would print them, so never format
     /// this message (or `ViewToHost::Pulled`) with `{:?}`.

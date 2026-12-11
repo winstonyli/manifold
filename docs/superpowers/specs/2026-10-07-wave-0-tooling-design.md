@@ -142,7 +142,7 @@ differs from the code as of `c8b7485`, this spec says so ("Corrections"). Alread
 
 - **A 13th allow site:** `engine_install.rs:436`, `#[cfg_attr(not(unix), allow(dead_code))]`. On Windows the
   `cfg_attr` expands to an allow, which the lint is expected (not yet verified) to see; it gets a `reason` either way.
-- **Host logs are not under the profile:** a host writes `%TEMP%\manifold-<tab>.log` (`process_manager.rs`,
+- **Host logs are not under the profile:** a host writes `%TEMP%\manifold-<tab>-<manifold pid>.log` (the pid since phase 2) (`process_manager.rs`,
   `per_tab_log_path` uses `std::env::temp_dir()`), so the BT-5 probe points `TEMP`/`TMP` into its own directory.
 - **An imported tab sleeps:** a tab seeded with `--import-json` (as the probes seed theirs), like one from
   `IMPORTGROUP`, is an `UnloadedState::Sleeping` placeholder, so `WAITTABS` alone starts no host and the BT-5 probe

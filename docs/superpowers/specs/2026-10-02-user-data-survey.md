@@ -14,7 +14,7 @@ from the WebView2 API as I know it and is **not verified in this repo**.
 | Engine | Where page data lives | Persists across restart | Shared between tabs |
 |---|---|---|---|
 | WebView2 | one user-data folder next to `manifold-engine-webview2.exe` (null folder passed, README "Open: WebView2's user-data folder"); *superseded: a persistent jar's tabs now use one folder per jar generation, `2026-12-04-page-asks-files-permissions-signin-design.md` Part A* | yes | yes |
-| CEF | per-host throwaway `root_cache_path` under `<profile>\cef-cache`, `cache_path` empty | no | no (one process per tab, Chromium's process singleton) |
+| CEF | per-host throwaway `root_cache_path` under `<profile>\cef-cache`, `cache_path` empty | no | no (one process per tab, Chromium's process singleton); *superseded: a persistent jar's CEF tabs share one process on `site-data/cef/<jar id>-<gen>`, which persists and is shared, `2026-12-04-page-asks-files-permissions-signin-design.md` Part A and phase 2 plan D2* |
 | WebKit | `WebContext::default()`: WebKitGTK's default data manager, XDG dirs, outside the profile (not checked on disk) | yes (default context is persistent) | yes (one context per host process, so per tab? not checked) |
 | Servo | `ServoBuilder::default()`: `opts.config_dir` is `None`, so client and cache storage use a tempdir; cookies not checked | no (storage); cookies unknown | no |
 

@@ -274,9 +274,9 @@ impl App {
 
     /// A new host for tab `id` landed (`handle_tab_spawn_result`): forgets the old host's cookie state, then seeds a
     /// jar engine with its jar as it is now and binds the host to it (`ViewTab::jar`). Sent before anything else,
-    /// as the host waits for it (`ENV_AWAIT_COOKIES`), so a jar engine with no jar still gets an empty seed. A
-    /// Clear Site Data during the spawn leaves this host on the old generation (its key was read when the spawn
-    /// started): its pulls are dropped and it switches when out of sight.
+    /// as the host waits for it (`ENV_AWAIT_COOKIES`; a CEF browser waits from its `OpenBrowser`), so a jar engine
+    /// with no jar still gets an empty seed. A Clear Site Data during the spawn leaves this host on the old generation
+    /// (its key was read when the spawn started): its pulls are dropped and it switches when out of sight.
     ///
     /// A persistent profile's host seeds as its claim decided (`site_data::Seed`): only the first host on a folder
     /// that is new or marked synced replaces its cookies (a new folder holds nothing the jar lacks). Any other gets
