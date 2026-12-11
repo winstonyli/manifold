@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Storage carry follow-ups: IndexedDB, WebView2 lone surrogates, sessionStorage across restart
@@ -12,6 +12,11 @@ they answer are in `PARKED.md`: "IndexedDB in the jar's storage handoff" and "se
 recommended option; run that before planning.
 
 ## s5: IndexedDB in the handoff
+
+*Decided 2026-12-11: u1. Its spike was a source read, not a run: Firebase Auth (modular SDK, default persistence) keeps
+its user only in IndexedDB and deletes any localStorage copy after migrating, so the existing localStorage carry does not
+rescue it (`persistence_user_manager.ts` `create`, L207-239 and L316-337 on main; v11.0.0 the same). The IndexedDB carry
+is therefore wanted; its write-ordering spike (section 5) still comes before building.*
 
 
 **1. Today**
@@ -86,6 +91,8 @@ recommended option; run that before planning.
 ---
 
 ## s6: WebView2 storage read with lone surrogates
+
+*Decided 2026-12-11: v1, once its spike (section 5) passes on both engines.*
 
 ### 1. Today
 
@@ -163,6 +170,8 @@ Searched: the origin parser in `StorageRead::for_url` (`messages.rs:386-408`) ex
 ---
 
 ## s7: sessionStorage across restart
+
+*Decided 2026-12-11: w1. Its spike held on existing logs: both engines' last pull at a host's end reports storage within about 1 ms (`jar: reported ..., storage N bytes`). Open questions answered by default, as assumptions: a clean quit and sleeps persist the carry, a crash does not (no periodic save of tokens); no size cap.*
 
 ### 1. Today
 

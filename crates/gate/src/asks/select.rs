@@ -291,6 +291,31 @@ impl Run<'_> {
             click(inst, at).is_ok()
                 && poll("the select's mousedown", Duration::from_secs(2), || logged(inner, "rect").0 >= 1).is_ok()
         });
+        if !landed {
+            // Which way it was lost (PARKED "the click into a 2-deep cross-origin frame sometimes never lands"): a
+            // click held for a paint at the new size lands once another resize paints; one the engine
+            // dropped does not. The shot shows whether the page painted at all.
+            println!("    clicked at {at:?}; the select's page logged {:?}", inner.lines());
+            inst.send(&format!("RESIZE {:.0} {H:.0}", W + 1.0))?;
+            inst.send("WAITIDLE")?;
+            let late = poll("a late mousedown", Duration::from_secs(5), || logged(inner, "rect").0 >= 1).is_ok();
+            println!("    after another resize the held click {}", if late { "landed" } else { "still did not land" });
+            // A move first, as a real pointer always gives one: whether the engine routes a click into the frame only
+            // once it has hit-tested a move there.
+            inst.send(&format!("MOUSEMOVE {:.0} {:.0}", at.0, at.1))?;
+            inst.send("WAITIDLE")?;
+            click(inst, at)?;
+            let moved =
+                poll("a mousedown after a move", Duration::from_secs(5), || logged(inner, "rect").0 >= 1).is_ok();
+            println!("    a click after a move {}", if moved { "landed" } else { "did not land either" });
+            let renderers = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='manifold-view-cef.exe'\" | ? CommandLine -like '*--type=renderer*').Count"])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default();
+            println!("    CEF renderer processes running: {renderers}");
+            inst.send(&format!("SCREENSHOT {}", work.join(format!("{name}-{v}-lost-click.png")).display()))?;
+        }
         check(&format!("asks {v} {name}: the click reached the select's mousedown"), landed);
         let s = shown(inst, &format!("{name}-open"), "select")?;
         check(
