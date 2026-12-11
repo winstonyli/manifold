@@ -358,18 +358,20 @@ thread_local! {
     static PENDING: RefCell<Vec<Run>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Whether a seed may clear the store: not a late one, which merges whatever it says.
-fn clears(late: bool) -> bool {
-    !late
+/// What a seed does: whether it clears the store first, and the cookies it sets. A late one merges whatever it says,
+/// and one that doesn't parse does nothing.
+fn seed_plan(seed_json: &str, late: bool) -> (bool, Vec<Value>) {
+    match serde_json::from_str::<SeedBody<Value>>(seed_json) {
+        Ok(body) => (body.replace && !late, body.cookies),
+        Err(_) => (false, Vec::new()),
+    }
 }
 
 /// Starts a seed (a `SeedBody` of neutral cookies) on the global cookie manager and keeps it running until it has
 /// issued everything, past any waiter's deadline. `late`: the seed arrived after its browser's wait ended, so it merges
 /// whatever it says (a late clear would remove what the page or a sibling set meanwhile). Logs counts only.
 pub fn seed(seed_json: &str, late: bool) -> SeedCalls {
-    let body = serde_json::from_str::<SeedBody<Value>>(seed_json).ok();
-    let replace = body.as_ref().is_some_and(|b| b.replace) && clears(late);
-    let cookies = body.map(|b| b.cookies).unwrap_or_default();
+    let (replace, cookies) = seed_plan(seed_json, late);
     let run = Run::start(Instant::now(), replace, cookies, Box::new(CefStore));
     let calls = run.calls();
     if !run.is_done() {

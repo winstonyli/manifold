@@ -242,8 +242,11 @@ fn a_seed_past_its_deadline_keeps_its_order() {
 
 #[test]
 fn a_late_seed_never_clears() {
-    assert!(clears(false));
-    assert!(!clears(true));
+    let replace = r#"{"replace":true,"cookies":[{"name":"a"}]}"#;
+    assert_eq!(seed_plan(replace, false), (true, vec![json!({"name": "a"})]));
+    assert_eq!(seed_plan(replace, true), (false, vec![json!({"name": "a"})]), "a late replace merges");
+    assert!(!seed_plan(r#"{"replace":false,"cookies":[]}"#, false).0, "a merge never clears");
+    assert_eq!(seed_plan("not json", false), (false, vec![]), "a garbled seed does nothing");
 }
 
 #[test]
