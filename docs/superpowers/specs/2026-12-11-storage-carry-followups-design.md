@@ -171,7 +171,7 @@ Searched: the origin parser in `StorageRead::for_url` (`messages.rs:386-408`) ex
 
 ## s7: sessionStorage across restart
 
-*Decided 2026-12-11: w1. Its spike held on existing logs: both engines' last pull at a host's end reports storage within about 1 ms (`jar: reported ..., storage N bytes`). Open questions answered by default, as assumptions: a clean quit and sleeps persist the carry, a crash does not (no periodic save of tokens); no size cap.*
+*Decided 2026-12-11: w1. Its spike is not yet run: the hosts' pull lines (`jar: reported ...`) do not reach the app log the gate keeps, so the claim that a quit's last pull carries storage is checked by the restore gate step (section 5) once built. Open questions answered by default, as assumptions: a clean quit and sleeps persist the carry, a crash does not (no periodic save of tokens); no size cap.*
 
 ### 1. Today
 
