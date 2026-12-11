@@ -478,9 +478,10 @@ fn main() {
                     wake.set();
                 }
                 // Both reads start now and complete their halves of one entry (`PullReplies`): the cookie dump, and the
-                // top frame's storage, which goes unanswered past `STORAGE_READ_WAIT` and then answers without.
+                // top frame's storage through DevTools (`jar_cdp::start_pull`), which goes unanswered past
+                // `STORAGE_READ_WAIT` and then answers without.
                 HostToView::Pull { last } => {
-                    let id = pending_cookies.borrow_mut().start(last, std::time::Instant::now());
+                    let id = jar_cdp::start_pull(&webview, &pending_cookies, last);
                     let slot = pending_cookies.clone();
                     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
                         // A failed or unreadable read sends nothing: an answer of `[]` would read as a
@@ -501,17 +502,6 @@ fn main() {
                             &HSTRING::from("{}"),
                             &handler,
                         )
-                    };
-                    let slot = pending_cookies.clone();
-                    let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_error, result| {
-                        // `ExecuteScript` returns the script's string JSON-encoded; `null` when it threw or refused.
-                        let text = serde_json::from_str::<Option<String>>(&result.to_string()).ok().flatten();
-                        slot.borrow_mut()
-                            .storage_done(id, text.as_deref().and_then(manifold_view_protocol::parse_storage));
-                        Ok(())
-                    }));
-                    let _ = unsafe {
-                        webview.ExecuteScript(&HSTRING::from(manifold_view_protocol::STORAGE_READ_SCRIPT), &handler)
                     };
                 }
                 HostToView::QueryPageState { leave_guard } => {

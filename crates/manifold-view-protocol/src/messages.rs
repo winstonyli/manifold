@@ -333,14 +333,77 @@ pub fn pull_log_line(cookies: usize, storage: Option<(&str, usize)>, took: std::
     format!("jar: reported {cookies} cookies, {storage}, pull took {took:?}")
 }
 
-/// One expression, run in the top frame at a pull: its origin and both storage areas as key/value pairs, as JSON text
-/// (`parse_storage` reads it). `null` when the frame refuses (a sandboxed document, storage blocked).
-pub const STORAGE_READ_SCRIPT: &str = "try { JSON.stringify({origin: location.origin, local: Object.entries(localStorage), session: Object.entries(sessionStorage)}) } catch (e) { null }";
+/// One pull's read of the top frame's web storage through DevTools (`DOMStorage.getDOMStorageItems`, plan D10), shared
+/// by both hosts: a page can delete its own `localStorage` and `sessionStorage` globals, but not this read. Two calls,
+/// one per area, each `offer`ed back as it answers.
+pub struct StorageRead {
+    origin: String,
+    /// Each area's reply once it came: `None` inside for a failed call.
+    local: Option<Option<String>>,
+    session: Option<Option<String>>,
+}
 
-/// A `STORAGE_READ_SCRIPT` result as text. `None` for a `null` or empty result, an unreadable one, or an opaque origin
-/// (`"null"`: `about:blank`, a `data:` page), which names no site to write storage back to.
-pub fn parse_storage(result: &str) -> Option<StorageBody> {
-    serde_json::from_str::<StorageBody>(result).ok().filter(|body| body.origin != "null")
+impl StorageRead {
+    /// The read for a top frame at `url`, as its engine reports it (canonical, so no parser is needed here). Only
+    /// `http` and `https` have a storage origin to carry (D10); any other page has none. The origin is serialized as
+    /// `location.origin` gives it, since the seed's apply compares the two: lowercase scheme and host, and the port
+    /// only when it is not the scheme's default.
+    pub fn for_url(url: &str) -> Option<StorageRead> {
+        let (scheme, rest) = url.split_once("://")?;
+        let scheme = scheme.to_ascii_lowercase();
+        let default_port = match scheme.as_str() {
+            "http" => "80",
+            "https" => "443",
+            _ => return None,
+        };
+        let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+        let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase();
+        let (host, port) = match host_port.rfind(':') {
+            Some(i) if !host_port[i..].contains(']') => (&host_port[..i], Some(&host_port[i + 1..])),
+            _ => (host_port.as_str(), None),
+        };
+        if host.is_empty() {
+            return None;
+        }
+        let origin = match port {
+            Some(port) if port != default_port && !port.is_empty() => format!("{scheme}://{host}:{port}"),
+            _ => format!("{scheme}://{host}"),
+        };
+        Some(StorageRead { origin, local: None, session: None })
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    /// The `DOMStorage.getDOMStorageItems` parameters for one area.
+    pub fn params(&self, local: bool) -> String {
+        serde_json::json!({"storageId": {"securityOrigin": self.origin, "isLocalStorage": local}}).to_string()
+    }
+
+    /// One area's reply: the call's result text, `None` for a failed call.
+    pub fn offer(&mut self, local: bool, reply: Option<&str>) {
+        let slot = if local { &mut self.local } else { &mut self.session };
+        *slot = Some(reply.map(str::to_owned));
+    }
+
+    /// `None` while an area has not answered; `Some(None)` once either failed or is unreadable; the storage once both
+    /// read.
+    pub fn done(&self) -> Option<Option<StorageBody>> {
+        #[derive(Deserialize)]
+        struct Items {
+            entries: Vec<[String; 2]>,
+        }
+        let parse = |reply: &Option<String>| -> Option<Vec<[String; 2]>> {
+            Some(serde_json::from_str::<Items>(reply.as_deref()?).ok()?.entries)
+        };
+        let failed = |half: &Option<Option<String>>| half.as_ref().is_some_and(|r| parse(r).is_none());
+        if failed(&self.local) || failed(&self.session) {
+            return Some(None);
+        }
+        let (local, session) = (parse(self.local.as_ref()?)?, parse(self.session.as_ref()?)?);
+        Some(Some(StorageBody { origin: self.origin.clone(), local: Some(local), session }))
+    }
 }
 
 /// Messages sent from the manifold process manager to a view host.

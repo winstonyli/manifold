@@ -139,19 +139,58 @@ mod cookie_message_tests {
     }
 
     #[test]
-    fn parse_storage_drops_opaque_origins_and_failures() {
-        assert!(parse_storage("null").is_none(), "the script's catch branch");
-        assert!(parse_storage("").is_none(), "a null result a host reads as empty text");
-        assert!(parse_storage("{not json").is_none());
-        assert!(
-            parse_storage(r#"{"origin":"null","local":[["k","v"]],"session":[]}"#).is_none(),
-            "an opaque origin (about:blank, a data: url) is no site"
-        );
-        let real = parse_storage(r#"{"origin":"https://a.test","local":[["k","v"]],"session":[["s","1"]]}"#).unwrap();
-        assert_eq!(real.origin, "https://a.test");
-        assert_eq!(real.local, Some(vec![["k".to_owned(), "v".to_owned()]]));
-        assert_eq!(real.session, [["s".to_owned(), "1".to_owned()]]);
-        assert_eq!(real.payload_bytes(), "https://a.test".len() + 2 + 2, "origin, key and value of each pair");
+    fn storage_read_origin_matches_location_origin() {
+        let origin = |url: &str| StorageRead::for_url(url).map(|r| r.origin().to_owned());
+        assert_eq!(origin("https://discord.com/login?x").as_deref(), Some("https://discord.com"));
+        assert_eq!(origin("http://jar.localhost:8123/ss").as_deref(), Some("http://jar.localhost:8123"));
+        assert_eq!(origin("https://Example.com:443/").as_deref(), Some("https://example.com"), "default port dropped");
+        assert_eq!(origin("HTTP://a.example:80").as_deref(), Some("http://a.example"));
+        assert_eq!(origin("http://[::1]:8123/").as_deref(), Some("http://[::1]:8123"));
+        assert_eq!(origin("https://u:p@a.example/?q=@x://y").as_deref(), Some("https://a.example"));
+        for url in
+            ["about:blank", "data:text/html,x", "file:///C:/x", "blob:https://a.example/1", "manifold://start", ""]
+        {
+            assert!(origin(url).is_none(), "{url} has no storage origin");
+        }
+    }
+
+    #[test]
+    fn storage_read_joins_two_halves() {
+        let local = r#"{"entries":[["k","v"],["a","b"]]}"#;
+        let session = r#"{"entries":[["s","1"]]}"#;
+        let pair = |k: &str, v: &str| [k.to_owned(), v.to_owned()];
+        let want = StorageBody {
+            origin: "https://a.test".into(),
+            local: Some(vec![pair("k", "v"), pair("a", "b")]),
+            session: vec![pair("s", "1")],
+        };
+        let mut read = StorageRead::for_url("https://a.test/x").unwrap();
+        assert!(read.done().is_none(), "nothing in yet");
+        read.offer(true, Some(local));
+        assert!(read.done().is_none(), "one half alone");
+        read.offer(false, Some(session));
+        assert!(read.done() == Some(Some(want.clone())), "both halves in");
+        let mut back = StorageRead::for_url("https://a.test/x").unwrap();
+        back.offer(false, Some(session));
+        back.offer(true, Some(local));
+        assert!(back.done() == Some(Some(want)), "order does not matter");
+        for failed in [None, Some(""), Some(r#"{"code":-32000,"message":"Frame not found for the given storage id"}"#)]
+        {
+            let mut one = StorageRead::for_url("https://a.test/").unwrap();
+            one.offer(true, failed);
+            assert!(one.done() == Some(None), "a failed half fails the read at once: {failed:?}");
+            one.offer(false, Some(session));
+            assert!(one.done() == Some(None), "whatever the other half did");
+        }
+    }
+
+    #[test]
+    fn storage_read_params_name_origin_and_area() {
+        let read = StorageRead::for_url("https://a.test/x").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&read.params(true)).unwrap();
+        assert_eq!(v, serde_json::json!({"storageId": {"securityOrigin": "https://a.test", "isLocalStorage": true}}));
+        let v: serde_json::Value = serde_json::from_str(&read.params(false)).unwrap();
+        assert_eq!(v["storageId"]["isLocalStorage"], false);
     }
 
     #[test]

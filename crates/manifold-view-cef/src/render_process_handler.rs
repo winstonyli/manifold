@@ -41,13 +41,6 @@ pub const PAGE_STATE_RESULT: &str = "page-state-result";
 pub const CHECK_PAGE_TEXT: &str = "check-page-text";
 pub const PAGE_TEXT_RESULT: &str = "page-text-result";
 
-/// The pull's storage read (`manifold_view_protocol::STORAGE_READ_SCRIPT`): the browser sends `READ_STORAGE` to the
-/// main frame with the pull's number as its one int argument, and the renderer answers `STORAGE_RESULT` with that
-/// number and the script's text (empty when it threw or returned null). `client.rs` offers the pair to the browser's
-/// `StorageSlot`, which takes it only for the pull it still waits on.
-pub const READ_STORAGE: &str = "read-storage";
-pub const STORAGE_RESULT: &str = "storage-result";
-
 /// A frame's select script posts its list texts to the browser process with this message (one string argument);
 /// `client.rs` hands it to `ask::select_posted` with the sending frame.
 pub const SELECT_RESULT: &str = "select-result";
@@ -111,7 +104,6 @@ const REQUESTS: &[(&str, Answer)] = &[
     (CHECK_PAGE_STATE, answer_page_state),
     (CHECK_PAGE_TEXT, answer_page_text),
     (CHECK_JSON_BODY, answer_page_kind),
-    (READ_STORAGE, answer_read_storage),
 ];
 
 /// Sends `frame`'s browser process a message named `name` whose one argument is `text`.
@@ -158,27 +150,6 @@ fn answer_page_text(frame: &mut Frame, _message: &mut ProcessMessage) {
     });
     if let Some(text) = text {
         reply_string(frame, PAGE_TEXT_RESULT, &text);
-    }
-}
-
-fn answer_read_storage(frame: &mut Frame, message: &mut ProcessMessage) {
-    let Some(seq) = message.argument_list().map(|args| args.int(0)) else { return };
-    // Always answers, so a page whose storage cannot be read ends the pull's wait at once instead of at its deadline.
-    let text = frame
-        .v8_context()
-        .and_then(|context| {
-            context.enter();
-            let text = eval_string(&context, manifold_view_protocol::STORAGE_READ_SCRIPT);
-            context.exit();
-            text
-        })
-        .unwrap_or_default();
-    if let Some(mut reply) = process_message_create(Some(&STORAGE_RESULT.into())) {
-        if let Some(args) = reply.argument_list() {
-            args.set_int(0, seq);
-            args.set_string(1, Some(&text.as_str().into()));
-        }
-        frame.send_process_message(ProcessId::BROWSER, Some(&mut reply));
     }
 }
 

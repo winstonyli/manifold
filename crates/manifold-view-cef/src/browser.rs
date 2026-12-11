@@ -36,7 +36,7 @@ use crate::jar_cookies::{self, SeedCalls, SharedStorage};
 use crate::life_span_handler::{new_shared_closed, new_shared_pending_open_tab, SharedClosed, SharedPendingOpenTab};
 use crate::nav_handler::{new_shared_cursor, new_shared_muted, SharedCursor, SharedMuted};
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
-use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT, READ_STORAGE};
+use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT};
 
 const DEFAULT_WIDTH: u32 = 1024;
 const DEFAULT_HEIGHT: u32 = 768;
@@ -282,7 +282,7 @@ struct Handles {
     audio_playing: SharedAudioPlaying,
     page_state: SharedPageState,
     page_text: SharedPageText,
-    /// The renderer's answer to the running pull's storage read (`READ_STORAGE`).
+    /// The DevTools replies to the running pull's storage read, filled by `devtools`'s observer.
     storage: SharedStorage,
     asks: Asks,
 }
@@ -293,6 +293,8 @@ pub(crate) struct Browser {
     initial_url: String,
     /// `None` until the seed wait ends, and again once creation failed.
     browser: Option<cef::Browser>,
+    /// The browser's DevTools observer (`StorageObserver`), registered for the browser's life.
+    devtools: Option<Registration>,
     /// The tab's connection: what it sends is read from `rx`, and `ViewToHost` goes out on `control`.
     control: LocalTransport,
     rx: mpsc::Receiver<HostToView>,
@@ -356,6 +358,7 @@ impl Browser {
             socket_id,
             initial_url,
             browser: None,
+            devtools: None,
             control,
             rx,
             wait: SeedWait::start(now),
@@ -447,7 +450,6 @@ impl Browser {
                 h.audio_playing.clone(),
                 h.page_state.clone(),
                 h.page_text.clone(),
-                h.storage.clone(),
             )),
             Some(&self.initial_url.as_str().into()),
             Some(&browser_settings),
@@ -459,6 +461,13 @@ impl Browser {
             self.gone = true;
             return;
         };
+        let observer = browser.host().and_then(|host| {
+            host.add_dev_tools_message_observer(Some(&mut jar_cookies::StorageObserver::new(h.storage.clone())))
+        });
+        if observer.is_none() {
+            eprintln!("browser {}: no DevTools observer; pulls carry no storage", self.socket_id);
+        }
+        self.devtools = observer;
         self.browser = Some(browser);
         // One pump before the replay, as the host always had before its first drain: a `Navigate` needs the browser's
         // main frame.
@@ -687,18 +696,15 @@ impl Browser {
         self.pull.as_ref().and_then(|(_, pull)| pull.wake(now))
     }
 
-    /// Starts a pull: the cookie read, and the top frame's storage read (`READ_STORAGE` to the main frame, numbered so
-    /// a late result cannot answer a later pull). A newer pull replaces an older one.
+    /// Starts a pull: the cookie read, and the top frame's storage read through DevTools (`send_storage_read`, its
+    /// message ids numbered by the pull so a late result cannot answer a later pull). A newer pull replaces an older
+    /// one.
     fn begin_pull(&mut self, last: bool) {
         self.pull_seq = self.pull_seq.wrapping_add(1);
         let seq = self.pull_seq;
-        self.h.storage.borrow_mut().expect(seq);
-        let asked = self.browser.as_ref().and_then(|browser| browser.main_frame()).is_some_and(|frame| {
-            let Some(mut message) = process_message_create(Some(&READ_STORAGE.into())) else { return false };
-            let Some(args) = message.argument_list() else { return false };
-            args.set_int(0, seq as i32);
-            frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
-            true
+        let asked = self.browser.as_ref().is_some_and(|browser| {
+            let url = browser.main_frame().map(|frame| CefString::from(&frame.url()).to_string()).unwrap_or_default();
+            browser.host().is_some_and(|host| jar_cookies::send_storage_read(&host, &url, seq, &self.h.storage))
         });
         self.pull = Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)))));
     }

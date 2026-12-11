@@ -262,7 +262,12 @@ fn missing_cookies_compare_by_name_domain_and_path() {
     assert_eq!(missing[0]["path"], "/other");
 }
 
-const SITE: &str = r#"{"origin":"https://a.test","local":[["k","v"]],"session":[["s","1"]]}"#;
+/// Both storage areas of pull `seq` answer through `slot`, as the DevTools observer offers them.
+fn site_answers(slot: &SharedStorage, seq: u32) {
+    let (local, session) = message_ids(seq);
+    slot.borrow_mut().offer(local, Some(r#"{"entries":[["k","v"]]}"#));
+    slot.borrow_mut().offer(session, Some(r#"{"entries":[["s","1"]]}"#));
+}
 
 /// A pull whose cookie visitor has (`done`) or has not completed, with `n` cookies seen, and a storage half expecting
 /// `seq` in `slot` (none when `seq` is `None`).
@@ -274,7 +279,7 @@ fn pull_at(started: Instant, done: bool, n: usize, slot: &SharedStorage, seq: Op
         done: Rc::new(Cell::new(done)),
         failed: false,
         storage: seq.map(|seq| {
-            slot.borrow_mut().expect(seq);
+            slot.borrow_mut().expect(seq, StorageRead::for_url("https://a.test/x").unwrap());
             (slot.clone(), seq)
         }),
     }
@@ -298,13 +303,13 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     assert_eq!((body.cookies.len(), body.storage.is_none(), a.storage), (2, true, None));
     // The same pull with its storage in before the deadline answers at once, with it.
     let pull = pull_at(t0, true, 2, &slot, Some(2));
-    slot.borrow_mut().offer(2, SITE);
+    site_answers(&slot, 2);
     let (body, a) = answer_of(pull.poll(false, t0));
     assert_eq!(body.storage.map(|s| s.origin).as_deref(), Some("https://a.test"));
     assert_eq!(a.storage, Some(("https://a.test".into(), "https://a.test".len() + 2 + 2)));
-    // A storage read that failed in the renderer (an empty reply) does not wait for the deadline either.
+    // A storage call that failed does not wait for the deadline either.
     let pull = pull_at(t0, true, 0, &slot, Some(3));
-    slot.borrow_mut().offer(3, "");
+    slot.borrow_mut().offer(message_ids(3).1, None);
     assert!(answer_of(pull.poll(true, t0)).0.storage.is_none());
 }
 
@@ -315,11 +320,11 @@ fn a_late_storage_result_never_answers_a_later_pull() {
     let _first = pull_at(t0, true, 1, &slot, Some(1));
     // The first pull went without storage and a second began; the first's result arrives now.
     let second = pull_at(t0, true, 1, &slot, Some(2));
-    slot.borrow_mut().offer(1, SITE);
+    site_answers(&slot, 1);
     assert_eq!(second.poll(false, t0), PullState::Pending, "the slot is still empty");
     assert!(answer_of(second.poll(false, t0 + STORAGE_READ_WAIT)).0.storage.is_none());
     // Its own number fills the slot, once.
-    slot.borrow_mut().offer(2, SITE);
+    site_answers(&slot, 2);
     assert!(answer_of(second.poll(false, t0)).0.storage.is_some());
 }
 
@@ -329,7 +334,7 @@ fn an_empty_store_answers_with_storage_inside_the_hold() {
     let slot = SharedStorage::default();
     // No cookie callback (CEF calls none on an empty store), storage in, a host that never held cookies.
     let pull = pull_at(t0, false, 0, &slot, Some(1));
-    slot.borrow_mut().offer(1, SITE);
+    site_answers(&slot, 1);
     let wake = pull.wake(t0).expect("a pull waiting on a silent store has a deadline");
     assert!(wake <= t0 + EMPTY_PULL_TIMEOUT, "the loop looks again no later than the give-up");
     assert_eq!(pull.poll(false, t0 + EMPTY_PULL_TIMEOUT - Duration::from_millis(1)), PullState::Pending);
@@ -352,4 +357,22 @@ fn a_pull_with_cookies_arriving_wakes_for_its_hard_deadline() {
     let pull = pull_at(t0, false, 1, &slot, None);
     assert_eq!(pull.wake(t0), Some(t0 + PULL_DEADLINE), "cookies seen: only the hard deadline is left");
     assert_eq!(pull.wake(t0 + PULL_DEADLINE), None);
+}
+
+#[test]
+fn message_ids_map_back_to_their_pull_and_area() {
+    for seq in [1, 2, 7, 1 << 20] {
+        let (local, session) = message_ids(seq);
+        assert_ne!(local, session);
+        assert_eq!((pull_of(local), pull_of(session)), ((seq, true), (seq, false)), "local and session never swap");
+    }
+    // One area's answer alone leaves the pull waiting; the right one for each id completes it with both areas.
+    let (t0, slot) = (Instant::now(), SharedStorage::default());
+    let pull = pull_at(t0, true, 0, &slot, Some(5));
+    slot.borrow_mut().offer(message_ids(5).0, Some(r#"{"entries":[["k","v"]]}"#));
+    assert_eq!(pull.poll(false, t0), PullState::Pending);
+    slot.borrow_mut().offer(message_ids(5).1, Some(r#"{"entries":[]}"#));
+    let (body, _) = answer_of(pull.poll(false, t0));
+    let storage = body.storage.unwrap();
+    assert_eq!((storage.local.map(|l| l.len()), storage.session.len()), (Some(1), 0));
 }

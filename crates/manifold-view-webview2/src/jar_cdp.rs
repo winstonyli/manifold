@@ -1,7 +1,7 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
 use manifold_view_protocol::host_env::{JAR_PULL_TIMEOUT, STORAGE_READ_WAIT};
-use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, ViewToHost};
+use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, StorageRead, ViewToHost};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -161,6 +161,30 @@ fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<Strin
     res.ok().and_then(|_| out.take())
 }
 
+/// Starts a `Pull`'s entry in `replies` and its storage read: the top frame's two storage areas through DevTools
+/// `DOMStorage.getDOMStorageItems` (D10), which a page cannot hide from as it can its `localStorage` global. A page
+/// with no storage origin (`StorageRead::for_url`) reads nothing. Returns the entry's id, for the cookie read.
+pub fn start_pull(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, last: bool) -> u64 {
+    let mut raw = windows::core::PWSTR::null();
+    let url = if unsafe { webview.Source(&mut raw) }.is_ok() { webview2_com::take_pwstr(raw) } else { String::new() };
+    let read = StorageRead::for_url(&url);
+    let calls = read.as_ref().map(|read| [(true, read.params(true)), (false, read.params(false))]);
+    let id = replies.borrow_mut().start(last, Instant::now(), read);
+    for (local, params) in calls.into_iter().flatten() {
+        let slot = replies.clone();
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
+            // A DevTools error (no frame for the origin, say) arrives as a failed HRESULT.
+            slot.borrow_mut().storage_part(id, local, error.is_ok().then_some(result.as_str()));
+            Ok(())
+        }));
+        let method = HSTRING::from("DOMStorage.getDOMStorageItems");
+        if unsafe { webview.CallDevToolsProtocolMethod(&method, &HSTRING::from(params), &handler) }.is_err() {
+            replies.borrow_mut().storage_part(id, local, None);
+        }
+    }
+    id
+}
+
 /// One `Pull` in flight: its two reads, joined (D6).
 struct PullEntry {
     id: u64,
@@ -168,19 +192,25 @@ struct PullEntry {
     started: Instant,
     /// The cookie read, once it succeeded. A failed one removes the entry (`cookies_done`).
     cookies: Option<Vec<Value>>,
-    /// The storage read, once it completed: `Some(None)` is a failed or opaque one.
-    storage: Option<Option<StorageBody>>,
+    /// The pull's DevTools storage read (D10); `None` when the page has no storage origin, so there is nothing to wait
+    /// for.
+    read: Option<StorageRead>,
 }
 
 impl PullEntry {
     /// The instant the answer goes without storage, if it is waiting for nothing but storage.
     fn storage_deadline(&self) -> Option<Instant> {
-        (self.cookies.is_some() && self.storage.is_none()).then(|| self.started + STORAGE_READ_WAIT)
+        (self.cookies.is_some() && !self.storage_in()).then(|| self.started + STORAGE_READ_WAIT)
     }
 
     /// Whether the answer may go: the cookies are in, and the storage is in or its deadline has passed.
     fn ready(&self, now: Instant) -> bool {
-        self.cookies.is_some() && (self.storage.is_some() || now >= self.started + STORAGE_READ_WAIT)
+        self.cookies.is_some() && (self.storage_in() || now >= self.started + STORAGE_READ_WAIT)
+    }
+
+    /// The storage half is done: no read was asked, or both areas answered, or one failed.
+    fn storage_in(&self) -> bool {
+        self.read.as_ref().is_none_or(|read| read.done().is_some())
     }
 }
 
@@ -194,10 +224,11 @@ pub struct PullReplies {
 }
 
 impl PullReplies {
-    /// A `Pull` arrived at `now`: its id, which its two reads complete with.
-    pub fn start(&mut self, last: bool, now: Instant) -> u64 {
+    /// A `Pull` arrived at `now`, with its storage read (`None` for a page with no storage origin): its id, which its
+    /// reads complete with.
+    pub fn start(&mut self, last: bool, now: Instant, read: Option<StorageRead>) -> u64 {
         self.next_id += 1;
-        self.entries.push_back(PullEntry { id: self.next_id, last, started: now, cookies: None, storage: None });
+        self.entries.push_back(PullEntry { id: self.next_id, last, started: now, cookies: None, read });
         self.next_id
     }
 
@@ -213,11 +244,11 @@ impl PullReplies {
         }
     }
 
-    /// The storage read of pull `id` is done: `None` when it failed or read an opaque origin. A result for an entry
-    /// that already answered is dropped.
-    pub fn storage_done(&mut self, id: u64, storage: Option<StorageBody>) {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            entry.storage = Some(storage);
+    /// One storage area of pull `id` answered: the DevTools call's result text, `None` for a failed call. A result for
+    /// an entry that already answered is dropped.
+    pub fn storage_part(&mut self, id: u64, local: bool, reply: Option<&str>) {
+        if let Some(read) = self.entries.iter_mut().find(|e| e.id == id).and_then(|e| e.read.as_mut()) {
+            read.offer(local, reply);
         }
     }
 
@@ -234,8 +265,8 @@ impl PullReplies {
                 }
                 continue;
             }
-            let PullEntry { last, started, cookies, storage, .. } = entry;
-            let (cookies, storage) = (cookies.unwrap_or_default(), storage.flatten());
+            let PullEntry { last, started, cookies, read, .. } = entry;
+            let (cookies, storage) = (cookies.unwrap_or_default(), read.and_then(|read| read.done().flatten()));
             let took = now.saturating_duration_since(started);
             eprintln!("{}", pull_log_line(cookies.len(), storage.as_ref().map(StorageBody::sized), took));
             if let Ok(json) = serde_json::to_string(&PulledBody { cookies, storage }) {
@@ -350,8 +381,14 @@ mod tests {
             .collect()
     }
 
-    fn storage(origin: &str) -> StorageBody {
-        StorageBody { origin: origin.into(), local: Some(vec![]), session: vec![["k".into(), "v".into()]] }
+    fn read() -> Option<StorageRead> {
+        StorageRead::for_url("https://a.test/x")
+    }
+
+    /// Both storage areas of pull `id` answer.
+    fn both(replies: &mut PullReplies, id: u64) {
+        replies.storage_part(id, true, Some(r#"{"entries":[]}"#));
+        replies.storage_part(id, false, Some(r#"{"entries":[["k","v"]]}"#));
     }
 
     #[test]
@@ -359,11 +396,12 @@ mod tests {
         let t0 = Instant::now();
         let mut replies = PullReplies::default();
         // `Pull { last: false }` then `Pull { last: true }`, both in flight; their reads complete in order.
-        let (stale, fresh, failed) = (replies.start(false, t0), replies.start(true, t0), replies.start(true, t0));
+        let (stale, fresh, failed) =
+            (replies.start(false, t0, read()), replies.start(true, t0, read()), replies.start(true, t0, read()));
         replies.cookies_done(stale, Some(vec![json!({})]));
-        replies.storage_done(stale, None);
+        replies.storage_part(stale, true, None);
         replies.cookies_done(fresh, Some(vec![]));
-        replies.storage_done(fresh, None);
+        replies.storage_part(fresh, false, None);
         // A failed read answers nothing.
         replies.cookies_done(failed, None);
         let sent = pulled(replies.drain(t0));
@@ -375,7 +413,7 @@ mod tests {
     fn pull_answers_without_storage_after_the_deadline() {
         let t0 = Instant::now();
         let mut replies = PullReplies::default();
-        let id = replies.start(true, t0);
+        let id = replies.start(true, t0, read());
         replies.cookies_done(id, Some(vec![json!({})]));
         assert!(replies.drain(t0).is_empty(), "the storage half is still out");
         let before = t0 + STORAGE_READ_WAIT - Duration::from_millis(1);
@@ -385,7 +423,7 @@ mod tests {
         assert_eq!(sent, [(true, 1, None)], "the cookies go without storage");
         assert_eq!(replies.wake(), None);
         // A storage result that comes after its answer went is dropped.
-        replies.storage_done(id, Some(storage("https://a.test")));
+        both(&mut replies, id);
         assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
     }
 
@@ -393,7 +431,7 @@ mod tests {
     fn a_deadline_that_passed_before_the_wake_is_asked_still_wakes_the_loop() {
         let t0 = Instant::now();
         let mut replies = PullReplies::default();
-        let id = replies.start(true, t0);
+        let id = replies.start(true, t0, read());
         replies.cookies_done(id, Some(vec![]));
         assert!(replies.drain(t0).is_empty());
         // The loop drains, then asks for its wake a little later: the deadline may have passed in between.
@@ -404,7 +442,7 @@ mod tests {
     fn a_cookie_read_that_never_returns_is_dropped_at_the_pull_timeout() {
         let t0 = Instant::now();
         let mut replies = PullReplies::default();
-        let id = replies.start(true, t0);
+        let id = replies.start(true, t0, read());
         assert!(replies.drain(t0 + JAR_PULL_TIMEOUT).is_empty());
         assert!(replies.entries.is_empty(), "the app has given up on it, so the host does too");
         replies.cookies_done(id, Some(vec![]));
@@ -415,8 +453,8 @@ mod tests {
     fn pull_answers_at_once_when_both_halves_are_in() {
         let t0 = Instant::now();
         let mut replies = PullReplies::default();
-        let id = replies.start(true, t0);
-        replies.storage_done(id, Some(storage("https://a.test")));
+        let id = replies.start(true, t0, read());
+        both(&mut replies, id);
         assert!(replies.drain(t0).is_empty(), "the cookies are still out");
         assert_eq!(replies.wake(), None, "no deadline runs while the cookie half is out");
         replies.cookies_done(id, Some(vec![]));
@@ -428,16 +466,52 @@ mod tests {
         let t0 = Instant::now();
         let mut replies = PullReplies::default();
         for storage_first in [true, false] {
-            let id = replies.start(true, t0);
+            let id = replies.start(true, t0, read());
             if storage_first {
-                replies.storage_done(id, Some(storage("https://a.test")));
+                both(&mut replies, id);
             }
             replies.cookies_done(id, None);
             if !storage_first {
-                replies.storage_done(id, Some(storage("https://a.test")));
+                both(&mut replies, id);
             }
         }
         assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
         assert_eq!(replies.wake(), None);
+    }
+
+    #[test]
+    fn a_pull_with_no_read_answers_at_once() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        let id = replies.start(true, t0, None);
+        replies.cookies_done(id, Some(vec![json!({})]));
+        assert_eq!(pulled(replies.drain(t0)), [(true, 1, None)], "a page with no storage origin waits for nothing");
+        assert_eq!(replies.wake(), None);
+    }
+
+    #[test]
+    fn a_failed_storage_half_answers_at_once() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        for local_fails in [true, false] {
+            let id = replies.start(true, t0, read());
+            replies.cookies_done(id, Some(vec![]));
+            replies.storage_part(id, local_fails, None);
+            assert_eq!(pulled(replies.drain(t0)), [(true, 0, None)], "no wait for the other half");
+            replies.storage_part(id, !local_fails, Some(r#"{"entries":[]}"#));
+            assert!(replies.drain(t0).is_empty(), "the late half is dropped");
+        }
+    }
+
+    #[test]
+    fn a_missing_storage_half_waits_for_the_deadline() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        let id = replies.start(true, t0, read());
+        replies.cookies_done(id, Some(vec![]));
+        replies.storage_part(id, true, Some(r#"{"entries":[]}"#));
+        assert!(replies.drain(t0 + STORAGE_READ_WAIT - Duration::from_millis(1)).is_empty());
+        assert_eq!(replies.wake(), Some(t0 + STORAGE_READ_WAIT));
+        assert_eq!(pulled(replies.drain(t0 + STORAGE_READ_WAIT)), [(true, 0, None)], "one half is no storage");
     }
 }

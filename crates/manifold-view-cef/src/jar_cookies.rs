@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use cef::*;
 use manifold_view_protocol::host_env::{EMPTY_PULL_TIMEOUT, STORAGE_READ_WAIT};
-use manifold_view_protocol::{parse_storage, PulledBody, SeedBody, StorageBody};
+use manifold_view_protocol::{PulledBody, SeedBody, StorageBody, StorageRead};
 use serde_json::{json, Value};
 
 /// Microseconds between the Windows epoch (1601-01-01), which CEF's `Basetime` counts from, and the Unix epoch.
@@ -432,32 +432,93 @@ pub enum PullState {
     Silent,
 }
 
-/// What a browser's renderer answered to its latest `READ_STORAGE`, filled by the client's message handler. A result
-/// counts only for the request it answers (`want`), so one that arrives after its pull went without storage never
-/// answers a later pull.
+/// The DevTools message ids of pull `seq`'s two `DOMStorage.getDOMStorageItems` calls: local storage, then session
+/// storage. `pull_of` maps one back.
+pub fn message_ids(seq: u32) -> (i32, i32) {
+    let local = seq.wrapping_mul(2) as i32;
+    (local, local.wrapping_add(1))
+}
+
+/// The pull and area a DevTools message id belongs to: `(seq, local)`.
+fn pull_of(id: i32) -> (u32, bool) {
+    let id = id as u32;
+    (id / 2, id.is_multiple_of(2))
+}
+
+/// A browser's latest storage read (D10), filled by its DevTools observer. A reply counts only for the pull it was sent
+/// for (`want`), so one that arrives after its pull went without storage never answers a later pull.
 #[derive(Default)]
 pub struct StorageSlot {
     want: Option<u32>,
-    /// The reply to `want`: its parsed storage, `None` for a failed or opaque read.
-    got: Option<Option<StorageBody>>,
+    read: Option<StorageRead>,
 }
 
 pub type SharedStorage = Rc<RefCell<StorageSlot>>;
 
 impl StorageSlot {
-    /// A `READ_STORAGE` numbered `seq` is going out: its reply is the only one the slot takes, and any earlier one is
-    /// forgotten.
-    pub fn expect(&mut self, seq: u32) {
+    /// Pull `seq`'s read is going out: its replies are the only ones the slot takes, and any earlier one is forgotten.
+    pub fn expect(&mut self, seq: u32, read: StorageRead) {
         self.want = Some(seq);
-        self.got = None;
+        self.read = Some(read);
     }
 
-    /// The renderer's `STORAGE_RESULT` for request `seq`, its script's text (empty when the script failed).
-    pub fn offer(&mut self, seq: u32, text: &str) {
-        if self.want == Some(seq) && self.got.is_none() {
-            self.got = Some(parse_storage(text));
+    /// The DevTools reply to message `id`: its result text, `None` for a failed call.
+    pub fn offer(&mut self, id: i32, reply: Option<&str>) {
+        let (seq, local) = pull_of(id);
+        if self.want == Some(seq) {
+            if let Some(read) = self.read.as_mut() {
+                read.offer(local, reply);
+            }
         }
     }
+
+    /// Pull `seq`'s read, once both areas answered or one failed (`StorageRead::done`).
+    fn done_for(&self, seq: u32) -> Option<Option<StorageBody>> {
+        if self.want == Some(seq) {
+            self.read.as_ref()?.done()
+        } else {
+            None
+        }
+    }
+}
+
+// `StorageObserver`: a browser's DevTools observer. It hands each method result to the browser's `StorageSlot`, which
+// keeps only the replies to its current pull's storage read (`message_ids`).
+wrap_dev_tools_message_observer! {
+    pub struct StorageObserver {
+        storage: SharedStorage,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_id: ::std::os::raw::c_int,
+            success: ::std::os::raw::c_int,
+            result: Option<&[u8]>,
+        ) {
+            let text = result.filter(|_| success != 0).map(String::from_utf8_lossy);
+            self.storage.borrow_mut().offer(message_id, text.as_deref());
+        }
+    }
+}
+
+/// Sends pull `seq`'s storage read for the page at `url` through `host`'s DevTools (D10) and readies `slot` for its
+/// replies. `false` when the page has no storage origin, so nothing was asked. A send CEF refuses counts as a failed
+/// area at once.
+pub fn send_storage_read(host: &BrowserHost, url: &str, seq: u32, slot: &SharedStorage) -> bool {
+    let Some(read) = StorageRead::for_url(url) else { return false };
+    let (local, session) = message_ids(seq);
+    let messages = [(local, true), (session, false)].map(|(id, area)| {
+        (id, format!(r#"{{"id":{id},"method":"DOMStorage.getDOMStorageItems","params":{}}}"#, read.params(area)))
+    });
+    slot.borrow_mut().expect(seq, read);
+    for (id, message) in messages {
+        if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+            slot.borrow_mut().offer(id, None);
+        }
+    }
+    true
 }
 
 /// A running `Pull`, filled by the visitor and, joined with it, by the storage read.
@@ -468,8 +529,8 @@ pub struct JarPull {
     done: Rc<Cell<bool>>,
     /// `visit_all_cookies` could not be started.
     failed: bool,
-    /// The storage half: the browser's slot and the request number it waits on. `None`: no read was asked for (the
-    /// browser has no main frame), so the answer waits for nothing.
+    /// The storage half: the browser's slot and the pull number it waits on. `None`: no read was asked for (the
+    /// page has no storage origin), so the answer waits for nothing.
     storage: Option<(SharedStorage, u32)>,
 }
 
@@ -498,20 +559,12 @@ impl JarPull {
     /// The storage read's result, if its reply for this pull has come (`None` too for a failed or opaque read).
     fn storage_arrived(&self) -> Option<StorageBody> {
         let (slot, seq) = self.storage.as_ref()?;
-        let slot = slot.borrow();
-        if slot.want == Some(*seq) {
-            slot.got.clone().flatten()
-        } else {
-            None
-        }
+        slot.borrow().done_for(*seq).flatten()
     }
 
     /// Whether a storage read was asked for and its reply for this pull is not in.
     fn storage_outstanding(&self) -> bool {
-        self.storage.as_ref().is_some_and(|(slot, seq)| {
-            let slot = slot.borrow();
-            !(slot.want == Some(*seq) && slot.got.is_some())
-        })
+        self.storage.as_ref().is_some_and(|(slot, seq)| slot.borrow().done_for(*seq).is_none())
     }
 
     /// Whether the answer still waits for the storage read: outstanding, and its deadline not passed.
@@ -588,8 +641,8 @@ wrap_cookie_visitor! {
     }
 }
 
-/// Starts reading every cookie from the global manager. `storage`: the slot and number of the `READ_STORAGE` request
-/// sent with this pull (the browser's `StorageSlot::expect` has been called for it).
+/// Starts reading every cookie from the global manager. `storage`: the slot and the pull number whose DevTools storage
+/// read went out with this pull (the browser's `StorageSlot::expect` has been called for it).
 pub fn start_pull(storage: Option<(SharedStorage, u32)>) -> JarPull {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let done = Rc::new(Cell::new(false));
