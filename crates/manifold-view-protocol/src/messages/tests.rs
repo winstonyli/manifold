@@ -112,7 +112,7 @@ mod cookie_message_tests {
         let body = SeedBody::<String> { replace: false, cookies: vec![], storage: None };
         assert!(!serde_json::to_string(&body).unwrap().contains("storage"), "absent storage is not written");
         let storage =
-            StorageBody { origin: "https://a.test".into(), local: None, session: vec![["k".into(), "v".into()]] };
+            StorageBody { origin: "https://a.test".into(), local: None, session: StorageArea::of(&[["k", "v"]]) };
         let body = SeedBody::<String> { replace: true, cookies: vec![], storage: Some(storage.clone()) };
         let back: SeedBody<String> = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
         assert!(back.storage == Some(storage));
@@ -121,18 +121,25 @@ mod cookie_message_tests {
     #[test]
     fn pulled_body_round_trips_storage_and_omits_it_when_absent() {
         let storage =
-            StorageBody { origin: "https://a.test".into(), local: None, session: vec![["k".into(), "v".into()]] };
+            StorageBody { origin: "https://a.test".into(), local: None, session: StorageArea::of(&[["k", "v"]]) };
         let json =
             serde_json::to_string(&PulledBody::<String> { cookies: vec!["c".into()], storage: Some(storage.clone()) })
                 .unwrap();
         assert!(!json.contains("local"), "local: None is left out: {}", json.len());
         let back: PulledBody<String> = serde_json::from_str(&json).unwrap();
         assert!(back.cookies == ["c"] && back.storage == Some(storage));
-        let with_local = StorageBody { origin: "https://a.test".into(), local: Some(vec![]), session: vec![] };
+        let with_local = StorageBody {
+            origin: "https://a.test".into(),
+            local: Some(StorageArea::of(&[])),
+            session: StorageArea::of(&[]),
+        };
         let json = serde_json::to_string(&PulledBody::<String> { cookies: vec![], storage: Some(with_local.clone()) })
             .unwrap();
         let back: PulledBody<String> = serde_json::from_str(&json).unwrap();
-        assert!(back.storage.is_some_and(|s| s.local == Some(vec![])), "an empty local list is kept, not None");
+        assert!(
+            back.storage.is_some_and(|s| s.local == Some(StorageArea::of(&[]))),
+            "an empty local list is kept, not None"
+        );
         let bare: PulledBody<String> = serde_json::from_str(r#"{"cookies":[]}"#).unwrap();
         assert!(bare.cookies.is_empty() && bare.storage.is_none());
         assert!(!serde_json::to_string(&bare).unwrap().contains("storage"));
@@ -154,15 +161,38 @@ mod cookie_message_tests {
         }
     }
 
+    /// A value holding a lone UTF-16 surrogate (lz-string's `compress` output can) arrives as a `\ud800` escape, which
+    /// no Rust `String` holds: the read keeps it, and the apply script writes it back as the same escape.
+    #[test]
+    fn storage_read_carries_a_lone_surrogate_unchanged() {
+        let mut read = StorageRead::for_url("https://a.test/").unwrap();
+        read.offer(true, Some(r#"{"entries":[["k","v"],["z","\ud800x"]]}"#));
+        read.offer(false, Some(r#"{"entries":[]}"#));
+        let body = read.done().flatten().expect("the read is not lost");
+        let back: PulledBody<String> = serde_json::from_str(
+            &serde_json::to_string(&PulledBody::<String> { cookies: vec![], storage: Some(body) }).unwrap(),
+        )
+        .unwrap();
+        let script = storage_apply_script(&back.storage.unwrap());
+        assert!(script.contains(r#"[["k","v"],["z","\ud800x"]]"#), "the entries ride the wire and the script as read");
+    }
+
+    #[test]
+    fn storage_read_refuses_entries_that_are_no_list() {
+        let mut read = StorageRead::for_url("https://a.test/").unwrap();
+        read.offer(true, Some(r#"{"entries":{"k":"v"}}"#));
+        read.offer(false, Some(r#"{"entries":[]}"#));
+        assert!(read.done() == Some(None));
+    }
+
     #[test]
     fn storage_read_joins_two_halves() {
         let local = r#"{"entries":[["k","v"],["a","b"]]}"#;
         let session = r#"{"entries":[["s","1"]]}"#;
-        let pair = |k: &str, v: &str| [k.to_owned(), v.to_owned()];
         let want = StorageBody {
             origin: "https://a.test".into(),
-            local: Some(vec![pair("k", "v"), pair("a", "b")]),
-            session: vec![pair("s", "1")],
+            local: Some(StorageArea::of(&[["k", "v"], ["a", "b"]])),
+            session: StorageArea::of(&[["s", "1"]]),
         };
         let mut read = StorageRead::for_url("https://a.test/x").unwrap();
         assert!(read.done().is_none(), "nothing in yet");
@@ -189,7 +219,7 @@ mod cookie_message_tests {
         let nasty = "a\"b</script>
 c";
         let body =
-            |local| StorageBody { origin: "https://a.test".into(), local, session: vec![["k".into(), nasty.into()]] };
+            |local| StorageBody { origin: "https://a.test".into(), local, session: StorageArea::of(&[["k", nasty]]) };
         let script = storage_apply_script(&body(None));
         assert!(script.contains(&serde_json::to_string(nasty).unwrap()), "the value enters as a JSON string literal");
         assert!(!script.contains(nasty), "never raw");
@@ -199,11 +229,13 @@ c";
             !script.contains("localStorage.setItem") && !script.contains("localStorage.clear"),
             "local: None writes none"
         );
-        let with_local = storage_apply_script(&body(Some(vec![["l".into(), "w".into()]])));
-        assert!(
-            with_local.contains("localStorage.clear()") && with_local.contains(r#"localStorage.setItem("l", "w")"#)
+        let with_local = storage_apply_script(&body(Some(StorageArea::of(&[["l", "w"]]))));
+        assert!(with_local.contains("localStorage.clear()") && with_local.contains(r#"for (const e of [["l","w"]])"#));
+        assert_eq!(
+            with_local.matches("try {").count(),
+            3,
+            "each write in its own try: the clear, and one per area's entry"
         );
-        assert_eq!(with_local.matches("try {").count(), 3, "each write in its own try: clear, one local, one session");
     }
 
     #[test]
@@ -911,11 +943,11 @@ o",
 fn a_pull_log_line_names_the_storage_origin_and_size_but_no_value() {
     let storage = StorageBody {
         origin: "https://a.test".into(),
-        local: Some(vec![["k".into(), "secret".into()]]),
-        session: vec![],
+        local: Some(StorageArea::of(&[["k", "secret"]])),
+        session: StorageArea::of(&[]),
     };
     let line = pull_log_line(3, Some(storage.sized()), std::time::Duration::from_millis(42));
-    assert_eq!(line, "jar: reported 3 cookies, storage 21 bytes from https://a.test, pull took 42ms");
+    assert_eq!(line, "jar: reported 3 cookies, storage 32 bytes from https://a.test, pull took 42ms");
     assert!(!line.contains("secret"));
     assert_eq!(
         pull_log_line(0, None, std::time::Duration::from_millis(5)),

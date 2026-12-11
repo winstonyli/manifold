@@ -6,15 +6,15 @@ use crate::card_id::testutil::node;
 use crate::jar::{HostJar, ProfileKey, TabCookies};
 use crate::session_sync::tests::{add_jar, default_jar_id, live_tab_at, Peer};
 use crate::tabs::sleep::state::SleepWhy;
-use manifold_view_protocol::{PageState, StorageBody, ViewToHost};
+use manifold_view_protocol::{PageState, StorageArea, StorageBody, ViewToHost};
 
 const ID: NodeId = node(1);
 
 fn body(tag: &str) -> StorageBody {
     StorageBody {
         origin: "https://a.test".into(),
-        local: Some(vec![["l".into(), tag.into()]]),
-        session: vec![["k".into(), tag.into()]],
+        local: Some(StorageArea::of(&[["l", tag]])),
+        session: StorageArea::of(&[["k", tag]]),
     }
 }
 

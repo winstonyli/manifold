@@ -244,7 +244,10 @@ fn a_seed_past_its_deadline_keeps_its_order() {
 fn only_a_seed_in_time_carries_its_storage() {
     let seed = r#"{"replace":true,"cookies":[],"storage":{"origin":"https://a.test","session":[["k","v"]]}}"#;
     let script = seed_carry(seed, false).expect("a seed in time carries its storage");
-    assert!(script.contains(r#""https://a.test""#) && script.contains(r#"sessionStorage.setItem("k", "v")"#));
+    assert!(
+        script.contains(r#""https://a.test""#)
+            && script.contains(r#"for (const e of [["k","v"]]) { try { sessionStorage.setItem(e[0], e[1])"#)
+    );
     assert_eq!(seed_carry(seed, true), None, "a late seed drops its storage (D5)");
     assert_eq!(seed_carry(r#"{"replace":true,"cookies":[]}"#, false), None, "no storage, no carry");
     assert_eq!(seed_carry("not json", false), None);
@@ -316,7 +319,7 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     site_answers(&slot, 2);
     let (body, a) = answer_of(pull.poll(false, t0));
     assert_eq!(body.storage.map(|s| s.origin).as_deref(), Some("https://a.test"));
-    assert_eq!(a.storage, Some(("https://a.test".into(), "https://a.test".len() + 2 + 2)));
+    assert_eq!(a.storage, Some(("https://a.test".into(), "https://a.test".len() + 2 * r#"[["k","v"]]"#.len())));
     // A storage call that failed does not wait for the deadline either.
     let pull = pull_at(t0, true, 0, &slot, Some(3));
     slot.borrow_mut().offer(message_ids(3).1, None);
@@ -384,5 +387,8 @@ fn message_ids_map_back_to_their_pull_and_area() {
     slot.borrow_mut().offer(message_ids(5).1, Some(r#"{"entries":[]}"#));
     let (body, _) = answer_of(pull.poll(false, t0));
     let storage = body.storage.unwrap();
-    assert_eq!((storage.local.map(|l| l.len()), storage.session.len()), (Some(1), 0));
+    assert!(
+        storage.local == Some(manifold_view_protocol::StorageArea::of(&[["k", "v"]]))
+            && storage.session == manifold_view_protocol::StorageArea::of(&[])
+    );
 }

@@ -298,23 +298,58 @@ pub struct PulledBody<C> {
     pub storage: Option<StorageBody>,
 }
 
-/// One origin's web storage as key/value pairs. The values are page data (session tokens among them): never format
-/// one with `{:?}` or log it by value.
+/// One origin's web storage. The values are page data (session tokens among them): never log one.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageBody {
     pub origin: String,
-    /// `None`: leave localStorage as it is; `Some(vec![])` under `replace: true`: clear it.
+    /// `None`: leave localStorage as it is; an empty area under `replace: true`: clear it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local: Option<Vec<[String; 2]>>,
-    pub session: Vec<[String; 2]>,
+    pub local: Option<StorageArea>,
+    pub session: StorageArea,
+}
+
+/// One storage area's entries, `[[key, value], ...]`, kept as the JSON text DevTools returned and never decoded: a
+/// value no Rust `String` holds (a lone UTF-16 surrogate, which lz-string's `compress` output can contain) rides the
+/// wire and `storage_apply_script` unchanged, and JavaScript decodes it exactly. No `Debug`: it is page data.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StorageArea(Box<serde_json::value::RawValue>);
+
+impl PartialEq for StorageArea {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.get() == other.0.get()
+    }
+}
+
+impl Eq for StorageArea {}
+
+impl StorageArea {
+    /// An area of these entries.
+    pub fn of(entries: &[[&str; 2]]) -> StorageArea {
+        StorageArea(serde_json::value::to_raw_value(entries).expect("a list of string pairs serializes"))
+    }
+
+    /// A DevTools `DOMStorage.getDOMStorageItems` result's entries; `None` when the text is not one, or its entries
+    /// are no list.
+    fn from_items(result: &str) -> Option<StorageArea> {
+        #[derive(Deserialize)]
+        struct Items {
+            entries: Box<serde_json::value::RawValue>,
+        }
+        let entries = serde_json::from_str::<Items>(result).ok()?.entries;
+        entries.get().starts_with('[').then_some(StorageArea(entries))
+    }
+
+    fn text(&self) -> &str {
+        self.0.get()
+    }
 }
 
 impl StorageBody {
-    /// The size of the payload: the origin and every key and value, in bytes. What a host logs for a pull's storage
-    /// (counts and sizes only, never a value).
+    /// The size of the payload: the origin and both areas' entries as carried, in bytes. What a host logs for a pull's
+    /// storage (sizes only, never a value).
     pub fn payload_bytes(&self) -> usize {
-        let pairs = |list: &[[String; 2]]| list.iter().map(|[k, v]| k.len() + v.len()).sum::<usize>();
-        self.origin.len() + self.local.as_deref().map_or(0, pairs) + pairs(&self.session)
+        self.origin.len() + self.local.as_ref().map_or(0, |l| l.text().len()) + self.session.text().len()
     }
 
     /// The origin and `payload_bytes`, what `pull_log_line` reports.
@@ -390,13 +425,7 @@ impl StorageRead {
     /// `None` while an area has not answered; `Some(None)` once either failed or is unreadable; the storage once both
     /// read.
     pub fn done(&self) -> Option<Option<StorageBody>> {
-        #[derive(Deserialize)]
-        struct Items {
-            entries: Vec<[String; 2]>,
-        }
-        let parse = |reply: &Option<String>| -> Option<Vec<[String; 2]>> {
-            Some(serde_json::from_str::<Items>(reply.as_deref()?).ok()?.entries)
-        };
+        let parse = |reply: &Option<String>| StorageArea::from_items(reply.as_deref()?);
         let failed = |half: &Option<Option<String>>| half.as_ref().is_some_and(|r| parse(r).is_none());
         if failed(&self.local) || failed(&self.session) {
             return Some(None);
@@ -413,18 +442,17 @@ impl StorageRead {
 /// blocked area) leaves the rest.
 pub fn storage_apply_script(body: &StorageBody) -> String {
     let lit = |s: &str| serde_json::to_string(s).unwrap_or_default();
-    let writes = |area: &str, pairs: &[[String; 2]]| {
-        pairs
-            .iter()
-            .map(|[k, v]| format!("try {{ {area}.setItem({}, {}) }} catch (e) {{}}", lit(k), lit(v)))
-            .collect::<Vec<_>>()
+    // The entries are JSON text, and JSON is a JavaScript expression: they enter the script as a literal, never as
+    // code.
+    let writes = |area: &str, entries: &StorageArea| {
+        format!("for (const e of {}) {{ try {{ {area}.setItem(e[0], e[1]) }} catch (x) {{}} }}", entries.text())
     };
     let mut lines = Vec::new();
     if let Some(local) = &body.local {
-        lines.push("try { localStorage.clear() } catch (e) {}".to_owned());
-        lines.extend(writes("localStorage", local));
+        lines.push("try { localStorage.clear() } catch (x) {}".to_owned());
+        lines.push(writes("localStorage", local));
     }
-    lines.extend(writes("sessionStorage", &body.session));
+    lines.push(writes("sessionStorage", &body.session));
     format!(
         "(() => {{ if (window !== window.top || location.origin !== {}) return; {} }})();",
         lit(&body.origin),

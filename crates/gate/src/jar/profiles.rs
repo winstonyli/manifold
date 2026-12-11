@@ -379,7 +379,9 @@ impl Probe {
     /// the folder is new), and a session key changed there holds across a visit to `jar2.localhost` and back (the
     /// carry runs in the first document only); (2) a local key removed on CEF stays removed on WebView2, whose folder
     /// still holds it; (3) a landing whose first document is on another origin (`/hop` redirects once loaded) gets
-    /// none of the carry; (4) storage a page has hidden from its own scripts (`&gone`) still rides both ways.
+    /// none of the carry; (4) storage a page has hidden from its own scripts (`&gone`) still rides both ways; (5) a
+    /// value holding a lone UTF-16 surrogate (`~`, reported escaped as `Ud800x`) rides CEF -> WebView2 unchanged (the
+    /// other way is parked: WebView2's DevTools read never answers, see PARKED "Storage at pull").
     pub(super) fn swapls(&self) -> io::Result<()> {
         self.rm_jars();
         let _ = fs::remove_dir_all(self.profile.join("site-data").join("cef"));
@@ -410,6 +412,9 @@ impl Probe {
             self.visit_ss(inst, jar, "/ss?e=v5&f=w5", "e")?;
             self.visit_ss(inst, jar, "/ss?e&f&gone", "e")?;
             got.push(swap_read(inst, "cef", "e")?);
+            self.visit_ss(inst, jar, "/ss?u=~&v=~", "u")?;
+            self.visit_ss(inst, jar, "/ss?u&v", "u")?;
+            got.push(swap_read(inst, "webview2", "u")?);
             Ok(())
         })?;
         let s = |v: &str| v.to_owned();
@@ -421,6 +426,7 @@ impl Probe {
             ("a landing on another origin got nothing", (s("none"), s("none"), false)),
             ("storage hidden from the page's scripts rode CEF -> WebView2", (s("v4"), s("w4"), true)),
             ("storage hidden from the page's scripts rode WebView2 -> CEF", (s("v5"), s("w5"), true)),
+            ("a lone UTF-16 surrogate rode CEF -> WebView2 unchanged", (s("Ud800x"), s("Ud800x"), true)),
         ];
         check_eq("every step reported", want.len(), got.len());
         for ((label, want), got) in want.into_iter().zip(got) {
