@@ -37,10 +37,19 @@ pub(crate) fn process_seed(
 
 pub(crate) use manifold_view_protocol::host_env::JAR_PULL_TIMEOUT;
 
-/// A pulled top frame's storage, kept with the key (jar, generation) of the host that sent it (plan D4).
+/// A pulled top frame's storage, kept with the key (jar, generation) of the host that sent it (plan D4), in that jar
+/// (`Jar::carries`).
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct StorageCarry {
     pub(crate) key: crate::jar::ProfileKey,
     pub(crate) body: StorageBody,
+}
+
+/// Sizes only: the body is page data (session tokens among them), never logged.
+impl std::fmt::Debug for StorageCarry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StorageCarry").field("key", &self.key).field("bytes", &self.body.payload_bytes()).finish()
+    }
 }
 
 /// What a pull a swap or sleep waits on leaves to carry: its storage, without `local` for a sleep (`sleeping`: a sleep
@@ -259,7 +268,38 @@ impl App {
             return;
         };
         if let Some(carry) = stash(key, storage, sleeping && !swapping) {
-            self.cookies.storage_stash.insert(id, carry);
+            self.put_carry(id, carry);
+        }
+    }
+
+    /// Keeps `carry` for tab `id`'s next landing in the jar it came from, replacing any it had in any jar, and marks
+    /// that jar to be saved (`flush_dirty_jars`).
+    pub(crate) fn put_carry(&mut self, id: NodeId, carry: StorageCarry) {
+        self.drop_carry(id);
+        let jar = carry.key.jar;
+        self.ensure_jar_loaded(jar);
+        if let Some(stored) = self.cookies.jars.get_mut(&jar) {
+            stored.carries.insert(id, carry);
+            self.cookies.jar_dirty.entry(jar).or_insert_with(std::time::Instant::now);
+        }
+    }
+
+    /// Takes tab `id`'s carry for `spawn`, from the jar it lands on as things are now (`spawn_key`): a carry left in
+    /// another jar would not seed it anyway (`seed_storage`).
+    pub(crate) fn take_carry_for(&mut self, spawn: &TabSpawn) -> Option<StorageCarry> {
+        let jar = self.spawn_key(spawn).0?.jar;
+        let carry = self.cookies.jars.get_mut(&jar)?.carries.remove(&spawn.id)?;
+        self.cookies.jar_dirty.entry(jar).or_insert_with(std::time::Instant::now);
+        Some(carry)
+    }
+
+    /// Drops tab `id`'s carry from every loaded jar. One in a jar not loaded stays in its file until the tab lands on
+    /// that jar again (PARKED "A closed tab's carry stays in an unloaded jar's file").
+    pub(crate) fn drop_carry(&mut self, id: NodeId) {
+        for (jar, stored) in &mut self.cookies.jars {
+            if stored.carries.remove(&id).is_some() {
+                self.cookies.jar_dirty.entry(*jar).or_insert_with(std::time::Instant::now);
+            }
         }
     }
 
@@ -318,7 +358,7 @@ impl App {
         } else {
             crate::jar::TabCookies::default()
         };
-        tab.jar = key.map(|key| crate::jar::HostJar { key, cookies: seeded });
+        tab.jar = key.map(|key| crate::jar::HostJar { key, cookies: seeded, tab: id });
     }
 
     /// Acts on what `hold_for_cookies` parked for `id`, if anything.
@@ -376,6 +416,7 @@ impl App {
             let merged = last
                 .and_then(|(mut host, json)| {
                     let body = parse_pulled(format_args!("jar {}", host.key.jar), &json)?;
+                    self.carry_at_quit(&host, body.storage);
                     self.merge_pull(&mut host, body.cookies)
                 })
                 .is_some();
@@ -389,6 +430,17 @@ impl App {
             if *saved.entry(id.key.jar).or_insert_with(|| self.save_jar(id.key.jar)) {
                 self.cookies.site.mark_synced(id);
             }
+        }
+    }
+
+    /// A quit is every tab going to sleep: the last pull of a host whose tab's card is still live but whose host has
+    /// ended (only `end_all_hosts` leaves one so) is kept as that tab's sleep would keep it, without `local`, so the
+    /// tab restored asleep wakes with its sessionStorage. A host that ended any other way left its card asleep,
+    /// closed or on a new host, whose own pulls carry what it needs.
+    fn carry_at_quit(&mut self, host: &crate::jar::HostJar, storage: Option<StorageBody>) {
+        let quitting = self.nodes.get(&host.tab).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.has_ended());
+        if let Some(carry) = stash(host.key, storage, true).filter(|_| quitting) {
+            self.put_carry(host.tab, carry);
         }
     }
 

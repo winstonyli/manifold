@@ -165,7 +165,7 @@ IndexedDB in the handoff, and Servo and WebKit asks, are parked (below).
 
 ## Parked with this spec
 
-The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popups, client certificates, saved HTTP sign-ins, Servo and WebKit asks, sessionStorage across restart) are in `PARKED.md`, "Page asks: files, permissions, sign-in (2026-12-04)", each with its trigger.
+The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popups, client certificates, saved HTTP sign-ins, Servo and WebKit asks) are in `PARKED.md`, "Page asks: files, permissions, sign-in (2026-12-04)", each with its trigger. sessionStorage across restart was built 2026-12-11 (`2026-12-11-storage-carry-followups-design.md`, s7).
 
 ## Risks and what the first task settles
 

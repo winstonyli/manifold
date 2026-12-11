@@ -86,7 +86,7 @@ fn the_indexed_merge_matches_the_reference() {
         let raw: Vec<Cookie> = (0..rng.below(10)).map(|_| cookie(&mut rng)).collect();
         let start = if round % 4 == 0 { raw } else { unique(raw) };
         let mut tab = TabCookies::seeded(&start);
-        let (mut jar, mut reference) = (Jar { locked: false, cookies: start.clone() }, start.clone());
+        let (mut jar, mut reference) = (Jar { cookies: start.clone(), ..Jar::default() }, start.clone());
         let mut ref_tab = TabCookies::seeded(&start);
         for _ in 0..3 {
             let pulled = unique((0..rng.below(10)).map(|_| cookie(&mut rng)).collect());
@@ -100,7 +100,7 @@ fn the_indexed_merge_matches_the_reference() {
 
 #[test]
 fn a_pulled_cookie_replaces_the_stored_one_with_the_same_key() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "old")] };
+    let mut jar = Jar { cookies: vec![c("sid", "old")], ..Jar::default() };
     let mut tab = TabCookies::seeded(&jar.cookies);
     assert!(jar.merge(vec![c("sid", "new")], &mut tab));
     assert_eq!(jar.cookies, vec![c("sid", "new")]);
@@ -108,7 +108,7 @@ fn a_pulled_cookie_replaces_the_stored_one_with_the_same_key() {
 
 #[test]
 fn a_cookie_missing_from_the_pull_is_deleted_only_if_the_tab_reported_it() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "1"), c("fresh", "2")] };
+    let mut jar = Jar { cookies: vec![c("sid", "1"), c("fresh", "2")], ..Jar::default() };
     let mut tab = TabCookies { reported: [key("sid")].into(), ..TabCookies::default() };
     assert!(jar.merge(vec![], &mut tab));
     assert_eq!(jar.cookies, vec![c("fresh", "2")], "sid was a logout; fresh was never seen by the engine");
@@ -116,7 +116,7 @@ fn a_cookie_missing_from_the_pull_is_deleted_only_if_the_tab_reported_it() {
 
 #[test]
 fn an_expired_pulled_cookie_deletes_the_stored_one_with_its_key() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "1"), c("other", "2")] };
+    let mut jar = Jar { cookies: vec![c("sid", "1"), c("other", "2")], ..Jar::default() };
     let mut gone = c("sid", "1");
     gone.expires = Some(1.0);
     assert!(jar.merge(vec![gone], &mut TabCookies::default()), "the engine's own expiry wins");
@@ -125,7 +125,7 @@ fn an_expired_pulled_cookie_deletes_the_stored_one_with_its_key() {
 
 #[test]
 fn a_stale_idle_tab_does_not_overwrite_a_rotated_token() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "v1")] };
+    let mut jar = Jar { cookies: vec![c("sid", "v1")], ..Jar::default() };
     let mut active = TabCookies::seeded(&jar.cookies);
     let mut idle = TabCookies::seeded(&jar.cookies);
     assert!(jar.merge(vec![c("sid", "v2")], &mut active), "the site rotated sid in the active tab");
@@ -137,7 +137,7 @@ fn a_stale_idle_tab_does_not_overwrite_a_rotated_token() {
 
 #[test]
 fn a_seeded_cookie_the_tab_never_reported_survives_a_pull_without_it() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "1"), c("pref", "2")] };
+    let mut jar = Jar { cookies: vec![c("sid", "1"), c("pref", "2")], ..Jar::default() };
     let mut tab = TabCookies::seeded(&jar.cookies);
     // The engine rejected sid's seed: its first pull has only pref.
     assert!(!jar.merge(vec![c("pref", "2")], &mut tab));
@@ -148,7 +148,7 @@ fn a_seeded_cookie_the_tab_never_reported_survives_a_pull_without_it() {
 
 #[test]
 fn a_cookie_one_pull_confirmed_and_the_next_lacks_is_deleted() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "1")] };
+    let mut jar = Jar { cookies: vec![c("sid", "1")], ..Jar::default() };
     let mut tab = TabCookies::seeded(&jar.cookies);
     assert!(!jar.merge(vec![c("sid", "1")], &mut tab));
     assert!(jar.merge(vec![], &mut tab), "the tab held sid and now does not: a logout");
@@ -158,7 +158,7 @@ fn a_cookie_one_pull_confirmed_and_the_next_lacks_is_deleted() {
 
 #[test]
 fn an_empty_pull_from_a_tab_that_never_reported_deletes_nothing() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "1")] };
+    let mut jar = Jar { cookies: vec![c("sid", "1")], ..Jar::default() };
     let mut tab = TabCookies::seeded(&jar.cookies);
     assert!(!jar.merge(vec![], &mut tab));
     assert_eq!(jar.cookies, vec![c("sid", "1")]);
@@ -181,7 +181,7 @@ fn expiries_within_a_millisecond_are_the_same_cookie() {
 #[test]
 fn an_expiry_wobble_is_ignored_and_a_real_expiry_change_wins() {
     let e = 4_102_444_800.123_456;
-    let mut jar = Jar { locked: false, cookies: vec![expiring("sid", "v1", e)] };
+    let mut jar = Jar { cookies: vec![expiring("sid", "v1", e)], ..Jar::default() };
     let mut active = TabCookies::seeded(&jar.cookies);
     let mut idle = TabCookies::seeded(&jar.cookies);
     assert!(jar.merge(vec![expiring("sid", "v2", e + 3600.0)], &mut active), "rotated, with a new Max-Age");
@@ -198,21 +198,21 @@ fn an_expiry_wobble_is_ignored_and_a_real_expiry_change_wins() {
 #[test]
 fn an_unseeded_tab_reporting_the_jars_cookie_with_a_wobble_changes_nothing() {
     let e = 4_102_444_800.5;
-    let mut jar = Jar { locked: false, cookies: vec![expiring("sid", "1", e)] };
+    let mut jar = Jar { cookies: vec![expiring("sid", "1", e)], ..Jar::default() };
     assert!(!jar.merge(vec![expiring("sid", "1", e - 0.000_001)], &mut TabCookies::default()));
     assert_eq!(jar.cookies, vec![expiring("sid", "1", e)]);
 }
 
 #[test]
 fn debug_never_prints_a_cookie_value() {
-    let jar = Jar { locked: false, cookies: vec![c("sid", "TOP-SECRET")] };
+    let jar = Jar { cookies: vec![c("sid", "TOP-SECRET")], ..Jar::default() };
     let text = format!("{jar:?} {:?}", c("sid", "TOP-SECRET"));
     assert!(!text.contains("TOP-SECRET") && text.contains("<redacted>") && text.contains("sid"), "{text}");
 }
 
 #[test]
 fn merging_the_same_cookies_changes_nothing() {
-    let mut jar = Jar { locked: false, cookies: vec![c("sid", "1")] };
+    let mut jar = Jar { cookies: vec![c("sid", "1")], ..Jar::default() };
     let mut tab = TabCookies::seeded(&jar.cookies);
     assert!(!jar.merge(vec![c("sid", "1")], &mut tab));
 }
@@ -229,7 +229,7 @@ fn an_expired_cookie_is_dropped_on_merge() {
 #[test]
 fn the_jar_round_trips_through_its_file() {
     let dir = temp_dir("jar-roundtrip");
-    let jar = Jar { locked: false, cookies: vec![c("sid", "1")] };
+    let jar = Jar { cookies: vec![c("sid", "1")], ..Jar::default() };
     jar.save(&dir, d()).unwrap();
     assert_eq!(Jar::load(&dir, d()), jar);
 }
@@ -264,7 +264,7 @@ fn a_header_only_or_truncated_file_goes_aside() {
     std::fs::write(Jar::path(&dir, d()), b"MJR1").unwrap();
     assert_eq!(Jar::load(&dir, d()), Jar::default());
     assert_eq!(asides(&dir).len(), 1);
-    Jar { locked: false, cookies: vec![c("sid", "1")] }.save(&dir, d()).unwrap();
+    Jar { cookies: vec![c("sid", "1")], ..Jar::default() }.save(&dir, d()).unwrap();
     let bytes = std::fs::read(Jar::path(&dir, d())).unwrap();
     std::fs::write(Jar::path(&dir, d()), &bytes[..bytes.len() / 2]).unwrap();
     assert_eq!(Jar::load(&dir, d()), Jar::default());
@@ -306,7 +306,7 @@ fn load_leaves_a_live_instances_tmp_alone_and_save_leaves_no_tmp() {
     Jar::load(&dir, d());
     assert_eq!(std::fs::read(&live).unwrap(), b"theirs", "a live instance may be mid-save");
     std::fs::remove_file(&live).unwrap();
-    Jar { locked: false, cookies: vec![c("sid", "1")] }.save(&dir, d()).unwrap();
+    Jar { cookies: vec![c("sid", "1")], ..Jar::default() }.save(&dir, d()).unwrap();
     let names: Vec<String> =
         std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert_eq!(names, ["000000000000000d-1.json"], "the save's own temp file is gone");
@@ -371,7 +371,7 @@ fn protect_and_unprotect_round_trip() {
 #[test]
 fn a_saved_jar_is_protected_on_disk() {
     let dir = temp_dir("jar-protected");
-    let jar = Jar { locked: false, cookies: vec![c("sid", "SECRET123")] };
+    let jar = Jar { cookies: vec![c("sid", "SECRET123")], ..Jar::default() };
     jar.save(&dir, d()).unwrap();
     let bytes = std::fs::read(Jar::path(&dir, d())).unwrap();
     assert!(bytes.starts_with(b"MJR1"));
@@ -384,7 +384,7 @@ fn a_saved_jar_is_protected_on_disk() {
 #[test]
 fn a_legacy_plaintext_jar_loads_and_the_next_save_protects_it() {
     let dir = temp_dir("jar-legacy");
-    let jar = Jar { locked: false, cookies: vec![c("sid", "1")] };
+    let jar = Jar { cookies: vec![c("sid", "1")], ..Jar::default() };
     std::fs::write(Jar::path(&dir, d()), serde_json::to_vec(&jar).unwrap()).unwrap();
     assert_eq!(Jar::load(&dir, d()), jar);
     jar.save(&dir, d()).unwrap();
@@ -394,7 +394,7 @@ fn a_legacy_plaintext_jar_loads_and_the_next_save_protects_it() {
 #[test]
 fn a_tampered_protected_file_loads_empty_and_is_kept_aside() {
     let dir = temp_dir("jar-tamper");
-    Jar { locked: false, cookies: vec![c("sid", "1")] }.save(&dir, d()).unwrap();
+    Jar { cookies: vec![c("sid", "1")], ..Jar::default() }.save(&dir, d()).unwrap();
     let mut bytes = std::fs::read(Jar::path(&dir, d())).unwrap();
     let last = bytes.len() - 1;
     bytes[last] ^= 0xff;
@@ -412,8 +412,8 @@ fn a_jar_file_is_named_by_its_node_id() {
     let named = NodeId { actor: ActorId(0xab), counter: 3 };
     assert_eq!(Jar::path(&dir, d()), dir.join("000000000000000d-1.json"));
     assert_eq!(Jar::path(&dir, named), dir.join("00000000000000ab-3.json"));
-    let a = Jar { locked: false, cookies: vec![c("sid", "alice")] };
-    let b = Jar { locked: false, cookies: vec![c("sid", "bob")] };
+    let a = Jar { cookies: vec![c("sid", "alice")], ..Jar::default() };
+    let b = Jar { cookies: vec![c("sid", "bob")], ..Jar::default() };
     a.save(&dir, d()).unwrap();
     b.save(&dir, named).unwrap();
     assert_eq!(Jar::load(&dir, d()), a);
@@ -520,17 +520,8 @@ fn pull_merges_through_the_hosts_own_binding() {
     let bound = app.nodes.get(&node(1)).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref());
     assert!(bound.is_some_and(|h| h.key.jar == jar && h.cookies.reported.len() == 1), "no hold: the binding stays");
     // Every field of the per-jar state, so a side table of hosts cannot come back unnoticed.
-    // `storage_stash` is per tab, not per host: it outlives the host it came from (plan D4).
-    let CookieState {
-        jars: _,
-        site: _,
-        cookie_holds: _,
-        jar_last_pull: _,
-        jar_pulls: _,
-        jar_silent: _,
-        jar_dirty: _,
-        storage_stash: _,
-    } = &app.cookies;
+    let CookieState { jars: _, site: _, cookie_holds: _, jar_last_pull: _, jar_pulls: _, jar_silent: _, jar_dirty: _ } =
+        &app.cookies;
 }
 
 #[test]
@@ -549,8 +540,8 @@ fn pull_on_a_tab_without_a_binding_is_ignored() {
 /// A live WebView2 tab `id` bound to `jar` at its current generation, as its landing leaves it.
 fn bound_tab(app: &mut crate::App, id: NodeId, jar: NodeId) -> crate::session_sync::tests::Peer {
     let peer = crate::session_sync::tests::live_tab_at(app, id, crate::ViewKind::Webview2, "https://a/");
-    let host =
-        HostJar { key: ProfileKey { jar, gen: app.cookies.site.gens.current(jar) }, cookies: TabCookies::default() };
+    let key = ProfileKey { jar, gen: app.cookies.site.gens.current(jar) };
+    let host = HostJar { key, cookies: TabCookies::default(), tab: id };
     app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.jar = Some(host);
     peer
 }
@@ -626,7 +617,8 @@ fn ended_on_folder(name: &str, lasts: &[Option<&str>]) -> (crate::App, ProfileKe
             let (mut tab, _peer) = crate::process_manager::ViewTab::fake(crate::ViewKind::Webview2);
             tab.lease = Some(lease);
             let mut ended = tab.end_for_test();
-            ended.last = last.map(|array| (HostJar { key, cookies: TabCookies::default() }, test_pulled(array)));
+            ended.last =
+                last.map(|array| (HostJar { key, cookies: TabCookies::default(), tab: node(1) }, test_pulled(array)));
             ended
         })
         .collect();
@@ -664,7 +656,7 @@ fn a_missing_last_pull_or_an_unsaved_jar_leaves_the_folder_unmarked() {
 #[test]
 fn a_garbled_last_pull_writes_no_mark() {
     let (mut app, key, mut ended) = ended_on_folder("synced-garbled", &[None]);
-    ended[0].last = Some((HostJar { key, cookies: TabCookies::default() }, "not json".into()));
+    ended[0].last = Some((HostJar { key, cookies: TabCookies::default(), tab: node(1) }, "not json".into()));
     app.apply_done(ended);
     assert!(!synced(&app, key), "an unreadable last pull may have missed anything: the next first host merges");
     assert!(app.cookies.jars[&key.jar].cookies.is_empty());

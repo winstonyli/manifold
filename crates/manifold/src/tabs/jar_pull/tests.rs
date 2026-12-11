@@ -34,7 +34,7 @@ fn live_on(app: &mut App, jar: NodeId) -> Peer {
     app.set_jar_edge(ID, Some(jar));
     let key = key_of(app, jar);
     app.nodes.get_mut(&ID).and_then(|n| n.as_tab_mut()).unwrap().tab.jar =
-        Some(HostJar { key, cookies: TabCookies::default() });
+        Some(HostJar { key, cookies: TabCookies::default(), tab: ID });
     peer
 }
 
@@ -49,6 +49,11 @@ fn land(app: &mut App) -> Option<StorageBody> {
         HostToView::Seed(json) => serde_json::from_str::<SeedBody<serde_json::Value>>(&json).ok()?.storage,
         _ => None,
     })
+}
+
+/// Tab `id`'s carry, in whichever loaded jar holds it.
+fn carry(app: &App, id: NodeId) -> Option<&StorageCarry> {
+    app.cookies.jars.values().find_map(|jar| jar.carries.get(&id))
 }
 
 fn state() -> PageState {
@@ -73,7 +78,7 @@ fn a_swap_carries_local_and_session_under_replace() {
         }
         let _peer = live_on(&mut app, jar);
         assert!(swap_with(&mut app, Some(body("v1"))) == Some(body("v1")), "ephemeral {ephemeral}");
-        assert!(app.cookies.storage_stash.is_empty(), "handed on, not kept");
+        assert!(carry(&app, ID).is_none(), "handed on, not kept");
     }
 }
 
@@ -96,7 +101,7 @@ fn a_sleep_carries_session_only() {
     app.finish_sleep(ID, state());
     assert!(app.nodes.get(&ID).is_some_and(|n| n.as_unloaded().is_some()), "asleep");
     app.clear_cookie_state(ID); // its host is forgotten long before the wake
-    assert!(app.cookies.storage_stash.contains_key(&ID), "the entry outlives the host");
+    assert!(carry(&app, ID).is_some(), "the entry outlives the host");
     app.wake_tab(ID, ViewKind::Webview2);
     let seeded = land(&mut app).expect("session rides the wake");
     assert!(seeded.local.is_none() && seeded.session == body("v1").session);
@@ -157,7 +162,7 @@ fn a_pull_without_storage_still_releases_the_hold() {
     app.start_swap_to(ID, ViewKind::Cef);
     app.handle_view_message(ID, ViewToHost::StateSnapshot);
     app.handle_view_message(ID, pulled(None));
-    assert!(app.cookies.cookie_holds.is_empty() && app.cookies.storage_stash.is_empty());
+    assert!(app.cookies.cookie_holds.is_empty() && carry(&app, ID).is_none());
     assert!(land(&mut app).is_none(), "the swap went ahead, without storage");
 }
 
@@ -185,7 +190,7 @@ fn a_stale_stash_never_seeds() {
     let spawn = app.restart_spawn(ID).unwrap();
     app.restart_with(ID, spawn);
     assert!(land(&mut app).is_none(), "a crash restart hands nothing on");
-    assert!(app.cookies.storage_stash.is_empty());
+    assert!(carry(&app, ID).is_none());
 
     // An abandoned swap, then a sleep whose host never answers: the wake carries nothing.
     let mut app = App::default();
@@ -211,7 +216,7 @@ fn a_swap_during_a_pending_sleep_carries_local() {
     assert!(app.request_sleep(ID, SleepWhy::Manual));
     app.start_swap_to(ID, ViewKind::Cef);
     app.handle_view_message(ID, pulled(Some(body("v1"))));
-    assert!(app.cookies.storage_stash[&ID].body == body("v1"), "local kept: a swap is in flight");
+    assert!(carry(&app, ID).is_some_and(|c| c.body == body("v1")), "local kept: a swap is in flight");
 }
 
 #[test]
@@ -220,4 +225,80 @@ fn stash_drops_local_for_a_sleep_and_keeps_nothing_without_storage() {
     assert!(stash(key, None, false).is_none());
     assert!(stash(key, Some(body("v1")), true).unwrap().body.local.is_none());
     assert!(stash(key, Some(body("v1")), false).unwrap().body == body("v1"));
+}
+
+/// Tab `ID`'s host ended by a quit (`end_all_hosts`: the card stays live), its last pull answering with `storage`.
+fn quit_with(app: &mut App, storage: Option<StorageBody>) {
+    let tab = &mut app.nodes.get_mut(&ID).and_then(|n| n.as_tab_mut()).unwrap().tab;
+    let host = tab.jar.clone().expect("bound");
+    let mut ended = tab.end_for_test();
+    let json = serde_json::to_string(&PulledBody::<crate::jar::Cookie> { cookies: vec![], storage }).unwrap();
+    ended.last = Some((host, json));
+    app.apply_done(vec![ended]);
+}
+
+#[test]
+fn a_quit_keeps_each_tabs_session_storage_in_its_jar_and_its_file() {
+    let mut app = App::default();
+    let dir = crate::store::testutil::temp_dir("quit-carry");
+    app.jars_dir_override = Some(dir.clone());
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    quit_with(&mut app, Some(body("v1")));
+    let kept = carry(&app, ID).expect("kept as a sleep keeps it").clone();
+    assert!(kept.body.local.is_none() && kept.body.session == body("v1").session);
+    assert!(app.save_jar(jar), "saved");
+    let loaded = crate::jar::Jar::load(&dir, jar);
+    assert!(loaded.carries.get(&ID) == Some(&kept), "the jar's protected file holds it");
+}
+
+#[test]
+fn an_ephemeral_jars_carry_never_reaches_a_file() {
+    let mut app = App::default();
+    let dir = crate::store::testutil::temp_dir("quit-carry-ephemeral");
+    app.jars_dir_override = Some(dir.clone());
+    let jar = add_jar(&mut app, "Throwaway");
+    app.set_jar_ephemeral(jar, true);
+    let _peer = live_on(&mut app, jar);
+    quit_with(&mut app, Some(body("v1")));
+    assert!(carry(&app, ID).is_some(), "kept in memory");
+    assert!(!app.save_jar(jar) && !crate::jar::Jar::path(&dir, jar).exists(), "never written");
+}
+
+#[test]
+fn a_host_that_ended_with_its_card_moved_on_keeps_nothing() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    let tab = &mut app.nodes.get_mut(&ID).and_then(|n| n.as_tab_mut()).unwrap().tab;
+    let host = tab.jar.clone().expect("bound");
+    // The card shows a new host (a swap or a restart landed): the old one's last pull is not this tab's to carry.
+    let (old, _old_peer) = crate::process_manager::ViewTab::fake(ViewKind::Webview2);
+    let mut ended = { old }.end_for_test();
+    let json = serde_json::to_string(&PulledBody::<crate::jar::Cookie> { cookies: vec![], storage: Some(body("v1")) });
+    ended.last = Some((host, json.unwrap()));
+    app.apply_done(vec![ended]);
+    assert!(carry(&app, ID).is_none());
+}
+
+#[test]
+fn clear_site_data_drops_the_jars_carries() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    quit_with(&mut app, Some(body("v1")));
+    app.clear_site_data(jar);
+    assert!(carry(&app, ID).is_none());
+}
+
+/// A lone UTF-16 surrogate rides the jar file as the escaped text DevTools gave (`StorageArea` is never decoded).
+#[test]
+fn a_carry_with_a_lone_surrogate_round_trips_through_the_jar_file() {
+    let dir = crate::store::testutil::temp_dir("carry-surrogate");
+    let session: StorageArea = serde_json::from_str(r#"[["k","\ud800x"]]"#).unwrap();
+    let body = StorageBody { origin: "https://a.test".into(), local: None, session };
+    let mut jar = crate::jar::Jar::default();
+    jar.carries.insert(ID, StorageCarry { key: ProfileKey { jar: node(9), gen: 2 }, body });
+    jar.save(&dir, node(9)).unwrap();
+    assert_eq!(crate::jar::Jar::load(&dir, node(9)), jar);
 }

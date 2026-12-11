@@ -6,7 +6,7 @@ status: active
 
 Three designs drafted 2026-12-11 (s5, s6, s7), each by one agent and checked by one adversarial reviewer who verified the
 cites and cut concepts. Each ends in a Decide group for the user; nothing here is decided or built. The parked entries
-they answer are in `PARKED.md`: "IndexedDB in the jar's storage handoff" and "sessionStorage across restart" (section
+they answer are in `PARKED.md`: "IndexedDB in the jar's storage handoff" and, until w1 built it, "sessionStorage across restart" (section
 "Page asks"), and "A WebView2 pull whose page storage holds a lone UTF-16 surrogate carries no storage" (section
 "Storage at pull"). Line cites are as of commit 83232850. Each design names the spike that could falsify its
 recommended option; run that before planning.
@@ -171,7 +171,7 @@ Searched: the origin parser in `StorageRead::for_url` (`messages.rs:386-408`) ex
 
 ## s7: sessionStorage across restart
 
-*Decided 2026-12-11: w1. Its spike is not yet run: the hosts' pull lines (`jar: reported ...`) do not reach the app log the gate keeps, so the claim that a quit's last pull carries storage is checked by the restore gate step (section 5) once built. Open questions answered by default, as assumptions: a clean quit and sleeps persist the carry, a crash does not (no periodic save of tokens); no size cap.*
+*Decided and built 2026-12-11: w1. The carry is `Jar::carries` (replacing `CookieState.storage_stash`); a quit keeps each live tab's last pull through `App::carry_at_quit`. `gate jar` `restore` checks a restored tab reads its sessionStorage back on WebView2 and CEF (run `2026-12-11-w1-jar-restore`). Not built from section 5: the slept-tab and ephemeral gate legs (unit tests cover both). Open questions answered by default, as assumptions: a clean quit and sleeps persist the carry, a crash does not (no periodic save of tokens); no size cap.*
 
 ### 1. Today
 

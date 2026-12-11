@@ -335,6 +335,7 @@ impl App {
         let Some(jar) = self.cookies.jars.get_mut(&id) else { return };
         // Cleared in place, so a locked jar stays locked and its unreadable file is still never overwritten.
         jar.cookies.clear();
+        jar.carries.clear();
         self.save_jar(id);
         let root = self.cookies.site.root.clone();
         self.cookies.site.gens.clear(id, root.as_deref());

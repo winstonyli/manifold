@@ -159,7 +159,7 @@ fn bind(app: &mut App, tab: NodeId, jar: NodeId, cookies: jar::TabCookies) {
     if app.nodes.get(&tab).and_then(|n| n.as_tab()).is_none() {
         drop(crate::session_sync::tests::live_tab_at(app, tab, process_manager::ViewKind::Webview2, "https://a/"));
     }
-    let host = jar::HostJar { key: jar::ProfileKey { jar, gen: app.cookies.site.gens.current(jar) }, cookies };
+    let host = jar::HostJar { key: jar::ProfileKey { jar, gen: app.cookies.site.gens.current(jar) }, cookies, tab };
     app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).expect("a live tab").tab.jar = Some(host);
 }
 
@@ -557,7 +557,11 @@ fn an_engine_without_jars_is_not_seeded() {
     assert!(land(&mut app, node(2), Some(key), process_manager::ViewKind::Servo).is_empty());
     assert_eq!(
         binding(&app, node(2)),
-        Some(&jar::HostJar { key: jar::ProfileKey { jar: key, gen: 0 }, cookies: jar::TabCookies::default() })
+        Some(&jar::HostJar {
+            key: jar::ProfileKey { jar: key, gen: 0 },
+            cookies: jar::TabCookies::default(),
+            tab: node(2)
+        })
     );
 }
 

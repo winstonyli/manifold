@@ -9,7 +9,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// A fake host of `kind` bound to a jar, its engine end, its event feed and the parts a reaper takes.
 fn ending(kind: ViewKind) -> (Ending, FakePeer, mpsc::Sender<ViewToHost>, ViewTab) {
     let (mut tab, peer, feed) = ViewTab::fake_fed(kind);
-    tab.jar = Some(HostJar { key: ProfileKey { jar: node(7), gen: 0 }, cookies: TabCookies::default() });
+    tab.jar = Some(HostJar { key: ProfileKey { jar: node(7), gen: 0 }, cookies: TabCookies::default(), tab: node(1) });
     (Ending::from_fake(&mut tab), peer, feed, tab)
 }
 
@@ -135,7 +135,7 @@ fn ended_applies_the_last_pull_then_releases_the_lease() {
     tab.lease = Some(profile.lease);
     let mut ended = tab.end_for_test();
     assert_eq!(app.cookies.site.live(ProfileId::webview2(key)), (0, 1), "ended: the lease is ending");
-    ended.last = Some((HostJar { key, cookies: TabCookies::default() }, crate::jar::test_pulled(SID)));
+    ended.last = Some((HostJar { key, cookies: TabCookies::default(), tab: node(1) }, crate::jar::test_pulled(SID)));
     assert_eq!(app.cookies.site.live(ProfileId::webview2(key)), (0, 1), "still ending before apply_done");
     app.apply_done(vec![ended]);
     assert_eq!(app.cookies.jars[&jar].cookies.len(), 1, "the last pull is in the jar");
@@ -182,7 +182,7 @@ fn a_tab_reaper_sends_last_pull_then_shutdown_then_ends_its_process() {
     process.control = Some(control_tab.writer.clone());
     process.exit_wait = Some(Duration::from_secs(60));
     let (mut tab, mut peer, feed) = ViewTab::fake_fed(ViewKind::Cef);
-    tab.jar = Some(HostJar { key: ProfileKey { jar: node(7), gen: 0 }, cookies: TabCookies::default() });
+    tab.jar = Some(HostJar { key: ProfileKey { jar: node(7), gen: 0 }, cookies: TabCookies::default(), tab: node(1) });
     tab.socket_id = fresh_socket_id(node(9));
     let file = manifold_view_protocol::frame_path(&tab.socket_id, 3);
     std::fs::write(&file, b"frame").unwrap();

@@ -277,6 +277,11 @@ pub struct ViewTab {
 }
 
 impl ViewTab {
+    /// Whether `end` has run: the host is gone or going, though the tab's card may still show it (a quit).
+    pub(crate) fn has_ended(&self) -> bool {
+        self.ended
+    }
+
     /// Queues `msg` for the engine and returns at once; true when it was queued or merged. A run of pointer moves,
     /// resizes or wheel steps the engine has not read yet merges into one (`view_io::coalesce`). Dropped when the
     /// engine has stopped reading and its queue is full (the tab then reads as unresponsive), and after `Shutdown`.

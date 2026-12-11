@@ -173,12 +173,20 @@ impl Probe {
     /// `/whoami?r0`; after QUIT the default jar's folders are deleted, and the app started again on the same profile
     /// restores the tab, which must ask `/whoami?r0` signed in (the first host's seed). Then two NEWTABs sent back to
     /// back must both ask `/whoami?b` signed in, and the app log must show at least two joiner seeds (`jar: seed
-    /// Join`).
+    /// Join`). Before quitting the tab stores `sessionStorage.r`, which no engine keeps across a restart: the restored
+    /// tab must read it back from the carry its quit left in the jar file (plan D4, w1), and the file must not hold it
+    /// in plain text.
     pub(super) fn restore(&self) -> io::Result<()> {
+        const SESSION: &str = "rq7v";
         self.rm_jars();
-        self.run("restore-login", &probes::engine(), "/login", |inst, _| self.navigate(inst, "/whoami?r0"))?;
+        self.run("restore-login", &probes::engine(), "/login", |inst, _| {
+            self.visit_ss(inst, &self.base, &format!("/ss?r={SESSION}&rl"), "r")?;
+            self.navigate(inst, "/whoami?r0")
+        })?;
         let jar = self.default_jar()?;
         check_eq("the quit wrote the sign-in into the default jar's file", "default".to_owned(), jar_user(&jar));
+        let plain = fs::read(&jar).unwrap_or_default().windows(SESSION.len()).any(|w| w == SESSION.as_bytes());
+        check("the jar file holds no plain-text copy of the session value", !plain);
         let folders = self.jar_folders(&probes::engine(), &jar);
         for dir in &folders {
             fs::remove_dir_all(dir)?;
@@ -187,8 +195,10 @@ impl Probe {
         let n0 = self.seen();
         let count = |path: &str| self.since(n0).iter().filter(|r| r.path == path).count();
         println!("--- run restore (the jar's folder deleted, the tab restored from the jar file)");
+        let mut session = Default::default();
         let (_, log) = self.start("restore", |inst| {
             inst.step(&["WAITTABS"], "the restored tab's /whoami?r0", || count("/whoami?r0") > 0)?;
+            session = self.visit_ss(inst, &self.base, "/ss?r&rl", "r")?;
             inst.step(&["NEWTAB", "NEWTAB", "WAITTABS"], "two requests for /whoami?b", || count("/whoami?b") >= 2)?;
             Ok(inst.log.clone())
         })?;
@@ -203,6 +213,11 @@ impl Probe {
         check_eq("the restored tab was signed in from the jar file alone", "user=default".to_owned(), r0);
         check_is("both new tabs were signed in", ("user=default".to_owned(), "user=default".to_owned()), (b1, b2));
         check("both new tabs were seeded as joiners", joiners >= 2);
+        check_is(
+            "the restored tab's sessionStorage came back from the jar file",
+            (SESSION.to_owned(), "none".to_owned(), true),
+            session,
+        );
         Ok(())
     }
 

@@ -130,8 +130,12 @@ impl App {
         // Another engine is saved as the wake starts, not when it lands.
         self.edit_view_kind(id, kind);
         let (purpose, fallback_kind) = (SpawnPurpose::Wake, None);
-        let storage = if slept { self.cookies.storage_stash.remove(&id) } else { None };
-        self.respawn_tab(TabSpawn { id, url, kind, parent, group, jar, pos, purpose, carry, fallback_kind, storage });
+        let mut spawn =
+            TabSpawn { id, url, kind, parent, group, jar, pos, purpose, carry, fallback_kind, storage: None };
+        if slept {
+            spawn.storage = self.take_carry_for(&spawn);
+        }
+        self.respawn_tab(spawn);
     }
 
     /// `Ctrl+Shift+W` / headless `CLOSEALLLEVEL` — closes every tab

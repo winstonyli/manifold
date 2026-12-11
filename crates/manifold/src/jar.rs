@@ -49,6 +49,12 @@ pub type Key = (String, String, String);
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Jar {
     pub cookies: Vec<Cookie>,
+    /// Each sleeping tab's top-frame storage for its next landing (plan D4), by tab: put there by the pull its sleep,
+    /// swap or the app's quit waited on (`App::put_carry`), taken by its wake or swap (`App::take_carry_for`), dropped
+    /// by any other spawn, its close and Clear Site Data. Kept in the jar's protected file, so a tab restored asleep
+    /// wakes with its sessionStorage; an ephemeral jar is never written, so neither is its carry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) carries: BTreeMap<NodeId, crate::tabs::StorageCarry>,
     /// Set when a jar file exists that could not be read or moved aside: the cookies work for this session, but
     /// `save` writes nothing, so that file is never overwritten.
     #[serde(skip)]
@@ -465,9 +471,6 @@ pub(crate) struct CookieState {
     /// Jars a pull changed and not saved yet, each with when it first changed: saved once the pull round ends
     /// (`flush_dirty_jars`), not once per tab's reply. Memory is current; only the file lags.
     pub(crate) jar_dirty: BTreeMap<NodeId, std::time::Instant>,
-    /// The top frame's storage from the pull a swap or sleep waited on, by tab, until the tab's next spawn hands it on
-    /// or drops it (`App::stash_pulled`, plan D4).
-    pub(crate) storage_stash: HashMap<NodeId, crate::tabs::StorageCarry>,
 }
 
 impl CookieState {
@@ -486,9 +489,6 @@ impl CookieState {
             jar_dirty: _,
             // A round timestamp, not per node.
             jar_last_pull: _,
-            // The tab's, not its host's: a sleeping tab's host is forgotten long before the wake hands it on. The next
-            // spawn or the node's close drops it.
-            storage_stash: _,
         } = self;
         jar_pulls.remove(&id);
         jar_silent.remove(&id);
@@ -515,7 +515,7 @@ impl TabCookies {
 
 /// A jar and its generation: the one pair a host's profile is named by (spawn outcome, host, registry, folder name).
 /// `gen` is 0 until generations exist (page-asks phase 1, Task 5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct ProfileKey {
     pub jar: NodeId,
     pub gen: u64,
@@ -528,6 +528,8 @@ pub(crate) struct ProfileKey {
 pub(crate) struct HostJar {
     pub key: ProfileKey,
     pub cookies: TabCookies,
+    /// The tab the host ran for, so its last pull at quit carries that tab's storage (`App::apply_done`).
+    pub tab: NodeId,
 }
 
 pub(crate) mod defs;
