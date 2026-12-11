@@ -38,7 +38,7 @@ pub(super) fn s7(t: &mut Two) -> Step {
         let js_first = c.served("/js");
         t.send(Who::C, "NEWTAB")?;
         t.send(Who::C, "WAITTABS")?;
-        t.send(Who::C, "TOGGLEVIEW")?;
+        t.send(Who::C, "TABVIEW")?;
         // Typed text is dropped if the view changes before the bar takes focus, and a new tab's first load can
         // overwrite it before ENTER; under load either loses the request, so type again once if the server never
         // sees /js. The clock starts once C has run ENTER: a retry sent while the first ENTER still waits in the queue

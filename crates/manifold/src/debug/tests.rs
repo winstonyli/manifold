@@ -133,6 +133,7 @@ fn every_verb_has_a_parsing_sample() {
         "HISTORYFILTERTEXT abc",
         "BOOKMARKSFILTERTEXT abc",
         "TOGGLEVIEW",
+        "TABVIEW",
         "TOGGLESETTINGSPAGE",
         "CLEARTOASTS",
         "HOLDTOAST Undone",

@@ -42,6 +42,7 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
             Box::new(move |app, _| {
                 app.debug.idle_waiters.push(tx);
                 app.debug.idle_frames = 0;
+                app.debug.idle_wait_from = (app.egui_ctx.cumulative_pass_nr(), app.egui_ctx.time());
                 // Pending input needs frames to land, and the check runs at the end of each.
                 app.release_idle_waiters();
             }),
@@ -52,7 +53,12 @@ fn run_reader_op(proxy: &EventLoopProxy<UserEvent>, op: ReaderOp) -> bool {
                     let causes: Vec<String> = app.egui_ctx.repaint_causes().iter().map(ToString::to_string).collect();
                     why = format!("{why} ({})", causes.join(" | "));
                 }
-                eprintln!("WAITIDLE: still waiting on {why}");
+                let (pass, time) = app.debug.idle_wait_from;
+                let passes = app.egui_ctx.cumulative_pass_nr().saturating_sub(pass);
+                let moved = app.egui_ctx.time() - time;
+                eprintln!(
+                    "WAITIDLE: still waiting on {why}; {passes} egui passes and {moved:.3} s of clock since it began"
+                );
             })),
         ),
         // The app sends `()` on `tx` once `App::index_settled` holds, checked when it arrives and at the end of every
@@ -212,6 +218,9 @@ pub(crate) struct HeadlessDebug {
     pub(crate) index_waiters: Waiters,
     /// Consecutive frame ends at which `debug_idle` held, while `idle_waiters` waits; `QUIET_FRAMES` releases them.
     pub(crate) idle_frames: u8,
+    /// egui's pass count and clock when the last `WAITIDLE` began, so a timed-out wait says whether frames were drawn
+    /// and the headless clock moved meanwhile (gate `two`'s 60 s waits on a fade that should end in 33 frames).
+    pub(crate) idle_wait_from: (u64, f64),
     /// Whether the last frame's egui output asked for the next frame at once: an animation, a smooth scroll or a
     /// layout still settling (a new `Area` or `Grid` measures itself over several frames).
     pub(crate) egui_wants_frame: bool,

@@ -20,7 +20,7 @@ pub(super) fn s3(t: &mut Two) -> Step {
         t.send(Who::A, "NEWTAB")?;
         t.send(Who::A, "WAITTABS")?;
         // The new tab is focused but shown in Graph view headless.
-        t.send(Who::A, "TOGGLEVIEW")?;
+        t.send(Who::A, "TABVIEW")?;
         // Let the new tab's own first load settle, or its address-bar update overwrites the typed url before ENTER.
         t.send(Who::A, "WAITIDLE")?;
         t.navigate(Who::A, &format!("http://127.0.0.1:{port}/r"))?;

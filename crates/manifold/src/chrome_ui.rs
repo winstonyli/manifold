@@ -288,4 +288,28 @@ mod tests {
         draw(&mut app);
         assert!(app.toasts.save_toast.is_none(), "held for another");
     }
+
+    /// A toast stepped by asked headless frames (1/60 s each) stops asking for frames at once once faded in, and is
+    /// gone after its time: `WAITIDLE` waits on egui's `repaint_delay` being zero, so a toast that kept it zero would
+    /// hold every wait (gate `two`, run `2026-12-10-t7-gate-full`).
+    #[test]
+    fn a_stepped_toast_lets_the_app_idle() {
+        let mut app = App::default();
+        let ctx = egui::Context::default();
+        app.queue_toast("Site data: opened".to_owned());
+        let (mut t, mut busy) = (0.0, Vec::new());
+        for pass in 0..400 {
+            t += crate::frame_time::HEADLESS_FRAME_STEP;
+            let input = egui::RawInput { time: Some(t), predicted_dt: 1.0 / 60.0, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.build_save_toast(ui));
+            output.textures_delta.clear();
+            let delay =
+                output.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(std::time::Duration::MAX);
+            if delay.is_zero() {
+                busy.push(pass);
+            }
+        }
+        assert!(app.toasts.save_toast.is_none(), "gone after its time");
+        assert!(busy.len() < 40, "asked for a frame at once in {} of 400 passes", busy.len());
+    }
 }

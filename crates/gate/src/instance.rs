@@ -156,12 +156,15 @@ pub fn log_tail(log: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// The first line of `log` saying a step went on having done nothing: a command the app didn't know, or a wait that
-/// timed out (`debug/reader.rs`: "WAITIDLE: ... ; continuing"), with the app's account of what it was still waiting on
+/// The first line of `log` saying a step went on having done nothing: a command the app didn't know, a command it
+/// ignored (`debug/verbs.rs`: "ADDRESSBAR: not in Tab view; ignored", every such line ends so), or a wait that timed
+/// out (`debug/reader.rs`: "WAITIDLE: ... ; continuing"), with the app's account of what it was still waiting on
 /// when the next line gives one. Either way the steps after it check a state the app never reached.
 fn silent_failure(log: &str) -> Option<String> {
     let mut lines = log.lines();
-    let line = lines.find(|l| l.contains("Unrecognized debug command") || l.ends_with("; continuing"))?;
+    let line = lines.find(|l| {
+        l.contains("Unrecognized debug command") || l.ends_with("; continuing") || l.ends_with("; ignored")
+    })?;
     Some(match lines.next().filter(|next| next.contains("still waiting on")) {
         Some(why) => format!("{line} ({why})"),
         None => line.to_owned(),
@@ -480,6 +483,12 @@ mod tests {
         let why = "WAITIDLE: still waiting on egui asking for a frame";
         assert_eq!(silent_failure(&format!("gpu: x\n{wait}\n{why}\n")), Some(format!("{wait} ({why})")));
         assert_eq!(silent_failure(&format!("{wait}\n")).as_deref(), Some(wait), "no blocker line yet");
+        let ignored = "ADDRESSBAR: not in Tab view; ignored";
+        assert_eq!(
+            silent_failure(&format!("gpu: x\n{ignored}\n")).as_deref(),
+            Some(ignored),
+            "a step that did nothing"
+        );
         assert_eq!(silent_failure("started\njar: seed Replace cookies=0\nquit\n"), None);
     }
 

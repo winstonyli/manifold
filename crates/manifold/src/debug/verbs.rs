@@ -299,7 +299,7 @@ pub(super) const VERBS: &[Verb] = &[
             app.debug.debug_address_bar_typing = Some(text);
             app.ask_frame();
         } else {
-            eprintln!("debug: ADDRESSBAR ignored: not in Tab view");
+            eprintln!("ADDRESSBAR: not in Tab view; ignored");
         }
     })),
     // Real key presses for the next frame's egui input, so they go through the same checks a keyboard does, in any
@@ -438,6 +438,19 @@ pub(super) const VERBS: &[Verb] = &[
     row("HISTORYFILTERTEXT text", "Set the History popup's own filter box", |rest| with_str(rest, |app, text| app.list_popups.history_filter = text)),
     row("BOOKMARKSFILTERTEXT text", "Set the Bookmarks popup's own filter box", |rest| with_str(rest, |app, text| app.list_popups.bookmarks_filter = text)),
     row("TOGGLEVIEW", "Ctrl+G -- toggle Tab / Graph view", |_| job(|app, _| app.toggle_view_mode_shortcut())),
+    // What a script means by TOGGLEVIEW after NEWTAB, without depending on the view it starts in.
+    row("TABVIEW", "Show the focused tab in Tab view, as Ctrl+G does from Graph view; nothing if it already shows", |_| {
+        job(|app, _| {
+            if app.showing_tab_view() {
+                return;
+            }
+            if app.view_mode == ViewMode::Graph && app.focused.is_some_and(|id| app.nodes.contains_key(&id)) {
+                app.toggle_view_mode_shortcut();
+            } else {
+                eprintln!("TABVIEW: no focused tab to show from this view; ignored");
+            }
+        })
+    }),
     row("TOGGLESETTINGSPAGE", "Settings gear -- enter/leave the Settings page", |_| job(|app, _| app.toggle_settings_page())),
     row("CLEARTOASTS", "Drop every toast: shown, queued and held (a toast expires on the clock, so a shot can't wait one out)", |_| job(|app, _| app.toasts.clear())),
     row("HOLDTOAST text", "Stop the clock for the toast holding `text`, showing or still to come, until CLEARTOASTS (a shot of a toast can't race its expiry)", |rest| {
@@ -609,14 +622,14 @@ pub(super) const VERBS: &[Verb] = &[
         match crate::json::edit::parse_json_edit(rest) {
             Ok(op) => job(move |app, _| {
                 let Some(id) = app.json_level.as_ref().map(|level| level.node_id) else {
-                    return eprintln!("JSONEDIT: no JSON level is open");
+                    return eprintln!("JSONEDIT: no JSON level is open; ignored");
                 };
                 if app.edit_json(id, op).is_ok() {
                     app.save_session();
                 }
             }),
             Err(message) => {
-                eprintln!("JSONEDIT: {message}");
+                eprintln!("JSONEDIT: {message}; ignored");
                 None
             }
         }
@@ -758,7 +771,7 @@ pub(super) const VERBS: &[Verb] = &[
             Ok(()) => {
                 app.save_session();
             }
-            Err(err) => eprintln!("LINK: {from} -> {to} refused: {err:?}"),
+            Err(err) => eprintln!("LINK: {from} -> {to} refused: {err:?}; ignored"),
         })
     }),
     row("UNLINK a b", "Remove the link between cards `a` and `b`, in either order", |rest| {
@@ -776,7 +789,7 @@ pub(super) const VERBS: &[Verb] = &[
             Ok(()) => {
                 app.save_session();
             }
-            Err(err) => eprintln!("OPENEDFROM: {child} -> {parent} refused: {err:?}"),
+            Err(err) => eprintln!("OPENEDFROM: {child} -> {parent} refused: {err:?}; ignored"),
         })
     }),
     // `text` is the rest of the line, possibly empty.
@@ -859,7 +872,7 @@ pub(super) const VERBS: &[Verb] = &[
             let jar = if name.trim().eq_ignore_ascii_case("default") { app.default_jar() } else { app.jar_named(&name) };
             match jar {
                 Some(jar) => app.clear_site_data(jar),
-                None => eprintln!("CLEARJAR: no jar named {name:?}"),
+                None => eprintln!("CLEARJAR: no jar named {name:?}; ignored"),
             }
         })
     }),
