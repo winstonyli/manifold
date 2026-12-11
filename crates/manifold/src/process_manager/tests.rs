@@ -342,8 +342,10 @@ fn piled_up_frames_union_their_rows() {
 #[test]
 fn an_app_that_stops_draining_never_stops_the_engine() {
     const N: usize = 1000;
-    let written = Arc::new(AtomicUsize::new(0));
-    let progress = Arc::clone(&written);
+    // A stall, not slowness, is the failure: no write for this long while the app reads nothing. A bounded channel
+    // stops the engine for good at its cap plus the socket buffers; load only spaces the writes out.
+    const STALL: Duration = Duration::from_secs(60);
+    let (progress, written) = mpsc::channel::<usize>();
     let (rx, ..) = reader_fed(HostRuntime::Native, move |stream| {
         let mut view_kind = manifold_view_protocol::MessageChannel::new(stream);
         view_kind.send_version().unwrap();
@@ -352,21 +354,27 @@ fn an_app_that_stops_draining_never_stops_the_engine() {
             {
                 return;
             }
-            progress.store(i + 1, Ordering::SeqCst);
+            let _ = progress.send(i + 1);
         }
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while written.load(Ordering::SeqCst) < N && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
+    let mut wrote = 0;
+    while wrote < N {
+        match written.recv_timeout(STALL) {
+            Ok(n) => wrote = n,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("the engine stalled after {wrote} of {N} while the app read none: the channel is bounded")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the engine's writes ended after {wrote} of {N}: the reader closed the connection")
+            }
+        }
     }
-    let wrote = written.load(Ordering::SeqCst);
-    assert_eq!(wrote, N, "the engine stalled after {wrote} of {N} while the app read none: the channel is bounded");
     for i in 0..N {
         match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
             ViewToHost::Pulled { json: s, .. } => {
                 assert_eq!(s.trim_start_matches('0').parse::<usize>().unwrap_or(0), i)
             }
-            _ => panic!("message {i} is not Cookies"),
+            _ => panic!("message {i} is not Pulled"),
         }
     }
 }

@@ -1289,16 +1289,63 @@ fn child_writer() {
     let path = PathBuf::from(var("MANIFOLD_STORE_CHILD"));
     let actor: u64 = var("MANIFOLD_STORE_ACTOR").parse().unwrap();
     let count: u64 = var("MANIFOLD_STORE_COUNT").parse().unwrap();
-    let mut journal = Journal::open(&path, ActorId(actor)).unwrap();
+    let mut wait = BusyWait { path: &path, seen: None, since: Instant::now() };
+    let mut journal = loop {
+        match Journal::open(&path, ActorId(actor)) {
+            Ok(journal) => break journal,
+            Err(e) if wait.retry(&e) => {}
+            Err(e) => panic!("open: {e:?}"),
+        }
+    };
     let mut i = 0;
     while count == 0 || i < count {
-        let mut txn = journal.begin().unwrap();
-        let (_, create) = create_tab(&mut txn, &child_url(actor, i));
-        txn.commit(vec![create]).unwrap();
+        loop {
+            let mut txn = match journal.begin() {
+                Ok(txn) => txn,
+                Err(e) if wait.retry(&e) => continue,
+                Err(e) => panic!("commit {i}: {e:?}"),
+            };
+            let (_, create) = create_tab(&mut txn, &child_url(actor, i));
+            txn.commit(vec![create]).unwrap();
+            break;
+        }
         println!("committed {i}");
         i += 1;
     }
-    journal.close().unwrap();
+    loop {
+        match journal.close() {
+            Ok(()) => break,
+            Err(e) if wait.retry(&e) => {}
+            Err(e) => panic!("close: {e:?}"),
+        }
+    }
+}
+
+/// A child writer's patience with a busy lock. The lock is a polled `try_lock` (`lock_file_within`), so a writer
+/// committing back to back can starve the other past its 5 s `LOCK_WAIT` without anything being wrong; the app retries
+/// a busy save too (`save_session`). So a busy error is retried while the other writer keeps changing the file, and
+/// fails once the file has stood still for `STUCK` with the lock taken: a lock that was never released. Load only
+/// slows the other writer, which keeps resetting the clock.
+struct BusyWait<'a> {
+    path: &'a Path,
+    seen: Option<(u64, SystemTime)>,
+    since: Instant,
+}
+
+impl BusyWait<'_> {
+    const STUCK: Duration = Duration::from_secs(30);
+
+    /// Whether `e` is a busy lock worth another try (each try itself waits out `LOCK_WAIT`, so this never spins).
+    fn retry(&mut self, e: &JournalError) -> bool {
+        if !matches!(e, JournalError::Io(io) if io.kind() == io::ErrorKind::WouldBlock) {
+            return false;
+        }
+        let seen = file_seen(self.path);
+        if seen != self.seen {
+            (self.seen, self.since) = (seen, Instant::now());
+        }
+        self.since.elapsed() < Self::STUCK
+    }
 }
 
 #[test]
