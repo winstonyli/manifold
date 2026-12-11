@@ -53,14 +53,19 @@ const POST_GLOBAL: &str = "__manifoldPost";
 /// `manifold_view_protocol::storage_apply_script` text (plan D5).
 pub const STORAGE_CARRY: &str = "manifold-storage-carry";
 
-#[derive(Clone)]
-pub struct ViewRenderProcessHandler {
-    carries: std::rc::Rc<std::cell::RefCell<carry::Carries<String>>>,
+thread_local! {
+    /// This renderer's storage carries. Process-wide, not on the handler: CEF asks the `App` for its render-process
+    /// handler at each callback (`app.rs` builds a new one per ask), so a field would not live from
+    /// `on_browser_created` to `on_context_created`. Every renderer callback runs on the render thread.
+    static CARRIES: std::cell::RefCell<carry::Carries<String>> = std::cell::RefCell::new(carry::Carries::default());
 }
+
+#[derive(Clone)]
+pub struct ViewRenderProcessHandler;
 
 impl ViewRenderProcessHandler {
     pub fn new() -> Self {
-        Self { carries: Default::default() }
+        Self
     }
 
     /// Applies `browser`'s stashed carry in `context` if this is its first real main-frame document
@@ -75,7 +80,7 @@ impl ViewRenderProcessHandler {
         };
         context.enter();
         let history = || eval_string(context, "String(history.length)").and_then(|n| n.parse().ok()).unwrap_or(0);
-        if let Some(script) = self.carries.borrow_mut().take(browser.identifier(), kind, history) {
+        if let Some(script) = CARRIES.with_borrow_mut(|c| c.take(browser.identifier(), kind, history)) {
             let _ = eval_string(context, &script);
         }
         context.exit();
@@ -109,7 +114,7 @@ wrap_render_process_handler! {
             let (Some(browser), Some(extra_info)) = (browser, extra_info) else { return };
             let script = CefString::from(&extra_info.string(Some(&STORAGE_CARRY.into()))).to_string();
             if !script.is_empty() {
-                self.handler.carries.borrow_mut().stash(browser.identifier(), script);
+                CARRIES.with_borrow_mut(|c| c.stash(browser.identifier(), script));
             }
         }
 
