@@ -2,7 +2,7 @@
 //! saving the jars they changed.
 
 use super::*;
-use manifold_view_protocol::{PulledBody, SeedBody};
+use manifold_view_protocol::{PulledBody, SeedBody, StorageBody};
 
 /// An engine answer parked until the tab's cookies arrive (`App::hold_for_cookies`).
 pub(crate) enum Held {
@@ -36,6 +36,43 @@ pub(crate) fn process_seed(
 }
 
 pub(crate) use manifold_view_protocol::host_env::JAR_PULL_TIMEOUT;
+
+/// A pulled top frame's storage, kept with the key (jar, generation) of the host that sent it (plan D4).
+pub(crate) struct StorageCarry {
+    pub(crate) key: crate::jar::ProfileKey,
+    pub(crate) body: StorageBody,
+}
+
+/// What a pull a swap or sleep waits on leaves to carry: its storage, without `local` for a sleep (`sleeping`: a sleep
+/// is pending and no swap is in flight). A reply with no storage leaves nothing. A periodic pull already pending when
+/// a swap starts is not stacked (`App::pull_cookies`), so its reply, taken at most `JAR_PULL_TIMEOUT` before the swap,
+/// supplies the carry.
+pub(crate) fn stash(
+    host_key: crate::jar::ProfileKey,
+    body: Option<StorageBody>,
+    sleeping: bool,
+) -> Option<StorageCarry> {
+    let mut body = body?;
+    if sleeping {
+        body.local = None;
+    }
+    Some(StorageCarry { key: host_key, body })
+}
+
+/// The storage a landing host on `landing` is seeded with: the carry's, only if it came from a host of the same jar and
+/// generation (a jar switch, Switch Jar Now, Clear Site Data and turning a jar ephemeral all change the key), with
+/// `local` only under `replace` (a folder that may hold newer data keeps its own).
+pub(crate) fn seed_storage(
+    carry: Option<StorageCarry>,
+    landing: crate::jar::ProfileKey,
+    replace: bool,
+) -> Option<StorageBody> {
+    let mut body = carry.filter(|carry| carry.key == landing)?.body;
+    if !replace {
+        body.local = None;
+    }
+    Some(body)
+}
 
 /// The longest a jar a pull changed waits for its pull round to end before it is saved anyway (`flush_dirty_jars`).
 pub(crate) const JAR_FLUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
@@ -196,6 +233,36 @@ impl App {
         }
     }
 
+    /// A `Pulled` reply from tab `id`'s host: its cookies go to the jar, and its storage is stashed when a swap or
+    /// sleep waits on it, before the hold is released (whose `finish_swap` or `finish_sleep` hands the stash on,
+    /// D4).
+    pub(crate) fn on_pulled(&mut self, id: NodeId, json: &str) {
+        self.cookies.jar_pulls.remove(&id);
+        self.cookies.jar_silent.remove(&id);
+        if let Some(body) = parse_pulled(format_args!("tab {id}"), json) {
+            self.stash_pulled(id, body.storage);
+            self.apply_pulled_cookies(id, body.cookies);
+        }
+        self.release_cookie_hold(id);
+    }
+
+    /// Keeps `storage` for tab `id`'s next landing if a swap or sleep is in flight (D4). A reply without storage never
+    /// replaces an entry: the periodic pull can answer inside a swap after the swap's own reply.
+    fn stash_pulled(&mut self, id: NodeId, storage: Option<StorageBody>) {
+        let swapping = self.swap_in_flight(id).is_some();
+        let sleeping = self.scoped.pending_sleeps.contains_key(&id);
+        if !swapping && !sleeping {
+            return;
+        }
+        let Some(key) = self.nodes.get(&id).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref()).map(|j| j.key)
+        else {
+            return;
+        };
+        if let Some(carry) = stash(key, storage, sleeping && !swapping) {
+            self.cookies.storage_stash.insert(id, carry);
+        }
+    }
+
     /// Forgets everything cookie-related about tab `id`'s host (it closed, or a new host replaces it): its pull
     /// bookkeeping and any held answer, which is cancelled, not run against whatever host
     /// comes next.
@@ -222,6 +289,7 @@ impl App {
         id: NodeId,
         key: Option<crate::jar::ProfileKey>,
         purpose: &SpawnPurpose,
+        storage: Option<StorageCarry>,
         tab: &mut process_manager::ViewTab,
     ) {
         use process_manager::site_data::Seed;
@@ -231,8 +299,13 @@ impl App {
         let jar = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
         let cookies = if seed != Seed::Join || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
-            let body = SeedBody { replace, cookies: cookies.iter().collect(), storage: None };
-            eprintln!("jar: seed {seed:?} cookies={}", cookies.len());
+            let storage = key.and_then(|key| seed_storage(storage, key, replace));
+            eprintln!(
+                "jar: seed {seed:?} cookies={} storage={}",
+                cookies.len(),
+                storage.as_ref().map_or(0, StorageBody::payload_bytes)
+            );
+            let body = SeedBody { replace, cookies: cookies.iter().collect(), storage };
             tab.send(&HostToView::Seed(
                 serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":false,"cookies":[]}"#.to_owned()),
             ));
@@ -352,3 +425,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

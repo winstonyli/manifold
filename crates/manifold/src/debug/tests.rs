@@ -197,6 +197,7 @@ fn every_verb_has_a_parsing_sample() {
         r"TEXTOF 0000000000000001-4 C:\x.txt",
         "RESTARTVIEW 0000000000000001-4",
         "ENDVIEW 0000000000000001-4",
+        "SWAPTO 0000000000000001-4 cef",
         "IDLESWEEP 30",
         "SETJAR default",
         "SWITCHJARNOW",

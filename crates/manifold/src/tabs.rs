@@ -12,9 +12,9 @@ mod seat;
 pub(crate) mod sleep;
 mod spawn_result;
 mod visibility;
-pub(crate) use jar_pull::{parse_pulled, Held};
 #[cfg(test)]
 pub(crate) use jar_pull::{pull_pending, start_pull, JAR_FLUSH_AFTER, JAR_PULL_TIMEOUT};
+pub(crate) use jar_pull::{Held, StorageCarry};
 pub(crate) use page_text::PageTextTracker;
 
 /// Tab spawn and respawn bookkeeping (`App::spawns`): spawns in flight and what waits on them, the per-tab state
@@ -239,6 +239,9 @@ pub(crate) struct TabSpawn {
     /// The engine to respawn with if this spawn fails: a swap's old
     /// engine, whose process `finish_swap` has already had to drop.
     pub(crate) fallback_kind: Option<ViewKind>,
+    /// The top frame's storage the landing host is seeded with (plan D4): filled only by `finish_swap` and a sleeping
+    /// tab's `wake_tab`, from `CookieState::storage_stash`; `seed_landed_host` applies it if the landing key matches.
+    pub(crate) storage: Option<StorageCarry>,
 }
 
 /// What a tab keeps across a respawn (engine swap, crash recovery) or a
@@ -277,6 +280,7 @@ impl TabSpawn {
             purpose,
             carry: TabCarry { anchor: None, zoom_factor, title: String::new(), muted: false },
             fallback_kind: None,
+            storage: None,
         }
     }
 
@@ -300,6 +304,7 @@ impl TabSpawn {
                 muted: tab.muted,
             },
             fallback_kind: None,
+            storage: None,
         })
     }
 }
@@ -384,6 +389,9 @@ impl App {
     /// outcome once the result arrives.
     pub(crate) fn spawn_tab_async(&mut self, spawn: TabSpawn) {
         self.spawns.tab_spawns_in_flight += 1;
+        // Only `finish_swap` and a sleeping tab's wake hand the stash on, onto `spawn.storage`; any other spawn (a
+        // crash restart, a failed card's Retry) drops what an abandoned swap or sleep left (D4).
+        self.cookies.storage_stash.remove(&spawn.id);
         // Shared at the pos, url, engine and jar the mirror holds for it (a respawn's `spawn.url` is the live one); a
         // new tab has no entry yet and shares the ones it starts with.
         let shared_url = Some(self.doc.mirror.url(spawn.id)).filter(|url| !url.is_empty());

@@ -843,8 +843,8 @@ pub enum ViewToHost {
     },
     /// The reply to `GetState`. It carries nothing: the host sends it after reporting every change its engine had
     /// made when `GetState` was read (`NavState::answer_get_state`; WebKitGTK polls before it reads messages), so the
-    /// swap restarts at the tab's URL those reports left. Nothing else moves across a swap: storage stays in each engine, and the
-    /// engines expose only relative back/forward, no history list to copy.
+    /// swap restarts at the tab's URL those reports left. The top frame's storage rides the jar's `Seed` instead (from the
+    /// last `Pulled`), and no history moves: the engines expose only relative back/forward, no list to copy.
     StateSnapshot,
     PageState(PageState),
     /// The engine's whole cookie jar and the top frame's storage as a JSON `PulledBody` of `jar::Cookie` (name, value,

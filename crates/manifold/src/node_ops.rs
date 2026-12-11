@@ -120,6 +120,8 @@ impl App {
         if tab.state == UnloadedState::Waking {
             return;
         }
+        // A tab put to sleep carries the storage its sleep stashed; a failed card carries nothing (D4).
+        let slept = tab.state == UnloadedState::Sleeping;
         tab.state = UnloadedState::Waking;
         let (zoom_factor, title, muted) = (tab.zoom_factor, tab.title.clone(), tab.muted);
         let carry = TabCarry { anchor, zoom_factor, title, muted };
@@ -128,7 +130,8 @@ impl App {
         // Another engine is saved as the wake starts, not when it lands.
         self.edit_view_kind(id, kind);
         let (purpose, fallback_kind) = (SpawnPurpose::Wake, None);
-        self.respawn_tab(TabSpawn { id, url, kind, parent, group, jar, pos, purpose, carry, fallback_kind });
+        let storage = if slept { self.cookies.storage_stash.remove(&id) } else { None };
+        self.respawn_tab(TabSpawn { id, url, kind, parent, group, jar, pos, purpose, carry, fallback_kind, storage });
     }
 
     /// `Ctrl+Shift+W` / headless `CLOSEALLLEVEL` — closes every tab

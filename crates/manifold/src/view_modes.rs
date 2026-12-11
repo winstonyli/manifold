@@ -262,6 +262,8 @@ impl App {
             return; // no-op swap
         }
         node.swap_target = Some(target);
+        // Only this swap's own reply fills the stash (D4).
+        self.cookies.storage_stash.remove(&tab_id);
         // Saved as the swap starts: a save before the snapshot writes the target, and a failure
         // that falls back writes the old engine back (`handle_tab_spawn_result`).
         self.edit_view_kind(tab_id, target);
@@ -296,6 +298,8 @@ impl App {
         }) else {
             return;
         };
+        // The old host's last storage rides to the new one (D4).
+        let spawn = TabSpawn { storage: self.cookies.storage_stash.remove(&tab_id), ..spawn };
         // Must drop (and thus Shutdown + kill) the old tab before spawning
         // the new one at the same tab_id — the new view-host's named-pipe
         // listeners would collide with the old ones otherwise.

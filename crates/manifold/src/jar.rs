@@ -465,6 +465,9 @@ pub(crate) struct CookieState {
     /// Jars a pull changed and not saved yet, each with when it first changed: saved once the pull round ends
     /// (`flush_dirty_jars`), not once per tab's reply. Memory is current; only the file lags.
     pub(crate) jar_dirty: BTreeMap<NodeId, std::time::Instant>,
+    /// The top frame's storage from the pull a swap or sleep waited on, by tab, until the tab's next spawn hands it on
+    /// or drops it (`App::stash_pulled`, plan D4).
+    pub(crate) storage_stash: HashMap<NodeId, crate::tabs::StorageCarry>,
 }
 
 impl CookieState {
@@ -483,6 +486,9 @@ impl CookieState {
             jar_dirty: _,
             // A round timestamp, not per node.
             jar_last_pull: _,
+            // The tab's, not its host's: a sleeping tab's host is forgotten long before the wake hands it on. The next
+            // spawn or the node's close drops it.
+            storage_stash: _,
         } = self;
         jar_pulls.remove(&id);
         jar_silent.remove(&id);

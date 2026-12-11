@@ -9,7 +9,8 @@ impl App {
     /// Focus/visibility for `Respawn` is decided here, at completion time.
     pub(crate) fn handle_tab_spawn_result(&mut self, outcome: TabSpawnOutcome) {
         let TabSpawnOutcome {
-            spawn: TabSpawn { id, url, kind, parent, group, jar: spawn_jar, pos, purpose, carry, fallback_kind },
+            spawn:
+                TabSpawn { id, url, kind, parent, group, jar: spawn_jar, pos, purpose, carry, fallback_kind, storage },
             generation,
             result,
             jar,
@@ -62,7 +63,7 @@ impl App {
         }
         match result {
             Ok(mut tab) => {
-                self.seed_landed_host(id, jar, &purpose, &mut tab);
+                self.seed_landed_host(id, jar, &purpose, storage, &mut tab);
                 let is_focused = match purpose {
                     SpawnPurpose::Root => true,
                     SpawnPurpose::New | SpawnPurpose::Split => false,
@@ -185,6 +186,8 @@ impl App {
                         purpose,
                         carry,
                         fallback_kind: None,
+                        // The fallback respawn keeps the carry (D4).
+                        storage,
                     };
                     if let Some(remote) = remote {
                         self.spawns.remote_in_flight.insert(spawn.id, remote);

@@ -1,7 +1,8 @@
 //! `gate jar` runs on a jar generation's persistent folder (specs 2026-12-04 and 2026-12-06): `reopen`, `restore`,
 //! `sleepls`, `renew` and `clear` run on the engine `VIEWS` names (`probes::engine`, WebView2 by default, CEF in
-//! `jar-cef`) and look under `site-data/<engine>`; `synced`, `second`, `privatetwo` and the explicit-only `respawn50`
-//! and `memory` are WebView2's own (seating is engine-independent). The module doc of `jar.rs` lists what each checks.
+//! `jar-cef`) and look under `site-data/<engine>`; `swapls` moves between both engines; `synced`, `second`,
+//! `privatetwo` and the explicit-only `respawn50` and `memory` are WebView2's own (seating is engine-independent). The
+//! module doc of `jar.rs` lists what each checks.
 
 use std::time::Instant;
 
@@ -18,6 +19,30 @@ impl Probe {
     fn ls_reports(&self, key: &str) -> Vec<Req> {
         let prefix = format!("/lsr?{key}=");
         self.since(0).into_iter().filter(|r| r.path.starts_with(&prefix)).collect()
+    }
+
+    /// The `/ssr?{key}=` reports (`support::SS_PAGE`) the probe server has seen: the `sessionStorage` value, the
+    /// `localStorage` value, and whether the report was signed in.
+    fn ss_reports(&self, key: &str) -> Vec<(String, String, bool)> {
+        let prefix = format!("/ssr?{key}=");
+        let parse = |r: Req| {
+            let (s, l) = r.path.strip_prefix(&prefix)?.split_once('&')?;
+            Some((s.to_owned(), l.split_once('=').map_or("", |(_, v)| v).to_owned(), r.auth))
+        };
+        self.since(0).into_iter().filter_map(parse).collect()
+    }
+
+    /// Sends `cmds` and returns the next `/ss` report of `key` (`ss_reports`).
+    fn read_ss(&self, inst: &mut Instance, key: &str, cmds: &[&str]) -> io::Result<(String, String, bool)> {
+        let before = self.ss_reports(key).len();
+        inst.step(cmds, &format!("an /ss report of {key}"), || self.ss_reports(key).len() > before)?;
+        Ok(self.ss_reports(key).pop().unwrap_or_default())
+    }
+
+    /// Types `{base}{path}` (an `/ss` page) into the focused tab's address bar, goes there and returns its report.
+    fn visit_ss(&self, inst: &mut Instance, base: &str, path: &str, key: &str) -> io::Result<(String, String, bool)> {
+        let typed = format!("ADDRESSBAR {base}{path}");
+        self.read_ss(inst, key, &[&typed, "WAITIDLE", "ENTER"])
     }
 
     /// Sends `cmds`, waits for one more `/ls` report of `key` than `before`, and returns the newest: the value, and
@@ -252,26 +277,32 @@ impl Probe {
         Ok(())
     }
 
-    /// `sleepls`: a tab stores `s = 1` in `localStorage`, sleeps (SLEEPNODE, waited for) and is woken (GRAPHOPEN); its
-    /// reloaded page must read `1` back from the jar's folder.
+    /// `sleepls`: a tab stores `s = 1` in `sessionStorage` and `t = 1` in `localStorage`, sleeps (SLEEPNODE, waited
+    /// for) and is woken (GRAPHOPEN); its reloaded page must read both back: `t` from the jar's folder, `s` from the
+    /// wake's seed (plan D4).
     pub(super) fn sleepls(&self) -> io::Result<()> {
         self.rm_jars();
-        let mut got = (String::new(), (String::new(), false));
+        let mut got = (String::new(), Default::default());
         self.run("sleepls", &probes::engine(), "/whoami?s", |inst, _| {
-            let id = self.store(inst, "s", "1")?;
+            self.visit_ss(inst, &self.base, "/ss?s=1&t=1", "s")?;
+            self.visit_ss(inst, &self.base, "/ss?s&t", "s")?;
+            let id = inst.export_state("sleepls-stored")?.focused_id().to_owned();
             // Out of Tab view first: a tab open there refuses to sleep (`request_sleep`).
             inst.send("ESCAPE")?;
             inst.send("WAITIDLE")?;
             inst.send(&format!("SLEEPNODE {id}"))?;
             let slept = inst.export_until("sleepls-asleep", |s| s.label(&id) == TAB)?.label(&id);
-            let before = self.ls_reports("s").len();
-            got = (slept, self.read_ls(inst, "s", before, &["GRAPHOPEN", "WAITTABS"])?);
+            got = (slept, self.read_ss(inst, "s", &["GRAPHOPEN", "WAITTABS"])?);
             Ok(())
         })?;
-        let (slept, (read, _)) = got;
-        println!("sleepls: card before the wake {slept}; read back {read}");
+        let (slept, (session, local, _)) = got;
+        println!("sleepls: card before the wake {slept}; read back session {session} local {local}");
         check_eq("the tab slept, so the wake proves something", TAB.to_owned(), slept);
-        check_eq("localStorage survived a sleep and wake", "1".to_owned(), read);
+        check_is(
+            "localStorage and sessionStorage survived a sleep and wake",
+            ("1".to_owned(), "1".to_owned()),
+            (session, local),
+        );
         Ok(())
     }
 
@@ -295,27 +326,29 @@ impl Probe {
         Ok(())
     }
 
-    /// `clear`: tabs A and B of the default jar are signed in (they share its folder) and B stores `c = 1`. A closes
+    /// `clear`: tabs A and B of the default jar are signed in (they share its folder) and B stores `g = 1` in
+    /// `sessionStorage` and `c = 1` in `localStorage`. A closes
     /// and CLEARJAR follows at once. B, out of sight, switches to the new generation (it sleeps, and wakes into
-    /// it): opened, its `/ls?c` report must be signed out and read `none`. The jar file must lose its sid by the
-    /// next pull, and the old generation's folder must go once its hosts have ended (both polled with a deadline).
+    /// it): opened, its `/ss?g&c` report must be signed out and read `none` for both. The jar file must lose its sid by
+    /// the next pull, and the old generation's folder must go once its hosts have ended (both polled with a
+    /// deadline).
     pub(super) fn clear(&self) -> io::Result<()> {
         self.rm_jars();
         let mut got = Default::default();
         self.run("clear", &probes::engine(), "/login", |inst, jar| {
             self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
             inst.send("NEXTTAB")?;
-            let b = self.store(inst, "c", "1")?;
-            let signed = self.ls_reports("c").last().is_some_and(|r| r.auth);
+            self.visit_ss(inst, &self.base, "/ss?g=1&c=1", "g")?;
+            let (.., signed) = self.visit_ss(inst, &self.base, "/ss?g&c", "g")?;
+            let b = inst.export_state("clear-stored")?.focused_id().to_owned();
             // Back to A, closed (Graph view, nothing focused, so B is out of sight), then the clear.
             for c in ["NEXTTAB", "CLOSETAB", "CLEARJAR default"] {
                 inst.send(c)?;
             }
             let slept = inst.export_until("clear-asleep", |s| s.label(&b) == TAB)?.label(&b);
             // Opened from the quick switcher: its card may be off-screen, and NEXTTAB needs two tabs.
-            let before = self.ls_reports("c").len();
-            let cmds = ["QUICKSWITCHOPEN", "QUICKSWITCHTEXT ls?c", "QUICKSWITCHENTER", "WAITTABS"];
-            let read = self.read_ls(inst, "c", before, &cmds)?;
+            let cmds = ["QUICKSWITCHOPEN", "QUICKSWITCHTEXT ss?g", "QUICKSWITCHENTER", "WAITTABS"];
+            let read = self.read_ss(inst, "g", &cmds)?;
             let no_sid = poll("the pull to drop the sid", PULL_TIMEOUT, || jar_user(jar) == "none").is_ok();
             let old = self
                 .profile
@@ -326,17 +359,73 @@ impl Probe {
             got = (signed, slept, read, no_sid, gone);
             Ok(())
         })?;
-        let (signed, slept, (read, auth), no_sid, gone) = got;
-        println!("clear: B signed in before {signed}; B after the clear {slept}, read {read} signed in {auth}; jar sid gone {no_sid}; old folder gone {gone}");
+        let (signed, slept, (session, local, auth), no_sid, gone) = got;
+        println!("clear: B signed in before {signed}; B after the clear {slept}, read session {session} local {local} signed in {auth}; jar sid gone {no_sid}; old folder gone {gone}");
         check("B was signed in, so the clear proves something", signed);
         check_eq("B, out of sight, switched (slept) after the clear", TAB.to_owned(), slept);
         check_is(
-            "B woke on the new generation: signed out, localStorage empty",
-            ("none".to_owned(), false),
-            (read, auth),
+            "B woke on the new generation: signed out, sessionStorage and localStorage empty",
+            ("none".to_owned(), "none".to_owned(), false),
+            (session, local, auth),
         );
         check("the jar file lost its sid", no_sid);
         check("the old generation's folder went once its hosts ended", gone);
+        Ok(())
+    }
+
+    /// `swapls` (plan D4, D5): one signed-in tab moves WebView2 -> CEF -> WebView2 -> CEF -> WebView2 -> CEF by
+    /// SWAPTO, whatever `VIEWS` says, on a CEF folder that starts empty. Each landing reloads the tab's read-only `/ss`
+    /// url, so a value it shows came from the carry: (1) a stored session and local key both ride to CEF (`replace`:
+    /// the folder is new), and a session key changed there holds across a visit to `jar2.localhost` and back (the
+    /// carry runs in the first document only); (2) a local key removed on CEF stays removed on WebView2, whose folder
+    /// still holds it; (3) a landing whose first document is on another origin (`/hop` redirects once loaded) gets
+    /// none of the carry; (4) storage a page has hidden from its own scripts (`&gone`) still rides both ways.
+    pub(super) fn swapls(&self) -> io::Result<()> {
+        self.rm_jars();
+        let _ = fs::remove_dir_all(self.profile.join("site-data").join("cef"));
+        let port = self.base.rsplit(':').next().unwrap_or_default();
+        let (jar, jar2) = (self.base.as_str(), format!("http://jar2.localhost:{port}"));
+        let mut got = Vec::new();
+        self.run("swapls", "webview2", "/login", |inst, _| {
+            let id = inst.export_state("swapls-tab")?.focused_id().to_owned();
+            let swap = |kind: &str| [format!("SWAPTO {id} {kind}"), "WAITTABS".into()];
+            let swap_read = |inst: &mut Instance, kind: &str, key: &str| {
+                let cmds = swap(kind);
+                self.read_ss(inst, key, &[&cmds[0], &cmds[1]])
+            };
+            self.visit_ss(inst, jar, "/ss?a=1&b=1", "a")?;
+            self.visit_ss(inst, jar, "/ss?a&b", "a")?;
+            got.push(swap_read(inst, "cef", "a")?);
+            self.visit_ss(inst, jar, "/ss?a=2&b", "a")?;
+            self.visit_ss(inst, &jar2, "/ss?a&b", "a")?;
+            got.push(self.visit_ss(inst, jar, "/ss?a&b", "a")?);
+            self.visit_ss(inst, jar, "/ss?a&b=-", "a")?;
+            self.visit_ss(inst, jar, "/ss?a&b", "a")?;
+            got.push(swap_read(inst, "webview2", "a")?);
+            self.visit_ss(inst, jar, "/hop?c=3&d", "c")?;
+            got.push(swap_read(inst, "cef", "c")?);
+            self.visit_ss(inst, jar, "/ss?e=v4&f=w4", "e")?;
+            self.visit_ss(inst, jar, "/ss?e&f&gone", "e")?;
+            got.push(swap_read(inst, "webview2", "e")?);
+            self.visit_ss(inst, jar, "/ss?e=v5&f=w5", "e")?;
+            self.visit_ss(inst, jar, "/ss?e&f&gone", "e")?;
+            got.push(swap_read(inst, "cef", "e")?);
+            Ok(())
+        })?;
+        let s = |v: &str| v.to_owned();
+        println!("swapls: {got:?}");
+        let want = [
+            ("WebView2 -> CEF carried both keys, signed in", (s("1"), s("1"), true)),
+            ("a session key changed on CEF held across another origin and back", (s("2"), s("1"), true)),
+            ("a local key removed on CEF stayed removed on WebView2; the session key rode", (s("2"), s("none"), true)),
+            ("a landing on another origin got nothing", (s("none"), s("none"), false)),
+            ("storage hidden from the page's scripts rode CEF -> WebView2", (s("v4"), s("w4"), true)),
+            ("storage hidden from the page's scripts rode WebView2 -> CEF", (s("v5"), s("w5"), true)),
+        ];
+        check_eq("every step reported", want.len(), got.len());
+        for ((label, want), got) in want.into_iter().zip(got) {
+            check_is(label, want, got);
+        }
         Ok(())
     }
 

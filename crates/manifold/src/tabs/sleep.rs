@@ -54,6 +54,8 @@ impl App {
         if self.nodes.get(&id).and_then(|n| n.as_tab()).is_none() {
             return false;
         }
+        // Only this sleep's own reply fills the stash (D4).
+        self.cookies.storage_stash.remove(&id);
         self.pull_cookies(id);
         if self.text_is_stale(id) {
             self.ask_page_text(id);
@@ -68,7 +70,12 @@ impl App {
     /// form or an open ask, which may have arrived after the query went out (and restarts that tab's idle clock);
     /// otherwise the tab sleeps, keeping its scroll position for the wake.
     pub(crate) fn finish_sleep(&mut self, id: NodeId, state: PageState) {
-        let Some(pending) = self.scoped.pending_sleeps.remove(&id) else { return };
+        let Some(pending) = self.scoped.pending_sleeps.remove(&id) else {
+            // Its request expired while the cookie hold waited, so the reply stashed nothing (PARKED "Storage at
+            // pull").
+            eprintln!("sleep: tab {id} answered after its request expired; no storage carried");
+            return;
+        };
         let asking = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| !t.tab.asks.is_empty());
         match state::verdict(pending.why, &state, asking) {
             Verdict::Stay => self.idle_clock.restart(id, std::time::Instant::now()),

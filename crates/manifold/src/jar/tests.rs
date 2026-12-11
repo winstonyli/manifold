@@ -520,8 +520,17 @@ fn pull_merges_through_the_hosts_own_binding() {
     let bound = app.nodes.get(&node(1)).and_then(|n| n.as_tab()).and_then(|t| t.tab.jar.as_ref());
     assert!(bound.is_some_and(|h| h.key.jar == jar && h.cookies.reported.len() == 1), "no hold: the binding stays");
     // Every field of the per-jar state, so a side table of hosts cannot come back unnoticed.
-    let CookieState { jars: _, site: _, cookie_holds: _, jar_last_pull: _, jar_pulls: _, jar_silent: _, jar_dirty: _ } =
-        &app.cookies;
+    // `storage_stash` is per tab, not per host: it outlives the host it came from (plan D4).
+    let CookieState {
+        jars: _,
+        site: _,
+        cookie_holds: _,
+        jar_last_pull: _,
+        jar_pulls: _,
+        jar_silent: _,
+        jar_dirty: _,
+        storage_stash: _,
+    } = &app.cookies;
 }
 
 #[test]

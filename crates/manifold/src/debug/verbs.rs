@@ -821,6 +821,12 @@ pub(super) const VERBS: &[Verb] = &[
             }
         })
     }),
+    row("SWAPTO id kind", "Swap live tab `id` to the view `kind` (`webview2`, `cef`, ...), same as picking it in the tab's view menu", |rest| {
+        let mut parts = rest.split_whitespace();
+        let id = id_word(&mut parts)?;
+        let kind = ViewKind::from_name(parts.next()?)?;
+        job(move |app, _| app.start_swap_to(id, kind))
+    }),
     row("ENDVIEW id", "End live tab `id`'s view host and leave a failed card, same as its \"End View\" row", |rest| {
         with_id(rest, |app, id| {
             if !app.end_view(id) {

@@ -266,10 +266,10 @@ const STEPS: &[Step] = &[
     step("frame", Mode::Ui),
     step("kill-check", Mode::Full),
     Step { stage: "kill-check", env: &[("VIEWS", "cef")], engine: Some("cef"), ..step("kill-check-cef", Mode::Full) },
-    Step { env: &[("VIEWS", "webview2"), ("SKIP_RUNS", "cef respawn50 memory")], ..step("jar", Mode::Full) },
+    Step { env: &[("VIEWS", "webview2"), ("SKIP_RUNS", "cef swapls respawn50 memory")], ..step("jar", Mode::Full) },
     Step {
         stage: "jar",
-        env: &[("VIEWS", "cef"), ("RUNS", "login fresh cef webview2 twotab reopen restore renew sleepls clear")],
+        env: &[("VIEWS", "cef"), ("RUNS", "login fresh cef webview2 twotab reopen restore renew sleepls clear swapls")],
         engine: Some("cef"),
         ..step("jar-cef", Mode::Full)
     },

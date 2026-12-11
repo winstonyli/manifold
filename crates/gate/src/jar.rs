@@ -33,12 +33,16 @@
 //!   be signed in (seeded from the jar file alone); two tabs opened back to back then join it, signed in, as joiners.
 //! - `synced` (`profiles.rs`): a first host replaces its folder's cookies with the jar's only after a clean end left
 //!   the folder marked in sync; after a kill it merges, so a login the jar file lacks survives.
-//! - `sleepls` (`profiles.rs`, engine): a tab's `localStorage` survives a sleep and wake (on CEF the sleep ends the
-//!   folder's only process, so it also checks that the host's exit flushes `localStorage` to the folder).
+//! - `sleepls` (`profiles.rs`, engine): a tab's `localStorage` and `sessionStorage` survive a sleep and wake (on CEF
+//!   the sleep ends the folder's only process, so it also checks that the host's exit flushes `localStorage` to the
+//!   folder; `sessionStorage` rides the wake's seed).
+//! - `swapls` (`profiles.rs`, WebView2 and CEF whatever `VIEWS` says, so it needs a CEF host): a tab's storage rides
+//!   each engine swap through the jar's seed, and only into the first document, of its own origin (plan D4, D5).
 //! - `renew` (`profiles.rs`, engine): a hidden iframe on a second local site renews with the first site's
 //!   `SameSite=None` session cookie.
 //! - `clear` (`profiles.rs`, engine): Clear Site Data with a tab just closed signs the jar's other tab out and empties
-//!   its `localStorage` when it switches, drops the sid from the jar file, and removes the old generation's folder.
+//!   its `localStorage` and `sessionStorage` when it switches, drops the sid from the jar file, and removes the old
+//!   generation's folder.
 //! - `privatetwo` (`profiles.rs`): two InPrivate tabs share the app's InPrivate folder's browser; once the first host
 //!   has closed and exited, the second must not crash and must still load.
 //! - `second` (`profiles.rs`): a second app on the same profile runs throwaway: the notice, InPrivate hosts, and the
@@ -756,13 +760,14 @@ pub(crate) fn jar(ctx: &mut Ctx) -> io::Result<()> {
         guarded("reopen", || p.reopen());
     }
     type Run = fn(&Probe) -> io::Result<()>;
-    let runs: [(&str, Run); 9] = [
+    let runs: [(&str, Run); 10] = [
         ("privatetwo", Probe::privatetwo),
         ("restore", Probe::restore),
         ("synced", Probe::synced),
         ("sleepls", Probe::sleepls),
         ("renew", Probe::renew),
         ("clear", Probe::clear),
+        ("swapls", Probe::swapls),
         ("second", Probe::second),
         ("respawn50", Probe::respawn50),
         ("memory", Probe::memory),

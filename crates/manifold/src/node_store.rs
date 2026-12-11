@@ -394,6 +394,7 @@ impl App {
         self.scoped.forget(id);
         // `scoped` goes first: its `pending_sleeps` is gone, so the cookie hold dropped here awaits nothing.
         self.cookies.forget(id);
+        self.cookies.storage_stash.remove(&id);
         self.page_tab_gate.forget(id);
         self.forget_jar_memory(id);
         self.menus.node_menu.forget(id);

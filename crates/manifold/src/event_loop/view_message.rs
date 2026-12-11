@@ -26,14 +26,7 @@ impl App {
             ViewToHost::PageText { text } => self.accept_page_text(tab_id, text),
             // The host's seed wait ended: spawns deferred behind this profile's first host may join it.
             ViewToHost::Seeded => self.on_seeded(tab_id),
-            ViewToHost::Pulled { json, .. } => {
-                self.cookies.jar_pulls.remove(&tab_id);
-                self.cookies.jar_silent.remove(&tab_id);
-                if let Some(body) = crate::tabs::parse_pulled(format_args!("tab {tab_id}"), &json) {
-                    self.apply_pulled_cookies(tab_id, body.cookies);
-                }
-                self.release_cookie_hold(tab_id);
-            }
+            ViewToHost::Pulled { json, .. } => self.on_pulled(tab_id, &json),
             // The old engine's reports of every change it made before `GetState` have arrived (the host sends them
             // first): the swap restarts where they left the tab (`finish_swap`).
             ViewToHost::StateSnapshot => {
