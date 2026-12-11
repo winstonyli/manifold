@@ -64,6 +64,10 @@ pub const EMPTY_PULL_TIMEOUT: Duration = Duration::from_secs(2);
 /// without storage, so a page whose script never completes cannot hold the cookies back.
 pub const STORAGE_READ_WAIT: Duration = Duration::from_millis(500);
 
+/// A `Pull` unanswered this long is given up on: the app asks again at its next pull, and a host drops a pull whose
+/// cookie read never returned.
+pub const JAR_PULL_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The URL a host opens when manifold passes none.
 const DEFAULT_URL: &str = "https://example.com";
 

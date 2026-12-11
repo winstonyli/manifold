@@ -185,19 +185,18 @@ fn pulled_cookies_reach_the_jar_and_a_logout_removes_them() {
     on_default(&mut app, node(1));
     assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     assert_eq!(default_jar(&app).cookies.len(), 1);
-    assert!(app.apply_pulled_cookies(node(1), vec![]), "sid was known to a, so its absence is a logout");
-    assert!(default_jar(&app).cookies.is_empty());
-    // A body that does not parse is dropped by the `Pulled` arm before any merge, and the jar keeps what it had.
+    // A body that does not parse is dropped by the `Pulled` arm before any merge: were it read as an empty dump, it
+    // would log sid out.
     app.handle_view_message(
         node(1),
         manifold_view_protocol::ViewToHost::Pulled { last: false, json: "not json".into() },
     );
-    assert!(default_jar(&app).cookies.is_empty(), "a garbled pull changes nothing");
+    assert_eq!(default_jar(&app).cookies.len(), 1, "a garbled pull changes nothing");
     app.handle_view_message(
         node(1),
         manifold_view_protocol::ViewToHost::Pulled { last: false, json: r#"{"cookies":[]}"#.into() },
     );
-    assert!(default_jar(&app).cookies.is_empty());
+    assert!(default_jar(&app).cookies.is_empty(), "sid was known to a, so its absence is a logout");
 }
 
 #[test]

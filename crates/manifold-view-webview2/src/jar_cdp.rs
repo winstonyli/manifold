@@ -1,6 +1,6 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
-use manifold_view_protocol::host_env::STORAGE_READ_WAIT;
+use manifold_view_protocol::host_env::{JAR_PULL_TIMEOUT, STORAGE_READ_WAIT};
 use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, ViewToHost};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -228,7 +228,10 @@ impl PullReplies {
         let mut waiting = VecDeque::new();
         for entry in std::mem::take(&mut self.entries) {
             if !entry.ready(now) {
-                waiting.push_back(entry);
+                // A cookie read that never returned: the app gave up on this pull at the same timeout.
+                if entry.cookies.is_some() || now.saturating_duration_since(entry.started) < JAR_PULL_TIMEOUT {
+                    waiting.push_back(entry);
+                }
                 continue;
             }
             let PullEntry { last, started, cookies, storage, .. } = entry;
@@ -243,9 +246,10 @@ impl PullReplies {
         sent
     }
 
-    /// The next instant after `now` at which an entry becomes ready by time alone, so the loop wakes for it.
-    pub fn wake(&self, now: Instant) -> Option<Instant> {
-        self.entries.iter().filter_map(PullEntry::storage_deadline).filter(|at| *at > now).min()
+    /// The next instant at which an entry becomes ready by time alone, so the loop wakes for it. One already passed
+    /// (it passed after the loop's last `drain`) wakes the loop at once.
+    pub fn wake(&self) -> Option<Instant> {
+        self.entries.iter().filter_map(PullEntry::storage_deadline).min()
     }
 }
 
@@ -376,13 +380,35 @@ mod tests {
         assert!(replies.drain(t0).is_empty(), "the storage half is still out");
         let before = t0 + STORAGE_READ_WAIT - Duration::from_millis(1);
         assert!(replies.drain(before).is_empty());
-        assert_eq!(replies.wake(before), Some(t0 + STORAGE_READ_WAIT), "the loop wakes for the deadline");
+        assert_eq!(replies.wake(), Some(t0 + STORAGE_READ_WAIT), "the loop wakes for the deadline");
         let sent = pulled(replies.drain(t0 + STORAGE_READ_WAIT));
         assert_eq!(sent, [(true, 1, None)], "the cookies go without storage");
-        assert_eq!(replies.wake(t0 + STORAGE_READ_WAIT), None);
+        assert_eq!(replies.wake(), None);
         // A storage result that comes after its answer went is dropped.
         replies.storage_done(id, Some(storage("https://a.test")));
         assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
+    }
+
+    #[test]
+    fn a_deadline_that_passed_before_the_wake_is_asked_still_wakes_the_loop() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        let id = replies.start(true, t0);
+        replies.cookies_done(id, Some(vec![]));
+        assert!(replies.drain(t0).is_empty());
+        // The loop drains, then asks for its wake a little later: the deadline may have passed in between.
+        assert_eq!(replies.wake(), Some(t0 + STORAGE_READ_WAIT));
+    }
+
+    #[test]
+    fn a_cookie_read_that_never_returns_is_dropped_at_the_pull_timeout() {
+        let t0 = Instant::now();
+        let mut replies = PullReplies::default();
+        let id = replies.start(true, t0);
+        assert!(replies.drain(t0 + JAR_PULL_TIMEOUT).is_empty());
+        assert!(replies.entries.is_empty(), "the app has given up on it, so the host does too");
+        replies.cookies_done(id, Some(vec![]));
+        assert!(replies.drain(t0 + JAR_PULL_TIMEOUT).is_empty(), "a late cookie read answers nothing");
     }
 
     #[test]
@@ -392,7 +418,7 @@ mod tests {
         let id = replies.start(true, t0);
         replies.storage_done(id, Some(storage("https://a.test")));
         assert!(replies.drain(t0).is_empty(), "the cookies are still out");
-        assert_eq!(replies.wake(t0), None, "no deadline runs while the cookie half is out");
+        assert_eq!(replies.wake(), None, "no deadline runs while the cookie half is out");
         replies.cookies_done(id, Some(vec![]));
         assert_eq!(pulled(replies.drain(t0)), [(true, 0, Some("https://a.test".to_owned()))]);
     }
@@ -412,6 +438,6 @@ mod tests {
             }
         }
         assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
-        assert_eq!(replies.wake(t0), None);
+        assert_eq!(replies.wake(), None);
     }
 }

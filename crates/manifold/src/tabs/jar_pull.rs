@@ -35,8 +35,7 @@ pub(crate) fn process_seed(
     serde_json::to_string(&body).ok()
 }
 
-/// A `Pull` unanswered this long is given up on, so the next pull may ask again.
-pub(crate) const JAR_PULL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) use manifold_view_protocol::host_env::JAR_PULL_TIMEOUT;
 
 /// The longest a jar a pull changed waits for its pull round to end before it is saved anyway (`flush_dirty_jars`).
 pub(crate) const JAR_FLUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(2);

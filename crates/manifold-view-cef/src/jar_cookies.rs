@@ -539,10 +539,10 @@ impl JarPull {
     }
 }
 
-/// The most a pull may stay unanswered, even while cookies are arriving:
-/// a visitor released part way never completes. Under the host's own 10 s
-/// pull timeout, so the engine resolves first.
+/// The most a pull may stay unanswered, even while cookies are arriving: a visitor released part way never completes.
+/// Under the app's `JAR_PULL_TIMEOUT`, so the engine resolves first.
 const PULL_DEADLINE: Duration = Duration::from_secs(8);
+const _: () = assert!(PULL_DEADLINE.as_millis() < manifold_view_protocol::host_env::JAR_PULL_TIMEOUT.as_millis());
 
 /// Whether a pull with no complete answer is given up: the read never
 /// started, nothing came within `EMPTY_PULL_TIMEOUT`, or `PULL_DEADLINE` passed.

@@ -727,7 +727,7 @@ fn main() {
         let device_check = last_device_check + DEVICE_CHECK_INTERVAL;
         let flush = pointer.send_due(&comp_controller, std::time::Instant::now());
         // A pull's storage deadline is a wake of its own: the answer goes without storage once it passes.
-        let pull = pending_cookies.borrow().wake(std::time::Instant::now());
+        let pull = pending_cookies.borrow().wake();
         let due = [flush, pull].into_iter().flatten().fold(device_check, std::cmp::Ord::min);
         wake.wait(due);
     }
