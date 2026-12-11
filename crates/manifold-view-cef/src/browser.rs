@@ -36,7 +36,7 @@ use crate::jar_cookies::{self, SeedCalls, SharedStorage};
 use crate::life_span_handler::{new_shared_closed, new_shared_pending_open_tab, SharedClosed, SharedPendingOpenTab};
 use crate::nav_handler::{new_shared_cursor, new_shared_muted, SharedCursor, SharedMuted};
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
-use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT};
+use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT, STORAGE_CARRY};
 
 const DEFAULT_WIDTH: u32 = 1024;
 const DEFAULT_HEIGHT: u32 = 768;
@@ -295,6 +295,9 @@ pub(crate) struct Browser {
     browser: Option<cef::Browser>,
     /// The browser's DevTools observer (`StorageObserver`), registered for the browser's life.
     devtools: Option<Registration>,
+    /// The seed's storage carry (`jar_cookies::seed_carry`), handed to the renderer in the browser-create
+    /// `extra_info`.
+    carry: Option<String>,
     /// The tab's connection: what it sends is read from `rx`, and `ViewToHost` goes out on `control`.
     control: LocalTransport,
     rx: mpsc::Receiver<HostToView>,
@@ -359,6 +362,7 @@ impl Browser {
             initial_url,
             browser: None,
             devtools: None,
+            carry: None,
             control,
             rx,
             wait: SeedWait::start(now),
@@ -402,6 +406,7 @@ impl Browser {
             Offer::Seed { json, late } => {
                 let calls = self.apply_seed(&json, late);
                 if !late {
+                    self.carry = jar_cookies::seed_carry(&json, late);
                     self.wait.issued(calls);
                 }
             }
@@ -432,6 +437,12 @@ impl Browser {
         };
         let browser_settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
         let h = &self.h;
+        // The renderer applies the carry in the tab's first real document, before the site's scripts (plan D5).
+        let mut extra_info = self.carry.take().and_then(|script| {
+            let info = dictionary_value_create()?;
+            info.set_string(Some(&STORAGE_CARRY.into()), Some(&script.as_str().into()));
+            Some(info)
+        });
         let browser = browser_host_create_browser_sync(
             Some(&window_info),
             Some(&mut ClientBuilder::build(
@@ -453,7 +464,7 @@ impl Browser {
             )),
             Some(&self.initial_url.as_str().into()),
             Some(&browser_settings),
-            None,
+            extra_info.as_mut(),
             None,
         );
         let Some(browser) = browser else {

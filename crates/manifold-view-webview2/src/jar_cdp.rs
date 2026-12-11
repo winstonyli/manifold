@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Instant;
-use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler};
 use windows::core::HSTRING;
 
 /// The `Network.setCookies` cookie list from neutral cookies. A cookie without a name or domain is left out: one
@@ -97,24 +97,24 @@ pub fn seed_done(outcome: SeedOutcome, mut send: impl FnMut(ViewToHost)) {
 
 /// Seeds the profile from a `SeedBody` of neutral cookies, following `seed_plan`; every call is awaited.
 /// Either mode's profile is the jar's own (`Mode`). Never logs cookie values.
-pub fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> SeedOutcome {
+pub fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> (SeedOutcome, Option<StorageBody>) {
     use SeedOutcome::{Applied, Failed};
     let Ok(raw) = serde_json::from_str::<SeedBody<serde_json::Value>>(seed_json) else {
         eprintln!("jar: unreadable seed");
-        return Failed;
+        return (Failed, None);
     };
-    let mut body = SeedBody { replace: raw.replace, cookies: cdp_cookies_from_jar(&raw.cookies), storage: raw.storage };
+    let mut body = SeedBody { replace: raw.replace, cookies: cdp_cookies_from_jar(&raw.cookies), storage: None };
     for step in seed_plan(&body) {
         match step {
             "Network.clearBrowserCookies" if cdp_call(webview, step, "{}").is_none() => {
                 eprintln!("jar: clearing cookies failed; not seeding");
-                return Failed;
+                return (Failed, raw.storage);
             }
             "Network.getAllCookies" => {
                 let live = cdp_call(webview, step, "{}").and_then(|r| serde_json::from_str(&r).ok());
                 let Some(live) = live else {
                     eprintln!("jar: Network.getAllCookies failed; not seeding");
-                    return Failed;
+                    return (Failed, raw.storage);
                 };
                 body.cookies = missing_from(&body.cookies, &live);
             }
@@ -123,7 +123,44 @@ pub fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> SeedOutcome {
         }
     }
     eprintln!("jar: seeded {} cookies (replace {})", body.cookies.len(), body.replace);
-    Applied
+    (Applied, raw.storage)
+}
+
+/// A seeded tab's storage carry (plan D5): the seed's `storage_apply_script`, added to run at document creation before
+/// the first navigation, and removed at the first of the tab's first commit (`nav_state`) and the failed-navigate
+/// fallback, so only the first real document writes it.
+#[derive(Clone, Default)]
+pub struct Carry(Rc<RefCell<Option<(ICoreWebView2, String)>>>);
+
+impl Carry {
+    /// Adds `storage`'s apply script to `webview`, waiting for its id. A failed add carries nothing (logged).
+    pub fn arm(&self, webview: &ICoreWebView2, storage: &StorageBody) {
+        let (wv, script) = (webview.clone(), HSTRING::from(manifold_view_protocol::storage_apply_script(storage)));
+        let id = Rc::new(RefCell::new(None));
+        let out = id.clone();
+        let _ = AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
+            Box::new(move |handler| unsafe {
+                wv.AddScriptToExecuteOnDocumentCreated(&script, &handler).map_err(webview2_com::Error::WindowsError)
+            }),
+            Box::new(move |error, added| {
+                if error.is_ok() {
+                    *out.borrow_mut() = Some(added);
+                }
+                Ok(())
+            }),
+        );
+        match id.take() {
+            Some(id) => *self.0.borrow_mut() = Some((webview.clone(), id)),
+            None => eprintln!("jar: could not add the storage carry; the tab opens without it"),
+        }
+    }
+
+    /// Removes the script, if still armed: the first call wins.
+    pub fn disarm(&self) {
+        if let Some((webview, id)) = self.0.borrow_mut().take() {
+            let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id)) };
+        }
+    }
 }
 
 /// Sets `cookies`. One cookie CDP rejects may fail the whole batch, so a failed batch is set one at a time and the

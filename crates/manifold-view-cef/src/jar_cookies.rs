@@ -367,6 +367,17 @@ fn seed_plan(seed_json: &str, late: bool) -> (bool, Vec<Value>) {
     }
 }
 
+/// The storage carry a seed brings: its `storage` as the script the renderer runs in the tab's first real document
+/// (`storage_apply_script`, plan D5). `None` for a late seed, whose first document has already run the site's scripts,
+/// and for a seed without storage.
+pub fn seed_carry(seed_json: &str, late: bool) -> Option<String> {
+    if late {
+        return None;
+    }
+    let storage = serde_json::from_str::<SeedBody<Value>>(seed_json).ok()?.storage?;
+    Some(manifold_view_protocol::storage_apply_script(&storage))
+}
+
 /// Starts a seed (a `SeedBody` of neutral cookies) on the global cookie manager and keeps it running until it has
 /// issued everything, past any waiter's deadline. `late`: the seed arrived after its browser's wait ended, so it merges
 /// whatever it says (a late clear would remove what the page or a sibling set meanwhile). Logs counts only.

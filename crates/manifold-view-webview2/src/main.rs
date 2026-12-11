@@ -321,11 +321,13 @@ fn main() {
         Rc::new(RefCell::new(Default::default()));
     let pending_page_text: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let pending_cookies: Rc<RefCell<jar_cdp::PullReplies>> = Rc::default();
+    let carry = jar_cdp::Carry::default();
     let committed = nav_state::register_handlers(
         &webview,
         nav_state.clone(),
         pending_json_body.clone(),
         pending_redirect_content_type.clone(),
+        carry.clone(),
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
@@ -349,10 +351,14 @@ fn main() {
     // Any other first message is kept for the loop below rather than dropped.
     let mut startup = host_env.await_cookies(&rx, |deadline| wake.wait(deadline));
     if host_env.await_cookies {
-        let outcome = match &startup.cookies {
+        let (outcome, storage) = match &startup.cookies {
             Some(json) => jar_cdp::seed_cookies(&webview, json),
-            None => jar_cdp::SeedOutcome::TimedOut,
+            None => (jar_cdp::SeedOutcome::TimedOut, None),
         };
+        // Written by the first real document, before the site's scripts (D5).
+        if let Some(storage) = storage {
+            carry.arm(&webview, &storage);
+        }
         jar_cdp::seed_done(outcome, |m| {
             let _ = control.send(&m);
         });
@@ -367,6 +373,7 @@ fn main() {
         if let Err(err) = webview.Navigate(&HSTRING::from(&initial_url)) {
             eprintln!("initial navigate to {initial_url:?} failed ({err}); opening about:blank");
             requested = "about:blank".into();
+            carry.disarm();
             let _ = webview.Navigate(&HSTRING::from(&requested));
             // Reported here: the engine already sits on an uncommitted about:blank, so this load fires no
             // `SourceChanged`, and `NavigationCompleted` reports a url only after a commit (`nav_state.rs`).
@@ -467,11 +474,12 @@ fn main() {
                         let _ = control.send(&m);
                     }
                 }
-                // A seed that arrives after the first navigation (not the expected path) still goes in.
+                // A seed that arrives after the first navigation (not the expected path) still goes in, without its
+                // storage: the first document has already run the site's scripts (D5).
                 // `seed_cookies` runs a nested message loop whose handlers may fill cells this turn already read,
                 // so the next wait returns at once instead of sleeping until the device check.
                 HostToView::Seed(json) => {
-                    let outcome = jar_cdp::seed_cookies(&webview, &json);
+                    let (outcome, _late_storage) = jar_cdp::seed_cookies(&webview, &json);
                     jar_cdp::seed_done(outcome, |m| {
                         let _ = control.send(&m);
                     });

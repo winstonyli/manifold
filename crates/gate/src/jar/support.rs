@@ -46,8 +46,10 @@ pub(super) fn user_of(cookie: &str) -> Option<String> {
 /// unset). A login whose query has `samesite=none` sets the session cookie `SameSite=None; Secure` (Chromium takes
 /// Secure over http on localhost names), as an identity provider does; `/rp?h=<host>` loads `http://<host>:<this port>/renew` in a hidden
 /// iframe, the renew request an identity provider's script makes from another site. `/login?session` sets the session
-/// cookie with no `Max-Age`.
+/// cookie with no `Max-Age`. `/ss` is `SS_PAGE`; `/hop` serves it on its first load and answers every later one with a
+/// 302 to `jar2.localhost/ss` (same port and query), so a reload lands on another origin.
 pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
+    let hopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     http::Server::start_head(Arc::new(move |line: &str, head: &str| {
         let target = line.split(' ').nth(1).unwrap_or("");
         let path = target.split_once('?').map_or(target, |(p, _)| p);
@@ -84,11 +86,20 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
             user.map_or("ANON".to_owned(), |u| format!("AUTH {u}"))
         } else if path == "/ls" {
             LS_PAGE.to_owned()
+        } else if path == "/ss" || path == "/hop" {
+            SS_PAGE.to_owned()
         } else if path == "/rp" {
             RP_PAGE.to_owned()
         } else {
             String::new()
         };
+        if path == "/hop" && hopped.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let port = header(head, "host").rsplit_once(':').map_or("80", |(_, p)| p);
+            let query = target.split_once('?').map_or(String::new(), |(_, q)| format!("?{q}"));
+            headers.push(("Location", format!("http://jar2.localhost:{port}/ss{query}")));
+            let extra: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            return response("302 Found", &extra, "text/html", b"");
+        }
         let extra: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
         response("200 OK", &extra, "text/html", body.as_bytes())
     }))
@@ -102,6 +113,13 @@ var v = localStorage.getItem(k); v = v === null ? 'none' : v;\
 document.body.textContent = k + '=' + v;\
 fetch('/lsr?' + k + '=' + v);\
 </script></body>";
+
+/// `/ss`: a `sessionStorage` key and a `localStorage` key, the first and second query parameters. `/ss?k=v&l=w` stores
+/// `sessionStorage.k = v` and `localStorage.l = w`; `/ss?k&l` stores nothing. Either then shows both and reports them
+/// by fetching `/ssr?k=<value>&l=<value>` (`none` if unset), and links to the same read on the other of `jar.localhost`
+/// and `jar2.localhost` (`#other`). With `&gone` it then deletes `window.localStorage` and `window.sessionStorage`, as
+/// Discord does once loaded (plan D10), so only a DevTools read sees the storage.
+const SS_PAGE: &str = "<body><script>var p = location.search.slice(1).split('&'), kv = function (s) { var i = s.indexOf('='); return i < 0 ? [s] : [s.slice(0, i), s.slice(i + 1)]; };var s = kv(p[0] || 'k'), l = kv(p[1] || 'l');if (s.length > 1) sessionStorage.setItem(s[0], s[1]);if (l.length > 1) localStorage.setItem(l[0], l[1]);var sv = sessionStorage.getItem(s[0]), lv = localStorage.getItem(l[0]); sv = sv === null ? 'none' : sv; lv = lv === null ? 'none' : lv;document.body.textContent = s[0] + '=' + sv + ' ' + l[0] + '=' + lv;var a = document.createElement('a'); a.id = 'other'; a.textContent = 'other';a.href = 'http://' + (location.hostname === 'jar.localhost' ? 'jar2.localhost' : 'jar.localhost') + ':' + location.port + '/ss?' + s[0] + '&' + l[0];document.body.appendChild(a);fetch('/ssr?' + s[0] + '=' + sv + '&' + l[0] + '=' + lv);if (p.indexOf('gone') >= 0) { delete window.localStorage; delete window.sessionStorage; }</script></body>";
 
 /// `/rp`: a relying party's page renewing in a hidden iframe on the host its `h` names (`cookie_server`).
 const RP_PAGE: &str = "<body><script>var f = document.createElement('iframe'); f.style.display = 'none';f.src = 'http://' + new URLSearchParams(location.search).get('h') + ':' + location.port + '/renew';document.body.appendChild(f);</script></body>";

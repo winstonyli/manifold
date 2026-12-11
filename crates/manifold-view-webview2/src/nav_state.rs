@@ -56,6 +56,7 @@ pub fn register_handlers(
     state: SharedNavState,
     json_body: SharedJsonBody,
     redirect_content_type: SharedRedirectContentType,
+    carry: crate::jar_cdp::Carry,
 ) -> Rc<Cell<bool>> {
     let mut token = Default::default();
     let committed = Rc::new(Cell::new(false));
@@ -195,6 +196,8 @@ pub fn register_handlers(
             let mut s = state.borrow_mut();
             if args.as_ref().is_none_or(is_new_document) {
                 committed.set(true);
+                // The first real document has been created, with the seed's storage written into it (D5).
+                carry.disarm();
             } else if !s.label.under_way() {
                 // During a load it is part of that navigation (a router rewriting the url as the page starts);
                 // otherwise it is a navigation of its own, already complete.

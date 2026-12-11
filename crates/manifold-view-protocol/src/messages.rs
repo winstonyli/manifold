@@ -406,6 +406,32 @@ impl StorageRead {
     }
 }
 
+/// The script a host runs at the creation of a seeded tab's first real document, before the site's own scripts (plan
+/// D5): it writes `body`'s storage, and only in a top frame of `body`'s origin. `sessionStorage` gets `session`; when
+/// `local` is `Some`, `localStorage` is cleared and set to it (the app sends `local` only when it may be written).
+/// Values enter only as JSON string literals, and each write is in its own `try`, so one refused write (a quota, a
+/// blocked area) leaves the rest.
+pub fn storage_apply_script(body: &StorageBody) -> String {
+    let lit = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    let writes = |area: &str, pairs: &[[String; 2]]| {
+        pairs
+            .iter()
+            .map(|[k, v]| format!("try {{ {area}.setItem({}, {}) }} catch (e) {{}}", lit(k), lit(v)))
+            .collect::<Vec<_>>()
+    };
+    let mut lines = Vec::new();
+    if let Some(local) = &body.local {
+        lines.push("try { localStorage.clear() } catch (e) {}".to_owned());
+        lines.extend(writes("localStorage", local));
+    }
+    lines.extend(writes("sessionStorage", &body.session));
+    format!(
+        "(() => {{ if (window !== window.top || location.origin !== {}) return; {} }})();",
+        lit(&body.origin),
+        lines.join(" ")
+    )
+}
+
 /// Messages sent from the manifold process manager to a view host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[rustfmt::skip]

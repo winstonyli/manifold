@@ -185,6 +185,28 @@ mod cookie_message_tests {
     }
 
     #[test]
+    fn apply_script_embeds_values_as_json_literals() {
+        let nasty = "a\"b</script>
+c";
+        let body =
+            |local| StorageBody { origin: "https://a.test".into(), local, session: vec![["k".into(), nasty.into()]] };
+        let script = storage_apply_script(&body(None));
+        assert!(script.contains(&serde_json::to_string(nasty).unwrap()), "the value enters as a JSON string literal");
+        assert!(!script.contains(nasty), "never raw");
+        assert!(script.contains(r#"location.origin !== "https://a.test""#) && script.contains("window !== window.top"));
+        assert!(script.contains("sessionStorage.setItem"));
+        assert!(
+            !script.contains("localStorage.setItem") && !script.contains("localStorage.clear"),
+            "local: None writes none"
+        );
+        let with_local = storage_apply_script(&body(Some(vec![["l".into(), "w".into()]])));
+        assert!(
+            with_local.contains("localStorage.clear()") && with_local.contains(r#"localStorage.setItem("l", "w")"#)
+        );
+        assert_eq!(with_local.matches("try {").count(), 3, "each write in its own try: clear, one local, one session");
+    }
+
+    #[test]
     fn storage_read_params_name_origin_and_area() {
         let read = StorageRead::for_url("https://a.test/x").unwrap();
         let v: serde_json::Value = serde_json::from_str(&read.params(true)).unwrap();

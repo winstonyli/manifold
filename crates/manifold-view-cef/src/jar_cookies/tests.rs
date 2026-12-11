@@ -241,6 +241,16 @@ fn a_seed_past_its_deadline_keeps_its_order() {
 }
 
 #[test]
+fn only_a_seed_in_time_carries_its_storage() {
+    let seed = r#"{"replace":true,"cookies":[],"storage":{"origin":"https://a.test","session":[["k","v"]]}}"#;
+    let script = seed_carry(seed, false).expect("a seed in time carries its storage");
+    assert!(script.contains(r#""https://a.test""#) && script.contains(r#"sessionStorage.setItem("k", "v")"#));
+    assert_eq!(seed_carry(seed, true), None, "a late seed drops its storage (D5)");
+    assert_eq!(seed_carry(r#"{"replace":true,"cookies":[]}"#, false), None, "no storage, no carry");
+    assert_eq!(seed_carry("not json", false), None);
+}
+
+#[test]
 fn a_late_seed_never_clears() {
     let replace = r#"{"replace":true,"cookies":[{"name":"a"}]}"#;
     assert_eq!(seed_plan(replace, false), (true, vec![json!({"name": "a"})]));

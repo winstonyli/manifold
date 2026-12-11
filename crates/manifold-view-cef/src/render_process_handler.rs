@@ -1,3 +1,5 @@
+mod carry;
+
 use cef::{rc::Rc, *};
 
 /// Runs inside the renderer subprocess -- this same exe, re-launched by CEF
@@ -47,12 +49,36 @@ pub const SELECT_RESULT: &str = "select-result";
 /// The global the native post function is bound to for the one expression that installs `SELECT_SCRIPT`.
 const POST_GLOBAL: &str = "__manifoldPost";
 
+/// The browser-create `extra_info` key under which a seeded tab's storage carry travels: the
+/// `manifold_view_protocol::storage_apply_script` text (plan D5).
+pub const STORAGE_CARRY: &str = "manifold-storage-carry";
+
 #[derive(Clone)]
-pub struct ViewRenderProcessHandler {}
+pub struct ViewRenderProcessHandler {
+    carries: std::rc::Rc<std::cell::RefCell<carry::Carries<String>>>,
+}
 
 impl ViewRenderProcessHandler {
     pub fn new() -> Self {
-        Self {}
+        Self { carries: Default::default() }
+    }
+
+    /// Applies `browser`'s stashed carry in `context` if this is its first real main-frame document
+    /// (`carry::Carries::take`).
+    fn apply_carry(&self, browser: &Browser, frame: &Frame, context: &V8Context) {
+        let kind = if frame.is_main() == 0 {
+            carry::Context::Sub
+        } else if matches!(CefString::from(&frame.url()).to_string().as_str(), "" | "about:blank") {
+            carry::Context::MainBlank
+        } else {
+            carry::Context::Main
+        };
+        context.enter();
+        let history = || eval_string(context, "String(history.length)").and_then(|n| n.parse().ok()).unwrap_or(0);
+        if let Some(script) = self.carries.borrow_mut().take(browser.identifier(), kind, history) {
+            let _ = eval_string(context, &script);
+        }
+        context.exit();
     }
 }
 
@@ -66,12 +92,24 @@ wrap_render_process_handler! {
         /// CEF).
         fn on_context_created(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             context: Option<&mut V8Context>,
         ) {
             if let (Some(frame), Some(context)) = (frame, context) {
+                if let Some(browser) = browser {
+                    self.handler.apply_carry(browser, frame, context);
+                }
                 install_select_script(frame, context);
+            }
+        }
+
+        /// Stashes a seeded tab's storage carry (`STORAGE_CARRY`) until its first real document (plan D5).
+        fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
+            let (Some(browser), Some(extra_info)) = (browser, extra_info) else { return };
+            let script = CefString::from(&extra_info.string(Some(&STORAGE_CARRY.into()))).to_string();
+            if !script.is_empty() {
+                self.handler.carries.borrow_mut().stash(browser.identifier(), script);
             }
         }
 
