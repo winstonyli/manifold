@@ -113,7 +113,7 @@ pub(crate) fn pull_pending(pulls: &HashMap<NodeId, std::time::Instant>, id: Node
 /// A host's `Pulled` body, parsed once. `None` when it does not parse (logged against `who`, the tab or jar it came
 /// from): all or nothing, never per cookie, since a cookie missing from a pull is a logout (`jar::Jar::merge`), so
 /// skipping one that doesn't parse would delete a live login. Logged as the reason this host's logins stop reaching
-/// its jar. The body's storage is read by nothing yet (the carry, a later task of the page-asks phase 2 plan).
+/// its jar.
 pub(crate) fn parse_pulled(who: impl std::fmt::Display, json: &str) -> Option<PulledBody<crate::jar::Cookie>> {
     match crate::jar::pulled_from_json(json) {
         Ok(body) => Some(body),
