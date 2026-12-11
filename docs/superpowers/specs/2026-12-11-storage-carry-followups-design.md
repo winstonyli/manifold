@@ -16,7 +16,7 @@ recommended option; run that before planning.
 *Decided 2026-12-11: u1. Its spike was a source read, not a run: Firebase Auth (modular SDK, default persistence) keeps
 its user only in IndexedDB and deletes any localStorage copy after migrating, so the existing localStorage carry does not
 rescue it (`persistence_user_manager.ts` `create`, L207-239 and L316-337 on main; v11.0.0 the same). The IndexedDB carry
-is therefore wanted; its write-ordering spike (section 5) still comes before building.*
+is therefore wanted. Its write-ordering spike passed in Chromium 156 (the desktop app's browser pane, 2026-12-11): over a stale v1 database, a carry queued unawaited as `deleteDatabase`, then `open(name, 3)` filling stores, an index and a record in `onupgradeneeded`, was what the site's own `open` saw first, whether it asked no version (3), the same (3) or a newer one (4, its upgrade then ran over the carried data). Still unchecked on CEF 152 and WebView2.*
 
 
 **1. Today**
@@ -92,7 +92,7 @@ is therefore wanted; its write-ordering spike (section 5) still comes before bui
 
 ## s6: WebView2 storage read with lone surrogates
 
-*Decided 2026-12-11: v1, once its spike (section 5) passes on both engines.*
+*Decided 2026-12-11: v1. Its WebView2 spike passed (run `2026-12-11-v1-isolated-world-spike`, a throwaway probe in `jar_cdp.rs` `start_pull`, reverted): on every one of 7 pulls of `swapls`, `Page.getFrameTree`, `Page.createIsolatedWorld` and `Runtime.evaluate {contextId, returnByValue}` answered without enabling any domain, in under 10 ms in all, and on the lone-surrogate page the reply arrived holding the escaped `\ud800` text where `DOMStorage` never answers; no read threw. Unchecked: CEF, whether a named world is reused per frame (a new world per pull may grow memory), and whether the read sees storage after `&gone`.*
 
 ### 1. Today
 
