@@ -18,6 +18,8 @@ its user only in IndexedDB and deletes any localStorage copy after migrating, so
 rescue it (`persistence_user_manager.ts` `create`, L207-239 and L316-337 on main; v11.0.0 the same). The IndexedDB carry
 is therefore wanted. Its write-ordering spike passed in Chromium 156 (the desktop app's browser pane, 2026-12-11): over a stale v1 database, a carry queued unawaited as `deleteDatabase`, then `open(name, 3)` filling stores, an index and a record in `onupgradeneeded`, was what the site's own `open` saw first, whether it asked no version (3), the same (3) or a newer one (4, its upgrade then ran over the carried data). Still unchecked on CEF 152 and WebView2.*
 
+*Decided 2026-12-11 (a1, b2): the budget is 1 MiB per origin, filled smallest database first; each database left behind is named to the user after the swap. The 1 MiB is a guess until the size measurement in section 5 runs.*
+
 
 **1. Today**
 
@@ -43,7 +45,8 @@ is therefore wanted. Its write-ordering spike passed in Chromium 156 (the deskto
     - Types: `StorageBody` gains `indexed: Option<IdbDump>` (raw JSON text like `StorageArea`, never decoded). `drop_kept()` clears `local` and `indexed`.
     - Wire: `Pull { last, deep: bool }`, set only by the swap's pull (`view_modes.rs:271`). `PROTOCOL_VERSION` 18 -> 19 (`lib.rs:60`).
     - Read, both hosts, through CDP calls they already make: `Page.createIsolatedWorld` on the top frame, then `Runtime.evaluate` with `awaitPromise` and `returnByValue` on one shared `IDB_READ_SCRIPT` in the protocol crate. The isolated world keeps the page from hiding `indexedDB`, the same reason D10 used DevTools for web storage. The script dumps each database's name and version, each store's keyPath and autoIncrement, each index's keyPath, unique and multiEntry, and every record.
-    - Values use tagged JSON for Date, ArrayBuffer and typed arrays, Blob (base64 plus type), Map, Set, BigInt, NaN, +-Infinity and -0. A database holding a CryptoKey or exceeding a byte budget is skipped whole, never cut partway.
+    - Values use tagged JSON for Date, ArrayBuffer and typed arrays, Blob (base64 plus type), Map, Set, BigInt, NaN, +-Infinity and -0. A database holding a CryptoKey is skipped whole. Budget (a1): 1 MiB of tagged JSON per origin. The script serializes each database, abandoning one as soon as it alone passes 1 MiB, then carries whole databases smallest first while they fit; none is cut partway. Sign-in records (a few KB) therefore always ride, and a large cache costs at most 1 MiB of reading.
+    - Left behind (b2): `IdbDump` holds the carried databases as raw JSON plus a decoded `left: Vec<IdbLeft>`, each `{ name, why }` with `why` one of over budget (its size, or "over 1 MiB" when abandoned) and CryptoKey. After the swap lands, the app queues one toast through the existing `queue_toast` (`chrome_ui.rs:12`): "Offline data for {host} stayed on {old engine}: {databases}". My call: the existing toast rather than a new per-tab note, so no new UI concept; nothing is shown when nothing was left.
     - Write: `storage_apply_script` gains, per carried database, `deleteDatabase(name)` then `open(name, version)`, with stores, indexes and every put done inside `onupgradeneeded`. IndexedDB's per-name connection queue should make the site's own `open` wait for that versionchange transaction, so the site sees the data on its first read. That ordering is an inference; the spike tests it.
     - Pro: one carry, one first-document rule, and the D5 and CEF guards reused as they are.
     - Con: a database the site deleted on the other engine but still present in the landing folder survives (`databases()` is async, so it cannot be cleared before the site runs). A periodic pull already in flight when a swap starts supplies the carry without IndexedDB (extends PARKED:286). Large payloads also travel in CEF `extra_info` to every renderer (PARKED:291; `browser.rs:441`).
@@ -67,11 +70,10 @@ is therefore wanted. Its write-ordering spike passed in Chromium 156 (the deskto
 **5. Gate check and spike**
 - **Cheapest falsifier first (minutes, no manifold build):** in a Firebase-using test page, check whether a swap with only the localStorage carry keeps the user signed in. Then, in Edge and in a Chromium near 152, run one script that does `deleteDatabase('d')`, then `open('d', 3)` with puts in `onupgradeneeded`, and in the same task a second `open('d')` that reads. If the second open ever sees an empty store, the u1 write fails and the design must change.
 - **Gate:** add a `/idb` page to `crates/gate/src/jar/support.rs`, beside `/ss` (`:90`). On load it opens database `d` v3 with an index and reads first. Seed one record holding a Date, an ArrayBuffer, a Blob and a nested object. Extend `swapls` (`gate/src/all.rs:272`): swap WebView2 -> CEF -> WebView2; the page's own first `open` must show the record each time, and a record deleted on CEF stays deleted.
-- A throwaway host build can log `IDB_READ_SCRIPT` payload size and time on Discord and Gmail, to set the budget and the deep-pull deadline.
+- **Size measurement (b1), held for a signed-in browser:** the prototype read script `2026-12-11-idb-measure.js` beside this spec (tagged encoder, per-database size, records and read time; it prints no values) ran in the desktop app's browser pane, but that pane is signed in to neither Discord nor Gmail, so both read zero databases (2026-12-11). Rerun it once signed in there, or in a throwaway host build, to confirm the 1 MiB and set the deep-pull deadline.
 
 **6. Open questions**
 - How often do you swap engines on a signed-in tab, and which Firebase-backed sites matter? If rarely, or if the localStorage copy already rescues them, u4 holds.
-- The per-database byte budget: what cap, and is skipping a database over it acceptable?
 - Is it acceptable that DPoP-bound sessions still sign out on a swap? No option can fix that.
 
 **Review notes**
