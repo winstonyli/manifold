@@ -4,6 +4,8 @@ status: draft
 
 # Jar passkeys Implementation Plan
 
+> **Stale (2026-12-12):** written before decisions o1-v1 (spec "Silent renew and passkeys"); rewrite before executing.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A jar keeps its passkeys in its protected file. On WebView2 and CEF a page's `navigator.credentials.create`/`get` asks the user in manifold and is answered by a virtual authenticator holding the jar's passkeys, so the Windows Security dialog never appears and a passkey follows its jar across engines.
