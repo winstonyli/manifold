@@ -68,6 +68,20 @@ What follows:
   - **t1 ephemeral.** A create in an ephemeral jar is refused with a notice.
   - **u1 autofill.** Conditional mediation is reported unavailable, and a conditional call stays pending until abort or navigation.
   - **v1 frames.** Top frame only.
+- *w1 spike passed on both engines (runs `2026-12-12-w1-o1-spike-webview2-3` and `-cef-3`; probe source in the first run's `probe-src`, reverted).* Three checks:
+  - **The blocker holds.** The tab's authenticator was swapped for an empty one with presence off, then native calls were made that skip any wrapper: `create`, a discoverable `get` and a `get` naming an old id in the top frame, plus calls from a dynamic `about:blank` iframe, a `srcdoc` iframe and a cross-site frame (`frame.localhost`). Each one ended `NotAllowedError` at its own `timeout`, a call with no timeout stayed pending until aborted, and no `CredentialUIBroker.exe` appeared. While one native call is pending, any other call in the tab fails at once with `OperationError` ("A request is already pending"). A cross-site `create` without a click fails at once (user activation required).
+  - **The document-start script reaches every frame.** The select script ran in the `about:blank`, `srcdoc` and cross-site frames on both engines.
+  - **A hand-built response passes.** A page-side stand-in for the app (WebCrypto ES256, CBOR, `fmt: none`, flags UP+BE+AT, counter 0, DER signature) passed the same relying-party checks as the engine's own create and get: clientData type, challenge and origin, rpIdHash, UP, credential id, the signature, and a tampered message rejected. The engine's virtual device counts 1 at create and 2 at the first get. The wrapper made the forged objects by patching the engine's prototypes once, so each accessor answers from a WeakMap for a forged object and calls the original otherwise; each object is an empty-handler Proxy. With that, 18 probes match a genuine credential:
+    - `instanceof` (credential and response) and `toString`;
+    - `Object.keys`, for-in and own property names;
+    - the `toJSON`, `JSON.stringify` and `@simplewebauthn/browser`-style shapes;
+    - `credProps`, the attachment and transports, the `rawId` type and the 91-byte SPKI;
+    - `structuredClone` throws `DataCloneError`;
+    - prototype getters called on the object (brand checks).
+  - **Still detectable:** `Function.prototype.toString` of a patched accessor shows script source, not native code.
+  - **Not covered:** the real `@simplewebauthn` library (a replica written from memory of its reads, to avoid a download), popups (each is its own tab with its own setup), and server libraries.
+  - **Moot under o1:** `defaultBackupEligibility`, since the app writes the flags.
+  - **Probe-only:** CEF reported the setup title twice, which ran setup twice and broke `-cef-2`. A duplicate-title guard fixed it (inference from the page log; the host's stderr was not captured).
 - *e2 (Windows Hello in WebView2 on this desktop):* availability holds outside remote desktop (`isUserVerifyingPlatformAuthenticatorAvailable` true, conditional mediation true, `getClientCapabilities` lists the platform authenticator; run `2026-12-11-e1-passkey-vauth`), unlike WebView2Feedback #5663's VDI report. A real Windows Hello ceremony was not run: it puts the OS dialog on the user's screen.
 
 ## Goals
