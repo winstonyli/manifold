@@ -11,7 +11,7 @@ status: draft
 **Architecture:**
 - **Wrapper.** A document-start script in every frame turns a top-frame call into one post line.
 - **Routing.** Code shared by both hosts, in the protocol crate, checks the line against the engine's URL for the posting document and raises `Ask::Passkey`.
-- **App.** It asks the user, runs Windows Hello only when the site requires user verification, signs with ring, saves the jar and answers.
+- **App.** It asks the user, runs Windows Hello unless the site discourages user verification (f1), signs with ring, saves the jar and answers.
 - **Credential.** The wrapper builds it through patched prototypes (w1).
 - **Blocker.** An empty CDP virtual authenticator with presence off, in place before any document loads, keeps a native call from reaching Windows Hello (w1).
 - **Host state.** Only ask handles, a post rate limit and the blocker's state.
@@ -66,7 +66,7 @@ The spec decided o1-v1; this plan implements them. The calls below are the plan'
   - Attestation is always `none`, and `residentKey` is always satisfied.
   - A request for a `cross-platform` authenticator rejects with `NotAllowedError`, as if no such device answered.
   - The UV capability statics report `true`; without Windows Hello a `required` call fails after the press, with a toast.
-  - UV is set only for `required` (p1).
+  - UV is set only when Windows Hello ran and confirmed (f1, 2026-12-13, reversing p1): Hello runs for `required` and `preferred`, never for `discouraged`. A failed or cancelled Hello cancels a `required` call and answers a `preferred` one with UV=0.
   - `immediate` mediation is unsupported and rejects `NotAllowedError` at once, whatever the jar holds (parked with the limits).
   - Limits stricter than browsers (64 ids, a 3072-byte challenge) refuse with `NotAllowedError`. A `name` over `LABEL_CAP` is truncated by the wrapper, by code point.
 - **The input guard** (`guard_open`), timed on frame time (`frame_time::now`, the repo's clock for drawn things; a page cannot move it, and headless frames move it only when the debug commands ask, so the gate uses `SLEEP`):
@@ -138,7 +138,7 @@ No host installs the script until Tasks 4 and 5, so every commit ships working.
 
 **Interfaces (produces):**
 - **Ask types.**
-  - `pub struct PasskeyAsk { pub origin: String, pub rp: String, pub challenge: String, pub uv_required: bool, pub op: PasskeyOp }`. `origin` is filled in by the routing from the engine, never read from the line.
+  - `pub struct PasskeyAsk { pub origin: String, pub rp: String, pub challenge: String, pub uv: Uv, pub op: PasskeyOp }`, with `pub enum Uv { Required, Preferred, Discouraged }` (serde snake_case). `origin` is filled in by the routing from the engine, never read from the line.
   - `pub enum PasskeyOp`:
     - `Create { user_id: String, name: String, exclude: Vec<String>, cred_props: bool }`;
     - `Get { allow: Vec<String> }`.
@@ -208,7 +208,7 @@ No host installs the script until Tasks 4 and 5, so every commit ships working.
   - `window.__mfPasskeyAnswer` is non-writable and non-configurable.
   - The wrapper reads `options.publicKey`, `options.mediation` and `options.signal` exactly once each (`mediation` and `signal` live on the outer options, not on `publicKey`). When `options` is not an object, it returns `Reflect.apply(original, this, arguments)` untouched (so `get()` resolves `null` as natively). Every wrapper rejection is a rejected promise from the captured `Promise`, never a synchronous throw. The engine never gets an object the page can still be read through. When `publicKey` is absent, the wrapper calls the original with a fresh plain object built from one read each of `password`, `federated`, `identity`, `mediation` and `signal`, with `publicKey` left out, so a getter that answers `undefined` once cannot reach WebAuthn.
 - **Rejections before any post,** in this order, with the engine's error names:
-  0. `userVerification`, `residentKey`, `authenticatorAttachment`, `attestation` and `attestationFormats` are DOMStrings, not enums: an unrecognised value is treated as absent (so `uv_required` stays `=== 'required'` and the attachment test `=== 'cross-platform'`), never a TypeError.
+  0. `userVerification`, `residentKey`, `authenticatorAttachment`, `attestation` and `attestationFormats` are DOMStrings, not enums: an unrecognised value is treated as absent (so `uv` is `preferred`, the WebAuthn default, and the attachment test `=== 'cross-platform'`), never a TypeError.
   1. Shape: when the wrapper cannot read a required member as its IDL type (`challenge`; `rp` and `rp.name`; `user.id` (its 1-64 byte range is checked after step 2 by the wrapper itself), `user.name` and `user.displayName`; `pubKeyCredParams` as a sequence; each descriptor's `id` and `type`, in `allowCredentials` and `excludeCredentials`), strings being read through a template literal `${x}` as WebIDL's ToString converts them (string hint; a Symbol throws), `timeout` being `[EnforceRange]` (a finite number in 0..=2^32-1 after truncation), and `mediation` (a real enum) being one of silent, optional, conditional, required, immediate (`optional` and `required` are an ordinary modal call), it calls the original with the single-read copy, its `signal` replaced by an `AbortSignal.abort()` captured at install, and returns its promise. The engine throws its own `TypeError`, and a call that passes conversion rejects `AbortError` before touching any authenticator. A value counts as a BufferSource only when `ArrayBuffer.isView(x)`, or the captured `ArrayBuffer.prototype.byteLength` getter called on `x` does not throw (a brand check that also accepts another realm's buffer, unlike `instanceof`); a view whose buffer passes the `SharedArrayBuffer` getter is not; anything else takes this path. BufferSources are read through the copy helper below.
   2. An already-aborted signal → its reason. The `user.id` 1-64 byte range is a method check, not IDL conversion, so the wrapper checks it right after this step and rejects with a `TypeError` built from the constructor captured at install, never delegating it to the engine (a 65-byte id with an aborted signal rejects with the signal's reason).
   3. A subframe (`window.top !== window`) → `NotAllowedError` (v1). The same applies to every `signal*` there.
@@ -228,7 +228,7 @@ No host installs the script until Tasks 4 and 5, so every commit ships working.
   The routing owns every other count and length limit. The script's copies of `LABEL_CAP`, `POST_CAP` and the id and challenge bounds are checked against the Rust consts by `the_script_keeps_its_invariants`.
 - **The post.**
   - The rp defaults to the hostname when `rp.id` (or `rpId`) is `undefined`.
-  - `uv_required` is `authenticatorSelection.userVerification === 'required'` for `create`, and `publicKey.userVerification === 'required'` for `get`.
+  - `uv` is `authenticatorSelection.userVerification` for `create` and `publicKey.userVerification` for `get` when that is `'required'` or `'discouraged'`, else `'preferred'`.
   - Every BufferSource is copied once, at call time, through one helper (`new Uint8Array(x.buffer ?? x, x.byteOffset ?? 0, x.byteLength)`), and the checks and the encoding use that copy.
   - `user.name` is made well-formed (`toWellFormed`), then truncated to `LABEL_CAP` code points (`Array.from`).
   - It posts `passkey <token> <location.origin> <json>`.
@@ -420,7 +420,7 @@ This task is one commit: the signer and the jar helpers below have no caller unt
     - It does the same when the op is `Create` in an ephemeral jar, and toasts `"Passkeys aren't saved in an ephemeral jar"` (t1), once per cause (Decisions).
     - Otherwise it reads the jar and URL from `self.nodes` and calls `tab.tab.receive_ask(id, Ask::Passkey(ask), &tab.url)` (on `ViewTab`; both `PendingAsk` literals set `passkey: None`). The queue cap and withdrawal work as for dialogs, and the sweep cancels it only on an origin change.
   - `pub(crate) fn passkey_chosen(&mut self, tab: NodeId, id: u32, choice: Choice)`. The draw calls it only for a press that `guard_press` allows. It does nothing unless `id` is the front ask's id. `Cancel` (and Esc) takes the ask whether or not it is `verifying`; `Save` and `Pick` are ignored while it is.
-    - **With `uv_required`, unless the choice is `Save` and `holds_any(rp, exclude)` (an excluded create ends `InvalidStateError` with no Hello, WebAuthn L3 §6.3.2 step 3):**
+    - **Unless `uv` is `Discouraged`, or the choice is `Save` and `holds_any(rp, exclude)` (an excluded create ends `InvalidStateError` with no Hello, WebAuthn L3 §6.3.2 step 3):**
       - It sets `verifying = Some(Verifying { nonce, choice })`, where `nonce` comes from a process-wide `AtomicU64` in `hello.rs`.
       - It calls `hello::verify` with the message `"Confirm it's you to {rp}"`.
       - Completion sends `UserEvent::Passkey(PasskeyVerified { nonce, ok })` through a clone of `event_proxy`. With no proxy (tests), the completion is dropped and tests drive `passkey_verified` directly.
@@ -428,7 +428,8 @@ This task is one commit: the signer and the jar helpers below have no caller unt
   - `pub(crate) fn passkey_verified(&mut self, v: PasskeyVerified)`.
     - It finds the ask, in any tab, whose `verifying` nonce equals `v.nonce`, and does nothing when there is none. A withdrawal, a navigation, a host restart or Cancel all leave no match.
     - When `ok`: `passkey_finish(.., true)` with the stored `choice`.
-    - Otherwise: it takes the ask, answers `Cancel`, and toasts `"Windows Hello isn't set up or didn't confirm it's you, so {rp} got no passkey"`.
+    - Otherwise, for `Preferred`: `passkey_finish(.., false)` with the stored `choice` (a missing `hwnd`, as in the headless gate, lands here at once).
+    - Otherwise, for `Required`: it takes the ask, answers `Cancel`, and toasts `"Windows Hello isn't set up or didn't confirm it's you, so {rp} got no passkey"`.
   - `fn passkey_finish(&mut self, tab, id, choice: Choice, uv: bool)` first takes the ask, then:
     - **The jar is gone:** `Cancel`.
     - **Save, with `holds_any(rp, exclude)` true:** `Answer::Passkey(r#"{"error":"InvalidStateError"}"#)`, and nothing is written.
@@ -448,7 +449,7 @@ This task is one commit: the signer and the jar helpers below have no caller unt
     - title `"Sign in to {rp} with a passkey"`;
     - one button per `passkeys_for(rp, allow)` entry, labelled `Use "{name}"` (else `Use passkey {first 8 characters of its id}`), with the name through `ask_name`; `Cancel` is drawn apart from the choices, in the dialog's secondary style;
     - with none, the detail is `"This jar has no passkey for {rp}."` and only `"Cancel"` shows.
-  - With `uv_required`, each detail ends with `" Windows Hello will confirm it's you."`.
+  - Unless `uv` is `Discouraged`, each detail ends with `" Windows Hello will confirm it's you."`.
   - While `verifying`, the draw shows the fixed title `"Waiting for Windows Hello"` and only `"Cancel"`, without calling `passkey_labels`.
 - **The guard.** `pub(crate) fn guard_open(shown: f64, entered: Option<f64>, now: f64) -> bool` (frame seconds, compared through `frame_time::since`): the rule in Decisions. Esc passes `Some(shown)`.
 - **The draw.** `fn build_passkey_ask(&mut self, ui, tab, pane, keys: bool)` (`keys` is `i == 0` from `build_page_dialogs`, as for dialogs): an ask without the keyboard draws its buttons non-focusable (`Sense::CLICK`, not `Sense::click()`, which includes `FOCUSABLE`), sets no `arrowed` or focus-based `entered`, and its guard ignores Esc and keys; test `only_the_keyboard_ask_takes_focus` (two asks shown, arrows move focus in the first only).
@@ -491,7 +492,8 @@ This task is one commit: the signer and the jar helpers below have no caller unt
   - `pick_answers_with_that_passkey`;
   - `get_pick_must_be_visible_and_allowed`;
   - `a_choice_for_a_withdrawn_ask_does_not_answer_the_next_one`;
-  - `only_required_uv_sets_verifying_and_a_verified_result_sets_uv`;
+  - `discouraged_skips_hello_and_preferred_or_required_sets_verifying_and_a_verified_result_sets_uv`;
+  - `a_failed_hello_on_preferred_answers_without_uv`;
   - `a_failed_hello_cancels_with_a_toast`;
   - `cancel_or_withdraw_during_hello_then_verified_leaves_the_jar_unchanged`;
   - `a_hello_result_with_a_stale_nonce_is_ignored`;
@@ -512,7 +514,7 @@ This task is one commit: the signer and the jar helpers below have no caller unt
 - [ ] **Step 2: Run** `cargo test -p manifold -- webauthn jar_passkeys page_asks hello`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Check that `cargo tree -p manifold -d -e normal` shows no new duplicate of `ring` or `base64` against `main`.
 - [ ] **Step 4: Run** the same and `cargo unit`. Expected: PASS.
-- [ ] **Step 5: Commit** `page asks: passkeys signed by the app (ES256, none attestation), Windows Hello when required`.
+- [ ] **Step 5: Commit** `page asks: passkeys signed by the app (ES256, none attestation), Windows Hello unless discouraged`.
 
 ### Task 4: WebView2 host
 
@@ -623,7 +625,7 @@ CEF's own tests need the CEF download, so its logic lives in Task 1's tested fun
      - `isConditionalMediationAvailable()` → `false`.
      - `isUserVerifyingPlatformAuthenticatorAvailable()` → `true`.
      - `getClientCapabilities()` is exactly Task 1's six keys.
-     - The UV and Windows Hello path runs only in unit tests: the gate is headless, so `owner_hwnd` is `None`.
+     - Windows Hello runs only in unit tests: the gate is headless, so `owner_hwnd` is `None`, `verify` reports false at once, and a `preferred` ask answers with UV=0 after a brief "Waiting for Windows Hello".
   2. **Create and get.**
      - `create` (`preferred`, `credProps`) → a `page_ask` `{kind: "passkey", op: "create"}`.
        - `ENTER` → the ask is still shown.
@@ -692,10 +694,9 @@ CEF's own tests need the CEF download, so its logic lives in Task 1's tested fun
   - **Passkeys across devices:** BS=1 per q1 once a jar replicates. Trigger: jar sync.
   - **Passkey list and single delete:** `decided against` for now (s1).
   - **The jar file is a passkey's only copy.** Jar-card delete and the startup prune take it without naming passkeys, and an unreadable file is set aside. An older build that re-saves the jar drops `passkeys` (serde ignores the field; no new magic, by the no-migration-until-users rule). Trigger: a lost passkey, or the first user.
-  - **Passkey keys at rest:** DPAPI with no entropy on Windows (any process of the same user can read them), plain text elsewhere, and not zeroed in memory. Trigger: a threat model that includes same-user malware, a TPM-backed key store, or a Linux host shipping.
+  - **Passkey keys at rest:** DPAPI with no entropy on Windows (any process of the same user can read them), plain text elsewhere, and not zeroed in memory. Fix candidate: PARKED "Hello-sealed jar keys" (f3). Trigger: a threat model that includes same-user malware, a TPM-backed key store, or a Linux host shipping.
   - **A page can re-ask after each Cancel:** the guard stops capture but not nagging. Trigger: a page seen doing it.
   - **A withdrawal racing a Save leaves an unused passkey:** it shows on the next `get`. Trigger: a user confused by one.
-  - **UV only for `required`** (p1): the statics claim a UV-capable platform authenticator, but a `preferred` call answers UV=0, so a site whose server requires the UV flag (SimpleWebAuthn's `requireUserVerification` defaults to true) rejects it. Fix: run Hello for `preferred` when `owner_hwnd` exists (reverses p1; the user's call). Trigger: the first such site.
   - **Limits stricter than browsers** (Decisions): a public-suffix rp is refused by the routing after the wrapper's later checks, so `NotSupportedError` or `NotAllowedError` can come where a browser gives `SecurityError`; an `allowCredentials` of only unknown types refuses, 64 ids (more accepted ids are ignored), a 3072-byte challenge, no `_` in an rp, `immediate` always refuses, `silent` rejects `NotAllowedError` rather than resolving `null`, a signal with a public-suffix rp resolves. Trigger: a site past one.
   - **Touch input** (the guard, Decisions). Trigger: a touch user.
   - **A jarless or ephemeral tab refuses at once,** so a page can time it apart from a jar tab. Trigger: a tracker seen doing it.
