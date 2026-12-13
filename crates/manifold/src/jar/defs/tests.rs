@@ -4,6 +4,7 @@ use crate::card_id::CardId;
 use crate::session_sync::tests::default_jar_id;
 use crate::session_sync::tests::{add, add_jar, sleeping_tab};
 use crate::store::model::{field, FieldValue, Kind, NodeId};
+use crate::store::testutil::temp_dir;
 use crate::App;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -728,4 +729,89 @@ fn reverting_a_drop_never_clears_an_edge() {
     assert_eq!(app.doc.mirror.jar(tab), Some(target), "kept by Undo");
     app.step_history(None, true);
     assert_eq!(app.doc.mirror.jar(tab), Some(target), "kept by Redo");
+}
+
+fn passkey_ids(app: &App, jar: NodeId) -> Vec<String> {
+    app.cookies.jars[&jar].passkeys.iter().map(|p| p.id.clone()).collect()
+}
+
+#[test]
+fn clear_site_data_keeps_passkeys() {
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-clear"));
+    let jars = app.jars_dir().unwrap();
+    let held = app.cookies.jars.get_mut(&jar).unwrap();
+    held.cookies.push(crate::jar::Cookie {
+        name: "sid".into(),
+        value: "1".into(),
+        domain: "a.test".into(),
+        path: "/".into(),
+        expires: None,
+        secure: false,
+        http_only: true,
+        same_site: crate::jar::SameSite::Lax,
+    });
+    held.passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+    app.clear_site_data(jar);
+    assert!(app.cookies.jars[&jar].cookies.is_empty());
+    assert_eq!(passkey_ids(&app, jar), ["a1"]);
+    assert_eq!(crate::jar::Jar::load(&jars, jar).passkeys.len(), 1, "and on disk");
+    let (_, detail, _) = app.jar_confirm_text(JarConfirm::Clear(jar)).unwrap();
+    assert!(detail.ends_with(" Passkeys stay in this jar."), "{detail}");
+}
+
+#[test]
+fn the_ephemeral_confirm_names_passkeys() {
+    let (app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-confirm"));
+    let (_, detail, _) = app.jar_confirm_text(JarConfirm::Ephemeral(jar)).unwrap();
+    assert_eq!(
+        detail,
+        "Its saved sign-ins and passkeys are deleted from disk now. Tabs keep the sign-ins until Manifold quits; \
+         after that this jar starts empty each time."
+    );
+}
+
+#[test]
+fn a_local_ephemeral_change_deletes_passkeys_with_the_file() {
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-local-eph"));
+    let jars = app.jars_dir().unwrap();
+    app.cookies.jars.get_mut(&jar).unwrap().passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+    assert!(app.save_jar(jar));
+    assert!(crate::jar::Jar::path(&jars, jar).exists());
+    app.set_jar_ephemeral(jar, true);
+    assert!(!crate::jar::Jar::path(&jars, jar).exists(), "the file goes with its passkeys");
+    assert!(passkey_ids(&app, jar).is_empty(), "and the jar in memory forgets them");
+}
+
+#[test]
+fn local_ephemeral_on_then_off_brings_no_passkey_back() {
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-on-off"));
+    let jars = app.jars_dir().unwrap();
+    app.cookies.jars.get_mut(&jar).unwrap().passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+    assert!(app.save_jar(jar));
+    app.set_jar_ephemeral(jar, true);
+    app.set_jar_ephemeral(jar, false);
+    assert!(passkey_ids(&app, jar).is_empty());
+    assert!(crate::jar::Jar::load(&jars, jar).passkeys.is_empty(), "the file written on the way back has none");
+}
+
+#[test]
+fn ephemeral_off_merges_the_kept_passkeys() {
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-merge"));
+    let jars = app.jars_dir().unwrap();
+    app.cookies.jars.get_mut(&jar).unwrap().passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+    assert!(app.save_jar(jar));
+    app.after_jar_ephemeral_changed(jar, true, true);
+    // A restart: an ephemeral jar starts empty, and the page makes a passkey of its own meanwhile.
+    let mut fresh = crate::jar::Jar::default();
+    fresh.passkeys.push(crate::jar::test_passkey("n1", "n.test", "u1"));
+    app.cookies.jars.insert(jar, fresh);
+    app.after_jar_ephemeral_changed(jar, false, true);
+    let mut ids = passkey_ids(&app, jar);
+    ids.sort();
+    assert_eq!(ids, ["a1", "n1"], "the kept one joins the new one");
+    app.after_jar_ephemeral_changed(jar, false, true);
+    assert_eq!(passkey_ids(&app, jar).len(), 2, "again: nothing doubles");
+    let mut on_disk: Vec<_> = crate::jar::Jar::load(&jars, jar).passkeys.into_iter().map(|p| p.id).collect();
+    on_disk.sort();
+    assert_eq!(on_disk, ["a1", "n1"]);
 }

@@ -122,12 +122,14 @@ impl App {
         self.switch_jar_ephemeral(id, on);
     }
 
-    /// Jar `id`'s ephemeral flag has just changed to `on`, locally or from another replica (the mirror already
-    /// holds it). Turning it on: the jar's cookies are kept in memory for the running tabs (loaded from its file
-    /// first if they were not, whatever the flag now says), then the file is deleted unless the jar is locked (an
-    /// unreadable file is never touched, and a locked jar saves nothing anyway). Turning it off: the jar's cookies
-    /// are written to a new file (a locked one writes nothing).
-    pub(crate) fn after_jar_ephemeral_changed(&mut self, id: NodeId, on: bool) {
+    /// Jar `id`'s ephemeral flag has just changed to `on`, locally or (`remote`) from another replica (the mirror
+    /// already holds it). Turning it on: the jar's cookies are kept in memory for the running tabs (loaded from its
+    /// file first if they were not, whatever the flag now says), then its file goes unless the jar is locked (an
+    /// unreadable file is never touched, and a locked jar saves nothing anyway). The jar's passkeys are not cookies:
+    /// a local toggle asked for them to go too (`jar_confirm_text` says so) and clears them in memory; another
+    /// device's keeps them, so the file is first replaced by one holding only them (`drop_cookie_files`). Turning it
+    /// off: the file's passkeys join the jar's, then the jar is written to a new file (a locked one writes nothing).
+    pub(crate) fn after_jar_ephemeral_changed(&mut self, id: NodeId, on: bool, remote: bool) {
         if on {
             // A new generation: the running tabs keep theirs but no longer pull into the jar, and the next host starts
             // with no folder of saved site data. Turning it off needs no bump: the generation bumped here never had
@@ -137,14 +139,49 @@ impl App {
             if let (false, Some(dir)) = (self.cookies.jars.contains_key(&id), self.jars_dir()) {
                 self.cookies.jars.insert(id, Jar::load(&dir, id));
             }
-            if let (Some(dir), Some(false)) = (self.jars_dir(), self.cookies.jars.get(&id).map(Jar::is_locked)) {
-                if let Err(e) = Jar::delete_files(&dir, id) {
-                    eprintln!("jar: could not delete {id}: {e}");
+            let kept = match self.cookies.jars.get_mut(&id) {
+                Some(jar) if remote => jar.passkeys.clone(),
+                Some(jar) => {
+                    jar.passkeys.clear();
+                    Vec::new()
                 }
+                None => Vec::new(),
+            };
+            if let (Some(dir), Some(false)) = (self.jars_dir(), self.cookies.jars.get(&id).map(Jar::is_locked)) {
+                self.drop_cookie_files(&dir, id, kept);
             }
         } else {
             self.ensure_jar_loaded(id);
+            if let Some(dir) = self.jars_dir() {
+                let kept = Jar::load(&dir, id).passkeys;
+                if let Some(jar) = self.cookies.jars.get_mut(&id) {
+                    jar.merge_passkeys(kept);
+                }
+            }
             self.save_jar(id);
+        }
+    }
+
+    /// Removes jar `id`'s files, but keeps `kept` passkeys: with none the files all go. Otherwise the file is first
+    /// replaced, atomically, by one holding only them, and only then are the asides and dead temps removed, so a
+    /// failed write loses nothing (it is logged and toasted once, and deletes nothing).
+    fn drop_cookie_files(&mut self, dir: &std::path::Path, id: NodeId, kept: Vec<crate::jar::Passkey>) {
+        if kept.is_empty() {
+            if let Err(e) = Jar::delete_files(dir, id) {
+                eprintln!("jar: could not delete {id}: {e}");
+            }
+            return;
+        }
+        match (Jar { passkeys: kept, ..Jar::default() }).save(dir, id) {
+            Ok(()) => {
+                if let Err(e) = Jar::delete_asides(dir, id) {
+                    eprintln!("jar: could not delete {id}'s old copies: {e}");
+                }
+            }
+            Err(e) => {
+                eprintln!("jar: could not rewrite {id} with only its passkeys: {e}");
+                self.queue_toast_once("Couldn't remove this ephemeral jar's saved sign-ins".to_owned());
+            }
         }
     }
 
@@ -154,7 +191,7 @@ impl App {
             return;
         }
         self.edit_field(id, field::EPHEMERAL, FieldValue::Bool(on));
-        self.after_jar_ephemeral_changed(id, on);
+        self.after_jar_ephemeral_changed(id, on, false);
     }
 
     /// A jar card's Make Ephemeral. Turning it on for a jar with a saved file asks first (`JarConfirm::Ephemeral`):

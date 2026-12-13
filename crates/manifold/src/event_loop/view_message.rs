@@ -26,8 +26,7 @@ impl App {
             ViewToHost::PageText { text } => self.accept_page_text(tab_id, text),
             // The host's seed wait ended: spawns deferred behind this profile's first host may join it.
             ViewToHost::Seeded => self.on_seeded(tab_id),
-            // Filled in by the jar passkeys plan's Task 2; until then a signal changes nothing.
-            ViewToHost::PasskeySignal(_) => {}
+            ViewToHost::PasskeySignal(signal) => self.passkey_signal(tab_id, signal),
             ViewToHost::Pulled { json, .. } => self.on_pulled(tab_id, &json),
             // The old engine's reports of every change it made before `GetState` have arrived (the host sends them
             // first): the swap restarts where they left the tab (`finish_swap`).

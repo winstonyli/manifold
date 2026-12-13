@@ -13,6 +13,15 @@ impl App {
         self.toasts.save_toast_queue.push_back(message);
     }
 
+    /// `queue_toast`, unless `message` is already queued or on screen: one toast per cause (a flood of the same
+    /// failure shows once). `queue_toast` itself repeats a message, which undo's toasts rely on.
+    pub(crate) fn queue_toast_once(&mut self, message: String) {
+        let shown = self.toasts.save_toast.as_ref().is_some_and(|(shown, _)| *shown == message);
+        if !shown && !self.toasts.save_toast_queue.contains(&message) {
+            self.queue_toast(message);
+        }
+    }
+
     /// A spawn-failure toast: held a moment so failures with one cause (engine and `error`) read as one message,
     /// counted by distinct intent (`url`, engine, `group`; `failure_toasts`).
     pub(crate) fn queue_failure_toast(
@@ -287,6 +296,24 @@ mod tests {
         app.toasts.hold = Some("b.png".to_owned());
         draw(&mut app);
         assert!(app.toasts.save_toast.is_none(), "held for another");
+    }
+
+    /// `queue_toast_once` skips a message already queued or already on screen, where `queue_toast` repeats it.
+    #[test]
+    fn a_toast_queued_once_is_not_queued_again() {
+        let mut app = App::default();
+        for _ in 0..100 {
+            app.queue_toast_once("Couldn't remove".to_owned());
+        }
+        assert_eq!(app.toasts.save_toast_queue.len(), 1, "one queued");
+        app.queue_toast_once("Another".to_owned());
+        assert_eq!(app.toasts.save_toast_queue.len(), 2, "a different message queues");
+        app.toasts.save_toast_queue.clear();
+        app.toasts.save_toast = Some(("Couldn't remove".to_owned(), 0.0));
+        app.queue_toast_once("Couldn't remove".to_owned());
+        assert!(app.toasts.save_toast_queue.is_empty(), "on screen: skipped");
+        app.queue_toast("Couldn't remove".to_owned());
+        assert_eq!(app.toasts.save_toast_queue.len(), 1, "queue_toast still repeats");
     }
 
     /// A toast stepped by asked headless frames (1/60 s each) stops asking for frames at once once faded in, and is

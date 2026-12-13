@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use manifold_view_protocol::PasskeySignal;
 use serde::{Deserialize, Serialize};
 
 use crate::store::model::NodeId;
@@ -43,6 +44,36 @@ impl std::fmt::Debug for Cookie {
     }
 }
 
+/// A passkey a page made in this jar (WebAuthn). `id`, `user_id` and `key` are unpadded base64url (`key` is the
+/// private key's PKCS#8 bytes); the key lives in `manifold` only and, like a cookie's value, only in the jar's
+/// protected file. `hidden`: the page's `signalAllAcceptedCredentials` no longer lists it, so no ask offers
+/// it (it is kept, not deleted, in case the page lists it again).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: String,
+    pub rp: String,
+    pub user_id: String,
+    pub name: String,
+    pub key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+/// Never prints `key`: a stray `{:?}` must not leak a private key into a log.
+impl std::fmt::Debug for Passkey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let bytes = manifold_view_protocol::unb64u(&self.key).map_or(0, |k| k.len());
+        f.debug_struct("Passkey")
+            .field("id", &self.id)
+            .field("rp", &self.rp)
+            .field("user_id", &self.user_id)
+            .field("name", &self.name)
+            .field("key", &format_args!("{bytes} bytes"))
+            .field("hidden", &self.hidden)
+            .finish()
+    }
+}
+
 /// `(name, domain, path)`: what identifies a cookie.
 pub type Key = (String, String, String);
 
@@ -55,6 +86,11 @@ pub struct Jar {
     /// wakes with its sessionStorage; an ephemeral jar is never written, so neither is its carry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) carries: BTreeMap<NodeId, crate::tabs::StorageCarry>,
+    /// The passkeys pages made in this jar. They are not site data: Clear Site Data keeps them, and an ephemeral
+    /// jar (a flag about cookies) keeps the ones its file held when another device turns it on (`Jar::save`'s
+    /// rewrite in `after_jar_ephemeral_changed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passkeys: Vec<Passkey>,
     /// Set when a jar file exists that could not be read or moved aside: the cookies work for this session, but
     /// `save` writes nothing, so that file is never overwritten.
     #[serde(skip)]
@@ -105,6 +141,19 @@ pub fn pulled_from_json(json: &str) -> Result<manifold_view_protocol::PulledBody
 #[cfg(test)]
 pub(crate) fn test_cookies(array: &str) -> Vec<Cookie> {
     serde_json::from_str(array).unwrap()
+}
+
+/// A passkey for `rp` and `user_id`, named "alice", with a made-up key.
+#[cfg(test)]
+pub(crate) fn test_passkey(id: &str, rp: &str, user_id: &str) -> Passkey {
+    Passkey {
+        id: id.into(),
+        rp: rp.into(),
+        user_id: user_id.into(),
+        name: "alice".into(),
+        key: "PRIVATEKEYb6".into(),
+        hidden: false,
+    }
 }
 
 /// The `Pulled` body JSON for a test dump written as a bare JSON array of cookies.
@@ -295,16 +344,25 @@ impl Jar {
         dir.join(file_name(id))
     }
 
-    /// Removes every file holding jar `id`'s cookies (a deleted or newly ephemeral jar): its file, its
-    /// `.unreadable-*` copies and the `.<pid>-<n>.tmp` files of crashed saves, each a full copy of its
-    /// credentials. A live process's temp file is its save in progress and stays (`remove_dead_tmps`). A file
-    /// already gone is fine; the first other failure is returned after trying the rest.
+    /// Removes every file holding jar `id`'s cookies (a deleted or newly ephemeral jar): its file, then
+    /// `delete_asides`. A file already gone is fine; the first other failure is returned after trying the rest.
     pub fn delete_files(dir: &Path, id: NodeId) -> std::io::Result<()> {
+        let main = match std::fs::remove_file(Self::path(dir, id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        let rest = Self::delete_asides(dir, id);
+        main.and(rest)
+    }
+
+    /// Removes jar `id`'s `.unreadable-*` copies and the `.<pid>-<n>.tmp` files of crashed saves, each a full copy of
+    /// its credentials, but not its file. A live process's temp file is its save in progress and stays
+    /// (`remove_dead_tmps`). The first failure is returned after trying the rest.
+    pub fn delete_asides(dir: &Path, id: NodeId) -> std::io::Result<()> {
         let file = file_name(id);
         remove_dead_tmps(dir, &file);
-        let paths = std::iter::once(Self::path(dir, id)).chain(asides_in(dir, &file).into_iter().map(|(_, p)| p));
         let mut first = Ok(());
-        for path in paths {
+        for (_, path) in asides_in(dir, &file) {
             match std::fs::remove_file(&path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound && first.is_ok() => first = Err(e),
                 _ => {}
@@ -373,6 +431,41 @@ impl Jar {
         let mut out = MAGIC.to_vec();
         out.extend(protect(&serde_json::to_vec(self).map_err(std::io::Error::other)?)?);
         crate::store::atomic::replace_private(&Self::path(dir, id), &out)
+    }
+
+    /// Applies a page's passkey signal (`signal*`), and whether anything changed. Each touches only passkeys of its own
+    /// `rp`: `Unknown` deletes that credential id; `Accepted` hides the user's passkeys the page no longer lists and
+    /// shows the ones it does; `Details` renames the user's.
+    pub(crate) fn apply_signal(&mut self, signal: &PasskeySignal) -> bool {
+        let mut changed = false;
+        match signal {
+            PasskeySignal::Unknown { rp, id } => {
+                let before = self.passkeys.len();
+                self.passkeys.retain(|p| !(p.rp == *rp && p.id == *id));
+                changed = self.passkeys.len() != before;
+            }
+            PasskeySignal::Accepted { rp, user_id, ids } => {
+                for p in self.passkeys.iter_mut().filter(|p| p.rp == *rp && p.user_id == *user_id) {
+                    let hidden = !ids.contains(&p.id);
+                    changed |= std::mem::replace(&mut p.hidden, hidden) != hidden;
+                }
+            }
+            PasskeySignal::Details { rp, user_id, name } => {
+                for p in self.passkeys.iter_mut().filter(|p| p.rp == *rp && p.user_id == *user_id) {
+                    if p.name != *name {
+                        p.name.clone_from(name);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Adds the passkeys of `from` whose `id` this jar does not have; the jar's own copies win.
+    pub(crate) fn merge_passkeys(&mut self, from: Vec<Passkey>) {
+        let have: HashSet<String> = self.passkeys.iter().map(|p| p.id.clone()).collect();
+        self.passkeys.extend(from.into_iter().filter(|p| !have.contains(&p.id)));
     }
 
     /// Folds tab `tab`'s cookie dump into the jar and updates what the tab is believed to hold. Returns whether the

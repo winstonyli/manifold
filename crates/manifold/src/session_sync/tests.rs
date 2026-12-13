@@ -401,6 +401,31 @@ pub(crate) fn insert_live_tab(app: &mut App, id: NodeId, tab: crate::process_man
     app.insert_placeholder_node(id, egui::Vec2::ZERO, Kind::Tab, payload);
 }
 
+/// Binds tab `tab`'s live host to `jar` at generation 0, as its landing leaves it (`ViewTab::jar`, the jar it was
+/// spawned with; the `jar` edge is a separate thing).
+pub(crate) fn bind_jar(app: &mut App, tab: NodeId, jar: NodeId) {
+    let host = crate::jar::HostJar {
+        key: crate::jar::ProfileKey { jar, gen: 0 },
+        cookies: crate::jar::TabCookies::default(),
+        tab,
+    };
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).expect("a live tab").tab.jar = Some(host);
+}
+
+/// An app whose jars folder is `dir/jars`, with one persistent jar (loaded) and one focused live tab bound to it.
+/// The tab is a WebView2 one, an engine that takes part in the jar.
+pub(crate) fn passkey_app(dir: &std::path::Path) -> (App, NodeId, NodeId, Peer) {
+    let jars = dir.join("jars");
+    std::fs::create_dir_all(&jars).unwrap();
+    let mut app = App { jars_dir_override: Some(jars), ..App::default() };
+    let jar = add_jar(&mut app, "Work");
+    app.ensure_jar_loaded(jar);
+    let (tab, peer) = live_tab(&mut app, ViewKind::Webview2, "https://a.test/");
+    bind_jar(&mut app, tab, jar);
+    app.focused = Some(tab);
+    (app, jar, tab, peer)
+}
+
 /// What the app sent the fake host so far.
 fn sent(peer: &mut Peer) -> Vec<HostToView> {
     peer.sent()

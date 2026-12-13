@@ -117,7 +117,7 @@ impl App {
         // effects without comparing (`after_jar_ephemeral_changed`).
         if changed(field::EPHEMERAL) {
             let on = fields.get(&field::EPHEMERAL).is_some_and(FieldValue::as_bool);
-            self.after_jar_ephemeral_changed(id, on);
+            self.after_jar_ephemeral_changed(id, on, true);
         }
         // A Json card whose BODY changed (or that another replica just made inline) takes the new document; an
         // inline card whose BODY was emptied stays inline and shows `null`.
@@ -306,7 +306,7 @@ impl App {
                 // A jar first seen already ephemeral (made on another device, or restored) has no file of its own:
                 // a leftover one goes, as a toggle on would delete it (`update_live_node` does that for a change).
                 if fields.get(&field::EPHEMERAL).is_some_and(FieldValue::as_bool) {
-                    self.after_jar_ephemeral_changed(id, true);
+                    self.after_jar_ephemeral_changed(id, true, true);
                 }
             }
             Kind::Unknown => self.insert_placeholder_node(id, pos, kind, Runtime::Unknown),

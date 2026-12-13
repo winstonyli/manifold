@@ -1382,3 +1382,95 @@ fn a_pending_fetch_json_card_with_a_url_stays_a_file_card() {
     let Runtime::Json(p) = &app.nodes[&node(1)].runtime else { panic!() };
     assert!(!p.is_inline());
 }
+
+/// The jar's saved file with one cookie and one passkey, plus an earlier aside, in `passkey_app`'s jars folder.
+fn passkey_file(app: &mut App, jar: NodeId) -> (std::path::PathBuf, std::path::PathBuf) {
+    let held = app.cookies.jars.get_mut(&jar).unwrap();
+    held.cookies = crate::jar::test_cookies(
+        r#"[{"name":"sid","value":"1","domain":"a.test","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#,
+    );
+    held.passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+    assert!(app.save_jar(jar));
+    let jars = app.jars_dir().unwrap();
+    let file = crate::jar::Jar::path(&jars, jar);
+    let aside = jars.join(format!("{}.unreadable-1", file.file_name().unwrap().to_str().unwrap()));
+    std::fs::write(&aside, b"old copy").unwrap();
+    (file, aside)
+}
+
+/// Another device's "ephemeral on" keeps the passkeys, which the flag does not cover (they are a page's to keep): the
+/// file is rewritten with only them, atomically, and only then are the asides removed.
+#[test]
+fn a_remote_ephemeral_change_keeps_only_passkeys_on_disk() {
+    let (mut app, jar, _tab, _peer) = passkey_app(&temp_dir("pk-remote-keeps"));
+    let (file, aside) = passkey_file(&mut app, jar);
+    // Not loaded: the file's own passkeys are what is kept.
+    app.cookies.jars.remove(&jar);
+    app.after_jar_ephemeral_changed(jar, true, true);
+    assert!(file.exists() && !aside.exists(), "the file stays, the earlier aside is gone");
+    let kept = crate::jar::Jar::load(&app.jars_dir().unwrap(), jar);
+    assert!(kept.cookies.is_empty(), "no sign-in stays on disk");
+    assert_eq!(kept.passkeys, [crate::jar::test_passkey("a1", "a.test", "u1")]);
+}
+
+/// The same, as another device's change arrives (`update_live_node`'s call, not a direct one).
+#[test]
+fn a_remote_ephemeral_toggle_keeps_the_passkeys_through_apply_remote() {
+    let dir = temp_dir("pk-remote-apply");
+    let (path, jars) = (dir.join("session.mnf"), dir.join("jars"));
+    std::fs::create_dir(&jars).unwrap();
+    let mut app = App { jars_dir_override: Some(jars.clone()), ..app_on(&path, 1) };
+    add(&mut app, Kind::Tab, sleeping_tab("https://a.com/", "A"));
+    let jar = add_jar(&mut app, "Work");
+    assert!(app.save_session());
+    app.ensure_jar_loaded(jar);
+    let (file, _aside) = passkey_file(&mut app, jar);
+    let mut fields = snapshots(&app)[&jar].fields.clone();
+    fields.insert(field::EPHEMERAL, FieldValue::Bool(true));
+    app.apply_remote(vec![(jar, Remote::Shown(snap(Kind::Jar, fields, None)))]);
+    assert!(app.jar_defs()[&jar].ephemeral);
+    let kept = crate::jar::Jar::load(&jars, jar);
+    assert!(file.exists() && kept.cookies.is_empty() && kept.passkeys.len() == 1);
+}
+
+/// A rewrite that fails leaves the old file, deletes nothing, and says so once.
+#[test]
+fn a_failed_remote_rewrite_keeps_the_old_file() {
+    let (mut app, jar, _tab, _peer) = passkey_app(&temp_dir("pk-remote-fails"));
+    let (file, aside) = passkey_file(&mut app, jar);
+    let before = std::fs::read(&file).unwrap();
+    crate::store::atomic::block_for_test(&file, true);
+    app.after_jar_ephemeral_changed(jar, true, true);
+    app.after_jar_ephemeral_changed(jar, true, true);
+    crate::store::atomic::block_for_test(&file, false);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the old file, untouched");
+    assert!(aside.exists(), "nothing is deleted after a failed rewrite");
+    let said: Vec<_> = app.toasts.save_toast_queue.iter().filter(|m| m.contains("saved sign-ins")).collect();
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+}
+
+/// A file that could not be read is never touched, however the flag moves.
+#[test]
+fn a_remote_ephemeral_change_leaves_a_locked_file() {
+    let (mut app, jar, _tab, _peer) = passkey_app(&temp_dir("pk-remote-locked"));
+    let jars = app.jars_dir().unwrap();
+    let file = crate::jar::Jar::path(&jars, jar);
+    // A directory where the file should be: it can be neither read nor moved aside.
+    std::fs::create_dir(&file).unwrap();
+    let aside = jars.join(format!("{}.unreadable-1", file.file_name().unwrap().to_str().unwrap()));
+    std::fs::write(&aside, b"old copy").unwrap();
+    app.cookies.jars.remove(&jar);
+    app.after_jar_ephemeral_changed(jar, true, true);
+    assert!(app.cookies.jars[&jar].is_locked());
+    assert!(file.is_dir() && aside.exists(), "nothing written, nothing deleted");
+}
+
+/// With no passkey to keep it is the old behaviour: the file goes.
+#[test]
+fn a_remote_ephemeral_change_without_passkeys_deletes_the_file() {
+    let (mut app, jar, _tab, _peer) = passkey_app(&temp_dir("pk-remote-none"));
+    let (file, aside) = passkey_file(&mut app, jar);
+    app.cookies.jars.get_mut(&jar).unwrap().passkeys.clear();
+    app.after_jar_ephemeral_changed(jar, true, true);
+    assert!(!file.exists() && !aside.exists());
+}

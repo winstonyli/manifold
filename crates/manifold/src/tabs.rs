@@ -6,6 +6,7 @@ use crate::store::model::NodeId;
 use manifold_view_protocol::PageState;
 use sleep::state::{PendingSleep, SavedScroll, SleepWhy, Verdict};
 
+mod jar_passkeys;
 mod jar_pull;
 mod page_text;
 mod seat;

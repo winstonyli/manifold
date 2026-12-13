@@ -715,3 +715,119 @@ fn ephemeral_on_bumps_gen_and_drops_old_pulls_but_does_not_switch() {
     assert!(!app.apply_pulled_cookies(node(1), test_cookies(SID)), "a pull from before the toggle");
     assert!(!app.will_switch(node(1)), "making a jar ephemeral restarts no tab");
 }
+
+fn signal_jar() -> Jar {
+    Jar {
+        passkeys: vec![
+            test_passkey("a1", "a.test", "u1"),
+            test_passkey("a2", "a.test", "u1"),
+            test_passkey("b1", "a.test", "u2"),
+            test_passkey("c1", "c.test", "u1"),
+        ],
+        ..Jar::default()
+    }
+}
+
+fn ids(jar: &Jar) -> Vec<&str> {
+    jar.passkeys.iter().map(|p| p.id.as_str()).collect()
+}
+
+#[test]
+fn a_jar_with_passkeys_round_trips_and_hides_keys_on_disk() {
+    let dir = temp_dir("jar-passkeys-round-trip");
+    let mut hidden = test_passkey("a2", "a.test", "u1");
+    hidden.hidden = true;
+    let jar = Jar {
+        cookies: vec![c("sid", "1")],
+        passkeys: vec![test_passkey("a1", "a.test", "u1"), hidden],
+        ..Jar::default()
+    };
+    jar.save(&dir, d()).unwrap();
+    let bytes = std::fs::read(Jar::path(&dir, d())).unwrap();
+    if cfg!(windows) {
+        assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATEKEY"), "the key must not appear on disk");
+    }
+    assert_eq!(Jar::load(&dir, d()), jar);
+    let json = serde_json::to_string(&jar).unwrap();
+    assert_eq!(json.matches("\"hidden\"").count(), 1, "false is not written: {json}");
+    let none = serde_json::to_string(&Jar::default()).unwrap();
+    assert!(!none.contains("passkeys"), "an empty list is not written: {none}");
+    let old: Jar = serde_json::from_str(r#"{"cookies":[]}"#).unwrap();
+    assert!(old.passkeys.is_empty(), "a file without the field loads");
+}
+
+#[test]
+fn debug_hides_the_key() {
+    let p = test_passkey("a1", "a.test", "u1");
+    let shown = format!("{p:?} {:?}", Jar { passkeys: vec![p.clone()], ..Jar::default() });
+    assert!(!shown.contains("PRIVATEKEY"), "{shown}");
+    assert!(shown.contains("bytes"), "{shown}");
+}
+
+#[test]
+fn an_unknown_signal_deletes() {
+    let mut jar = signal_jar();
+    let unknown = |rp: &str, id: &str| PasskeySignal::Unknown { rp: rp.into(), id: id.into() };
+    assert!(jar.apply_signal(&unknown("a.test", "a2")));
+    assert_eq!(ids(&jar), ["a1", "b1", "c1"]);
+    assert!(!jar.apply_signal(&unknown("a.test", "a2")), "already gone");
+    assert!(!jar.apply_signal(&unknown("c.test", "a1")), "that id belongs to another rp");
+    assert_eq!(ids(&jar), ["a1", "b1", "c1"]);
+}
+
+#[test]
+fn an_accepted_signal_hides_and_restores() {
+    let mut jar = signal_jar();
+    let accepted = |ids: &[&str]| PasskeySignal::Accepted {
+        rp: "a.test".into(),
+        user_id: "u1".into(),
+        ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    assert!(jar.apply_signal(&accepted(&["a1"])));
+    let hidden: Vec<_> = jar.passkeys.iter().map(|p| p.hidden).collect();
+    assert_eq!(hidden, [false, true, false, false], "a2 is not listed; the other user and rp are untouched");
+    assert!(!jar.apply_signal(&accepted(&["a1"])), "the same list again changes nothing");
+    assert!(jar.apply_signal(&accepted(&["a1", "a2"])));
+    assert!(jar.passkeys.iter().all(|p| !p.hidden), "listed again: restored");
+    assert!(jar.apply_signal(&accepted(&[])));
+    assert_eq!(jar.passkeys.iter().filter(|p| p.hidden).count(), 2, "an empty list hides both of the user's");
+}
+
+#[test]
+fn a_details_signal_renames() {
+    let mut jar = signal_jar();
+    let details = |user: &str, name: &str| PasskeySignal::Details {
+        rp: "a.test".into(),
+        user_id: user.into(),
+        name: name.into(),
+    };
+    assert!(jar.apply_signal(&details("u1", "Alice B")));
+    let names: Vec<_> = jar.passkeys.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Alice B", "Alice B", "alice", "alice"]);
+    assert!(!jar.apply_signal(&details("u1", "Alice B")), "the same name again changes nothing");
+}
+
+#[test]
+fn a_signal_for_another_rp_changes_nothing() {
+    let mut jar = signal_jar();
+    let before = jar.clone();
+    let other = "other.test".to_owned();
+    for signal in [
+        PasskeySignal::Unknown { rp: other.clone(), id: "a1".into() },
+        PasskeySignal::Accepted { rp: other.clone(), user_id: "u1".into(), ids: vec![] },
+        PasskeySignal::Details { rp: other, user_id: "u1".into(), name: "x".into() },
+    ] {
+        assert!(!jar.apply_signal(&signal));
+    }
+    assert_eq!(jar, before);
+}
+
+#[test]
+fn merge_passkeys_adds_only_absent_ids() {
+    let mut jar = signal_jar();
+    let mut changed = test_passkey("a1", "a.test", "u1");
+    changed.name = "other".into();
+    jar.merge_passkeys(vec![changed, test_passkey("n1", "n.test", "u1")]);
+    assert_eq!(ids(&jar), ["a1", "a2", "b1", "c1", "n1"]);
+    assert_eq!(jar.passkeys[0].name, "alice", "the jar's own copy wins");
+}
