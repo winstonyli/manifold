@@ -93,7 +93,7 @@ impl App {
         if ask.uv == Uv::Discouraged || excluded {
             return self.passkey_finish(tab, id, choice, false);
         }
-        let (nonce, message) = (hello::next_nonce(), format!("Confirm it's you to {}", ask.rp));
+        let (nonce, message) = (hello::next_nonce(), format!("Confirm it's you to {}", host_label(&ask.rp)));
         let hwnd = self.page_input.native.owner_hwnd(self.headless);
         if let Some(front) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.asks.front_mut())
         {
@@ -160,7 +160,13 @@ impl App {
     /// new passkey, or signs in with a picked one. The ask is taken first, so nothing answers it twice.
     fn passkey_finish(&mut self, tab: NodeId, id: u32, choice: Choice, uv: bool) {
         let Some(ask) = self.take_passkey_ask(tab, id) else { return };
-        let answer = self.passkey_answer_for(tab, &ask, choice, uv);
+        // A navigation message and a Hello result can be handled back to back, before the sweep: the page that asked
+        // may no longer be the tab's.
+        let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.clone()).unwrap_or_default();
+        let answer = match passkey_origin_current(&url, &ask.origin) {
+            true => self.passkey_answer_for(tab, &ask, choice, uv),
+            false => Answer::Cancel,
+        };
         if let Some(t) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) {
             t.tab.answer_host(id, answer);
         }

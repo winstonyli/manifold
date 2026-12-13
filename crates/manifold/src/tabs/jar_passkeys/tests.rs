@@ -404,3 +404,15 @@ fn a_hello_result_with_a_stale_nonce_is_ignored() {
     app.passkey_verified(PasskeyVerified { nonce, ok: true });
     assert!(matches!(answers(&mut peer)[..], [(1, Answer::Passkey(_))]));
 }
+
+#[test]
+fn a_hello_result_after_a_navigation_but_before_the_sweep_cancels_unwritten() {
+    let (mut app, jar, tab, mut peer) = asked("pk-hello-nav-race", create_ask(b"u1", "alice", &[], Uv::Required));
+    app.passkey_chosen(tab, 1, SAVE);
+    let nonce = waiting_nonce(&app, tab);
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b.test/".into();
+    app.passkey_verified(PasskeyVerified { nonce, ok: true });
+    assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
+    assert!(passkeys(&app, jar).is_empty(), "nothing is signed or saved for the old origin");
+    assert_eq!(queued(&app, tab), 0);
+}
