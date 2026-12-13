@@ -15,6 +15,8 @@ pub(crate) enum UserEvent {
     ViewMessage,
     /// The foreground window changed (`native_host::install`'s hook): `note_foreground`.
     Foreground(crate::native_host::Foreground),
+    /// Windows Hello answered a passkey ask's prompt (`hello::verify`): `passkey_verified`.
+    Passkey(crate::hello::PasskeyVerified),
 }
 
 impl From<egui_winit::accesskit_winit::Event> for UserEvent {

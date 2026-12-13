@@ -468,6 +468,30 @@ impl Jar {
         self.passkeys.extend(from.into_iter().filter(|p| !have.contains(&p.id)));
     }
 
+    /// The passkeys an ask for `rp` may offer, in stored order: when `allow` is non-empty, the ones it names, hidden or
+    /// not (the site named them); otherwise the ones not hidden.
+    pub(crate) fn passkeys_for<'a>(&'a self, rp: &'a str, allow: &'a [String]) -> impl Iterator<Item = &'a Passkey> {
+        self.passkeys
+            .iter()
+            .filter(move |p| p.rp == rp && if allow.is_empty() { !p.hidden } else { allow.contains(&p.id) })
+    }
+
+    /// Whether the jar holds a passkey for `rp` with any of `ids`, hidden ones included.
+    pub(crate) fn holds_any(&self, rp: &str, ids: &[String]) -> bool {
+        self.passkeys.iter().any(|p| p.rp == rp && ids.contains(&p.id))
+    }
+
+    /// The passkey a save for `rp` and `user_id` would replace.
+    pub(crate) fn replaced_by(&self, rp: &str, user_id: &str) -> Option<&Passkey> {
+        self.passkeys.iter().find(|p| p.rp == rp && p.user_id == user_id)
+    }
+
+    /// Adds `p`, first removing the passkey with the same `rp` and `user_id`.
+    pub(crate) fn put_passkey(&mut self, p: Passkey) {
+        self.passkeys.retain(|q| !(q.rp == p.rp && q.user_id == p.user_id));
+        self.passkeys.push(p);
+    }
+
     /// Folds tab `tab`'s cookie dump into the jar and updates what the tab is believed to hold. Returns whether the
     /// jar changed. Only what the tab itself changed is applied, so the last change wins, not the last pull:
     /// - a pulled cookie equal to the tab's `baseline` entry (expiries within `EXPIRES_TOLERANCE`) is unchanged there

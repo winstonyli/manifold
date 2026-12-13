@@ -419,7 +419,7 @@ fn the_placeholder_characters_are_in_the_monospace_font() {
 /// rule (the line calls one of `RULE_MARKS`) or marked raw with `// name rule: <why>`, on the same line or as a
 /// comment on the line just above (`ruled`). A new file that reads `.name` must be added here, after deciding
 /// which rule its site gets.
-const ALLOWED: [&str; 23] = [
+const ALLOWED: [&str; 24] = [
     "card.rs",
     "card/group_body.rs",
     "card/jar_chip.rs",
@@ -438,6 +438,7 @@ const ALLOWED: [&str; 23] = [
     "node.rs",
     "node_menu.rs",
     "omnibar.rs",
+    "page_asks/passkey.rs",
     "search/sync.rs",
     "session_sync/edits.rs",
     "settings/page.rs",
@@ -457,8 +458,9 @@ const OTHER_NAMES: [&str; 8] = [
     "search/service.rs",
     "telemetry.rs",
 ];
-const RULE_MARKS: [&str; 8] = [
+const RULE_MARKS: [&str; 9] = [
     "display_name(",
+    "ask_name(",
     "clean_name(",
     "name_key(",
     ".display()",

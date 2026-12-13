@@ -4532,6 +4532,7 @@ dependencies = [
  "pollster 1.0.1",
  "raw-window-handle",
  "rfd",
+ "ring",
  "serde",
  "serde_json",
  "sha1 0.10.7",
@@ -4545,6 +4546,7 @@ dependencies = [
  "ureq",
  "wgpu",
  "windows",
+ "windows-future",
  "windows-sys 0.59.0",
  "winit",
 ]

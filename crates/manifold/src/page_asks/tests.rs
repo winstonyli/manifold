@@ -14,16 +14,16 @@ fn select() -> Ask {
 }
 
 /// The host raises ask `ask_id` on tab `id`, as its pipe would deliver it.
-fn raise(app: &mut App, id: NodeId, ask_id: u32, ask: Ask) {
+pub(crate) fn raise(app: &mut App, id: NodeId, ask_id: u32, ask: Ask) {
     app.handle_view_message(id, ViewToHost::Ask { id: ask_id, ask });
 }
 
-fn queued(app: &App, id: NodeId) -> usize {
+pub(crate) fn queued(app: &App, id: NodeId) -> usize {
     app.nodes.get(&id).and_then(|n| n.as_tab()).unwrap().tab.asks.len()
 }
 
 /// The answers the app sent so far, in order.
-fn answers(peer: &mut FakePeer) -> Vec<(u32, Answer)> {
+pub(crate) fn answers(peer: &mut FakePeer) -> Vec<(u32, Answer)> {
     peer.sent()
         .into_iter()
         .filter_map(|m| if let HostToView::Answer { id, answer } = m { Some((id, answer)) } else { None })
@@ -296,6 +296,28 @@ fn draw(app: &mut App, from: usize, n: usize, events: Vec<egui::Event>) {
         };
         let mut out = ctx.run_ui(raw, |ui| app.build_page_dialogs(ui));
         out.textures_delta.clear();
+    }
+}
+
+/// Draws the app's page asks one frame per entry of `frames`: its time in seconds and its input events. Pointer input
+/// is hit-tested against the last frame's widgets, so a click needs a frame drawn before it. Turns accesskit on once,
+/// and after each frame sets `app.debug.controls` from its tree as the event loop does, so a test reads button rects
+/// there (one frame late).
+pub(crate) fn draw_at(app: &mut App, frames: &[(f64, Vec<egui::Event>)]) {
+    let ctx = app.egui_ctx.clone();
+    ctx.enable_accesskit();
+    for (time, events) in frames {
+        let raw = egui::RawInput {
+            time: Some(*time),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0))),
+            events: events.clone(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| app.build_page_dialogs(ui));
+        out.textures_delta.clear();
+        if let Some(update) = &out.platform_output.accesskit_update {
+            app.debug.controls = crate::identity::controls_in(&ctx, update);
+        }
     }
 }
 

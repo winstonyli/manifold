@@ -92,6 +92,8 @@ postcard = { version = "1.1.3", default-features = false }
 # trait internally, this just exposes its types to this crate directly.
 raw-window-handle = "0.6"
 rfd = "0.15"
+# The passkey signer's ES256 keys and signatures (`webauthn.rs`); already in Cargo.lock through rustls.
+ring = "0.17.14"
 rustls = { version = "0.23.44", default-features = false }
 serde = "1.0.229" # crates/manifold had "1"; both resolve to the same locked version
 serde_json = { version = "1", features = ["raw_value"] }
@@ -119,6 +121,8 @@ webrender_api = "0.70.0"
 webview2-com = "0.39.1"
 wgpu = "30.0.1"
 windows = "0.62"
+# `IAsyncOperation` for Windows Hello (`hello.rs`); the version `windows` 0.62.2 already pulls.
+windows-future = "0.3"
 # Real dependency now (`composition.rs`'s `Vector2` for visual sizing), not
 # example-only -- pinned to match the version `windows` 0.62.2 itself
 # depends on (see that crate's own `[dependencies.windows-numerics]`), same

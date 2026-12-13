@@ -27,9 +27,9 @@ pub(crate) struct DialogOptions<'a> {
 }
 
 /// The widest a dialog is (a pane narrower than this, less `DIALOG_MARGIN`, makes it narrower).
-const DIALOG_WIDTH: f32 = 420.0;
+pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 /// Room left between a dialog and its bounds' edges.
-const DIALOG_MARGIN: f32 = 16.0;
+pub(crate) const DIALOG_MARGIN: f32 = 16.0;
 /// What a dialog needs besides its detail, at most: the frame, title, a text field, the buttons and the gaps.
 const DIALOG_CHROME: f32 = 190.0;
 

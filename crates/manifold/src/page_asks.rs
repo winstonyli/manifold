@@ -7,15 +7,15 @@ use crate::process_manager::AskOrigin;
 use crate::store::model::NodeId;
 use manifold_view_protocol::{Answer, Ask, DialogKind};
 
+pub(crate) mod passkey;
+
 impl App {
     /// Whether `id`'s front ask is shown: the tab has one and is the focused view tab, or the split pane's tab in Tab
     /// view with no transition running (either one also needs its view shown: a minimized window hides every tab).
     /// Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the page stays blocked.
     pub(crate) fn tab_shows_ask(&self, id: NodeId) -> bool {
-        let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else { return false };
-        let in_tab_view = self.showing_tab_view() && self.transition.is_none();
-        let split = self.split_tab == Some(id) && in_tab_view && tab.tab.shown();
-        !tab.tab.asks.is_empty() && (self.focused_view_tab() == Some(id) || split)
+        let has_ask = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| !t.tab.asks.is_empty());
+        has_ask && self.tab_in_front(id)
     }
 
     /// The tabs whose front ask is shown, the focused tab first, then the split pane's: the one rule for what draws
@@ -54,6 +54,10 @@ impl App {
         for (i, &id) in shown.iter().enumerate() {
             let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
+            if tab.tab.asks.front().is_some_and(|a| matches!(a.ask, Ask::Passkey(_))) {
+                self.build_passkey_ask(ui, id, pane, i == 0);
+                continue;
+            }
             let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &a.page)) else {
                 self.build_page_list(ui, id, pane, i == 0);
                 continue;
@@ -112,7 +116,8 @@ impl App {
         }
     }
 
-    /// Ends every `Select` that cannot be shown, with `Answer::Cancel`: one anywhere but the front of a shown tab
+    /// Ends every `Select` that cannot be shown, and every passkey ask whose tab has moved to another origin, with
+    /// `Answer::Cancel`: one anywhere but the front of a shown tab
     /// (it never waits: its rect would be stale), one with another ask queued behind it (the page has moved on), and
     /// one whose tab stopped being shown. Runs each frame after the engines' messages are applied.
     pub(crate) fn sweep_page_asks(&mut self) {
@@ -125,11 +130,15 @@ impl App {
         for id in asking {
             let shown = self.tab_shows_ask(id);
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
+            let url = &tab.url;
             let mut i = 0;
             while i < tab.tab.asks.len() {
                 let is_select = matches!(tab.tab.asks[i].ask, Ask::Select { .. });
                 let alone_in_front = i == 0 && tab.tab.asks.len() == 1 && shown;
-                if is_select && !alone_in_front {
+                // A passkey ask belongs to the origin that raised it: once the tab's page is of another, it is gone.
+                let moved =
+                    matches!(&tab.tab.asks[i].ask, Ask::Passkey(a) if !passkey::passkey_origin_current(url, &a.origin));
+                if (is_select && !alone_in_front) || moved {
                     tab.tab.answer_at(i, Answer::Cancel);
                 } else {
                     i += 1;
@@ -176,4 +185,4 @@ pub(crate) fn page_dialog_labels(ask: &Ask, url: &str) -> Option<DialogLabels> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

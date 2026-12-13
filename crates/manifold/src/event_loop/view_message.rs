@@ -174,6 +174,9 @@ impl App {
                     tab.tab.cursor = cursor;
                 }
             }
+            ViewToHost::Ask { id, ask: manifold_view_protocol::Ask::Passkey(ask) } => {
+                self.passkey_arrived(tab_id, id, ask)
+            }
             ViewToHost::Ask { id, ask } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
                     tab.tab.receive_ask(id, ask, &tab.url);
