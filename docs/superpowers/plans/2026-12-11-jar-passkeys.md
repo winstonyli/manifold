@@ -1,5 +1,5 @@
 ---
-status: draft
+status: active
 ---
 
 # Jar passkeys Implementation Plan

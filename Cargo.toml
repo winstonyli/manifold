@@ -25,6 +25,8 @@ manifold-hosts = { path = "crates/manifold-hosts" } # std only; only manifold an
 manifold-pages = { path = "crates/manifold-pages" }
 manifold-view-protocol = { path = "crates/manifold-view-protocol" } # path only: nothing is published, so no version to bump
 
+# Strict base64url for passkey fields (`passkey.rs`); already compiled into manifold through ureq.
+base64 = "0.23.1"
 bzip2 = "0.6.1"
 # `build-util` and `resources` are enabled by crates/manifold-view-cef.
 cef = { version = "152.1.0", default-features = false }
@@ -82,6 +84,8 @@ pdfium-render = "=0.8.37"
 # bundled runtimes require.
 pdfium-auto = "0.3"
 pollster = "1.0.1"
+# The public suffix list: which rp ids a passkey may name (`passkey::rp_allowed`).
+psl = "2"
 postcard = { version = "1.1.3", default-features = false }
 # For pulling the window's raw HWND to force a dark native titlebar (see
 # `apply_dark_titlebar` in main.rs) -- winit 0.30 already implements this

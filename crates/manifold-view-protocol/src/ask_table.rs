@@ -1,6 +1,7 @@
 //! The table every engine host shares to hold its pending page asks (`Ask`) until the app answers or the page goes.
 
 use crate::messages::{Answer, Ask, DialogKind, ViewToHost};
+use crate::passkey::PostLimit;
 
 const MESSAGE_CAP: usize = 10_000;
 pub(crate) const ITEMS_CAP: usize = 10_000;
@@ -12,11 +13,13 @@ pub struct AskTable<H> {
     next_id: u32,
     entries: Vec<(u32, Ask, H)>,
     outbox: Vec<ViewToHost>,
+    /// The host's passkey post buckets, charged by `route_passkey`.
+    pub(crate) post_limit: PostLimit,
 }
 
 impl<H> Default for AskTable<H> {
     fn default() -> Self {
-        Self { next_id: 1, entries: Vec::new(), outbox: Vec::new() }
+        Self { next_id: 1, entries: Vec::new(), outbox: Vec::new(), post_limit: PostLimit::default() }
     }
 }
 
@@ -44,6 +47,8 @@ impl<H> AskTable<H> {
                     *selected = None;
                 }
             }
+            // The routing bounds `name` at `LABEL_CAP`; cutting a challenge or an id would break a signature.
+            Ask::Passkey(_) => {}
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -80,6 +85,11 @@ impl<H> AskTable<H> {
                 (handle, ask.default_answer())
             })
             .collect()
+    }
+
+    /// Queues `msg` for the host to send, after the messages already queued (a passkey signal, which holds no entry).
+    pub fn queue(&mut self, msg: ViewToHost) {
+        self.outbox.push(msg);
     }
 
     /// The queued messages, in order. Lets a host end its `RefCell` borrow before it sends.

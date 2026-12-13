@@ -11,6 +11,7 @@ pub mod messages;
 pub mod nav_label;
 pub mod nav_state;
 pub mod page_cursor;
+pub mod passkey;
 pub mod render;
 mod stamp;
 pub mod transport;
@@ -31,6 +32,12 @@ pub use messages::{
     PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
 };
 pub use page_cursor::PageCursor;
+pub use passkey::{
+    b64u, block_fatal, block_reply, no_passkey_script, passkey_answer_script, passkey_post, posting_origin,
+    route_passkey, rp_allowed, top_origin, unb64u, Blocker, PasskeyAsk, PasskeyHandle, PasskeyOp, PasskeyPost,
+    PasskeySignal, PostLimit, Uv, BLOCKER, BLOCK_IDS, CHALLENGE_MAX, ID_MAX, LIST_MAX, NO_PASSKEY_SCRIPT_ENV,
+    PASSKEY_SCRIPT, POST_CAP, PULL_ID_BASE, USER_ID_MAX,
+};
 pub use stamp::host_protocol;
 pub use transport::{LocalTransport, RemoteTransport};
 
@@ -57,7 +64,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 17: `Seed` (a JSON `SeedBody` with `replace`), `Pull { last }`, `Pulled { last, json }`, `Seeded`.
 /// 18: `Pulled` carries a `PulledBody` (cookies and the top frame's storage), `Seed` an optional `storage`;
 ///     `OpenBrowser` on a CEF host's control link.
-pub const PROTOCOL_VERSION: u32 = 18;
+/// 19: `Ask::Passkey`, `Answer::Passkey`, `ViewToHost::PasskeySignal` (passkeys on the jar).
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

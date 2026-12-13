@@ -1,4 +1,5 @@
 use crate::page_cursor::PageCursor;
+use crate::passkey::{PasskeyAsk, PasskeySignal};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -699,7 +700,7 @@ pub struct Rect {
     pub h: f64,
 }
 
-/// What an engine wants the user to answer: a script dialog, or a `<select>` list the app draws.
+/// What an engine wants the user to answer: a script dialog, a `<select>` list the app draws, or a passkey call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
     /// `origin` is the address (an origin, or a url on it) of the document that called the dialog, which a frame's is
@@ -708,6 +709,9 @@ pub enum Ask {
     Dialog { message: String, kind: DialogKind, origin: Option<String> },
     /// `rect` is the element's; `items` one flat list in page order; `selected` indexes `items`.
     Select { rect: Rect, items: Vec<SelectItem>, selected: Option<u32> },
+    /// A page's `navigator.credentials.create` or `get`, raised by `route_passkey` from the wrapper's post. Admits
+    /// `Answer::Passkey` and `Cancel`.
+    Passkey(PasskeyAsk),
 }
 
 /// Which script dialog a `Ask::Dialog` is.
@@ -732,7 +736,8 @@ pub struct SelectItem {
 }
 
 /// The answer to an `Ask` (`HostToView::Answer`): `Alert` takes `Ok`; `Confirm` `Ok`/`Cancel`; `Prompt`
-/// `Text`/`Cancel`; `Leave` `Ok` (leave) or `Cancel` (stay); `Select` `Pick`/`Cancel` (unchanged).
+/// `Text`/`Cancel`; `Leave` `Ok` (leave) or `Cancel` (stay); `Select` `Pick`/`Cancel` (unchanged); `Passkey`
+/// `Passkey`/`Cancel`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     Ok,
@@ -740,6 +745,8 @@ pub enum Answer {
     Text(String),
     /// An index into the `Select`'s `items`.
     Pick(u32),
+    /// A passkey ask's reply: the JSON the wrapper settles the page's call with (`passkey_answer_script`).
+    Passkey(String),
 }
 
 impl Ask {
@@ -759,6 +766,7 @@ impl Ask {
             (Ask::Dialog { kind: DialogKind::Confirm | DialogKind::Leave, .. }, Answer::Ok | Answer::Cancel) => true,
             (Ask::Dialog { kind: DialogKind::Prompt { .. }, .. }, Answer::Text(_) | Answer::Cancel) => true,
             (Ask::Select { .. }, Answer::Cancel) => true,
+            (Ask::Passkey(_), Answer::Passkey(_) | Answer::Cancel) => true,
             (Ask::Select { items, .. }, Answer::Pick(i)) => {
                 items.get(*i as usize).is_some_and(|item| item.enabled && !item.group)
             }
@@ -1042,6 +1050,8 @@ pub enum ViewToHost {
     /// The wait for `HostToView::Seed` ended, however it ended: applied, timed out or failed. A tab waiting for
     /// this host's profile to be seeded may start once it arrives.
     Seeded,
+    /// A `signal*` call a page made (`route_passkey` queues it); the app updates the jar's passkeys by it.
+    PasskeySignal(PasskeySignal),
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

@@ -1,5 +1,6 @@
 use super::*;
 use crate::channel::MessageChannel;
+use crate::passkey::{PasskeyOp, Uv};
 use std::io::Cursor;
 
 /// Sends `msg` through the real postcard framing and reads it back.
@@ -390,6 +391,44 @@ mod ask_tests {
         }
     }
 
+    fn passkey(op: PasskeyOp) -> Ask {
+        Ask::Passkey(PasskeyAsk {
+            origin: "https://a.test".into(),
+            rp: "a.test".into(),
+            challenge: "AQID".into(),
+            uv: Uv::Preferred,
+            op,
+        })
+    }
+
+    #[test]
+    fn passkey_asks_admit_their_answers() {
+        let create = PasskeyOp::Create { user_id: "AQ".into(), name: "n".into(), exclude: vec![], cred_props: false };
+        for ask in [passkey(create), passkey(PasskeyOp::Get { allow: vec!["Ag".into()] })] {
+            assert!(ask.admits(&Answer::Passkey("{}".into())));
+            assert!(ask.admits(&Answer::Cancel));
+            for other in [Answer::Ok, Answer::Text("t".into()), Answer::Pick(0)] {
+                assert!(!ask.admits(&other), "{other:?}");
+            }
+            assert_eq!(ask.default_answer(), Answer::Cancel);
+            match round_trip(&ViewToHost::Ask { id: 2, ask: ask.clone() }) {
+                ViewToHost::Ask { id: 2, ask: back } => assert_eq!(back, ask),
+                other => panic!("{other:?}"),
+            }
+        }
+        // No other ask takes a passkey reply.
+        assert!(!dialog(DialogKind::Prompt { default: String::new() }).admits(&Answer::Passkey("{}".into())));
+        assert!(!select().admits(&Answer::Passkey("{}".into())));
+        match round_trip(&HostToView::Answer { id: 5, answer: Answer::Passkey("{\"credential\":{}}".into()) }) {
+            HostToView::Answer { id: 5, answer: Answer::Passkey(json) } => assert_eq!(json, "{\"credential\":{}}"),
+            other => panic!("{other:?}"),
+        }
+        let signal = PasskeySignal::Accepted { rp: "a.test".into(), user_id: "AQ".into(), ids: vec!["Ag".into()] };
+        match round_trip(&ViewToHost::PasskeySignal(signal.clone())) {
+            ViewToHost::PasskeySignal(back) => assert_eq!(back, signal),
+            other => panic!("{other:?}"),
+        }
+    }
     #[test]
     fn an_ask_admits_only_its_own_answers() {
         let text = || Answer::Text("t".into());
@@ -431,11 +470,11 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 18;
+    const RECORDED_FOR_VERSION: u32 = 19;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x5595_6570_834b_4e5a;
+    const RECORDED_FINGERPRINT: u64 = 0x20cb_438f_818c_b1cb;
     const HOST_TO_VIEW_VARIANTS: usize = 25;
-    const VIEW_TO_HOST_VARIANTS: usize = 23;
+    const VIEW_TO_HOST_VARIANTS: usize = 24;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -498,6 +537,7 @@ mod wire_shape_tests {
             ViewToHost::Window { .. } => 20,
             ViewToHost::AppKey { .. } => 21,
             ViewToHost::Seeded => 22,
+            ViewToHost::PasskeySignal(_) => 23,
         }
     }
 
@@ -660,6 +700,7 @@ mod wire_shape_tests {
             ViewToHost::Window { hwnd: 0x1_0000_0042 },
             ViewToHost::AppKey { key: KeyCode::F12, modifiers: modifiers::CONTROL, pressed: true, repeat: false },
             ViewToHost::Seeded,
+            ViewToHost::PasskeySignal(PasskeySignal::Unknown { rp: "example.com".into(), id: "AQID".into() }),
         ]
     }
 
@@ -733,8 +774,43 @@ mod wire_shape_tests {
             id: 1,
             ask: Ask::Dialog { message: "m".into(), kind, origin: Some("https://a.test".into()) },
         })));
-        let answers = [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(2)];
+        let answers =
+            [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(2), Answer::Passkey("{}".into())];
         bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
+        // Every `PasskeyOp` and `Uv`, as `Ask::Passkey` carries them, and the other `PasskeySignal`s.
+        let passkey = |uv, op| ViewToHost::Ask {
+            id: 1,
+            ask: Ask::Passkey(PasskeyAsk {
+                origin: "https://a.test".into(),
+                rp: "a.test".into(),
+                challenge: "AQID".into(),
+                uv,
+                op,
+            }),
+        };
+        let create = || PasskeyOp::Create {
+            user_id: "AQ".into(),
+            name: "n".into(),
+            exclude: vec!["Ag".into()],
+            cred_props: true,
+        };
+        bytes.extend(frames(&[
+            passkey(Uv::Required, create()),
+            passkey(Uv::Preferred, PasskeyOp::Get { allow: vec!["Aw".into()] }),
+            passkey(Uv::Discouraged, create()),
+        ]));
+        bytes.extend(frames(&[
+            ViewToHost::PasskeySignal(PasskeySignal::Accepted {
+                rp: "a.test".into(),
+                user_id: "AQ".into(),
+                ids: vec!["Ag".into()],
+            }),
+            ViewToHost::PasskeySignal(PasskeySignal::Details {
+                rp: "a.test".into(),
+                user_id: "AQ".into(),
+                name: "n".into(),
+            }),
+        ]));
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).
         bytes.extend(frames(&[HostToView::QueryPageState { leave_guard: false }]));
         // `Pull`'s and `Pulled`'s other flag values.

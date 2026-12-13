@@ -26,6 +26,9 @@ pub struct NavState {
     pub label: NavLabel,
     /// At least one part changed since the main loop last sent the state.
     pub dirty: bool,
+    /// While `Some(url)`, `take_message` reports `url`, loading, and nothing else, whatever the engine's handlers
+    /// wrote to the fields (CEF's start-up wait for its blocker, `hold`/`release`).
+    pub holding: Option<String>,
 }
 
 impl NavState {
@@ -38,11 +41,32 @@ impl NavState {
         Self { url, label: NavLabel::created_by_host(Instant::now()), loading: true, dirty, ..Self::default() }
     }
 
+    /// Reports `url` as loading, and only that, until `release`.
+    pub fn hold(&mut self, url: String) {
+        self.holding = Some(url);
+    }
+
+    /// Ends a hold: the state becomes a browser just created at `url` (`new(url, true)`, which also resets the label;
+    /// the caller then marks it host-started), and whatever the handlers wrote meanwhile is discarded.
+    pub fn release(&mut self, url: String) {
+        *self = NavState::new(url, true);
+    }
+
     /// If dirty: clears it and returns the message, then applies the label's reset (a finished navigation's label is
     /// sent with its load's end and cleared after, so a later change nothing started isn't labelled).
     pub fn take_message(&mut self) -> Option<ViewToHost> {
         if !std::mem::take(&mut self.dirty) {
             return None;
+        }
+        if let Some(url) = &self.holding {
+            return Some(ViewToHost::NavigationStateChanged {
+                url: url.clone(),
+                title: String::new(),
+                can_go_back: false,
+                can_go_forward: false,
+                loading: true,
+                user_started: None,
+            });
         }
         let message = ViewToHost::NavigationStateChanged {
             url: self.url.clone(),
@@ -162,6 +186,29 @@ mod tests {
         assert!(
             matches!(&s.answer_get_state().collect::<Vec<_>>()[..], [ViewToHost::StateSnapshot]),
             "nothing pending"
+        );
+    }
+
+    #[test]
+    fn a_held_nav_state_reports_only_its_url_until_released() {
+        let mut s = NavState::new(String::from("https://a.test/"), true);
+        s.hold(String::from("https://a.test/"));
+        // What a handler writes while the host waits.
+        s.url = String::from("about:blank");
+        s.title = String::from("t");
+        s.loading = false;
+        s.can_go_back = true;
+        s.dirty = true;
+        let held = (String::from("https://a.test/"), String::new(), false, false, true, None);
+        assert_eq!(fields(s.take_message().unwrap()), held);
+        s.dirty = true;
+        assert_eq!(fields(s.take_message().unwrap()), held, "still held");
+        s.release(String::from("https://b.test/"));
+        assert!(s.holding.is_none() && s.dirty && s.label.host_started.is_some());
+        assert_eq!(
+            fields(s.take_message().unwrap()),
+            (String::from("https://b.test/"), String::new(), false, false, true, None),
+            "the handlers' writes are gone"
         );
     }
 
