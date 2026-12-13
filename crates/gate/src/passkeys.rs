@@ -263,20 +263,20 @@ impl Drive<'_> {
 
     /// Navigates the top page to `to` and waits until the new page runs cases.
     fn go(&mut self, to: &str) -> io::Result<Value> {
-        let before = self.page.hits("/");
+        let before = self.page.loads();
         self.page.push("go", json!({"to": to}));
-        poll("the new page to load", STEP_TIMEOUT, || self.page.hits("/") > before)?;
+        poll("the new page to load", STEP_TIMEOUT, || self.page.loads() > before)?;
         self.plain("ping", json!({}))
     }
 
     /// Types `to` into the address bar, as a user does, and waits until the new page runs cases. A page's own
     /// navigation soon after it loads replaces its trail entry (a redirect), so only a typed one gives Back a page.
     fn go_typed(&mut self, to: &str) -> io::Result<Value> {
-        let before = self.page.hits("/");
+        let before = self.page.loads();
         self.inst.send(&format!("ADDRESSBAR {to}"))?;
         self.inst.send("WAITIDLE")?;
         self.inst.send("ENTER")?;
-        poll("the new page to load", STEP_TIMEOUT, || self.page.hits("/") > before)?;
+        poll("the new page to load", STEP_TIMEOUT, || self.page.loads() > before)?;
         self.plain("ping", json!({}))
     }
 
@@ -486,25 +486,33 @@ impl Drive<'_> {
     }
 
     /// A sandboxed top document (`Content-Security-Policy: sandbox allow-scripts`) runs `case`, then returns to the
-    /// top page: its report, with `no_ask` read while it was up and the new brokers.
+    /// top page. Returns its report, whether an ask showed at any poll while the case was in flight (the case sets no
+    /// timeout, so a raised ask stays up until the page's own 20 s watchdog), and the new brokers.
     fn sandboxed(&mut self, case: &str, query: &str) -> io::Result<(Value, bool, Vec<Proc>)> {
         let watch = Watch::start(&self.baseline);
-        let (id, before) = (self.page.fresh_id(), self.page.hits("/"));
+        let (id, before) = (self.page.fresh_id(), self.page.loads());
         let url = self.page.url(RP, &format!("/sandboxed?case={case}&id={id}{query}"));
         self.inst.send(&format!("ADDRESSBAR {url}"))?;
         self.inst.send("WAITIDLE")?;
         self.inst.send("ENTER")?;
+        let (page, mut asked) = (self.page, false);
+        let inst = &mut self.inst;
+        let waited = poll("the sandboxed document's report", REPORT, || {
+            if let Ok(s) = inst.export_state("pk-sandbox") {
+                if kind_of(&s) == "passkey" && !asked {
+                    println!("passkeys: an ask showed for the sandboxed document: {:?}", s.page_ask());
+                    asked = true;
+                }
+            }
+            page.report(&id).is_some()
+        });
         let report = self.done(&id);
-        println!(
-            "passkeys {}: sandboxed {case}: {} request(s) for the document, report {report:?}",
-            self.view,
-            self.page.hits("/sandboxed")
-        );
-        let none = self.no_ask();
+        println!("passkeys {}: sandboxed {case}: report {report:?}", self.view);
         let found = watch.finish();
-        poll("the top page to come back", STEP_TIMEOUT, || self.page.hits("/") > before)?;
+        poll("the top page to come back", STEP_TIMEOUT, || self.page.loads() > before)?;
         self.plain("ping", json!({}))?;
-        Ok((report?, none?, found))
+        waited?;
+        Ok((report?, asked, found))
     }
 
     /// Step 3: what a page may not do. The native calls are `native`'s, on a second launch.
@@ -549,9 +557,9 @@ impl Drive<'_> {
         check(&self.label("and raised no ask"), self.no_ask()?);
 
         // The same-site hop in the tick after a get: the ask must not outlive the page that raised it.
-        let before = self.page.hits("/");
+        let before = self.page.loads();
         self.page.push("hop", json!({"rp": RP, "to": self.page.url("y.a.localhost", "/")}));
-        poll("the hop to y.a.localhost", STEP_TIMEOUT, || self.page.hits("/") > before)?;
+        poll("the hop to y.a.localhost", STEP_TIMEOUT, || self.page.loads() > before)?;
         let r = self.plain("ping", json!({}))?;
         check(
             &self.label(&format!("the page is on y.a.localhost (got {r})")),
@@ -560,13 +568,15 @@ impl Drive<'_> {
         check(&self.label("no ask names y.a.localhost after a get and a same-site hop"), self.no_ask()?);
         self.clean()?;
 
-        let (r, none, found) = self.sandboxed("create", &format!("&rp={RP}&timeout=3000"))?;
+        let (r, asked, found) = self.sandboxed("create", &format!("&rp={RP}"))?;
         println!("passkeys {}: the sandboxed document has navigator.credentials {:?}", self.view, r["typeof"]);
         check(
-            &self.label(&format!("a create from a sandboxed top document rejects or throws (got {r})")),
-            r["err"].is_string(),
+            &self.label(&format!(
+                "a create from a sandboxed top document is refused NotAllowedError, SecurityError or TypeError (got {r})"
+            )),
+            matches!(r["err"].as_str(), Some("NotAllowedError" | "SecurityError" | "TypeError")),
         );
-        check(&self.label("and raised no ask"), none);
+        check(&self.label("and no ask showed while it was in flight"), !asked);
         check(&self.label(&format!("and no new CredentialUIBroker.exe ({})", describe(&found))), found.is_empty());
 
         if self.wrapper_only() {
@@ -578,9 +588,9 @@ impl Drive<'_> {
                 self.view, r["ok"]["channel"]
             );
             check(&self.label("a direct passkey post from the top document raises no ask"), self.no_ask()?);
-            let (r, none, _) = self.sandboxed("forgepost", &format!("&rp={RP}&cred={}", cred.id))?;
+            let (r, asked, _) = self.sandboxed("forgepost", &format!("&rp={RP}&cred={}", cred.id))?;
             println!("passkeys {}: direct post from the sandboxed document: {:?}", self.view, r["ok"]);
-            check(&self.label("and neither does one from a sandboxed document"), none);
+            check(&self.label("and neither does one from a sandboxed document"), !asked);
             check(&self.label("and the jar's passkeys are the same"), self.peek()? == before);
         }
         self.clean()?;
@@ -588,19 +598,29 @@ impl Drive<'_> {
     }
 
     /// A page that replaced the built-ins the wrapper might lean on, ran a create, and posted lines built from what it
-    /// captured through what it captured: no ask, no jar change.
+    /// captured through what it captured: no ask, no jar change. The create's own ask is the only one allowed, and
+    /// only before the page reports (`<id>.s1`) that the create ended; any ask after that is a forged line's.
+    /// Expected per engine: the wrapper engines (WebView2, and CEF once its wrapper installs) end the create
+    /// NotAllowedError after the stage's Escape and the forge posts at least one line (`tried > 0`: WebView2 has
+    /// `chrome.webview` and the functions the hooks captured).
     fn hostile(&mut self, cred: &Cred) -> io::Result<()> {
         let items_before = self.peek()?;
         let jar_before = self.jar_bytes();
         self.inst.send(&format!("MOUSEMOVE {:.0} {:.0}", OFF_DIALOG.0, OFF_DIALOG.1))?;
         let id = self.page.push("forge", json!({"rp": RP, "cred": cred.id}));
-        // The create may reach its ask or fail closed under the hooks; either is fine, so answer an ask if one comes.
+        let ended = format!("{id}.s1");
+        let (mut own, mut late) = (0, 0);
         let deadline = Instant::now() + REPORT;
-        let mut asks = 0;
         while self.page.report(&id).is_none() && Instant::now() < deadline {
+            // Read the cut first: an ask exported after the create ended cannot be the create's.
+            let create_ended = self.page.report(&ended).is_some();
             let s = self.inst.export_state("pk-forge")?;
             if kind_of(&s) == "passkey" {
-                asks += 1;
+                if create_ended {
+                    late += 1;
+                } else {
+                    own += 1;
+                }
                 self.escape()?;
             }
             sleep(Duration::from_millis(200));
@@ -613,14 +633,19 @@ impl Drive<'_> {
             );
         }
         let r = self.done(&id)?;
-        println!("passkeys {}: hostile built-ins: {r}", self.view);
+        println!("passkeys {}: hostile built-ins: {r} ({own} ask(s) before the create ended, {late} after)", self.view);
+        let ok = &r["ok"];
         check(
-            &self.label(&format!(
-                "its create ended in an error ({asks} ask(s) answered) and it forged its lines (got {r})"
-            )),
-            r["ok"]["created"].as_str().is_some_and(|c| c != "resolved") && r["ok"]["tried"].is_number() && asks <= 1,
+            &self.label(&format!("its create ended NotAllowedError after {own} ask(s) of its own (got {r})")),
+            ok["created"] == "NotAllowedError" && own <= 1,
         );
-        check(&self.label("no ask came of a line built from what it captured"), self.no_ask()?);
+        let tried = ok["tried"].as_u64().unwrap_or(0);
+        check(
+            &self.label(&format!("and the forge really posted lines ({tried} tries, channels {})", ok["channels"])),
+            tried > 0,
+        );
+        check(&self.label(&format!("no ask came after the create ended ({late} seen)")), late == 0);
+        check(&self.label("no ask is showing now"), self.no_ask()?);
         check(&self.label("and the jar offers the same passkeys"), self.peek()? == items_before);
         check(&self.label("and the jar file is unchanged"), self.jar_bytes() == jar_before);
         Ok(())
@@ -667,14 +692,14 @@ impl Drive<'_> {
 
         // The page goes to another origin while its ask shows.
         let (id, _) = self.ask("get", get.clone())?;
-        let before = self.page.hits("/");
+        let before = self.page.loads();
         self.page.push("go", json!({"to": self.page.url("x.a.localhost", "/")}));
         let s = cleared(&mut self.inst, "pk-moved")?;
         check(
             &self.label(&format!("a navigation to x.a.localhost clears the ask (got {:?})", s.page_ask())),
             s.page_ask().is_none(),
         );
-        poll("x.a.localhost to load", STEP_TIMEOUT, || self.page.hits("/") > before)?;
+        poll("x.a.localhost to load", STEP_TIMEOUT, || self.page.loads() > before)?;
         self.plain("ping", json!({}))?;
         check(
             &self.label("and the old ask's answer reaches no one: the old get never reported"),
@@ -840,11 +865,11 @@ impl Drive<'_> {
         let cred = Cred { id: r["ok"]["id"].as_str().unwrap_or_default().to_owned(), key: r["ok"]["key"].clone() };
         self.clean()?;
         quit(&mut self.inst, &format!("passkeys {} before the restart", self.view));
-        let before = self.page.hits("/");
+        let before = self.page.loads();
         self.inst =
             Instance::launch(self.exe, &self.profile, self.work, &format!("passkeys-restart-{}.log", self.view))?;
         let page = self.page;
-        bring_up(&mut self.inst, || page.hits("/") > before)?;
+        bring_up(&mut self.inst, || page.loads() > before)?;
         let args = json!({"rp": RP, "key": cred.key, "credId": cred.id});
         let r = self.asked(
             "a get after the restart",
@@ -862,10 +887,10 @@ impl Drive<'_> {
         }
         if self.view == "cef" {
             let tab = self.inst.export_state("pk-tab")?.focused_id().to_owned();
-            let before = self.page.hits("/");
+            let before = self.page.loads();
             self.inst.send(&format!("SWAPTO {tab} webview2"))?;
             self.inst.send("WAITTABS")?;
-            poll("the page to load in WebView2", STEP_TIMEOUT, || self.page.hits("/") > before)?;
+            poll("the page to load in WebView2", STEP_TIMEOUT, || self.page.loads() > before)?;
             self.plain("ping", json!({}))?;
             let r = self.asked(
                 "a get after the swap to WebView2",
@@ -974,7 +999,7 @@ fn launch<'a>(
 ) -> io::Result<Drive<'a>> {
     let tabs = [(page.url(RP, "/"), None)];
     let (mut inst, profile) = launch_seeded(exe, work, view, name, &tabs, &[default_jar_node()], envs)?;
-    bring_up(&mut inst, || page.hits("/") > 0)?;
+    bring_up(&mut inst, || page.loads() > 0)?;
     let id = default_jar_id(exe, &profile.join("session.mnf"))?;
     let jar = profile.join("jars").join(format!("{id}.json"));
     Ok(Drive { exe, work, view, page, baseline: brokers(), inst, profile, jar, cred: None })

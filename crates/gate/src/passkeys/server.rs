@@ -22,8 +22,8 @@ const PAGE: &str = include_str!("../passkeys_page.html");
 struct Shared {
     jobs: Mutex<VecDeque<String>>,
     reports: Mutex<Vec<(String, Value)>>,
-    /// Every request path (query cut off), in order.
-    hits: Mutex<Vec<String>>,
+    /// The nonce of each top document that said hello, in order. Only the last one is handed cases.
+    loads: Mutex<Vec<String>>,
 }
 
 pub(super) struct Page {
@@ -43,7 +43,6 @@ impl Page {
         let server = http::Server::start(Arc::new(move |line: &str| {
             let target = line.split(' ').nth(1).unwrap_or("");
             let path = target.split_once('?').map_or(target, |(p, _)| p);
-            lock(&seen.hits).push(path.to_owned());
             let html = |extra: &[(&str, &str)]| {
                 let mut headers = vec![("Cache-Control", "no-store")];
                 headers.extend_from_slice(extra);
@@ -52,8 +51,16 @@ impl Page {
             match path {
                 "/" | "/frame" => html(&[]),
                 "/sandboxed" => html(&[("Content-Security-Policy", "sandbox allow-scripts")]),
+                "/hello" => {
+                    let n = query_param(url_query(target), "n", true).unwrap_or_default();
+                    lock(&seen.loads).push(n);
+                    response("204 No Content", &[("Cache-Control", "no-store")], "text/plain", b"")
+                }
                 "/next" => {
-                    let job = lock(&seen.jobs).pop_front().unwrap_or_default();
+                    // Cases go only to the newest top document: one that is on its way out takes none.
+                    let n = query_param(url_query(target), "n", true).unwrap_or_default();
+                    let newest = lock(&seen.loads).last().is_some_and(|last| *last == n);
+                    let job = if newest { lock(&seen.jobs).pop_front().unwrap_or_default() } else { String::new() };
                     response("200 OK", &[("Cache-Control", "no-store")], "application/json", job.as_bytes())
                 }
                 "/m" => {
@@ -108,8 +115,39 @@ impl Page {
         Ok(self.report(id).unwrap_or(Value::Null))
     }
 
-    /// How many requests the server has answered for `path`.
-    pub(super) fn hits(&self, path: &str) -> usize {
-        lock(&self.shared.hits).iter().filter(|p| *p == path).count()
+    /// How many top documents have said hello: a new one has loaded, run its script and is taking cases.
+    pub(super) fn loads(&self) -> usize {
+        lock(&self.shared.loads).len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    use super::*;
+
+    fn get(page: &Page, path: &str) -> String {
+        let mut c = TcpStream::connect(("127.0.0.1", page.server.port())).unwrap();
+        c.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+        let mut got = String::new();
+        c.read_to_string(&mut got).unwrap();
+        got
+    }
+
+    /// A case goes only to the newest top document that said hello: a page on its way out takes none, and `loads`
+    /// counts the hellos the stage waits on.
+    #[test]
+    fn a_case_goes_to_the_newest_document_only() {
+        let page = Page::start().unwrap();
+        assert_eq!(page.loads(), 0);
+        get(&page, "/hello?n=old");
+        let id = format!("\"id\":\"{}\"", page.push("ping", serde_json::json!({})));
+        get(&page, "/hello?n=new");
+        assert_eq!(page.loads(), 2);
+        assert!(!get(&page, "/next?n=old").contains(&id), "the old document took the case");
+        assert!(get(&page, "/next?n=new").contains(&id), "the new document did not get the case");
+        assert!(!get(&page, "/next?n=new").contains(&id), "a case was handed out twice");
     }
 }

@@ -236,9 +236,12 @@ async function run(job) {
 
 const q = new URLSearchParams(location.search);
 if (location.pathname === '/') {
+  // Each top document names itself (a nonce): the server hands cases only to the newest, and the stage waits for its hello.
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
   (async () => {
+    await fetch('/hello?n=' + nonce, { cache: 'no-store' });
     for (;;) {
-      try { const t = await (await fetch('/next', { cache: 'no-store' })).text(); if (t) run(JSON.parse(t)); } catch (e) { /* the server is gone */ }
+      try { const t = await (await fetch('/next?n=' + nonce, { cache: 'no-store' })).text(); if (t) run(JSON.parse(t)); } catch (e) { /* the server is gone */ }
       await wait(100);
     }
   })();
@@ -246,8 +249,8 @@ if (location.pathname === '/') {
   // A framed or sandboxed document: one case from the URL, reported; a sandboxed one then goes back to the top page.
   const a = Object.fromEntries(q.entries()), id = a.id;
   (async () => {
-    const t0 = performance.now(), r = { typeof: typeof navigator.credentials, origin: location.origin, early: S.early, wrapper: typeof window.__mfPasskeyAnswer };
-    setTimeout(() => { if (!r.done) rep(id, { ...r, err: 'watchdog' }, t0); }, 20000);
+    const t0 = performance.now(), r = { typeof: typeof navigator.credentials, origin: location.origin, selfOrigin: self.origin, early: S.early, wrapper: typeof window.__mfPasskeyAnswer };
+    setTimeout(() => { if (!r.done) { rep(id, { ...r, err: 'watchdog' }, t0); if (location.pathname === '/sandboxed') location.href = '/'; } }, 20000);
     try {
       r.ok = a.case === 'cross' ? await natively(window, { op: 'get', rp: location.hostname, wait: a.mode === 'native' ? 2500 : 1500 }) : await CASES[a.case](a, id);
     } catch (e) { r.err = e.name; r.msg = String(e.message).slice(0, 200); }
