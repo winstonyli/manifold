@@ -429,6 +429,7 @@ mod ask_tests {
             other => panic!("{other:?}"),
         }
     }
+
     #[test]
     fn an_ask_admits_only_its_own_answers() {
         let text = || Answer::Text("t".into());

@@ -340,13 +340,14 @@ fn floods_are_dropped_past_each_bucket_but_ends_still_withdraw() {
     let t0 = Instant::now();
     let good = ask_line(TOKEN, ORIGIN, &get_json("example.com"));
     let bad = ask_line(TOKEN, ORIGIN, "{}");
-    // 16 lines pass, refusals included, then the rest are dropped unseen.
+    // 16 lines pass, refusals included; past that a good line is only answered NotAllowedError (the reply bucket) and
+    // a bad one is dropped.
     let mut answered = 0;
     for i in 0..40 {
         let line = if i % 2 == 0 { &good } else { &bad };
         answered += usize::from(route_passkey(&mut table, t0, Some(ORIGIN), line, make).is_some());
     }
-    assert_eq!((asks(&mut table), answered), (8, 8));
+    assert_eq!((asks(&mut table), answered), (8, 8 + 12));
     // 8 a second come back.
     for _ in 0..20 {
         route_passkey(&mut table, t0 + Duration::from_secs(1), Some(ORIGIN), &good, make);
@@ -381,6 +382,38 @@ fn floods_are_dropped_past_each_bucket_but_ends_still_withdraw() {
 }
 
 #[test]
+fn an_ask_line_the_ask_bucket_drops_is_answered_within_the_reply_bucket() {
+    let mut table = AskTable::default();
+    let t0 = Instant::now();
+    let good = ask_line(TOKEN, ORIGIN, &get_json("example.com"));
+    for _ in 0..16 {
+        assert_eq!(route_passkey(&mut table, t0, Some(ORIGIN), &good, make), None);
+    }
+    assert_eq!(asks(&mut table), 16);
+    // The 17th gets NotAllowedError, bound to the origin, and raises no ask.
+    let script = route_passkey(&mut table, t0, Some(ORIGIN), &good, make);
+    assert_eq!(
+        script,
+        Some(passkey_answer_script(0x0123_4567_89ab_cdef, Some(r#"{"error":"NotAllowedError"}"#), ORIGIN))
+    );
+    assert_eq!(asks(&mut table), 0);
+    // A line that does not parse to an ask, or is oversized, is dropped as before.
+    assert_eq!(route_passkey(&mut table, t0, Some(ORIGIN), &ask_line(TOKEN, ORIGIN, "{}"), make), None);
+    assert_eq!(route_passkey(&mut table, t0, Some(ORIGIN), &ask_line(TOKEN, "https://other.test", "{}"), make), None);
+    let big = ask_line(TOKEN, ORIGIN, &format!("{{\"pad\":\"{}\"}}", "x".repeat(POST_CAP)));
+    assert_eq!(route_passkey(&mut table, t0, Some(ORIGIN), &big, make), None);
+    // The reply bucket holds a burst of 64 (the two parse-failing lines above took one each), then lines drop.
+    let answered = (0..80).filter(|_| route_passkey(&mut table, t0, Some(ORIGIN), &good, make).is_some()).count();
+    assert_eq!(answered, 64 - 1 - 2);
+    assert_eq!(route_passkey(&mut table, t0, Some(ORIGIN), &good, make), None);
+    // 32 a second come back.
+    let answered = (0..80)
+        .filter(|_| route_passkey(&mut table, t0 + Duration::from_secs(1), Some(ORIGIN), &good, make).is_some())
+        .count();
+    assert_eq!(answered, 32);
+}
+
+#[test]
 fn answer_scripts_are_bound_and_take_no_page_text() {
     assert_eq!(
         passkey_answer_script(0xab, Some("{}"), "https://a.test"),
@@ -396,12 +429,14 @@ fn answer_scripts_are_bound_and_take_no_page_text() {
         "\u{2028}".to_string(),
         "x".repeat(131 * 1024),
     ];
+    let mut produced = 0;
     for origin in &hostile {
         for engine in [None, Some(ORIGIN)] {
             let line = ask_line(TOKEN, origin, &get_json("example.com"));
             let Some(script) = route_passkey(&mut table, now + Duration::from_secs(1000), engine, &line, make) else {
                 continue;
             };
+            produced += 1;
             let bound = engine.unwrap_or_else(|| line.split(' ').nth(2).unwrap());
             assert_eq!(
                 script,
@@ -410,11 +445,26 @@ fn answer_scripts_are_bound_and_take_no_page_text() {
             assert!(script.starts_with("location.origin==="));
         }
     }
+    // Every line but the oversized one (dropped unparsed) was refused with a script.
+    assert_eq!(produced, 2 * (hostile.len() - 1));
     // A token that is not 16 lower-case hex digits names nothing.
     for token in ["\"};x", "0123456789ABCDEF", "1", "0123456789abcdef0"] {
         let line = ask_line(token, ORIGIN, "{}");
         assert_eq!(route_passkey(&mut table, now + Duration::from_secs(2000), Some(ORIGIN), &line, make), None);
     }
+}
+
+#[test]
+fn the_gate_can_turn_the_wrapper_off_only_in_a_debug_build() {
+    // The one test that touches this variable, so the process-wide write races nothing.
+    std::env::remove_var(NO_PASSKEY_SCRIPT_ENV);
+    assert!(!no_passkey_script());
+    std::env::set_var(NO_PASSKEY_SCRIPT_ENV, "0");
+    assert!(!no_passkey_script(), "only 1 turns it off");
+    std::env::set_var(NO_PASSKEY_SCRIPT_ENV, "1");
+    assert_eq!(no_passkey_script(), cfg!(debug_assertions));
+    std::env::remove_var(NO_PASSKEY_SCRIPT_ENV);
+    assert!(!no_passkey_script());
 }
 
 #[test]
@@ -493,7 +543,7 @@ fn the_script_keeps_its_invariants() {
     for read in ["options.publicKey", "options.mediation", "options.signal"] {
         assert_eq!(s.matches(read).count(), 1, "{read}");
     }
-    // The built-ins it calls are taken at install.
+    // The built-ins it calls are read once, at install, into a variable; later code uses the variable.
     for native in [
         "Reflect.apply",
         "JSON.stringify",
@@ -504,17 +554,19 @@ fn the_script_keeps_its_invariants() {
         "setTimeout",
         "clearTimeout",
         "Promise",
+        "Number",
         "AbortSignal.abort",
-        "location",
-        "typeof PublicKeyCredential === 'undefined'",
     ] {
-        assert!(s.contains(native), "{native}");
+        assert_eq!(words(s, native), 1, "{native}");
     }
+    // `alg` converts as a WebIDL long, and a `signal` that is no AbortSignal is a TypeError.
+    assert!(s.contains("alg: toLong(e.alg)") && s.contains("throw new Err(SIGNAL_MESSAGE)"));
+    assert_eq!(s.matches("loc = location;").count(), 1);
+    assert_eq!(s.matches("typeof PublicKeyCredential === 'undefined'").count(), 1);
     // The limits are the routing's.
     for (name, rust) in [
         ("LABEL_MAX", LABEL_CAP),
         ("POST_MAX", POST_CAP),
-        ("CHALLENGE_MAX", CHALLENGE_MAX),
         ("USER_ID_MAX", USER_ID_MAX),
         ("ID_MAX", ID_MAX),
         ("LIST_MAX", LIST_MAX),

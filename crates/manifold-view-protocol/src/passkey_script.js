@@ -8,8 +8,8 @@ function(post, secret) {
   var win = window;
   if (Object.getOwnPropertyDescriptor(win, '__mfPasskeyAnswer')) return;
 
-  var LABEL_MAX = 1000, POST_MAX = 131072, CHALLENGE_MAX = 3072, USER_ID_MAX = 64, ID_MAX = 1023, LIST_MAX = 64;
-  var PARAMS_MAX = 4096, TIMEOUT_MIN = 10000, TIMEOUT_MAX = 600000, ENFORCE_MAX = 4294967295;
+  var LABEL_MAX = 1000, POST_MAX = 131072, USER_ID_MAX = 64, ID_MAX = 1023, LIST_MAX = 64;
+  var PARAMS_MAX = 4096, TIMEOUT_MIN = 10000, TIMEOUT_MAX = 600000, ENFORCE_MAX = 4294967295, TWO32 = 4294967296;
 
   var uncurry = Function.prototype.bind.bind(Function.prototype.call);
   var apply = Reflect.apply, define = Object.defineProperty, descOf = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,8 @@ function(post, secret) {
   var Weak = WeakMap, Container = CredentialsContainer, PKC = PublicKeyCredential;
   var stringify = JSON.stringify, parse = JSON.parse, atobN = atob, btoaN = btoa, later = setTimeout;
   var unlater = clearTimeout, getRandom = crypto.getRandomValues, rng = crypto, loc = location;
-  var fromCode = String.fromCharCode, finite = Number.isFinite, trunc = Math.trunc, min = Math.min, max = Math.max;
+  var fromCode = String.fromCharCode, toNumber = Number, finite = toNumber.isFinite;
+  var trunc = Math.trunc, min = Math.min, max = Math.max;
   var hasOwn = uncurry(Object.prototype.hasOwnProperty), isProto = uncurry(Object.prototype.isPrototypeOf);
   var codeAt = uncurry(String.prototype.charCodeAt), slice = uncurry(String.prototype.slice);
   var indexOf = uncurry(String.prototype.indexOf), joinList = uncurry(Array.prototype.join);
@@ -38,6 +39,7 @@ function(post, secret) {
   var ABORTED = apply(AbortSignal.abort, AbortSignal, []);
   var SHAPE = {};
   var MESSAGE = 'The operation either timed out or was not allowed.';
+  var SIGNAL_MESSAGE = "Failed to read the 'signal' property: it is not of type 'AbortSignal'.";
   var ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', HEX = '0123456789abcdef';
   var MEDIATIONS = ['silent', 'optional', 'conditional', 'required', 'immediate'];
 
@@ -367,11 +369,19 @@ function(post, secret) {
   var optStr = function(v) { return v === undefined ? undefined : str(v); };
   var enforceRange = function(v) {
     if (v === undefined) return undefined;
-    var n = Number(v);
+    var n = toNumber(v);
     if (!finite(n)) shape();
     n = trunc(n);
     if (n < 0 || n > ENFORCE_MAX) shape();
     return n;
+  };
+  // WebIDL `long`: ToNumber, then the integer part modulo 2^32 as a signed 32-bit value (NaN and infinities are 0).
+  var toLong = function(v) {
+    var n = toNumber(v);
+    if (!finite(n)) return 0;
+    n = trunc(n) % TWO32;
+    if (n < 0) n += TWO32;
+    return n >= TWO32 / 2 ? n - TWO32 : n;
   };
   var descriptors = function(v) {
     if (v === undefined) return [];
@@ -397,7 +407,7 @@ function(post, secret) {
     for (var i = 0; i < r.pubKeyCredParams.length; i++) {
       var e = r.pubKeyCredParams[i];
       if (!isObj(e)) shape();
-      push(p.params, {type: reqStr(e.type), alg: Number(e.alg)});
+      push(p.params, {type: reqStr(e.type), alg: toLong(e.alg)});
     }
     p.timeout = enforceRange(r.timeout);
     p.exclude = descriptors(r.excludeCredentials);
@@ -509,7 +519,7 @@ function(post, secret) {
             mode = str(mediation);
             if (indexOfList(MEDIATIONS, mode) < 0) shape();
           }
-          if (signal !== undefined && !isSignal(signal)) shape();
+          if (signal !== undefined && !isSignal(signal)) throw new Err(SIGNAL_MESSAGE);
         } catch (x) {
           return x === SHAPE ? viaEngine(original, self, raw, mediation) : rejected(x);
         }

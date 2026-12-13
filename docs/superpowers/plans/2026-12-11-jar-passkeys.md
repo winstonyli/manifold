@@ -79,7 +79,7 @@ The spec decided o1-v1; this plan implements them. The calls below are the plan'
 
   So a keystroke or click meant for the page cannot approve it.
 - **Timeouts.** A page's `timeout` is clamped to 10 s .. 10 min. With none, the page sets no timer, and the ask stays until the user or the page ends it.
-- **Rate limit.** Per host: 8 passkey ask lines a second (burst 16), and 1 signal per 10 s (burst 4), since each changing signal writes the jar; a page sends signals about once per load. Lines past that are dropped unseen. `passkey-end` lines are never limited.
+- **Rate limit.** Per host: 8 passkey ask lines a second (burst 16), and 1 signal per 10 s (burst 4), since each changing signal writes the jar; a page sends signals about once per load. Lines past that are dropped, except a `passkey ` line that parses to an ask, which is answered `NotAllowedError` (so the page's call does not hang) under its own reply bucket (32 a second, burst 64); past that it drops unanswered. `passkey-end` lines are never limited.
 - **One toast per cause.** The passkey toasts go through a new `queue_toast_once` (`chrome_ui.rs`, beside `queue_toast`), which skips a message equal to one already queued or to the toast on screen. `queue_toast` is unchanged, since undo toasts repeat their text on purpose (`undo.rs:107-111`).
 - **Withdrawal settles the page.** A withdrawn passkey handle runs the origin-bound no-reply script, so a page whose navigation never replaced it (a download, a 204) gets `NotAllowedError` and can ask again. Both hosts withdraw at a main-frame navigation start (WebView2 `NavigationStarting`, CEF `on_before_browse`). An ask the old document raises after that start is cancelled unwritten once the tab's origin changes (Task 3's sweep), and its answer is bound to the old origin and the new document holds no token, so nothing reaches a page.
 - **Hosts in labels** are cut from the left with a leading `…`, so the registrable end always shows. Every page-chosen name in an ask goes through one helper, `ask_name(s)` is `names::to_plain(&names::display_name(s, ""))` with `"` removed, shown in quotes: `display_name` cleans and shortens to `NAME_CAP` with a trailing `…` (`clean_name` alone cuts silently), and `to_plain` shows a hidden character as `<U+XXXX>`. The stored name keeps up to `LABEL_CAP`.
@@ -225,7 +225,7 @@ No host installs the script until Tasks 4 and 5, so every commit ships working.
   10. Descriptors in `allowCredentials` and `excludeCredentials` whose `type` is not `'public-key'` are skipped; a non-empty `allowCredentials` left empty → `NotAllowedError` (a deliberate narrowing, parked with the limits).
   11. A line over `POST_CAP` → `TypeError`, checked on the unprefixed parts (string `.length`, a property read) before `secret` is joined; this is a coarse guard, and the routing's byte cap is authoritative.
 
-  The routing owns every other count and length limit. The script's copies of `LABEL_CAP`, `POST_CAP` and the id and challenge bounds are checked against the Rust consts by `the_script_keeps_its_invariants`.
+  The routing owns every other count and length limit. The script's copies of `LABEL_CAP`, `POST_CAP` and the id bounds (the challenge bound is the routing's alone) are checked against the Rust consts by `the_script_keeps_its_invariants`.
 - **The post.**
   - The rp defaults to the hostname when `rp.id` (or `rpId`) is `undefined`.
   - `uv` is `authenticatorSelection.userVerification` for `create` and `publicKey.userVerification` for `get` when that is `'required'` or `'discouraged'`, else `'preferred'`.

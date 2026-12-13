@@ -267,16 +267,19 @@ impl Bucket {
 }
 
 /// How fast one host takes post lines: 8 ask lines a second (burst 16), and a signal per 10 s (burst 4), since each
-/// changing signal writes the jar. `passkey-end` lines are never limited.
+/// changing signal writes the jar. A `passkey ` line the ask bucket drops still gets its refusal script, from the
+/// `reply` bucket (32 a second, burst 64), so the page's call does not hang; past that the line drops unanswered.
+/// `passkey-end` lines are never limited.
 #[derive(Debug)]
 pub struct PostLimit {
     ask: Bucket,
     signal: Bucket,
+    reply: Bucket,
 }
 
 impl Default for PostLimit {
     fn default() -> Self {
-        Self { ask: Bucket::new(8.0, 16.0), signal: Bucket::new(0.1, 4.0) }
+        Self { ask: Bucket::new(8.0, 16.0), signal: Bucket::new(0.1, 4.0), reply: Bucket::new(32.0, 64.0) }
     }
 }
 
@@ -314,8 +317,17 @@ pub fn route_passkey<H: PasskeyHandle>(
     } else {
         return None;
     };
-    if !charged || text.len() > POST_CAP {
+    if text.len() > POST_CAP {
         return None;
+    }
+    if !charged {
+        // A dropped ask line the page is waiting on gets NotAllowedError, within the reply bucket.
+        if !text.starts_with("passkey ") || !table.post_limit.reply.take(now) {
+            return None;
+        }
+        let Some(PasskeyPost::Ask { token, ask }) = passkey_post(text, origin) else { return None };
+        let reply = format!(r#"{{"error":"{NOT_ALLOWED}"}}"#);
+        return Some(passkey_answer_script(token, Some(&reply), &ask.origin));
     }
     match passkey_post(text, origin)? {
         PasskeyPost::Ask { token, ask } => {
