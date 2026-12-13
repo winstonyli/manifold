@@ -331,7 +331,12 @@ fn main() {
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
-    let asks = ask::register(&webview);
+    let asks = or_exit(&mut control, "install its page asks", ask::register(&webview));
+    // Before any document: with the empty authenticator in place, a page's native WebAuthn call that skipped the
+    // wrapper cannot open a Windows Security dialog.
+    if !jar_cdp::block(&webview) {
+        exit_fatal(&mut control, "passkey blocker");
+    }
     ask::deny_engine_permission_saving(&webview);
     // Best-effort -- an `ICoreWebView2_28`/`ICoreWebView2Environment15`-less
     // WebView2 Runtime just means this tab's find bar never reports results.
@@ -395,7 +400,7 @@ fn main() {
         while let Some(msg) = first_message.take().or_else(|| rx.try_recv().ok()) {
             match msg {
                 HostToView::Navigate { url, .. } => unsafe {
-                    ask::withdraw_all(&asks);
+                    ask::withdraw_all(&webview, &asks);
                     nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
                     let _ = webview.Navigate(&HSTRING::from(&url));
                     requested = url;
@@ -404,7 +409,7 @@ fn main() {
                 // main frame's, but lets it commit over a step that is only an iframe's (runtime tested 2026-11-10).
                 // Only while loading: `Stop` also aborts the page's own fetches (`gate loads` case `spa-back`).
                 HostToView::GoBack => unsafe {
-                    ask::withdraw_all(&asks);
+                    ask::withdraw_all(&webview, &asks);
                     let mut can_go = BOOL(0);
                     let _ = webview.CanGoBack(&mut can_go);
                     if can_go.as_bool() {
@@ -419,7 +424,7 @@ fn main() {
                 // race with the first navigation, runtime tested 2026-11-10): the page the tab asked for is loaded
                 // again instead.
                 HostToView::Reload => unsafe {
-                    ask::withdraw_all(&asks);
+                    ask::withdraw_all(&webview, &asks);
                     if committed.get() {
                         let _ = webview.Reload();
                     } else {
@@ -428,7 +433,7 @@ fn main() {
                     }
                 },
                 HostToView::GoForward => unsafe {
-                    ask::withdraw_all(&asks);
+                    ask::withdraw_all(&webview, &asks);
                     let mut can_go = BOOL(0);
                     let _ = webview.CanGoForward(&mut can_go);
                     if can_go.as_bool() {
@@ -589,7 +594,7 @@ fn main() {
                 HostToView::OpenBrowser { .. } => {}
                 HostToView::Shutdown => {
                     // Each open dialog gets its default, so the engine is not left waiting on a deferral.
-                    ask::withdraw_all(&asks);
+                    ask::withdraw_all(&webview, &asks);
                     unsafe {
                         let _ = controller.Close();
                     }

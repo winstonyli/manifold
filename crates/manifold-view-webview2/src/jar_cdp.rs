@@ -1,7 +1,7 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
 use manifold_view_protocol::host_env::{JAR_PULL_TIMEOUT, STORAGE_READ_WAIT};
-use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, StorageRead, ViewToHost};
+use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, StorageRead, ViewToHost, BLOCKER};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -196,6 +196,12 @@ fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<Strin
         }),
     );
     res.ok().and_then(|_| out.take())
+}
+
+/// Runs the passkey blocker (`BLOCKER`) through DevTools, in order, each awaited: no Windows Security dialog can open
+/// for a native WebAuthn call that skipped the wrapper. Whether every call succeeded.
+pub fn block(webview: &ICoreWebView2) -> bool {
+    BLOCKER.iter().all(|(method, params)| cdp_call(webview, method, params).is_some())
 }
 
 /// Starts a `Pull`'s entry in `replies` and its storage read: the top frame's two storage areas through DevTools

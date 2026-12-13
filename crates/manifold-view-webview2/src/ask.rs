@@ -15,20 +15,29 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use manifold_view_protocol::{select_answer_script, select_message, Answer, Ask, AskTable, DialogKind, SELECT_SCRIPT};
+use std::time::Instant;
+
+use manifold_view_protocol::{
+    no_passkey_script, passkey_answer_script, posting_origin, route_passkey, select_answer_script, select_message,
+    Answer, Ask, AskTable, DialogKind, PasskeyHandle, PASSKEY_SCRIPT, SELECT_SCRIPT,
+};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7,
-    ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_4,
-    COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT,
+    ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14,
+    ICoreWebView2_4, COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD, COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM,
+    COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
 };
 use webview2_com::{
     take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler,
     FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler, FrameDestroyedEventHandler,
     FrameNavigationStartingEventHandler, FrameWebMessageReceivedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler,
+    PermissionRequestedEventHandler, ScriptDialogOpeningEventHandler, ServerCertificateErrorDetectedEventHandler,
+    WebMessageReceivedEventHandler,
 };
 use windows::core::{Interface, HSTRING, PWSTR};
+use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 
 /// What answers the engine for an ask.
 pub enum Handle {
@@ -38,6 +47,21 @@ pub enum Handle {
         frame: Option<FrameRef>,
         token: u32,
     },
+    /// A passkey ask the wrapper of the document at `origin` raised under `token`; its answer runs in the top document
+    /// and only if that is still `origin`.
+    Passkey {
+        token: u64,
+        origin: String,
+    },
+}
+
+impl PasskeyHandle for Handle {
+    fn passkey_token(&self) -> Option<u64> {
+        match self {
+            Handle::Passkey { token, .. } => Some(*token),
+            _ => None,
+        }
+    }
 }
 
 /// A child frame the host registered: a host-side id (the frame's identity for withdrawals; tokens are per frame, so
@@ -68,9 +92,11 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
     Ask::Dialog { message, kind, origin }
 }
 
-/// Registers the dialog handler, the select script and its messages, and the page-navigation withdrawal on `webview`.
-/// Before the first navigation: the script is installed for the documents created from then on.
-pub fn register(webview: &ICoreWebView2) -> Asks {
+/// Registers the dialog handler, the select and passkey scripts and their messages, the page-navigation withdrawal and
+/// the certificate-error cancel on `webview`. Before the first navigation: the scripts are installed for the documents
+/// created from then on. An install that fails is an `Err` (the host ends), since a page left without the passkey
+/// wrapper could reach the engine's own WebAuthn.
+pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
     let asks: Asks = Rc::default();
     let table = asks.clone();
     let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_sender, args| {
@@ -96,20 +122,51 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
     }
     // A second `NavigationStarting` handler beside `nav_state`'s: whoever starts a top-level navigation ends the asks.
     let table = asks.clone();
+    let nav_webview = webview.clone();
     let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, _args| {
-        withdraw_all(&table);
+        withdraw_all(&nav_webview, &table);
         Ok(())
     }));
     unsafe {
         let _ = webview.add_NavigationStarting(&handler, &mut token);
     }
-    // The select script's posts from the top frame; a child frame's arrive through `watch_frame`.
-    let table = asks.clone();
+    // Every certificate error is cancelled, so no page is reached past one and nothing is remembered: no passkey ask
+    // comes from a document reached past an error (Global Constraints, "Certificate errors").
+    let webview14 = webview.cast::<ICoreWebView2_14>()?;
+    let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(|_sender, args| {
+        if let Some(args) = args {
+            let _ = unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL) };
+        }
+        Ok(())
+    }));
+    unsafe { webview14.add_ServerCertificateErrorDetected(&handler, &mut token) }?;
+    // The posts from the top frame; a child frame's arrive through `watch_frame` (select lines only). A line the
+    // passkey wrapper posted carries the webview's secret, which only a script bound at install knows.
+    let secret = new_secret()?;
+    let lead = format!("{secret} ");
+    let (table, post_webview) = (asks.clone(), webview.clone());
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let mut text = PWSTR::null();
-        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
-            select_posted(&table, None, &take_pwstr(text));
+        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_err() {
+            return Ok(());
+        }
+        let text = take_pwstr(text);
+        match text.strip_prefix(&lead) {
+            Some(line) if line.starts_with("passkey") => {
+                let (mut document, mut top) = (PWSTR::null(), PWSTR::null());
+                let read = unsafe { args.Source(&mut document).and(post_webview.Source(&mut top)) };
+                let (document, top) = (take_pwstr(document), take_pwstr(top));
+                let origin = read.ok().and_then(|()| posting_origin(&document, &top));
+                let make = |token, origin: &str| Handle::Passkey { token, origin: origin.into() };
+                let reply = route_passkey(&mut table.borrow_mut(), Instant::now(), origin.as_deref(), line, make);
+                if let Some(script) = reply {
+                    run_script(&post_webview, &script);
+                }
+            }
+            // A page posting a passkey line directly, without the secret: dropped.
+            _ if text.starts_with("passkey") => {}
+            _ => select_posted(&table, None, &text),
         }
         Ok(())
     }));
@@ -122,6 +179,20 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
         let script =
             format!("({SELECT_SCRIPT})(((w, p) => m => p.call(w, m))(chrome.webview, chrome.webview.postMessage))");
         webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &added).expect("install the select script");
+    }
+    if !no_passkey_script() {
+        // The post is bound with no property lookup a page could hook (`Function.prototype.call` read at each post
+        // would hand the secret to a page that replaced it); awaited, like `Carry::arm`.
+        let script = HSTRING::from(format!(
+            "({PASSKEY_SCRIPT})(((w, p, a) => m => a(p, w, [m]))(chrome.webview, chrome.webview.postMessage, Reflect.apply), \"{secret}\")"
+        ));
+        let wv = webview.clone();
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
+            Box::new(move |handler| unsafe {
+                wv.AddScriptToExecuteOnDocumentCreated(&script, &handler).map_err(webview2_com::Error::WindowsError)
+            }),
+            Box::new(|error, _id| error),
+        )?;
     }
     // Frames: each is registered as it is created, with the ids the host gives them.
     let (table, ids) = (asks.clone(), Rc::new(Cell::new(1u32)));
@@ -136,7 +207,13 @@ pub fn register(webview: &ICoreWebView2) -> Asks {
             let _ = webview4.add_FrameCreated(&handler, &mut token);
         }
     }
-    asks
+    Ok(asks)
+}
+
+/// Runs `script` in the top document, ignoring its result.
+fn run_script(webview: &ICoreWebView2, script: &str) {
+    let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+    let _ = unsafe { webview.ExecuteScript(&HSTRING::from(script), &handler) };
 }
 
 /// Withdraws the selects `pred` names. A list needs no engine call (its page is going or its script closed it), so the
@@ -242,6 +319,10 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
     let taken = asks.borrow_mut().answer(id, answer);
     match taken {
         Some((Handle::Dialog(args, deferral), answer)) => complete((args, deferral), answer),
+        Some((Handle::Passkey { token, origin }, answer)) => {
+            let reply = if let Answer::Passkey(json) = &answer { Some(json.as_str()) } else { None };
+            run_script(webview, &passkey_answer_script(token, reply, &origin));
+        }
         Some((Handle::Select { frame, token }, answer)) => {
             let pick = if let Answer::Pick(i) = answer { Some(i) } else { None };
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
@@ -259,12 +340,16 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
 
 /// Ends every open ask with its default and queues `AskWithdrawn` for each. The table's borrow ends before the engine
 /// is called, since completing a dialog can fire events that come back here.
-pub fn withdraw_all(asks: &Asks) {
+pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
     let taken = asks.borrow_mut().withdraw_where(|_| true);
     for (handle, answer) in taken {
-        // A list needs no call: its page is the one going away (or its script closed it).
-        if let Handle::Dialog(args, deferral) = handle {
-            complete((args, deferral), answer);
+        match handle {
+            Handle::Dialog(args, deferral) => complete((args, deferral), answer),
+            // A page whose navigation never replaced it (a download, a 204) gets `NotAllowedError` and can ask again;
+            // the script is bound to the asking origin, so it reaches no other document.
+            Handle::Passkey { token, origin } => run_script(webview, &passkey_answer_script(token, None, &origin)),
+            // A list needs no call: its page is the one going away (or its script closed it).
+            Handle::Select { .. } => {}
         }
     }
 }
@@ -281,4 +366,39 @@ pub fn deny_engine_permission_saving(webview: &ICoreWebView2) {
     }));
     let mut token = Default::default();
     let _ = unsafe { webview.add_PermissionRequested(&handler, &mut token) };
+}
+
+/// The per-webview secret's text: lower-case hex of `bytes`, or `None` for an empty or all-zero buffer, which a failed
+/// fill of the random buffer would leave and which must never become a secret.
+fn secret_hex(bytes: &[u8]) -> Option<String> {
+    use std::fmt::Write;
+    if bytes.iter().all(|&b| b == 0) {
+        return None;
+    }
+    Some(bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    }))
+}
+
+/// A fresh per-webview secret: 16 bytes from the OS RNG, hex-encoded. A failed call is an error, never a zeroed buffer.
+fn new_secret() -> Result<String, webview2_com::Error> {
+    let mut bytes = [0u8; 16];
+    let status = unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status.is_err() {
+        return Err(webview2_com::Error::WindowsError(windows::core::Error::from(status.to_hresult())));
+    }
+    secret_hex(&bytes).ok_or_else(|| webview2_com::Error::WindowsError(windows::core::Error::from(E_FAIL)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::secret_hex;
+
+    #[test]
+    fn a_secret_is_never_empty_or_zero() {
+        assert_eq!(secret_hex(&[]), None);
+        assert_eq!(secret_hex(&[0; 16]), None);
+        assert_eq!(secret_hex(&[0, 0, 0xab, 1]).as_deref(), Some("0000ab01"));
+    }
 }
