@@ -8,13 +8,21 @@
 //! `render_process_handler.rs`): each frame posts its own list as a process message, which `client.rs` hands to
 //! `select_posted` with the sending frame. A `Select` entry holds that frame and the script's token; the answer runs
 //! `select_answer_script` in that frame. A frame's own load or detach withdraws only its lists (`withdraw_frame`).
+//!
+//! A passkey ask is the wrapper's (`PASSKEY_SCRIPT`, installed beside it): a `Passkey` entry holds the posting frame
+//! and the checked origin, and its answer, or the withdrawal at a main-frame navigation (`withdraw_passkeys`), runs
+//! the origin-bound answer script in that frame.
 
 use std::cell::RefCell;
 use std::os::raw::c_int;
 use std::rc::Rc;
+use std::time::Instant;
 
 use cef::*;
-use manifold_view_protocol::{select_answer_script, select_message, Answer, Ask, AskTable, DialogKind};
+use manifold_view_protocol::{
+    passkey_answer_script, posting_origin, route_passkey, select_answer_script, select_message, Answer, Ask, AskTable,
+    DialogKind, PasskeyHandle,
+};
 
 /// What answers the engine for an ask.
 pub enum CefAsk {
@@ -24,6 +32,30 @@ pub enum CefAsk {
         frame: Frame,
         token: u32,
     },
+    /// A passkey ask the wrapper of the document at `origin` raised in `frame` under `token`; its answer runs in that
+    /// frame, bound to `origin`, so it reaches no other document.
+    Passkey {
+        frame: Frame,
+        token: u64,
+        origin: String,
+    },
+}
+
+impl PasskeyHandle for CefAsk {
+    fn passkey_token(&self) -> Option<u64> {
+        match self {
+            CefAsk::Passkey { token, .. } => Some(*token),
+            _ => None,
+        }
+    }
+}
+
+/// Runs the origin-bound answer script for `token` in `frame` while it is valid: `reply` is the app's JSON, `None` the
+/// no-reply that ends the page's call with `NotAllowedError`.
+fn run_passkey_answer(frame: &Frame, token: u64, reply: Option<&str>, origin: &str) {
+    if frame.is_valid() != 0 {
+        frame.execute_java_script(Some(&passkey_answer_script(token, reply, origin).as_str().into()), None, 0);
+    }
 }
 
 /// The host's pending asks, shared by the handlers and the loop.
@@ -104,15 +136,36 @@ pub fn select_posted(asks: &Asks, frame: Frame, text: &str) {
     }
 }
 
+/// Routes one passkey line the wrapper of `frame` posted (`route_passkey`). `stamped_url` is the renderer's own address
+/// for the frame, which page script cannot set; `top_url` is the tab's primary top document, not the sender, so a
+/// main-like frame of another tree (a prerender) does not vouch for itself. The refusal's script, if any, runs in
+/// `frame`.
+pub fn passkey_posted(asks: &Asks, frame: &Frame, stamped_url: &str, top_url: &str, line: &str) {
+    let origin = posting_origin(stamped_url, top_url);
+    let make = |token, origin: &str| CefAsk::Passkey { frame: frame.clone(), token, origin: origin.into() };
+    let reply = route_passkey(&mut asks.borrow_mut(), Instant::now(), origin.as_deref(), line, make);
+    if let Some(script) = reply {
+        frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+    }
+}
+
 /// Ends the asks `pred` names. A list needs no engine call (its page is going or its script closed it); a dialog gets
 /// its default. The table's borrow ends before the engine is called.
 fn withdraw(asks: &Asks, pred: impl Fn(&CefAsk) -> bool) {
     let taken = asks.borrow_mut().withdraw_where(pred);
     for (handle, answer) in taken {
-        if let CefAsk::Dialog(callback) = handle {
-            complete(callback, &answer);
+        match handle {
+            CefAsk::Dialog(callback) => complete(callback, &answer),
+            // A page whose navigation never replaced it (a download, a 204) gets `NotAllowedError` and can ask again.
+            CefAsk::Passkey { frame, token, origin } => run_passkey_answer(&frame, token, None, &origin),
+            CefAsk::Select { .. } => {}
         }
     }
+}
+
+/// A main-frame navigation starts: every passkey ask ends with the no-reply script (`on_before_browse`).
+pub fn withdraw_passkeys(asks: &Asks) {
+    withdraw(asks, |h| matches!(h, CefAsk::Passkey { .. }));
 }
 
 /// Ends every open ask with its default and queues `AskWithdrawn` for each: a top-level navigation, or shutdown.
@@ -141,6 +194,10 @@ pub fn answer(asks: &Asks, id: u32, answer: Answer) {
             if frame.is_valid() != 0 {
                 frame.execute_java_script(Some(&select_answer_script(token, pick).as_str().into()), None, 0);
             }
+        }
+        Some((CefAsk::Passkey { frame, token, origin }, answer)) => {
+            let reply = if let Answer::Passkey(json) = &answer { Some(json.as_str()) } else { None };
+            run_passkey_answer(&frame, token, reply, &origin);
         }
         None => {}
     }

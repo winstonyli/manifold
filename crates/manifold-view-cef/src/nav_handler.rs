@@ -5,7 +5,7 @@ use cef::{rc::Rc, *};
 use manifold_view_protocol::nav_state::SharedNavState;
 use manifold_view_protocol::PageCursor;
 
-use crate::ask::{frame_id, withdraw_all, withdraw_frame, Asks};
+use crate::ask::{frame_id, withdraw_all, withdraw_frame, withdraw_passkeys, Asks};
 
 /// The last `HostToView::SetMuted` value requested for this tab -- CEF's
 /// own mute (`main.rs`'s `SetMuted` handler) is a one-shot JS write against
@@ -291,11 +291,12 @@ impl FrameHandlerBuilder {
 #[derive(Clone)]
 pub struct ViewRequestHandler {
     state: SharedNavState,
+    asks: Asks,
 }
 
 impl ViewRequestHandler {
-    pub fn new(state: SharedNavState) -> Self {
-        Self { state }
+    pub fn new(state: SharedNavState, asks: Asks) -> Self {
+        Self { state, asks }
     }
 }
 
@@ -320,6 +321,8 @@ wrap_request_handler! {
             if frame.is_none_or(|f| f.is_main() == 0) {
                 return 0;
             }
+            // A download or a 204 never commits, so `on_load_start` alone would leave a passkey ask unsettled.
+            withdraw_passkeys(&self.handler.asks);
             let mut state = self.handler.state.borrow_mut();
             // A redirect continues the navigation it came from, and keeps
             // its label, while that one is under way; a client redirect

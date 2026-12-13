@@ -7,7 +7,7 @@
 //! with are in the store before its first navigation. The rules of the waits and of the exit are plain state
 //! (`SeedWait`, `ControlSeed`, `Lifecycle`), tested without CEF (`tests.rs`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use manifold_view_protocol::nav_state::{
 };
 use manifold_view_protocol::transport::{self, LocalTransport};
 use manifold_view_protocol::wake::WakeEvent;
-use manifold_view_protocol::{FrameSink, HostToView, InputEvent, ViewToHost};
+use manifold_view_protocol::{block_fatal, Blocker, FrameSink, HostToView, InputEvent, ViewToHost, HOST_FATAL};
 
 use crate::ask::{self, Asks};
 use crate::client::{
@@ -32,7 +32,7 @@ use crate::download_handler::{new_shared_download_path, SharedDownloadPath};
 use crate::find_handler::{new_shared_find_result, SharedFindResult};
 use crate::input;
 use crate::input_gate::InputGate;
-use crate::jar_cookies::{self, SeedCalls, SharedStorage};
+use crate::jar_cookies::{self, SeedCalls, SharedBlocker, SharedStorage};
 use crate::life_span_handler::{new_shared_closed, new_shared_pending_open_tab, SharedClosed, SharedPendingOpenTab};
 use crate::nav_handler::{new_shared_cursor, new_shared_muted, SharedCursor, SharedMuted};
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
@@ -295,6 +295,11 @@ pub(crate) struct Browser {
     browser: Option<cef::Browser>,
     /// The browser's DevTools observer (`StorageObserver`), registered for the browser's life.
     devtools: Option<Registration>,
+    /// How far the passkey blocker is (`jar_cookies::block`): the browser loads nothing until it is `Ready`.
+    blocker: SharedBlocker,
+    /// The newest `Navigate` that arrived while the blocker was pending: loaded when it is ready, else the initial
+    /// URL.
+    held_navigate: Option<String>,
     /// The seed's storage carry (`jar_cookies::seed_carry`), handed to the renderer in the browser-create
     /// `extra_info`.
     carry: Option<String>,
@@ -362,6 +367,8 @@ impl Browser {
             initial_url,
             browser: None,
             devtools: None,
+            blocker: Rc::new(Cell::new(Blocker::Pending(now))),
+            held_navigate: None,
             carry: None,
             control,
             rx,
@@ -436,6 +443,9 @@ impl Browser {
             ..Default::default()
         };
         let browser_settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
+        // The browser has no document until its blocker is ready: the tab sees the initial URL, loading, and `handle`
+        // keeps the newest `Navigate` (`NavState::hold`, released by `tick`).
+        self.h.nav_state.borrow_mut().hold(self.initial_url.clone());
         let h = &self.h;
         // The renderer applies the carry in the tab's first real document, before the site's scripts (plan D5).
         let mut extra_info = self.carry.take().and_then(|script| {
@@ -462,7 +472,8 @@ impl Browser {
                 h.page_state.clone(),
                 h.page_text.clone(),
             )),
-            Some(&self.initial_url.as_str().into()),
+            // Empty: no navigation, no history entry. The first document waits for the passkey blocker (`tick`).
+            Some(&"".into()),
             Some(&browser_settings),
             extra_info.as_mut(),
             None,
@@ -472,14 +483,21 @@ impl Browser {
             self.gone = true;
             return;
         };
-        let observer = browser.host().and_then(|host| {
-            host.add_dev_tools_message_observer(Some(&mut jar_cookies::StorageObserver::new(h.storage.clone())))
+        let host = browser.host();
+        let observer = host.as_ref().and_then(|host| {
+            let observer = jar_cookies::StorageObserver::new(h.storage.clone(), self.blocker.clone());
+            host.add_dev_tools_message_observer(Some(&mut { observer }))
         });
-        if observer.is_none() {
-            eprintln!("browser {}: no DevTools observer; pulls carry no storage", self.socket_id);
-        }
         self.devtools = observer;
-        self.browser = Some(browser);
+        self.browser = Some(browser.clone());
+        // The blocker goes out before anything else on this DevTools session: its ids are the lowest, and no pull has
+        // started. Without the observer there would be no reply to wait for, so that is fatal too.
+        self.blocker.set(Blocker::Pending(Instant::now()));
+        if self.devtools.is_none() || !host.as_ref().is_some_and(jar_cookies::block) {
+            eprintln!("browser {}: the passkey blocker could not be sent", self.socket_id);
+            self.fatal(&browser);
+            return;
+        }
         // One pump before the replay, as the host always had before its first drain: a `Navigate` needs the browser's
         // main frame.
         do_message_loop_work();
@@ -487,6 +505,39 @@ impl Browser {
             self.handle(msg);
         }
         let _ = self.control.send(&ViewToHost::Seeded);
+    }
+
+    /// The passkey blocker cannot be put in place, so no page may be loaded: tells the tab (`HOST_FATAL`, like the
+    /// other hosts' start-up failures) and closes this browser.
+    fn fatal(&mut self, browser: &cef::Browser) {
+        let reason = format!("{HOST_FATAL}passkey blocker");
+        eprintln!("{reason}");
+        let _ = self.control.send(&ViewToHost::Crashed { reason });
+        self.close(browser);
+    }
+
+    /// The first turns' wait for the passkey blocker, and the first load after it: `Some(next)` while this turn must
+    /// end (the blocker is pending, or ready with no main frame yet); `None` once the held start has loaded. The pump
+    /// does not wake the loop by itself, so `next` is a poll.
+    fn blocked(&mut self, browser: &cef::Browser, now: Instant) -> Option<Instant> {
+        let poll = Some(now + SEED_POLL_INTERVAL);
+        let state = self.blocker.get();
+        if matches!(state, Blocker::Pending(_)) {
+            if block_fatal(state, now) {
+                self.fatal(browser);
+            }
+            return poll;
+        }
+        self.h.nav_state.borrow().holding.as_ref()?;
+        // A missing frame counts as not ready.
+        let frame = browser.main_frame()?;
+        let url = self.held_navigate.take().unwrap_or_else(|| self.initial_url.clone());
+        let mut state = self.h.nav_state.borrow_mut();
+        state.release(url.clone());
+        state.label.host_started = Some((false, Instant::now()));
+        drop(state);
+        frame.load_url(Some(&url.as_str().into()));
+        None
     }
 
     /// The tab's `Shutdown`, real or the reader's synthetic one: closes this browser only.
@@ -507,6 +558,10 @@ impl Browser {
     pub(crate) fn handle(&mut self, msg: HostToView) {
         let Some(browser) = self.browser.clone() else { return };
         match msg {
+            // Until the blocker is ready nothing loads: the newest start is kept for `blocked`.
+            HostToView::Navigate { url, .. } if self.h.nav_state.borrow().holding.is_some() => {
+                self.held_navigate = Some(url);
+            }
             HostToView::Navigate { url, .. } => {
                 ask::withdraw_all(&self.h.asks);
                 self.h.nav_state.borrow_mut().label.host_started = Some((false, Instant::now()));
@@ -683,6 +738,11 @@ impl Browser {
             return Tick { next };
         };
 
+        if !self.closing {
+            if let Some(next) = self.blocked(&browser, now) {
+                return Tick { next };
+            }
+        }
         // A paint arrives inside the pump, so it is counted before this turn's `Resize`s, which a paint of the old size
         // must not open.
         if let Some(size) = self.painted.take() {

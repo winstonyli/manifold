@@ -374,9 +374,14 @@ fn a_pull_with_cookies_arriving_wakes_for_its_hard_deadline() {
 
 #[test]
 fn message_ids_map_back_to_their_pull_and_area() {
-    for seq in [1, 2, 7, 1 << 20] {
+    // 0x3FFF_FFFF: `seq * 2` is `i32::MAX - 1`, so adding the base must wrap, not overflow.
+    for seq in [1, 2, 7, 1 << 20, 0x3FFF_FFFF] {
         let (local, session) = message_ids(seq);
         assert_ne!(local, session);
+        if seq < 1 << 29 {
+            // The blocker's ids come first and a pull's ids never reach them.
+            assert!(local >= PULL_ID_BASE && session >= PULL_ID_BASE && !BLOCK_IDS.contains(&local));
+        }
         assert_eq!((pull_of(local), pull_of(session)), ((seq, true), (seq, false)), "local and session never swap");
     }
     // One area's answer alone leaves the pull waiting; the right one for each id completes it with both areas.

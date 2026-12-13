@@ -1,6 +1,7 @@
 mod carry;
 
 use cef::{rc::Rc, *};
+use manifold_view_protocol::{no_passkey_script, PASSKEY_SCRIPT, POST_CAP, SELECT_SCRIPT};
 
 /// Runs inside the renderer subprocess -- this same exe, re-launched by CEF
 /// itself with `--type=renderer` (see `main.rs`'s `execute_process` call,
@@ -43,8 +44,9 @@ pub const PAGE_STATE_RESULT: &str = "page-state-result";
 pub const CHECK_PAGE_TEXT: &str = "check-page-text";
 pub const PAGE_TEXT_RESULT: &str = "page-text-result";
 
-/// A frame's select script posts its list texts to the browser process with this message (one string argument);
-/// `client.rs` hands it to `ask::select_posted` with the sending frame.
+/// Every line a page script of this renderer posts to the browser process, the select script's and the passkey
+/// wrapper's, travels in this message: `[line, the frame's own URL]`. `client.rs` hands a `passkey` line to
+/// `ask::passkey_posted` and any other to `ask::select_posted`, with the sending frame.
 pub const SELECT_RESULT: &str = "select-result";
 /// The global the native post function is bound to for the one expression that installs `SELECT_SCRIPT`.
 const POST_GLOBAL: &str = "__manifoldPost";
@@ -224,7 +226,8 @@ wrap_v8_handler! {
     }
 
     impl V8Handler {
-        /// `post(text)`: the select script's message, sent to the browser from this handler's frame.
+        /// `post(text)`: a page script's line, sent to the browser from this handler's frame with the frame's own
+        /// address: the renderer's, which page script cannot set. A `passkey` line over `POST_CAP` is dropped here.
         fn execute(
             &self,
             _name: Option<&CefString>,
@@ -237,9 +240,15 @@ wrap_v8_handler! {
             if text.is_string() == 0 {
                 return 0;
             }
+            let line = CefString::from(&text.string_value());
+            let line_text = line.to_string();
+            if line_text.starts_with("passkey") && line_text.len() > POST_CAP {
+                return 1;
+            }
             if let Some(mut message) = process_message_create(Some(&SELECT_RESULT.into())) {
                 if let Some(args) = message.argument_list() {
-                    args.set_string(0, Some(&CefString::from(&text.string_value())));
+                    args.set_string(0, Some(&line));
+                    args.set_string(1, Some(&CefString::from(&self.frame.url())));
                 }
                 self.frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
             }
@@ -248,10 +257,12 @@ wrap_v8_handler! {
     }
 }
 
-/// Binds the native post function as a global and evaluates the script with it. The one expression takes the function
-/// into a closure and deletes the global before the page's script can run, so the page can neither call nor replace
-/// the post; the script's `post` is a wrapper that calls the captured function directly (no `Function.prototype.call`
-/// lookup a page could hook).
+/// Binds the native post function as a global and evaluates both scripts with it, `SELECT_SCRIPT` and (unless
+/// `no_passkey_script()`) `PASSKEY_SCRIPT`. The one expression takes the function into a closure, so the page can
+/// neither call nor replace the post; each script's `post` is a wrapper that calls the captured function directly (no
+/// `Function.prototype.call` lookup a page could hook). Afterwards, whether the eval worked or not, Rust deletes the
+/// global before the page's script can run: CEF has no secret, and a surviving global would let a page post lines
+/// itself. The passkey wrapper gets an empty secret (its lines carry no prefix).
 fn install_select_script(frame: &Frame, context: &V8Context) {
     let mut handler = PostHandler::new(frame.clone());
     let name: CefString = POST_GLOBAL.into();
@@ -260,11 +271,13 @@ fn install_select_script(frame: &Frame, context: &V8Context) {
         (context.global(), v8_value_create_function(Some(&name), Some(&mut handler)))
     {
         global.set_value_bykey(Some(&name), Some(&mut post), V8Propertyattribute::default());
-        let script = format!(
-            "(function(p){{delete window.{POST_GLOBAL};({})(function(m){{p(m)}})}})(window.{POST_GLOBAL})",
-            manifold_view_protocol::SELECT_SCRIPT
-        );
-        let _ = eval_string(context, &script);
+        let passkey =
+            if no_passkey_script() { String::new() } else { format!("({PASSKEY_SCRIPT})(function(m){{p(m)}},\"\");") };
+        let script = format!("(function(p){{({SELECT_SCRIPT})(function(m){{p(m)}});{passkey}}})(window.{POST_GLOBAL})");
+        if eval_string(context, &script).is_none() {
+            eprintln!("renderer: the page script install failed for {}", CefString::from(&frame.url()));
+        }
+        global.delete_value_bykey(Some(&name));
     }
     context.exit();
 }

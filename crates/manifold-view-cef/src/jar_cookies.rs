@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use cef::*;
 use manifold_view_protocol::host_env::{EMPTY_PULL_TIMEOUT, STORAGE_READ_WAIT};
-use manifold_view_protocol::{PulledBody, SeedBody, StorageBody, StorageRead};
+use manifold_view_protocol::{
+    block_reply, Blocker, PulledBody, SeedBody, StorageBody, StorageRead, BLOCKER, BLOCK_IDS, PULL_ID_BASE,
+};
 use serde_json::{json, Value};
 
 /// Microseconds between the Windows epoch (1601-01-01), which CEF's `Basetime` counts from, and the Unix epoch.
@@ -444,15 +446,16 @@ pub enum PullState {
 }
 
 /// The DevTools message ids of pull `seq`'s two `DOMStorage.getDOMStorageItems` calls: local storage, then session
-/// storage. `pull_of` maps one back.
+/// storage, numbered from `PULL_ID_BASE` (the blocker's calls took the ids below it). `pull_of` maps one back.
 pub fn message_ids(seq: u32) -> (i32, i32) {
-    let local = seq.wrapping_mul(2) as i32;
+    let local = (seq.wrapping_mul(2) as i32).wrapping_add(PULL_ID_BASE);
     (local, local.wrapping_add(1))
 }
 
-/// The pull and area a DevTools message id belongs to: `(seq, local)`.
+/// The pull and area a DevTools message id belongs to: `(seq, local)`. Only a pull's ids come here, since the
+/// observer answers the blocker's ids (`BLOCK_IDS`) itself.
 fn pull_of(id: i32) -> (u32, bool) {
-    let id = id as u32;
+    let id = id.wrapping_sub(PULL_ID_BASE) as u32;
     (id / 2, id.is_multiple_of(2))
 }
 
@@ -493,11 +496,17 @@ impl StorageSlot {
     }
 }
 
-// `StorageObserver`: a browser's DevTools observer. It hands each method result to the browser's `StorageSlot`, which
-// keeps only the replies to its current pull's storage read (`message_ids`).
+/// The state of the passkey blocker (`block`), shared between the observer that hears its replies and the browser's
+/// turn that reads it.
+pub type SharedBlocker = Rc<Cell<Blocker>>;
+
+// `StorageObserver`: a browser's DevTools observer. It applies the blocker's replies (ids in `BLOCK_IDS`) to the
+// shared blocker state, and hands every other method result to the browser's `StorageSlot`, which keeps only the
+// replies to its current pull's storage read (`message_ids`).
 wrap_dev_tools_message_observer! {
     pub struct StorageObserver {
         storage: SharedStorage,
+        blocker: SharedBlocker,
     }
 
     impl DevToolsMessageObserver {
@@ -508,10 +517,24 @@ wrap_dev_tools_message_observer! {
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
         ) {
+            if BLOCK_IDS.contains(&message_id) {
+                self.blocker.set(block_reply(self.blocker.get(), message_id, success != 0));
+                return;
+            }
             let text = result.filter(|_| success != 0).map(String::from_utf8_lossy);
             self.storage.borrow_mut().offer(message_id, text.as_deref());
         }
     }
+}
+
+/// Sends the passkey blocker's calls (`BLOCKER`) through `host`'s DevTools, with the ids `BLOCK_IDS`: they go first, so
+/// every pull id is above them. Their replies reach the observer, which moves the shared `Blocker` to `Ready`. `false`
+/// when CEF refuses a send.
+pub fn block(host: &BrowserHost) -> bool {
+    BLOCKER.iter().zip(BLOCK_IDS).all(|((method, params), id)| {
+        let message = format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#);
+        host.send_dev_tools_message(Some(message.as_bytes())) != 0
+    })
 }
 
 /// Sends pull `seq`'s storage read for the page at `url` through `host`'s DevTools (D10) and readies `slot` for its

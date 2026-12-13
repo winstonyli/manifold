@@ -14,7 +14,7 @@ use std::rc::Rc;
 use cef::{rc::Rc as CefRc, *};
 use manifold_view_protocol::nav_state::{SharedJsonBody, SharedNavState, SharedRedirectContentType};
 
-use crate::ask::{select_posted, Asks};
+use crate::ask::{passkey_posted, select_posted, Asks};
 use crate::context_menu_handler::{ContextMenuHandlerBuilder, SharedContextMenuLink, ViewContextMenuHandler};
 use crate::download_handler::{DownloadHandlerBuilder, SharedDownloadPath, ViewDownloadHandler};
 use crate::find_handler::{FindHandlerBuilder, SharedFindResult, ViewFindHandler};
@@ -80,7 +80,7 @@ wrap_client! {
     impl Client {
         fn on_process_message_received(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
@@ -120,7 +120,19 @@ wrap_client! {
             }
             if name == SELECT_RESULT {
                 if let (Some(frame), Some(args)) = (frame, message.argument_list()) {
-                    select_posted(&self.asks, frame.clone(), &CefString::from(&args.string(0)).to_string());
+                    let line = CefString::from(&args.string(0)).to_string();
+                    if line.starts_with("passkey") {
+                        // Only the main frame's wrapper is heard; its origin is read against the tab's primary top
+                        // document (`passkey_arrived`'s origin check stays the backstop).
+                        if frame.is_main() != 0 {
+                            let top = browser.and_then(|b| b.main_frame());
+                            let top = top.map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+                            let stamped = CefString::from(&args.string(1)).to_string();
+                            passkey_posted(&self.asks, frame, &stamped, &top, &line);
+                        }
+                    } else {
+                        select_posted(&self.asks, frame.clone(), &line);
+                    }
                 }
                 return 1;
             }
@@ -191,7 +203,7 @@ impl ClientBuilder {
             RenderHandlerBuilder::build(render_handler),
             DisplayHandlerBuilder::build(ViewDisplayHandler::new(nav_state.clone(), cursor)),
             LoadHandlerBuilder::build(ViewLoadHandler::new(nav_state.clone(), muted, asks.clone())),
-            RequestHandlerBuilder::build(ViewRequestHandler::new(nav_state)),
+            RequestHandlerBuilder::build(ViewRequestHandler::new(nav_state, asks.clone())),
             LifeSpanHandlerBuilder::build(ViewLifeSpanHandler::new(pending_open_tab, closed)),
             FindHandlerBuilder::build(ViewFindHandler::new(find_result)),
             DownloadHandlerBuilder::build(ViewDownloadHandler::new(download_path)),
