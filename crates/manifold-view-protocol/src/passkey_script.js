@@ -161,9 +161,13 @@ function(post, secret) {
     }
     return h.length > 0;
   };
+  // Whether the document has an opaque origin (a CSP sandbox without allow-same-origin): `self.origin` is "null" then, while
+  // `location.origin` keeps the URL's. Read once here, before any page script: `window.origin` is replaceable by the page
+  // and a document's sandboxing never changes. `loc.origin` still catches a URL with no tuple origin (data:, file:).
+  var opaque = win.origin === 'null';
   var scope = function(rpId) {
     if (win.top !== win) return 'NotAllowedError';
-    if (loc.origin === 'null') return 'NotAllowedError';
+    if (opaque || loc.origin === 'null') return 'NotAllowedError';
     var host = loc.hostname;
     if (isIp(host)) return 'SecurityError';
     var rp = rpId === undefined ? host : rpId;
