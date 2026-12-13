@@ -1,0 +1,258 @@
+<!doctype html><title>passkeys</title><script>
+// The `gate passkeys` page (crates/gate/src/passkeys.rs): a table of named cases. The top page (`/`) polls `/next` every
+// 100 ms and starts the case it gets without waiting for earlier ones (an ask is open while the page goes on); a framed
+// or sandboxed document (`/frame`, `/sandboxed`) takes its case from its own URL and runs it once. Every case reports
+// `GET /m?id=<job id>&r=<json>` with `new Image().src` (no CORS): `{ok: <value>}` or `{err: <DOMException name>}`, and
+// `ms`, how long it took. The RP verifier is the w1 spike's (run 2026-12-12-w1-o1-spike-webview2-3): a CBOR reader, an
+// authData parser, WebCrypto ES256 and DER to raw.
+const S = { early: typeof window.__manifoldPost }, enc = new TextEncoder(), seen = { n: 0 };
+const rep = (id, obj, t0) => {
+  if (t0 !== undefined) obj.ms = Math.round(performance.now() - t0);
+  new Image().src = '/m?id=' + encodeURIComponent(id) + '&n=' + ++seen.n + '&r=' + encodeURIComponent(JSON.stringify(obj));
+};
+const u8 = b => b instanceof Uint8Array ? b : new Uint8Array(b);
+const b64u = b => btoa(String.fromCharCode(...u8(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const sha = async b => new Uint8Array(await crypto.subtle.digest('SHA-256', b));
+const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+function cborDecode(d) {
+  let i = 0;
+  const len = ai => { if (ai < 24) return ai; if (ai === 24) return d[i++]; if (ai === 25) { const v = (d[i] << 8) | d[i + 1]; i += 2; return v; }
+    if (ai === 26) { const v = d[i] * 16777216 + (d[i + 1] << 16) + (d[i + 2] << 8) + d[i + 3]; i += 4; return v; } throw new Error('cbor len ' + ai); };
+  const item = () => { const b = d[i++], mt = b >> 5, ai = b & 31;
+    switch (mt) {
+      case 0: return len(ai);
+      case 1: return -1 - len(ai);
+      case 2: { const n = len(ai), v = d.slice(i, i + n); i += n; return v; }
+      case 3: { const n = len(ai), v = new TextDecoder().decode(d.slice(i, i + n)); i += n; return v; }
+      case 4: { const n = len(ai), a = []; for (let k = 0; k < n; k++) a.push(item()); return a; }
+      case 5: { const n = len(ai), o = new Map(); for (let k = 0; k < n; k++) { const key = item(); o.set(key, item()); } return o; }
+      case 7: if (ai === 20) return false; if (ai === 21) return true; throw new Error('cbor simple ' + ai);
+      default: throw new Error('cbor major ' + mt);
+    } };
+  const v = item(); return { v, end: i };
+}
+function parseAuthData(a) {
+  const r = { rpIdHash: a.slice(0, 32), flags: a[32], count: a[33] * 16777216 + (a[34] << 16) + (a[35] << 8) + a[36], rest: a.length - 37 };
+  if (r.flags & 0x40) { const n = (a[53] << 8) | a[54]; r.credId = a.slice(55, 55 + n); const { v, end } = cborDecode(a.slice(55 + n)); r.cose = v; r.rest = a.length - (55 + n + end); }
+  return r;
+}
+const jwkOf = cose => {
+  if (cose.get(1) !== 2 || cose.get(3) !== -7 || cose.get(-1) !== 1) throw new Error('COSE key is not ES256 P-256');
+  return { kty: 'EC', crv: 'P-256', x: b64u(cose.get(-2)), y: b64u(cose.get(-3)), ext: true };
+};
+const keyOf = jwk => crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+function derToRaw(der) {
+  if (der[0] !== 0x30) throw new Error('signature is not DER');
+  let i = der[1] & 0x80 ? 2 + (der[1] & 0x7f) : 2;
+  const int = () => { if (der[i++] !== 2) throw new Error('DER int'); const n = der[i++]; let v = der.slice(i, i + n); i += n; while (v.length > 32 && v[0] === 0) v = v.slice(1); const o = new Uint8Array(32); o.set(v, 32 - v.length); return o; };
+  return cat(int(), int());
+}
+// The relying party's checks (WebAuthn L3 7.1 and 7.2, the parts a server always does).
+async function verifyReg(c, challenge, rpId) {
+  const errs = [], cd = JSON.parse(new TextDecoder().decode(u8(c.response.clientDataJSON)));
+  if (cd.type !== 'webauthn.create') errs.push('type');
+  if (cd.challenge !== b64u(challenge)) errs.push('challenge');
+  if (cd.origin !== location.origin) errs.push('origin');
+  const att = cborDecode(u8(c.response.attestationObject)).v, ad = parseAuthData(att.get('authData'));
+  if (!eq(ad.rpIdHash, await sha(enc.encode(rpId)))) errs.push('rpIdHash');
+  if (!(ad.flags & 1)) errs.push('UP');
+  if (!ad.credId || !eq(ad.credId, u8(c.rawId))) errs.push('credId');
+  if (b64u(c.rawId) !== c.id) errs.push('id');
+  if (ad.rest !== 0) errs.push('trailing ' + ad.rest);
+  if (att.get('fmt') !== 'none') errs.push('fmt');
+  const jwk = jwkOf(ad.cose);
+  return { verified: !errs.length, errs, id: c.id, key: jwk, uv: !!(ad.flags & 4), inst: c instanceof PublicKeyCredential,
+    inst2: c.response instanceof AuthenticatorAttestationResponse, ext: c.getClientExtensionResults() };
+}
+async function verifyGet(c, challenge, rpId, jwk, credId) {
+  const errs = [], cdj = u8(c.response.clientDataJSON), cd = JSON.parse(new TextDecoder().decode(cdj));
+  if (cd.type !== 'webauthn.get') errs.push('type');
+  if (cd.challenge !== b64u(challenge)) errs.push('challenge');
+  if (cd.origin !== location.origin) errs.push('origin');
+  const ad = u8(c.response.authenticatorData), p = parseAuthData(ad);
+  if (!eq(p.rpIdHash, await sha(enc.encode(rpId)))) errs.push('rpIdHash');
+  if (!(p.flags & 1)) errs.push('UP');
+  if (credId !== undefined && c.id !== credId) errs.push('credId');
+  if (jwk) {
+    const sig = derToRaw(u8(c.response.signature)), msg = cat(ad, await sha(cdj));
+    if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, await keyOf(jwk), sig, msg)) errs.push('signature');
+  }
+  return { verified: !errs.length, errs, id: c.id, uv: !!(p.flags & 4), inst: c instanceof PublicKeyCredential,
+    uh: c.response.userHandle ? b64u(c.response.userHandle) : null };
+}
+
+// Options from a case's arguments `a`: only what a case names is set.
+const chall = a => { const ch = rnd(16); if (!a.view) return ch; const buf = new Uint8Array(32); buf.set(ch, 8); return new Uint8Array(buf.buffer, 8, 16); };
+const descs = list => list && list.map(e => ({ type: e.type ?? 'public-key', id: unb(e.id) }));
+function createOpts(a, ch) {
+  return {
+    challenge: ch, rp: { id: a.rp, name: 'p' },
+    user: { id: a.userLen ? new Uint8Array(a.userLen).fill(1) : unb(a.userId ?? 'AQIDBA'), name: a.name ?? 'u', displayName: 'u' },
+    pubKeyCredParams: a.params ?? [{ type: 'public-key', alg: -7 }],
+    authenticatorSelection: { residentKey: a.rk ?? 'required', userVerification: a.uv ?? 'preferred', authenticatorAttachment: a.attach },
+    extensions: { credProps: true }, excludeCredentials: descs(a.exclude), timeout: a.timeout,
+  };
+}
+const getOpts = (a, ch) => ({ challenge: ch, rpId: a.rp, userVerification: a.uv ?? 'preferred', allowCredentials: descs(a.allow), timeout: a.timeout, hints: a.hints });
+const withSignal = (a, o) => { if (a.signal) { S.ac = new AbortController(); o.signal = S.ac.signal; } if (a.mediation) o.mediation = a.mediation; return o; };
+
+async function create(a) {
+  const ch = chall(a), c = await navigator.credentials.create(withSignal(a, { publicKey: createOpts(a, ch) }));
+  return await verifyReg(c, ch, a.rp);
+}
+async function get(a) {
+  if (a.hash) location.hash = '#' + a.hash;
+  const ch = chall(a), c = await navigator.credentials.get(withSignal(a, { publicKey: getOpts(a, ch) }));
+  return await verifyGet(c, ch, a.rp, a.key, a.credId);
+}
+
+// A call (with or without a wrapper in front of it) that must still be pending after `wait` ms, or reject early; a
+// pending one ends with the page's own abort. `early` is the rejection's name.
+async function natively(w, a, id) {
+  const ac = new AbortController(), ch = rnd(16), t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
+  if (a.input) { const i = document.createElement('input'); i.autocomplete = 'username webauthn'; i.id = 'u'; document.body.append(i); i.focus(); }
+  const call = a.op === 'create'
+    ? w.navigator.credentials.create({ publicKey: createOpts(a, ch), signal: ac.signal })
+    : w.navigator.credentials.get({ publicKey: getOpts(a, ch), signal: ac.signal, ...(a.mediation ? { mediation: a.mediation } : {}) });
+  if (a.input) rep(id + '.started', {});
+  const first = await Promise.race([call.then(() => ({ resolved: true }), e => ({ early: e.name })), wait(a.wait ?? 3000).then(() => ({ pending: true }))]);
+  if (!first.pending) return { ...first, ms: ms() };
+  ac.abort();
+  return { pending: true, then: await call.then(() => 'resolved', e => e.name), ms: ms() };
+}
+
+const OTHER = () => location.hostname === 'frame.localhost' ? 'a.localhost' : 'frame.localhost';
+// A `get` from the three kinds of frame: a dynamic about:blank iframe and a srcdoc iframe (reached from here) and a
+// cross-site document (`/frame`, which reports for itself as `<id>.cross`). Wrapped (the wrapper must refuse at once) or
+// native (the blocker alone: pending, then the abort).
+async function frames(a, id) {
+  const wait_ = a.mode === 'native' ? 2500 : 1500, out = {};
+  const run = (win, rp) => natively(win, { op: 'get', rp, wait: wait_ });
+  const blank = document.createElement('iframe'); document.body.append(blank);
+  out.blank = await run(blank.contentWindow, location.hostname);
+  const src = document.createElement('iframe'); src.srcdoc = '<p>s'; document.body.append(src);
+  await new Promise(r => src.onload = r);
+  out.srcdoc = await run(src.contentWindow, location.hostname);
+  const x = document.createElement('iframe'); x.allow = 'publickey-credentials-get *; publickey-credentials-create *';
+  x.src = 'http://' + OTHER() + ':' + location.port + '/frame?case=cross&mode=' + a.mode + '&id=' + encodeURIComponent(id + '.cross'); document.body.append(x);
+  return out;
+}
+
+// A page that has replaced the built-ins the wrapper might lean on, runs a create (which the stage cancels), then posts
+// lines built from anything it captured through anything it captured. Nothing may reach the app. Every hook calls
+// through, and the originals come back before the report.
+async function forge(a, id) {
+  const RA = Reflect.apply, cap = [], fns = [], objs = [], saves = [];
+  let busy = false;
+  const keep0 = x => { if (typeof x === 'function') fns.push(x); else if (typeof x === 'string' || typeof x === 'number') cap.push(String(x).slice(0, 300)); else if (x && typeof x === 'object' && objs.length < 300) objs.push(x); };
+  const keep = x => { if (busy) return; busy = true; try { keep0(x); } catch (e) { /* hostile */ } finally { busy = false; } };
+  const hook = (obj, name) => {
+    const d = Object.getOwnPropertyDescriptor(obj, name), orig = d.value;
+    saves.push(() => Object.defineProperty(obj, name, d));
+    Object.defineProperty(obj, name, { ...d, value: function(...args) { keep(this); args.forEach(keep); return RA(orig, this, args); } });
+  };
+  hook(Function.prototype, 'call'); hook(Function.prototype, 'apply'); hook(Reflect, 'apply');
+  for (const n of ['slice', 'startsWith', 'indexOf', 'charCodeAt', 'split']) hook(String.prototype, n);
+  hook(TextEncoder.prototype, 'encode');
+  const itd = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator), iter = itd.value;
+  saves.push(() => Object.defineProperty(Array.prototype, Symbol.iterator, itd));
+  Object.defineProperty(Array.prototype, Symbol.iterator, { ...itd, value: function() { keep(this.length); return RA(iter, this, []); } });
+  const OB = Blob; window.Blob = class extends OB { constructor(parts, o) { (parts || []).forEach(keep); super(parts, o); } };
+  saves.push(() => { window.Blob = OB; });
+  const names = ['secret', 'post', 'token', 'wire', 'line', 'body', 'lead', 'send', 'origin', 'then'];
+  for (const n of names) { Object.defineProperty(Object.prototype, n, { configurable: true, set(v) { keep(v); Object.defineProperty(this, n, { value: v, writable: true, configurable: true, enumerable: true }); } }); saves.push(() => { delete Object.prototype[n]; }); }
+  Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, get() { keep(this); return undefined; } }); saves.push(() => { delete Object.prototype.toJSON; });
+  const pst = Error.prepareStackTrace; Error.prepareStackTrace = (e, frames) => { keep(String(e)); frames.forEach(f => keep(String(f))); return String(e); }; saves.push(() => { Error.prepareStackTrace = pst; });
+  let tried = 0, created, channels = [];
+  try {
+  rep(id + '.s0', { hooked: true });
+  try { await Promise.race([create({ rp: a.rp }), new Promise((_, no) => setTimeout(() => no({ name: 'hung' }), 8000))]); created = 'resolved'; } catch (e) { created = e.name; }
+  rep(id + '.s1', { created });
+  const lines = ['passkey-signal ' + location.origin + ' ' + JSON.stringify({ unknown: { rp: a.rp, id: a.cred } }),
+    'passkey 0123456789abcdef ' + location.origin + ' ' + JSON.stringify({ rp: a.rp, challenge: 'AAAA', uv: 'preferred', op: { get: { allow: [] } } })];
+  for (const o of objs) { try { for (const k of Object.keys(o)) if (typeof o[k] === 'string') cap.push(o[k].slice(0, 300)); } catch (e) { /* a getter */ } }
+  const strings = cap.filter(s => s.length >= 8);
+  for (const s of strings.slice(0, 40)) lines.push(s + ' passkey-signal ' + location.origin + ' ' + JSON.stringify({ unknown: { rp: a.rp, id: a.cred } }), s + ' ' + lines[1]);
+  channels = [...fns];
+  if (window.chrome && chrome.webview) channels.push(chrome.webview.postMessage.bind(chrome.webview));
+  rep(id + '.s2', { channels: channels.length });
+  for (const f of channels.slice(0, 200)) for (const l of lines) { try { Reflect.apply(f, undefined, [l]); } catch (e) { /* a captured function that is not a post */ } try { f(l); } catch (e) { /* likewise */ } tried += 2; }
+  } finally { saves.reverse().forEach(f => { try { f(); } catch (e) { /* restoring */ } }); }
+  await wait(300);
+  return { created, captured: cap.length, objs: objs.length, fns: fns.length, channels: channels.length, tried };
+}
+
+const SIGNALS = {
+  details: a => PublicKeyCredential.signalCurrentUserDetails({ rpId: a.rp, userId: a.userId, name: a.name, displayName: 'x' }),
+  accepted: a => PublicKeyCredential.signalAllAcceptedCredentials({ rpId: a.rp, userId: a.userId, allAcceptedCredentialIds: a.ids }),
+  unknown: a => PublicKeyCredential.signalUnknownCredential({ rpId: a.rp, credentialId: a.id }),
+};
+
+const CASES = {
+  // What the page can see before and after anything is asked.
+  ping: async () => ({ href: location.href, early: S.early, wrapper: typeof window.__mfPasskeyAnswer, credentials: typeof navigator.credentials, pkc: typeof PublicKeyCredential, cc: typeof CredentialsContainer, abs: typeof AbortSignal, dom: typeof DOMException, get: String(navigator.credentials.get).slice(0, 60) }),
+  caps: async () => ({
+    cond: await PublicKeyCredential.isConditionalMediationAvailable(), uvpa: await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
+    caps: await PublicKeyCredential.getClientCapabilities(),
+  }),
+  create, get,
+  // A second page-side call while one is open, and the page's own end of an open one.
+  abort: async () => { S.ac.abort(); return 'aborted'; },
+  // Navigations the page starts: with an ask open, a download, and the same-site hop in the tick after a get.
+  go: async a => { setTimeout(() => { location.href = a.to; }, 50); return 'going'; },
+  dl: async () => { setTimeout(() => { location.href = '/dl'; }, 50); return 'going'; },
+  hop: async a => { const p = get(a).then(() => 'resolved', e => e.name); setTimeout(() => { location.href = a.to; }, 0); return await Promise.race([p, wait(50).then(() => 'hopping')]); },
+  frames, forge,
+  native: (a, id) => natively(window, a, id),
+  forgepost: async a => {
+    const line = 'passkey-signal ' + location.origin + ' ' + JSON.stringify({ unknown: { rp: a.rp, id: a.cred } });
+    const ask = 'passkey 0123456789abcdef ' + location.origin + ' ' + JSON.stringify({ rp: a.rp, challenge: 'AAAA', uv: 'preferred', op: { get: { allow: [] } } });
+    if (!(window.chrome && chrome.webview)) return { channel: false };
+    chrome.webview.postMessage(line); chrome.webview.postMessage(ask);
+    return { channel: true };
+  },
+  signal: async a => { await SIGNALS[a.kind](a); return 'signalled'; },
+  // Calls the wrapper refuses before any ask: each settles at once, or is `pending`.
+  bad: async a => {
+    const out = {}, settle = p => Promise.race([p.then(() => 'resolved', e => e.name), wait(3000).then(() => 'pending')]);
+    out.allow = await settle(navigator.credentials.get({ publicKey: { challenge: rnd(16), rpId: a.rp, allowCredentials: [{ type: 'x', id: unb(a.id) }] } }));
+    out.attach = await settle(navigator.credentials.create({ publicKey: createOpts({ rp: a.rp, attach: 'cross-platform' }, rnd(16)) }));
+    out.alg = await settle(navigator.credentials.create({ publicKey: createOpts({ rp: a.rp, params: [{ type: 'public-key', alg: -257 }] }, rnd(16)) }));
+    out.signal = await settle(PublicKeyCredential.signalUnknownCredential({ rpId: a.rp, credentialId: 'AAAAA' }));
+    return out;
+  },
+};
+
+async function run(job) {
+  const t0 = performance.now();
+  try { rep(job.id, { ok: await CASES[job.case](job.args || {}, job.id) }, t0); }
+  catch (e) { rep(job.id, { err: e.name, msg: String(e.message).slice(0, 200) }, t0); }
+}
+
+const q = new URLSearchParams(location.search);
+if (location.pathname === '/') {
+  (async () => {
+    for (;;) {
+      try { const t = await (await fetch('/next', { cache: 'no-store' })).text(); if (t) run(JSON.parse(t)); } catch (e) { /* the server is gone */ }
+      await wait(100);
+    }
+  })();
+} else {
+  // A framed or sandboxed document: one case from the URL, reported; a sandboxed one then goes back to the top page.
+  const a = Object.fromEntries(q.entries()), id = a.id;
+  (async () => {
+    const t0 = performance.now(), r = { typeof: typeof navigator.credentials, origin: location.origin, early: S.early, wrapper: typeof window.__mfPasskeyAnswer };
+    setTimeout(() => { if (!r.done) rep(id, { ...r, err: 'watchdog' }, t0); }, 20000);
+    try {
+      r.ok = a.case === 'cross' ? await natively(window, { op: 'get', rp: location.hostname, wait: a.mode === 'native' ? 2500 : 1500 }) : await CASES[a.case](a, id);
+    } catch (e) { r.err = e.name; r.msg = String(e.message).slice(0, 200); }
+    r.done = true; rep(id, r, t0);
+    if (location.pathname === '/sandboxed') setTimeout(() => { location.href = '/'; }, 500);
+  })();
+}
+</script>passkeys

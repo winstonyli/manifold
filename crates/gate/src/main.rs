@@ -60,6 +60,8 @@ mod nonce;
 #[cfg(windows)]
 mod package;
 mod page_text;
+#[cfg(windows)]
+mod passkeys;
 mod probes;
 #[cfg(windows)]
 mod procs;
@@ -190,6 +192,7 @@ mod windows_main {
         Stage::work("wheel", crate::probes::wheel),
         Stage::work("cursor", crate::cursor::cursor),
         Stage::work("asks", crate::asks::asks),
+        Stage::work("passkeys", crate::passkeys::passkeys),
         Stage::work("key", crate::probes::key),
         Stage::work("page-kind", crate::probes::page_kind),
         Stage::work("download", crate::download::download),

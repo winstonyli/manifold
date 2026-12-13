@@ -15,7 +15,7 @@
 mod select;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -78,21 +78,21 @@ fn click(inst: &mut Instance, at: (f64, f64)) -> io::Result<()> {
 }
 
 /// Exports until the shown ask is a `kind`; the last export either way.
-fn shown(inst: &mut Instance, name: &str, kind: &str) -> io::Result<State> {
+pub(crate) fn shown(inst: &mut Instance, name: &str, kind: &str) -> io::Result<State> {
     inst.export_until(name, |s| s.page_ask().is_some_and(|a| a["kind"] == kind))
 }
 
 /// Exports until no ask is shown.
-fn cleared(inst: &mut Instance, name: &str) -> io::Result<State> {
+pub(crate) fn cleared(inst: &mut Instance, name: &str) -> io::Result<State> {
     inst.export_until(name, |s| s.page_ask().is_none())
 }
 
-fn kind_of(s: &State) -> &str {
+pub(crate) fn kind_of(s: &State) -> &str {
     s.page_ask().and_then(|a| a["kind"].as_str()).unwrap_or("none")
 }
 
 /// Cycles the focus until the focused tab's url ends with `suffix`; its id.
-fn focus(inst: &mut Instance, name: &str, suffix: &str) -> io::Result<String> {
+pub(crate) fn focus(inst: &mut Instance, name: &str, suffix: &str) -> io::Result<String> {
     for _ in 0..4 {
         let s = inst.export_state(name)?;
         if s.focused_url().ends_with(suffix) {
@@ -102,6 +102,53 @@ fn focus(inst: &mut Instance, name: &str, suffix: &str) -> io::Result<String> {
         inst.send("WAITIDLE")?;
     }
     Err(io::Error::other(format!("no tab ending {suffix} took the focus")))
+}
+
+/// Seeds a fresh profile `appdata-{name}-{view}` with a tab per `(url, jar id)` (ids `t1`, `t2`, ..., a card each 300
+/// to the right) and `extra_nodes` (say `default_jar_node()`), and launches an instance on it with `envs`, its log
+/// `{name}-{view}.log`; the profile comes back so a restart can reuse it. `bring_up` finishes the start.
+pub(crate) fn launch_seeded(
+    exe: &Path,
+    work: &Path,
+    view: &str,
+    name: &str,
+    tabs: &[(String, Option<&str>)],
+    extra_nodes: &[Value],
+    envs: &[(&str, &str)],
+) -> io::Result<(Instance, PathBuf)> {
+    let mut nodes: Vec<Value> = tabs
+        .iter()
+        .enumerate()
+        .map(|(i, (url, jar))| {
+            let mut node = tab_node(Some(url), view);
+            node["id"] = format!("t{}", i + 1).into();
+            node["pos"] = serde_json::json!([i as f64 * 300.0, 0.0]);
+            if let Some(jar) = jar {
+                node["jar"] = (*jar).into();
+            }
+            node
+        })
+        .collect();
+    nodes.extend_from_slice(extra_nodes);
+    let profile = work.join(format!("appdata-{name}-{view}"));
+    seed(exe, &profile, view, &nodes)?;
+    let inst = Instance::launch_env(exe, &profile, work, &format!("{name}-{view}.log"), envs)?;
+    Ok((inst, profile))
+}
+
+/// A launched instance in Tab view at the stage's window size, the opened tab's page loaded (`loaded` says so; the
+/// other tabs load when they are first shown).
+pub(crate) fn bring_up(inst: &mut Instance, loaded: impl FnMut() -> bool) -> io::Result<()> {
+    inst.settle()?;
+    inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the pages to load", loaded)?;
+    inst.export_until("tabview", State::tab_view)?;
+    inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
+    inst.send("WAITIDLE")?;
+    let window = inst.export_until("window", |s| s.window() == Some([W, H]))?.window();
+    if window != Some([W, H]) {
+        return Err(io::Error::other(format!("the window is {window:?}, not {W} x {H} after RESIZE")));
+    }
+    Ok(())
 }
 
 struct Run<'a> {
@@ -114,29 +161,10 @@ impl Run<'_> {
     /// A fresh site and an instance on it with a tab per path, in Tab view at the stage's window size, the opened tab's
     /// page loaded (the others load when they are first shown).
     fn start(&self, name: &str, paths: &[&str]) -> io::Result<(Instance, Site)> {
-        let (view, site) = (self.view, Site::start()?);
-        let nodes: Vec<Value> = paths
-            .iter()
-            .enumerate()
-            .map(|(i, path)| {
-                let mut node = tab_node(Some(&site.url(path)), view);
-                node["id"] = format!("t{}", i + 1).into();
-                node["pos"] = serde_json::json!([i as f64 * 300.0, 0.0]);
-                node
-            })
-            .collect();
-        let profile = self.work.join(format!("appdata-asks-{name}-{view}"));
-        seed(self.exe, &profile, view, &nodes)?;
-        let mut inst = Instance::launch(self.exe, &profile, self.work, &format!("asks-{name}-{view}.log"))?;
-        inst.settle()?;
-        inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the pages to load", || paths.iter().any(|p| site.hits(p) > 0))?;
-        inst.export_until(&format!("tabview-{name}"), State::tab_view)?;
-        inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
-        inst.send("WAITIDLE")?;
-        let window = inst.export_until(&format!("window-{name}"), |s| s.window() == Some([W, H]))?.window();
-        if window != Some([W, H]) {
-            return Err(io::Error::other(format!("the window is {window:?}, not {W} x {H} after RESIZE")));
-        }
+        let site = Site::start()?;
+        let tabs: Vec<(String, Option<&str>)> = paths.iter().map(|path| (site.url(path), None)).collect();
+        let (mut inst, _) = launch_seeded(self.exe, self.work, self.view, &format!("asks-{name}"), &tabs, &[], &[])?;
+        bring_up(&mut inst, || paths.iter().any(|p| site.hits(p) > 0))?;
         Ok((inst, site))
     }
 

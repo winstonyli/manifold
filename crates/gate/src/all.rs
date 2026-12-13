@@ -7,9 +7,9 @@
 //! mode that runs it.
 //! - `full` (default): `gate two` x3, then every step. For any change to sync, the store, the mirror, session
 //!   save/restore or the view hosts.
-//! - `light`: `two` once, and the steps from `light` up (`kill-check`, `jar` and `shots-aa` are `full` only). For UI
-//!   code that writes the store or reaches a view, and scripts. The repeats in `full` exist to catch flaky ordering in
-//!   sync, which UI-only changes cannot reach.
+//! - `light`: `two` once, and the steps from `light` up (`kill-check`, `jar`, `passkeys` and `shots-aa` are `full`
+//!   only). For UI code that writes the store or reaches a view, and scripts. The repeats in `full` exist to catch
+//!   flaky ordering in sync, which UI-only changes cannot reach.
 //! - `ui`: `cargo test` of the five crates it names (`manifold`, `manifold-view-protocol`, `manifold-pages`,
 //!   `manifold-view-webview2`, `gate`; CI tests more, and the hook's clippy covers seven), then the steps marked `ui`.
 //!   For drawing, input and view-state modules that import no store, sync or network module (the list is in tier.rs),
@@ -273,6 +273,8 @@ const STEPS: &[Step] = &[
         engine: Some("cef"),
         ..step("jar-cef", Mode::Full)
     },
+    Step { env: &[("VIEWS", "webview2")], ..step("passkeys", Mode::Full) },
+    Step { stage: "passkeys", env: &[("VIEWS", "cef")], engine: Some("cef"), ..step("passkeys-cef", Mode::Full) },
     step("shots-aa", Mode::Full),
 ];
 
@@ -432,9 +434,12 @@ mod tests {
     fn a_mode_runs_the_steps_from_it_and_below() {
         let runs = |mode: Mode| STEPS.iter().filter(|s| s.from <= mode).count();
         let only = |mode: Mode| STEPS.iter().filter(|s| s.from == mode).map(|s| s.name).collect::<Vec<_>>();
-        assert_eq!(only(Mode::Full), ["kill-check", "kill-check-cef", "jar", "jar-cef", "shots-aa"]);
+        assert_eq!(
+            only(Mode::Full),
+            ["kill-check", "kill-check-cef", "jar", "jar-cef", "passkeys", "passkeys-cef", "shots-aa"]
+        );
         assert_eq!(runs(Mode::Full), STEPS.len());
-        assert_eq!(runs(Mode::Light), STEPS.len() - 5);
+        assert_eq!(runs(Mode::Light), STEPS.len() - 7);
         assert_eq!(runs(Mode::Ui), only(Mode::Ui).len());
         assert_eq!(Mode::parse("light"), Some(Mode::Light));
         assert_eq!(Mode::parse("most"), None);
