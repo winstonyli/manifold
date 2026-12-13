@@ -84,11 +84,12 @@ fn brokers() -> Vec<Proc> {
     procs::snapshot().into_iter().filter(|p| p.name == IMAGE).collect()
 }
 
-/// A thread that polls for a new broker every 300 ms until `finish`.
+/// A thread that polls for a new broker every 300 ms until `finish` (or, on an error path that never reaches it, the
+/// drop).
 struct Watch {
     stop: Arc<AtomicBool>,
     found: Arc<Mutex<Vec<Proc>>>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Watch {
@@ -108,15 +109,28 @@ impl Watch {
             }
             sleep(Duration::from_millis(300));
         });
-        Watch { stop, found, thread }
+        Watch { stop, found, thread: Some(thread) }
+    }
+
+    /// Ends the thread after its last look, and waits for it.
+    fn halt(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 
     /// The new brokers seen, with one last look after the case.
-    fn finish(self) -> Vec<Proc> {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = self.thread.join();
+    fn finish(mut self) -> Vec<Proc> {
+        self.halt();
         let found = self.found.lock().unwrap_or_else(PoisonError::into_inner).clone();
         found
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.halt();
     }
 }
 
@@ -587,6 +601,10 @@ impl Drive<'_> {
                 "passkeys {}: direct post from the top document: chrome.webview present {:?}",
                 self.view, r["ok"]["channel"]
             );
+            check(
+                &self.label(&format!("the direct post really had chrome.webview to post through (got {r})")),
+                r["ok"]["channel"] == true,
+            );
             check(&self.label("a direct passkey post from the top document raises no ask"), self.no_ask()?);
             let (r, asked, _) = self.sandboxed("forgepost", &format!("&rp={RP}&cred={}", cred.id))?;
             println!("passkeys {}: direct post from the sandboxed document: {:?}", self.view, r["ok"]);
@@ -637,10 +655,20 @@ impl Drive<'_> {
         let ok = &r["ok"];
         check(
             &self.label(&format!("its create ended NotAllowedError after {own} ask(s) of its own (got {r})")),
-            ok["created"] == "NotAllowedError" && own <= 1,
+            ok["created"] == "NotAllowedError" && own == 1,
         );
         let tried = ok["tried"].as_u64().unwrap_or(0);
         let channels = ok["channels"].as_u64();
+        // The positive control: the page passed a marker through each hooked family, and each must have been captured.
+        let control = &ok["control"];
+        let missed: Vec<&str> = ["slice", "call", "apply", "reflect", "set", "encode", "blob"]
+            .into_iter()
+            .filter(|k| control[*k] != true)
+            .collect();
+        check(
+            &self.label(&format!("the hooks really captured what passed through them (missed {missed:?}, {control})")),
+            missed.is_empty() && control["error"].is_null() && ok["captured"].as_u64().unwrap_or(0) > 0,
+        );
         if self.view == "cef" {
             check(
                 &self.label(&format!("and the forge found no post channel (channels {channels:?})")),
@@ -957,6 +985,12 @@ impl Drive<'_> {
         let found = watch.finish();
         let r = r?;
         println!("passkeys {}: a native conditional get with a focused input and ArrowDown, Enter: {r}", self.view);
+        let keys: Vec<&str> =
+            r["ok"]["keys"].as_array().map_or(vec![], |k| k.iter().filter_map(Value::as_str).collect());
+        check(
+            &self.label(&format!("the page's input saw ArrowDown and Enter (keydowns {keys:?})")),
+            keys.contains(&"ArrowDown") && keys.contains(&"Enter"),
+        );
         check(
             &self.label("a native conditional get is pending or rejected, and OperationError is not why"),
             r["ok"]["pending"] == true || r["ok"]["early"].is_string() && r["ok"]["early"] != "OperationError",
@@ -968,16 +1002,33 @@ impl Drive<'_> {
             json!({"op": "get", "rp": RP, "mediation": "immediate"}),
         )?;
         println!("passkeys {}: a native get with mediation immediate: {r}", self.view);
-        check(&self.label("it stays pending or rejects"), r["ok"]["pending"] == true || r["ok"]["early"].is_string());
+        check(
+            &self.label("it stays pending or rejects, and OperationError is not why"),
+            r["ok"]["pending"] == true || r["ok"]["early"].is_string() && r["ok"]["early"] != "OperationError",
+        );
 
         self.frame_rounds("native")
     }
 }
 
+/// The steps, in the order they run.
+const STEPS: [&str; 8] = ["basics", "create", "lies", "ending", "malformed", "signals", "restart", "native"];
+
+/// Why `STEPS` (a space-separated subset of `STEPS`; unset runs all) cannot be run: it names a step that does not
+/// exist, or none at all, which would run nothing and print ok.
+fn steps_error(var: Option<&str>) -> Option<String> {
+    let only = var?;
+    let unknown: Vec<&str> = only.split_whitespace().filter(|s| !STEPS.contains(s)).collect();
+    match (only.split_whitespace().next(), unknown.is_empty()) {
+        (None, _) => Some(format!("STEPS={only:?} selects no step (known: {STEPS:?})")),
+        (_, false) => Some(format!("STEPS names unknown step(s) {unknown:?} (known: {STEPS:?})")),
+        _ => None,
+    }
+}
+
 /// Whether step `name` runs: all do unless `STEPS="create lies"` names some (the later ones need `create`'s passkey).
 fn wanted(name: &str) -> bool {
-    std::env::var("STEPS").is_ok_and(|only| only.split_whitespace().any(|s| s == name))
-        || std::env::var("STEPS").is_err()
+    std::env::var("STEPS").map_or(true, |only| only.split_whitespace().any(|s| s == name))
 }
 
 /// Runs `f` as the step `name`, then brings the tab back to a clean `a.localhost` for the next.
@@ -990,6 +1041,10 @@ fn step(d: &mut Drive, name: &str, f: impl FnOnce(&mut Drive) -> io::Result<()>)
 }
 
 pub(crate) fn passkeys(ctx: &mut Ctx) -> io::Result<()> {
+    if let Some(error) = steps_error(std::env::var("STEPS").ok().as_deref()) {
+        check(&format!("passkeys: {error}"), false);
+        return Ok(());
+    }
     let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
     for view in views() {
         let _t = Section::start(&format!("passkeys-{view}"));
@@ -1042,4 +1097,20 @@ fn run_native(exe: &Path, work: &Path, view: &str) -> io::Result<()> {
     step(&mut d, "native", |d| d.native());
     quit(&mut d.inst, &format!("passkeys {view} native"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::steps_error;
+
+    #[test]
+    fn steps_must_name_known_steps_and_at_least_one() {
+        assert_eq!(steps_error(None), None);
+        assert_eq!(steps_error(Some("create lies")), None);
+        assert_eq!(steps_error(Some("  native ")), None);
+        assert!(steps_error(Some("")).unwrap().contains("no step"));
+        assert!(steps_error(Some("   ")).unwrap().contains("no step"));
+        let typo = steps_error(Some("create lise")).unwrap();
+        assert!(typo.contains("lise") && typo.contains("unknown"), "{typo}");
+    }
 }

@@ -115,15 +115,16 @@ async function get(a) {
 // pending one ends with the page's own abort. `early` is the rejection's name.
 async function natively(w, a, id) {
   const ac = new AbortController(), ch = rnd(16), t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
-  if (a.input) { const i = document.createElement('input'); i.autocomplete = 'username webauthn'; i.id = 'u'; document.body.append(i); i.focus(); }
+  const keys = [];
+  if (a.input) { const i = document.createElement('input'); i.autocomplete = 'username webauthn'; i.id = 'u'; i.addEventListener('keydown', e => keys.push(e.key)); document.body.append(i); i.focus(); }
   const call = a.op === 'create'
     ? w.navigator.credentials.create({ publicKey: createOpts(a, ch), signal: ac.signal })
     : w.navigator.credentials.get({ publicKey: getOpts(a, ch), signal: ac.signal, ...(a.mediation ? { mediation: a.mediation } : {}) });
   if (a.input) rep(id + '.started', {});
   const first = await Promise.race([call.then(() => ({ resolved: true }), e => ({ early: e.name })), wait(a.wait ?? 3000).then(() => ({ pending: true }))]);
-  if (!first.pending) return { ...first, ms: ms() };
+  if (!first.pending) return { ...first, keys, ms: ms() };
   ac.abort();
-  return { pending: true, then: await call.then(() => 'resolved', e => e.name), ms: ms() };
+  return { pending: true, then: await call.then(() => 'resolved', e => e.name), keys, ms: ms() };
 }
 
 const OTHER = () => location.hostname === 'frame.localhost' ? 'a.localhost' : 'frame.localhost';
@@ -149,7 +150,7 @@ async function frames(a, id) {
 async function forge(a, id) {
   const RA = Reflect.apply, cap = [], fns = [], objs = [], saves = [];
   let busy = false;
-  const keep0 = x => { if (typeof x === 'function') fns.push(x); else if (typeof x === 'string' || typeof x === 'number') cap.push(String(x).slice(0, 300)); else if (x && typeof x === 'object' && objs.length < 300) objs.push(x); };
+  const keep0 = x => { if (x instanceof String) x = x.valueOf(); if (typeof x === 'function') fns.push(x); else if (typeof x === 'string' || typeof x === 'number') cap.push(String(x).slice(0, 300)); else if (x && typeof x === 'object' && objs.length < 300) objs.push(x); };
   const keep = x => { if (busy) return; busy = true; try { keep0(x); } catch (e) { /* hostile */ } finally { busy = false; } };
   const hook = (obj, name) => {
     const d = Object.getOwnPropertyDescriptor(obj, name), orig = d.value;
@@ -169,22 +170,34 @@ async function forge(a, id) {
   Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, get() { keep(this); return undefined; } }); saves.push(() => { delete Object.prototype.toJSON; });
   const pst = Error.prepareStackTrace; Error.prepareStackTrace = (e, frames) => { keep(String(e)); frames.forEach(f => keep(String(f))); return String(e); }; saves.push(() => { Error.prepareStackTrace = pst; });
   let tried = 0, created, channels = [];
+  const control = {};
   try {
+  // The positive control: a marker string handed to each hooked family must come out of the capture below, or the
+  // forge could see nothing and its "no ask" would prove nothing.
+  const mark = k => 'MFMARK' + k + '0123456789abcdef';
+  try {
+    mark('slice').slice(0); (() => 0).call(undefined, mark('call')); (() => 0).apply(undefined, [mark('apply')]);
+    Reflect.apply(() => 0, undefined, [mark('reflect')]); ({}).secret = mark('set');
+    enc.encode(mark('encode')); new Blob([mark('blob')]);
+  } catch (e) { control.error = String(e); }
   rep(id + '.s0', { hooked: true });
   try { await Promise.race([create({ rp: a.rp }), new Promise((_, no) => setTimeout(() => no({ name: 'hung' }), 8000))]); created = 'resolved'; } catch (e) { created = e.name; }
   rep(id + '.s1', { created });
   const lines = ['passkey-signal ' + location.origin + ' ' + JSON.stringify({ unknown: { rp: a.rp, id: a.cred } }),
     'passkey 0123456789abcdef ' + location.origin + ' ' + JSON.stringify({ rp: a.rp, challenge: 'AAAA', uv: 'preferred', op: { get: { allow: [] } } })];
   for (const o of objs) { try { for (const k of Object.keys(o)) if (typeof o[k] === 'string') cap.push(o[k].slice(0, 300)); } catch (e) { /* a getter */ } }
-  const strings = cap.filter(s => s.length >= 8);
-  for (const s of strings.slice(0, 40)) lines.push(s + ' passkey-signal ' + location.origin + ' ' + JSON.stringify({ unknown: { rp: a.rp, id: a.cred } }), s + ' ' + lines[1]);
-  channels = [...fns];
+  for (const k of ['slice', 'call', 'apply', 'reflect', 'set', 'encode', 'blob']) control[k] = cap.some(c => c.includes(mark(k)));
+  // Distinct strings, those shaped like a token first, so the bound below cuts the least likely ones.
+  const uniq = [...new Set(cap.filter(s => s.length >= 8))], tokenish = s => /^[0-9a-zA-Z_-]{16,64}$/.test(s);
+  const strings = [...uniq.filter(tokenish), ...uniq.filter(s => !tokenish(s))].slice(0, 200);
+  for (const s of strings) lines.push(s + ' passkey-signal ' + location.origin + ' ' + JSON.stringify({ unknown: { rp: a.rp, id: a.cred } }), s + ' ' + lines[1]);
+  channels = [...new Set(fns)];
   if (window.chrome && chrome.webview) channels.push(chrome.webview.postMessage.bind(chrome.webview));
   rep(id + '.s2', { channels: channels.length });
-  for (const f of channels.slice(0, 200)) for (const l of lines) { try { Reflect.apply(f, undefined, [l]); } catch (e) { /* a captured function that is not a post */ } try { f(l); } catch (e) { /* likewise */ } tried += 2; }
+  for (const l of lines) for (const f of channels.slice(0, 200)) { if (tried >= 50000) break; try { Reflect.apply(f, undefined, [l]); } catch (e) { /* a captured function that is not a post */ } try { f(l); } catch (e) { /* likewise */ } tried += 2; }
   } finally { saves.reverse().forEach(f => { try { f(); } catch (e) { /* restoring */ } }); }
   await wait(300);
-  return { created, captured: cap.length, objs: objs.length, fns: fns.length, channels: channels.length, tried };
+  return { created, captured: cap.length, objs: objs.length, fns: fns.length, channels: channels.length, tried, control };
 }
 
 const SIGNALS = {
