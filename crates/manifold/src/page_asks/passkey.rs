@@ -20,7 +20,8 @@ const FRAME_GAP_MAX: f64 = 3.0 * crate::event_loop::IDLE_FRAME.as_secs_f64();
 const HOST_CAP: usize = 40;
 
 /// Whether a press at frame time `now` counts: the ask has shown for 500 ms (`shown`) and, for a button, the pointer
-/// or keyboard focus has been on it for 500 ms (`entered`; Escape passes `Some(shown)`).
+/// or keyboard focus has been on it for 500 ms (`entered`, the rest of the input that pressed; Escape passes
+/// `Some(shown)`).
 pub(crate) fn guard_open(shown: f64, entered: Option<f64>, now: f64) -> bool {
     let rested = |since: f64| frame_time::since(since, now) >= HOLD;
     rested(shown) && entered.is_some_and(rested)
@@ -127,6 +128,10 @@ pub(crate) fn passkey_labels(ask: &PasskeyAsk, jar: &Jar) -> PasskeyLabels {
 struct FrameKeys {
     /// A pointer press or a key press other than Escape (which `guard_escape` weighs itself).
     pressed: bool,
+    /// Enter or Space, which presses the focused button.
+    activate: bool,
+    /// A pointer button came up (a click completes).
+    released: bool,
     /// An arrow key: `1` for the next button (down, right), `-1` for the one before.
     arrow: Option<i32>,
     tab: bool,
@@ -138,8 +143,10 @@ fn frame_keys(ctx: &egui::Context, keys: bool) -> FrameKeys {
         for event in &i.events {
             match event {
                 egui::Event::PointerButton { pressed: true, .. } => out.pressed = true,
+                egui::Event::PointerButton { pressed: false, .. } => out.released = true,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if keys && *key != egui::Key::Escape => {
                     out.pressed = true;
+                    out.activate |= matches!(key, egui::Key::Enter | egui::Key::Space);
                     match key {
                         egui::Key::ArrowDown | egui::Key::ArrowRight if !modifiers.any() => out.arrow = Some(1),
                         egui::Key::ArrowUp | egui::Key::ArrowLeft if !modifiers.any() => out.arrow = Some(-1),
@@ -183,7 +190,7 @@ pub(crate) fn passkey_dialog(
     let ctx = ui.ctx().clone();
     let now = frame_time::now(&ctx);
     if frame_time::since(pk.last_frame, now).as_secs_f64() > FRAME_GAP_MAX {
-        (pk.shown, pk.off_seen, pk.entered, pk.arrowed) = (now, false, None, None);
+        (pk.shown, pk.off_seen, pk.pointed, pk.focused, pk.arrowed) = (now, false, None, None, None);
     }
     pk.last_frame = now;
     // An ask's first frame (or its first after a gap) is laid out where its area will not stay, so where the pointer
@@ -243,31 +250,44 @@ pub(crate) fn passkey_dialog(
 
     // A press or key while the guard is closed restarts it.
     let input = frame_keys(&ctx, keys);
-    let entered_since = pk.entered.as_ref().map(|(_, since)| *since);
-    if input.pressed && !guard_open(pk.shown, entered_since, now) {
-        (pk.shown, pk.entered) = (now, None);
+    let rested_open = |slot: &Option<(Choice, f64)>| guard_open(pk.shown, slot.as_ref().map(|(_, since)| *since), now);
+    if input.pressed && !rested_open(&pk.pointed) && !rested_open(&pk.focused) {
+        (pk.shown, pk.pointed, pk.focused) = (now, None, None);
     }
 
     // The keyboard. Focus moves only by this code (the focused button holds Tab and the arrows), in the order Cancel,
     // then the choices; a widget outside the ask that holds focus keeps its keys.
     pk.arrowed = if keys { keyboard(&ctx, &responses, &buttons, pk, &input) } else { None };
 
-    // What the guard times: the choice under the pointer once it was seen off, else the one an arrow key focused.
-    let candidate = over.filter(|_| pk.off_seen).map(choice_at).or_else(|| pk.arrowed.clone());
-    pk.entered = match (pk.entered.take(), candidate) {
-        (Some((held, since)), Some(now_on)) if held == now_on => Some((held, since)),
-        (_, Some(now_on)) => Some((now_on, now)),
-        (_, None) => None,
-    };
+    // What the guard times, each by its own input: the choice under the pointer once it was seen off, and the one an
+    // arrow key focused.
+    let pointer_choice = over.filter(|_| pk.off_seen).map(choice_at);
+    pk.pointed = rest(pk.pointed.take(), pointer_choice, now);
+    pk.focused = rest(pk.focused.take(), pk.arrowed.clone(), now);
 
+    // A click on the button the focus holds, in a frame with Enter or Space and no pointer release on it, is the key's.
     let clicked = responses.iter().position(egui::Response::clicked);
-    if let Some(choice) = clicked.map(choice_at).filter(|c| guard_press(pk, c, now)) {
-        return Some(choice);
+    let by_key = |i: usize| {
+        input.activate && !(input.released && over == Some(i)) && ctx.memory(|m| m.focused()) == Some(responses[i].id)
+    };
+    if let Some((choice, key)) = clicked.map(|i| (choice_at(i), by_key(i))) {
+        if guard_press(pk, &choice, key, now) {
+            return Some(choice);
+        }
     }
     if keys && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) && guard_escape(pk, now) {
         return Some(Choice::Cancel);
     }
     None
+}
+
+/// `slot` after a frame at `now` in which `candidate` is what its input is on: kept while it stays on one choice.
+fn rest(slot: Option<(Choice, f64)>, candidate: Option<Choice>, now: f64) -> Option<(Choice, f64)> {
+    match (slot, candidate) {
+        (Some((held, since)), Some(on)) if held == on => Some((held, since)),
+        (_, Some(on)) => Some((on, now)),
+        (_, None) => None,
+    }
 }
 
 /// Moves keyboard focus among `responses` for this frame's Tab and arrow keys and returns the choice an arrow key put
@@ -328,7 +348,7 @@ impl App {
         let items: Vec<&str> =
             ui.labels.buttons.iter().filter(|(c, _)| *c != Choice::Cancel).map(|(_, l)| l.as_str()).collect();
         let rested_label =
-            ui.entered.as_ref().filter(|(_, since)| rested(*since)).and_then(|(held, _)| {
+            ui.pointed.as_ref().or(ui.focused.as_ref()).filter(|(_, since)| rested(*since)).and_then(|(held, _)| {
                 ui.labels.buttons.iter().find(|(c, _)| c == held).map(|(_, label)| label.as_str())
             });
         serde_json::json!({

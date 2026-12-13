@@ -782,6 +782,22 @@ fn a_local_ephemeral_change_deletes_passkeys_with_the_file() {
     assert!(passkey_ids(&app, jar).is_empty(), "and the jar in memory forgets them");
 }
 
+/// A delete that fails leaves the passkeys on disk, so the jar keeps them in memory too (they are not forgotten here
+/// to come back at the next start).
+#[test]
+fn a_failed_delete_on_a_local_ephemeral_change_keeps_the_passkeys() {
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-local-eph-fails"));
+    let jars = app.jars_dir().unwrap();
+    app.cookies.jars.get_mut(&jar).unwrap().passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+    assert!(app.save_jar(jar));
+    // A directory where the file was: it cannot be deleted.
+    let file = crate::jar::Jar::path(&jars, jar);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    app.set_jar_ephemeral(jar, true);
+    assert_eq!(passkey_ids(&app, jar), ["a1"], "still held: the delete did not happen");
+}
+
 #[test]
 fn local_ephemeral_on_then_off_brings_no_passkey_back() {
     let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-on-off"));

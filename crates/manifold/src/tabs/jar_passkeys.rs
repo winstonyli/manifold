@@ -12,6 +12,8 @@ use manifold_view_protocol::{Answer, Ask, PasskeyAsk, PasskeyOp, PasskeySignal, 
 
 /// What a page gets when its `excludeCredentials` names a passkey the jar holds (WebAuthn L3 §6.3.2 step 3).
 const INVALID_STATE: &str = r#"{"error":"InvalidStateError"}"#;
+/// The toast for a create in an ephemeral jar, which keeps no passkeys.
+const EPHEMERAL_NOTICE: &str = "Passkeys aren't saved in an ephemeral jar";
 
 impl App {
     /// The jar tab `tab`'s host was spawned with, `None` for a tab without a jar binding.
@@ -56,7 +58,7 @@ impl App {
             return self.refuse_passkey(tab, id);
         }
         if matches!(ask.op, PasskeyOp::Create { .. }) && self.is_ephemeral(jar) {
-            self.queue_toast_once("Passkeys aren't saved in an ephemeral jar".to_owned());
+            self.queue_toast_once(EPHEMERAL_NOTICE.to_owned());
             return self.refuse_passkey(tab, id);
         }
         if let Some(t) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) {
@@ -179,6 +181,11 @@ impl App {
         let rp = host_label(&ask.rp);
         match (choice, &ask.op) {
             (Choice::Save { replaces }, PasskeyOp::Create { user_id, exclude, .. }) => {
+                // The jar turned ephemeral while the ask was open: the arrival's refusal, late.
+                if self.is_ephemeral(jar_id) {
+                    self.queue_toast_once(EPHEMERAL_NOTICE.to_owned());
+                    return Answer::Cancel;
+                }
                 if jar.holds_any(&ask.rp, exclude) {
                     return Answer::Passkey(INVALID_STATE.to_owned());
                 }

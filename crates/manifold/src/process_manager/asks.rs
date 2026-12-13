@@ -66,22 +66,35 @@ pub(crate) struct PasskeyUi {
     /// The button that took keyboard focus in a frame with an arrow key, while it keeps it.
     pub(crate) arrowed: Option<Choice>,
     pub(crate) labels: PasskeyLabels,
-    /// The choice under the pointer (once `off_seen`) or holding `arrowed` focus, and since when.
-    pub(crate) entered: Option<(Choice, f64)>,
+    /// The choice under the pointer (once `off_seen`), and since when: what a click is weighed by.
+    pub(crate) pointed: Option<(Choice, f64)>,
+    /// The choice holding `arrowed` focus, and since when: what Enter or Space is weighed by.
+    pub(crate) focused: Option<(Choice, f64)>,
     pub(crate) verifying: Option<Verifying>,
 }
 
 impl PasskeyUi {
     /// The state of an ask drawn for the first time at frame time `now`, saying `labels` from now on.
     pub(crate) fn new(labels: PasskeyLabels, now: f64) -> Self {
-        Self { shown: now, last_frame: now, off_seen: false, arrowed: None, labels, entered: None, verifying: None }
+        Self {
+            shown: now,
+            last_frame: now,
+            off_seen: false,
+            arrowed: None,
+            labels,
+            pointed: None,
+            focused: None,
+            verifying: None,
+        }
     }
 }
 
-/// Whether a press of `choice` at `now` may count, and when it may not, the guard restarts: `shown` moves to `now` and
-/// `entered` is forgotten, so a user clicking again and again at one spot never arms it.
-pub(crate) fn guard_press(ui: &mut PasskeyUi, choice: &Choice, now: f64) -> bool {
-    let entered = ui.entered.as_ref().filter(|(c, _)| c == choice).map(|(_, since)| *since);
+/// Whether a press of `choice` at `now` may count: a click (`key` false) by the pointer's rest on it, Enter or Space
+/// (`key` true) by the keyboard focus's. When it may not, the guard restarts: `shown` moves to `now` and both rests
+/// are forgotten, so a user clicking again and again at one spot never arms it.
+pub(crate) fn guard_press(ui: &mut PasskeyUi, choice: &Choice, key: bool, now: f64) -> bool {
+    let slot = if key { &ui.focused } else { &ui.pointed };
+    let entered = slot.as_ref().filter(|(c, _)| c == choice).map(|(_, since)| *since);
     settle_guard(ui, guard_open(ui.shown, entered, now), now)
 }
 
@@ -93,7 +106,7 @@ pub(crate) fn guard_escape(ui: &mut PasskeyUi, now: f64) -> bool {
 fn settle_guard(ui: &mut PasskeyUi, open: bool, now: f64) -> bool {
     if !open {
         ui.shown = now;
-        ui.entered = None;
+        (ui.pointed, ui.focused) = (None, None);
     }
     open
 }

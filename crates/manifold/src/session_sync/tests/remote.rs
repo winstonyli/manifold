@@ -736,6 +736,57 @@ fn a_jar_first_seen_ephemeral_deletes_its_leftover_file_and_queues_nothing() {
     assert!(!back.doc.writes.fields().any(|(node, ..)| node == jar), "restored: nothing queued for it");
 }
 
+/// A jar first seen ephemeral keeps the passkeys of its file, as a remote toggle on does: the file is rewritten with
+/// only them. Once it holds only them, a later start (restoring the same jar) writes nothing, so a write that would
+/// fail says nothing at every start.
+#[test]
+fn a_jar_first_seen_ephemeral_keeps_its_passkeys_and_rewrites_nothing_twice() {
+    let dir = temp_dir("jar-ephemeral-first-passkeys");
+    let (path, jars) = (dir.join("session.mnf"), dir.join("jars"));
+    std::fs::create_dir(&jars).unwrap();
+    let with_cookie_and_passkey = |jar| {
+        let mut held = crate::jar::Jar::default();
+        held.cookies = crate::jar::test_cookies(
+            r#"[{"name":"sid","value":"1","domain":"a.test","path":"/","expires":null,"secure":false,"http_only":true,"same_site":"Lax"}]"#,
+        );
+        held.passkeys = vec![crate::jar::test_passkey("a1", "a.test", "u1")];
+        held.save(&jars, jar).unwrap();
+        crate::jar::Jar::path(&jars, jar)
+    };
+    let passkeys_of = |jar| crate::jar::Jar::load(&jars, jar);
+    // Created on another device.
+    let mut app = App { jars_dir_override: Some(jars.clone()), ..app_on(&path, 1) };
+    let remote = NodeId { actor: ActorId(2), counter: 7 };
+    with_cookie_and_passkey(remote);
+    let fields = Fields::from([
+        (field::COLOR, color_value(None)),
+        (field::NAME, FieldValue::Str("Theirs".into())),
+        (field::EPHEMERAL, FieldValue::Bool(true)),
+    ]);
+    app.apply_remote(vec![(remote, Remote::Shown(snap(Kind::Jar, fields, None)))]);
+    let kept = passkeys_of(remote);
+    assert!(kept.cookies.is_empty() && kept.passkeys.len() == 1, "remote-created: only the passkey stays");
+    // Restored at startup, with its file already passkeys-only: a start writes nothing, so a blocked write is silent.
+    add(&mut app, Kind::Tab, sleeping_tab("https://a.com/", "A"));
+    let jar = add_jar(&mut app, "Work");
+    app.set_jar_ephemeral(jar, true);
+    assert!(app.save_session());
+    drop(app);
+    let file = with_cookie_and_passkey(jar);
+    let mut back = App { jars_dir_override: Some(jars.clone()), ..app_on(&path, 3) };
+    assert!(back.restore_session());
+    let kept = passkeys_of(jar);
+    assert!(kept.cookies.is_empty() && kept.passkeys.len() == 1, "restored: only the passkey stays");
+    drop(back);
+    let before = std::fs::read(&file).unwrap();
+    crate::store::atomic::block_for_test(&file, true);
+    let mut third = App { jars_dir_override: Some(jars.clone()), ..app_on(&path, 5) };
+    assert!(third.restore_session());
+    crate::store::atomic::block_for_test(&file, false);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "no rewrite");
+    assert!(third.toasts.save_toast_queue.is_empty(), "{:?}", third.toasts.save_toast_queue);
+}
+
 /// A remote delete releases the removed jar's files at once, unless a closed node in the document holds them.
 #[test]
 fn a_remote_jar_delete_releases_its_file_unless_recently_closed_holds_it() {

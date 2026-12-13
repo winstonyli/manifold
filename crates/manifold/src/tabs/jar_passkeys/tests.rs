@@ -243,6 +243,18 @@ fn a_failed_save_or_undecodable_field_restores_answers_cancel_and_toasts() {
 }
 
 #[test]
+fn a_create_that_finishes_after_its_jar_turned_ephemeral_gets_the_ephemeral_notice() {
+    let (mut app, jar, tab, mut peer) = asked("pk-turned-eph", create_ask(b"u1", "new", &[], Uv::Discouraged));
+    app.set_jar_ephemeral(jar, true);
+    let saves_before = saves(&app);
+    app.passkey_chosen(tab, 1, SAVE);
+    assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
+    assert!(passkeys(&app, jar).is_empty(), "nothing kept");
+    assert_eq!(saves(&app), saves_before);
+    assert_eq!(toasts(&app), ["Passkeys aren't saved in an ephemeral jar"]);
+}
+
+#[test]
 fn an_excluded_create_ends_invalid_state_and_writes_nothing() {
     let (mut app, jar, tab, mut peer) = passkey_app(&temp_dir("pk-excluded"));
     let held = real_passkey(&mut app, jar, b"u1", "old");

@@ -114,15 +114,24 @@ fn guard_open_needs_half_a_second_and_a_resting_pointer() {
     let mut ui = PasskeyUi::new(labels, 0.0);
     let save = Choice::Save { replaces: None };
     for t in [0.1, 0.3, 0.52] {
-        ui.entered = Some((save.clone(), 0.0));
-        assert!(!guard_press(&mut ui, &save, t), "press at {t}");
-        assert_eq!((ui.shown, ui.entered.is_none()), (t, true), "the refusal restarts the guard");
+        ui.pointed = Some((save.clone(), 0.0));
+        assert!(!guard_press(&mut ui, &save, false, t), "press at {t}");
+        assert_eq!((ui.shown, ui.pointed.is_none()), (t, true), "the refusal restarts the guard");
     }
-    ui.entered = Some((save.clone(), 0.52));
-    assert!(guard_press(&mut ui, &save, 1.07), "500 ms after the last press");
-    assert!(!guard_press(&mut ui, &Choice::Cancel, 5.0), "a choice that was not entered");
+    ui.pointed = Some((save.clone(), 0.52));
+    assert!(guard_press(&mut ui, &save, false, 1.07), "500 ms after the last press");
+    assert!(!guard_press(&mut ui, &Choice::Cancel, false, 5.0), "a choice that was not entered");
     assert!(!guard_escape(&mut ui, 5.1), "escape after a refusal restarted the clock");
     assert!(guard_escape(&mut ui, 5.7));
+    // A key press reads the focus's rest, a click the pointer's: neither counts for the other.
+    ui.pointed = Some((save.clone(), 0.0));
+    assert!(!guard_press(&mut ui, &save, true, 10.0), "a key on a button only the pointer rested on");
+    ui.shown = 0.0;
+    ui.focused = Some((save.clone(), 0.0));
+    assert!(!guard_press(&mut ui, &save, false, 11.0), "a click on a button only the focus rested on");
+    ui.shown = 0.0;
+    ui.focused = Some((save.clone(), 0.0));
+    assert!(guard_press(&mut ui, &save, true, 12.0));
 }
 
 #[test]
@@ -366,6 +375,65 @@ fn focus_counts_only_after_a_tab_press() {
     draw_at(&mut app, &[(1.0, key(egui::Key::Enter))]);
     assert_eq!(queued(&app, tab), 0, "approved");
     assert!(matches!(peer_answers(&mut peer)[..], [(1, Answer::Passkey(_))]));
+}
+
+/// Frames at 0.1 s steps over `(from, to]`.
+fn steady(from: f64, to: f64) -> Vec<(f64, Vec<egui::Event>)> {
+    let mut t = from;
+    let mut out = vec![];
+    while t < to - 1e-9 {
+        t += 0.1;
+        out.push((t, vec![]));
+    }
+    out
+}
+
+/// An ask whose keyboard focus an arrow key put on Save at 0.4 s (Tab at 0.2 s focused Cancel first).
+fn focus_on_save(name: &str) -> (App, NodeId, FakePeer) {
+    let (mut app, _jar, tab, peer) = set_up(name);
+    raise_passkey(&mut app, tab, 1, create_ask(b"u", "alice", &[], Uv::Discouraged));
+    draw_at(&mut app, &[(0.0, vec![]), (0.1, vec![]), (0.2, key(egui::Key::Tab)), (0.3, vec![])]);
+    draw_at(&mut app, &[(0.4, key(egui::Key::ArrowDown))]);
+    (app, tab, peer)
+}
+
+#[test]
+fn a_pointer_resting_on_another_button_does_not_refuse_the_focused_one() {
+    let (mut app, tab, mut peer) = focus_on_save("pk-pointer-elsewhere");
+    draw_at(&mut app, &[(0.45, vec![])]);
+    assert!(is_selected(&app, "Save"));
+    // The pointer rests on Cancel (counts as off) while Save keeps keyboard focus: Enter on Save passes.
+    let cancel = centre(&app, "Cancel");
+    draw_at(&mut app, &[(0.5, vec![moved(cancel)])]);
+    draw_at(&mut app, &steady(0.5, 1.1));
+    draw_at(&mut app, &[(1.2, key(egui::Key::Enter))]);
+    assert_eq!(queued(&app, tab), 0, "approved by the focus's own rest");
+    assert!(matches!(peer_answers(&mut peer)[..], [(1, Answer::Passkey(_))]));
+}
+
+#[test]
+fn a_pointer_resting_on_a_button_cannot_approve_it_by_a_key_before_focus_has_rested() {
+    let (mut app, tab, mut peer) = focus_on_save("pk-pointer-key");
+    // The pointer rests on Save from 0.5 s; keyboard focus has been on Save only since 0.4 s... then a fresh arrow at
+    // 1.0 s (Cancel, then Save again) restarts the focus's rest, so Enter at 1.2 s is refused.
+    let save = centre(&app, "Save");
+    draw_at(&mut app, &[(0.5, vec![moved(save)])]);
+    draw_at(&mut app, &steady(0.5, 0.95));
+    draw_at(&mut app, &[(1.0, key(egui::Key::ArrowUp)), (1.1, key(egui::Key::ArrowDown))]);
+    draw_at(&mut app, &[(1.2, key(egui::Key::Enter))]);
+    assert_eq!(queued(&app, tab), 1, "refused: focus has not rested on Save");
+    assert!(peer_answers(&mut peer).is_empty());
+}
+
+#[test]
+fn a_click_counts_by_the_pointers_rest_not_the_focus() {
+    let (mut app, tab, mut peer) = focus_on_save("pk-click-focus");
+    draw_at(&mut app, &steady(0.4, 1.1));
+    // Focus has rested on Save for 0.7 s, but the pointer arrives and clicks at once.
+    let save = centre(&app, "Save");
+    draw_at(&mut app, &[(1.2, vec![moved(save)]), (1.3, click(save))]);
+    assert_eq!(queued(&app, tab), 1, "refused: the pointer has not rested");
+    assert!(peer_answers(&mut peer).is_empty());
 }
 
 #[test]
