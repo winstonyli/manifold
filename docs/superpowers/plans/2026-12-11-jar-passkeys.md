@@ -20,7 +20,7 @@ status: draft
 - Rust workspace; egui; the `gate` crate.
 - Workspace dependencies:
   - `ring` 0.17.14 and `base64` 0.23.1: already compiled into `manifold` through `ureq`;
-  - `psl`: the public suffix list, new, pending Decide y;
+  - `psl`: the public suffix list, new (decided y1, 2026-12-12);
   - `url` 2.5.8: already in the workspace, now also in the protocol crate.
 - `windows` 0.62 (`Security_Credentials_UI`, `Win32_System_WinRT`).
 - WebView2 (`webview2-com` 0.39.1); CEF (`cef` 152.1.0).
@@ -43,7 +43,7 @@ status: draft
   - Run `cargo fmt --all` and `cargo lint -j 8 -- -D warnings`; never `--no-verify`.
   - `manifold` is a binary crate, so an item with no caller outside tests fails `dead_code`. Each item lands with its first caller.
   - `lint` and `unit` leave CEF out, so also run `cargo check -p manifold-view-cef`.
-- **Certificate errors.** No passkey ask for a document reached past a certificate error: the WebView2 host cancels every certificate error (`ServerCertificateErrorDetected` with action `CANCEL`, Task 4's `register`), so no page is ever reached past one and nothing is remembered across hosts or restarts; CEF's default already cancels such loads, and CEF has no `on_certificate_error` handler (none may be added that proceeds). Both engines then show their error page with no Continue (the Decide this plan carries). Chrome refuses WebAuthn on such pages for the same reason: a MITM could relay the signature.
+- **Certificate errors.** No passkey ask for a document reached past a certificate error: the WebView2 host cancels every certificate error (`ServerCertificateErrorDetected` with action `CANCEL`, Task 4's `register`), so no page is ever reached past one and nothing is remembered across hosts or restarts; CEF's default already cancels such loads, and CEF has no `on_certificate_error` handler (none may be added that proceeds). Both engines then show their error page with no Continue (decided z1, 2026-12-12). Chrome refuses WebAuthn on such pages for the same reason: a MITM could relay the signature.
 - **Order.** Tasks 4 and 5 install a wrapper that only Task 6 drives end to end; they must still pass `asks` (the wrapper may not break other pages). Run Task 6 before any merge or tag.
   - After a CEF change, run `target/debug/gate.exe sync-runtime-deps`.
 - **Binary fields** cross every boundary as unpadded base64url text (`b64u`). The routing checks each one with a strict decode (`base64::engine::general_purpose::URL_SAFE_NO_PAD`).
@@ -463,7 +463,8 @@ This task is one commit: the signer and the jar helpers below have no caller unt
     2. `windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>()`;
     3. `RequestVerificationForWindowAsync::<windows_future::IAsyncOperation<UserConsentVerificationResult>>(HWND(hwnd as *mut _), &HSTRING::from(message))`;
     4. `join()`.
-  - It calls `done(true)` only for `Verified`. A missing `hwnd`, any other result, or any `Err` gives `done(false)`.
+  - It calls `done(true)` only for `Verified`. A missing `hwnd`, any other result, or any `Err` gives `done(false)`. A missing `hwnd` must never reach the call: x2 showed that `HWND(0)` does not fail but puts an unowned Hello dialog on screen.
+  - x2 (runs `2026-12-12-x2-hello-probe`, `-2`): from an unpackaged Win32 window the call works. Availability is `Available`, a verify gives `Verified` (0) in 3-5 s, and Cancel gives `Canceled` (6). Each prompt runs in a `CredentialUIBroker` process, the image name the gate's broker poll watches, so no gate case may reach Hello.
   - Off Windows it calls `done(false)` at once.
 
 - [ ] **Step 1: Write failing tests,** built on Task 2's `passkey_app`, reading answers from its `FakePeer`.
