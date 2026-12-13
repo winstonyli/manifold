@@ -84,6 +84,7 @@ What follows:
   - **Moot under o1:** `defaultBackupEligibility`, since the app writes the flags.
   - **Probe-only:** CEF reported the setup title twice, which ran setup twice and broke `-cef-2`. A duplicate-title guard fixed it (inference from the page log; the host's stderr was not captured).
 - *e2 (Windows Hello in WebView2 on this desktop):* availability holds outside remote desktop (`isUserVerifyingPlatformAuthenticatorAvailable` true, conditional mediation true, `getClientCapabilities` lists the platform authenticator; run `2026-12-11-e1-passkey-vauth`), unlike WebView2Feedback #5663's VDI report. *x2 (2026-12-12, runs `2026-12-12-x2-hello-probe` and `-2`):* p1's `UserConsentVerifier` prompt works from an unpackaged Win32 window parented to its HWND (`Verified` on verify, `Canceled` on Cancel, 3-5 s); an `HWND(0)` call shows an unowned dialog rather than failing; each prompt runs in a `CredentialUIBroker` process. Decided 2026-12-12: y1 (`psl` crate for the rp suffix rule), z1 (WebView2 cancels every certificate error), a1 (keep keyboard approval).
+- *Built 2026-12-13 (plan `docs/superpowers/plans/2026-12-11-jar-passkeys.md`, the commits after `1ec23280`):* the gate stage `passkeys` passes on both engines (runs `2026-12-13-pk-j1-webview2` and `2026-12-13-pk-j1-cef-2`); the CEF wrapper installs after a `Window` touch (j1, PARKED "The CEF wrapper relies on a `Window` touch"). What was left out is in PARKED under "Page asks: files, permissions, sign-in".
 
 ## Goals
 

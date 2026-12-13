@@ -13,7 +13,8 @@ captured frame, so UI an engine draws in its own window is never seen, and an un
 
 This spec adds one mechanism: an engine's request for an answer from the user (a **page ask**) travels from the host
 to the app, the app draws it, and the user's answer travels back. Dialogs and `<select>` lists are its first kinds.
-File, colour, permission and sign-in requests have the same shape and can join later as new kinds (Non-goals).
+File, colour, permission and sign-in requests have the same shape and can join later as new kinds (Non-goals); passkeys
+joined this way as `Ask::Passkey` (`docs/superpowers/plans/2026-12-11-jar-passkeys.md`).
 
 ## Where each engine stands (research 2026-11-15, read-only; nothing run)
 
