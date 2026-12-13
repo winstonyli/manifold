@@ -176,8 +176,9 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
         // unmanaged window (at the host's parked off-screen position, or over the app while lifted). The host's post
         // is bound here, at install: the page's later script cannot swap it.
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-        let script =
-            format!("({SELECT_SCRIPT})(((w, p) => m => p.call(w, m))(chrome.webview, chrome.webview.postMessage))");
+        let script = format!(
+            "({SELECT_SCRIPT})(((w, p, a) => m => a(p, w, [m]))(chrome.webview, chrome.webview.postMessage, Reflect.apply))"
+        );
         webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &added).expect("install the select script");
     }
     if !no_passkey_script() {

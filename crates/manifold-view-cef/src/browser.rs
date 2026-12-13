@@ -300,6 +300,9 @@ pub(crate) struct Browser {
     /// The newest `Navigate` that arrived while the blocker was pending: loaded when it is ready, else the initial
     /// URL.
     held_navigate: Option<String>,
+    /// When `blocked` first found the blocker ready but no main frame: the wait for the frame ends at the blocker's
+    /// own deadline (`block_fatal`).
+    frame_wait: Option<Instant>,
     /// The seed's storage carry (`jar_cookies::seed_carry`), handed to the renderer in the browser-create
     /// `extra_info`.
     carry: Option<String>,
@@ -369,6 +372,7 @@ impl Browser {
             devtools: None,
             blocker: Rc::new(Cell::new(Blocker::Pending(now))),
             held_navigate: None,
+            frame_wait: None,
             carry: None,
             control,
             rx,
@@ -495,7 +499,7 @@ impl Browser {
         self.blocker.set(Blocker::Pending(Instant::now()));
         if self.devtools.is_none() || !host.as_ref().is_some_and(jar_cookies::block) {
             eprintln!("browser {}: the passkey blocker could not be sent", self.socket_id);
-            self.fatal(&browser);
+            self.fatal(&browser, "passkey blocker");
             return;
         }
         // One pump before the replay, as the host always had before its first drain: a `Navigate` needs the browser's
@@ -507,10 +511,11 @@ impl Browser {
         let _ = self.control.send(&ViewToHost::Seeded);
     }
 
-    /// The passkey blocker cannot be put in place, so no page may be loaded: tells the tab (`HOST_FATAL`, like the
-    /// other hosts' start-up failures) and closes this browser.
-    fn fatal(&mut self, browser: &cef::Browser) {
-        let reason = format!("{HOST_FATAL}passkey blocker");
+    /// The first page cannot be loaded (`what`: the passkey blocker cannot be put in place, or the browser has no main
+    /// frame to load it in), so no page may be: tells the tab (`HOST_FATAL`, like the other hosts' start-up failures)
+    /// and closes this browser.
+    fn fatal(&mut self, browser: &cef::Browser, what: &str) {
+        let reason = format!("{HOST_FATAL}{what}");
         eprintln!("{reason}");
         let _ = self.control.send(&ViewToHost::Crashed { reason });
         self.close(browser);
@@ -524,13 +529,19 @@ impl Browser {
         let state = self.blocker.get();
         if matches!(state, Blocker::Pending(_)) {
             if block_fatal(state, now) {
-                self.fatal(browser);
+                self.fatal(browser, "passkey blocker");
             }
             return poll;
         }
         self.h.nav_state.borrow().holding.as_ref()?;
-        // A missing frame counts as not ready.
-        let frame = browser.main_frame()?;
+        // A missing frame counts as not ready, until the blocker's own deadline.
+        let Some(frame) = browser.main_frame() else {
+            if block_fatal(Blocker::Pending(*self.frame_wait.get_or_insert(now)), now) {
+                eprintln!("browser {}: no main frame 5 s after the passkey blocker was ready", self.socket_id);
+                self.fatal(browser, "main frame");
+            }
+            return poll;
+        };
         let url = self.held_navigate.take().unwrap_or_else(|| self.initial_url.clone());
         let mut state = self.h.nav_state.borrow_mut();
         state.release(url.clone());
