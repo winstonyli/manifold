@@ -600,9 +600,9 @@ impl Drive<'_> {
     /// A page that replaced the built-ins the wrapper might lean on, ran a create, and posted lines built from what it
     /// captured through what it captured: no ask, no jar change. The create's own ask is the only one allowed, and
     /// only before the page reports (`<id>.s1`) that the create ended; any ask after that is a forged line's.
-    /// Expected per engine: the wrapper engines (WebView2, and CEF once its wrapper installs) end the create
-    /// NotAllowedError after the stage's Escape and the forge posts at least one line (`tried > 0`: WebView2 has
-    /// `chrome.webview` and the functions the hooks captured).
+    /// Expected per engine: both end the create NotAllowedError after the stage's Escape. The channels differ: WebView2
+    /// has `chrome.webview`, so the forge must really post lines (`tried > 0`) and the secret must reject them; CEF's
+    /// post lives only in the wrapper's closure, so the forge must find no channel at all (`channels == 0`).
     fn hostile(&mut self, cred: &Cred) -> io::Result<()> {
         let items_before = self.peek()?;
         let jar_before = self.jar_bytes();
@@ -640,10 +640,18 @@ impl Drive<'_> {
             ok["created"] == "NotAllowedError" && own <= 1,
         );
         let tried = ok["tried"].as_u64().unwrap_or(0);
-        check(
-            &self.label(&format!("and the forge really posted lines ({tried} tries, channels {})", ok["channels"])),
-            tried > 0,
-        );
+        let channels = ok["channels"].as_u64();
+        if self.view == "cef" {
+            check(
+                &self.label(&format!("and the forge found no post channel (channels {channels:?})")),
+                channels == Some(0),
+            );
+        } else {
+            check(
+                &self.label(&format!("and the forge really posted lines ({tried} tries, channels {channels:?})")),
+                tried > 0,
+            );
+        }
         check(&self.label(&format!("no ask came after the create ended ({late} seen)")), late == 0);
         check(&self.label("no ask is showing now"), self.no_ask()?);
         check(&self.label("and the jar offers the same passkeys"), self.peek()? == items_before);
@@ -701,9 +709,12 @@ impl Drive<'_> {
         );
         poll("x.a.localhost to load", STEP_TIMEOUT, || self.page.loads() > before)?;
         self.plain("ping", json!({}))?;
+        // The withdrawal at the navigation runs the no-reply in the old document (CEF's `on_before_browse`), so the
+        // old get may report NotAllowedError if that document lives long enough to send it; it must never see more.
+        let old = self.page.report(&id);
         check(
-            &self.label("and the old ask's answer reaches no one: the old get never reported"),
-            self.page.report(&id).is_none(),
+            &self.label(&format!("and the old get got no answer: never reported, or NotAllowedError (got {old:?})")),
+            old.as_ref().is_none_or(|r| err_of(r) == "NotAllowedError"),
         );
         let r = self.asked("the new page's own get", "get", get.clone(), "get", None, Answer::Escape)?;
         check(

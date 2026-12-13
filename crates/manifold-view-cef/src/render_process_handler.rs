@@ -273,9 +273,28 @@ fn install_select_script(frame: &Frame, context: &V8Context) {
         global.set_value_bykey(Some(&name), Some(&mut post), V8Propertyattribute::default());
         let passkey =
             if no_passkey_script() { String::new() } else { format!("({PASSKEY_SCRIPT})(function(m){{p(m)}},\"\");") };
-        let script = format!("(function(p){{({SELECT_SCRIPT})(function(m){{p(m)}});{passkey}}})(window.{POST_GLOBAL})");
-        if eval_string(context, &script).is_none() {
-            eprintln!("renderer: the page script install failed for {}", CefString::from(&frame.url()));
+        // `Window;` first: Blink calls `OnContextCreated` before it installs the [SecureContext] globals
+        // (`LocalWindowProxy::Initialize`: `DidCreateScriptContext`, then `InstallConditionalFeatures`), so
+        // `PublicKeyCredential` and `CredentialsContainer` are not there yet and the passkey script would return
+        // without wrapping. Touching the `Window` interface object builds them now, the same objects the page sees
+        // later.
+        let script = format!(
+            "Window;(function(p){{({SELECT_SCRIPT})(function(m){{p(m)}});{passkey}}})(window.{POST_GLOBAL});{}",
+            // A secure context without `PublicKeyCredential` here means the touch no longer builds it (a Blink
+            // change): the wrapper is off, so say so. An insecure context never has it.
+            if no_passkey_script() {
+                "''"
+            } else {
+                "isSecureContext&&typeof PublicKeyCredential==='undefined'?'off':''"
+            }
+        );
+        let url = CefString::from(&frame.url());
+        match eval_string(context, &script).as_deref() {
+            None => eprintln!("renderer: the page script install failed for {url}"),
+            Some("off") => {
+                eprintln!("renderer: no PublicKeyCredential at install, the passkey wrapper is off for {url}")
+            }
+            Some(_) => {}
         }
         global.delete_value_bykey(Some(&name));
     }
