@@ -131,7 +131,16 @@ const IDB_BUDGET: usize = 1_048_576;
 /// How long `idb_read.js` runs before it returns what it has, in ms.
 const IDB_READ_TOTAL: u32 = 1_200;
 
-const _: () = assert!(IDB_READ_TOTAL as u128 + 500 <= DEEP_READ_WAIT.as_millis());
+/// How long past `IDB_READ_TOTAL` `idb_read.js` waits for the carried databases' Blobs to be read, in ms.
+const IDB_BLOB_GRACE: u32 = 300;
+
+/// What the host's wait leaves for the three setup round trips (frame tree, world, web storage) and the reply, in ms.
+const IDB_SETUP_MARGIN: u32 = 500;
+
+const _: () = assert!(
+    (IDB_READ_TOTAL + IDB_BLOB_GRACE + IDB_SETUP_MARGIN) as u128 <= DEEP_READ_WAIT.as_millis(),
+    "the read, its Blob grace and the setup margin fit inside the host's wait"
+);
 
 /// One DevTools call of a `StorageRead`.
 pub struct ReadCall {
@@ -197,7 +206,7 @@ impl StorageRead {
                 // A deep read's body carries an `unread` dump until the IndexedDB answer replaces it.
                 let body = self.body.as_mut().filter(|_| self.deep)?;
                 body.indexed = Some(IdbDump::unread());
-                let expression = format!("({})({IDB_BUDGET}, {IDB_READ_TOTAL})", IDB_READ_JS.trim());
+                let expression = format!("({})({IDB_BUDGET}, {IDB_READ_TOTAL}, {IDB_BLOB_GRACE})", IDB_READ_JS.trim());
                 let params = serde_json::json!({
                     "expression": expression, "contextId": self.context, "returnByValue": true, "awaitPromise": true
                 });

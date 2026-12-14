@@ -12,9 +12,12 @@
     const SetCtor = Set;
     const BlobCtor = Blob;
     const BigIntFn = BigInt;
+    // A null prototype, so only these names resolve; an engine without Float16Array leaves it `undefined`, and a
+    // database that uses it fails to decode and is skipped.
     const ctors = {
-        Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array,
-        Float64Array, BigInt64Array, BigUint64Array, DataView,
+        __proto__: null,
+        Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+        Float16Array: globalThis.Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView,
     };
     const deleteDatabase = idb.deleteDatabase;
     const openDatabase = idb.open;
@@ -74,7 +77,7 @@
             for (const s of d.stores) {
                 const records = [];
                 for (const r of s.records) {
-                    try { records.push([decode(r[0]), decode(r[1])]); } catch (x) {}
+                    records.push([decode(r[0]), decode(r[1])]);
                 }
                 stores.push({ name: s.name, keyPath: s.keyPath, autoIncrement: s.autoIncrement, indexes: s.indexes, records });
             }
@@ -99,13 +102,16 @@
                 const db = request.result;
                 db.onversionchange = () => apply(closeDatabase, db, []);
                 try {
-                    for (const s of d.stores) {
+                    for (let i = 0; i < d.stores.length; i++) {
+                        const s = d.stores[i];
                         const options = s.keyPath === null ? { autoIncrement: s.autoIncrement } : { keyPath: s.keyPath, autoIncrement: s.autoIncrement };
                         const store = apply(createObjectStore, db, [s.name, options]);
-                        for (const ix of s.indexes) {
+                        for (let j = 0; j < s.indexes.length; j++) {
+                            const ix = s.indexes[j];
                             apply(createIndex, store, [ix.name, ix.keyPath, { unique: ix.unique, multiEntry: ix.multiEntry }]);
                         }
-                        for (const r of s.records) {
+                        for (let j = 0; j < s.records.length; j++) {
+                            const r = s.records[j];
                             try { quiet(apply(putRecord, store, s.keyPath === null ? [r[1], r[0]] : [r[1]])); } catch (x) {}
                         }
                     }

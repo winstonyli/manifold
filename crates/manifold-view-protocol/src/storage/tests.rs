@@ -106,6 +106,27 @@ fn every_script_is_one_function_expression() {
 }
 
 #[test]
+fn the_read_and_write_scripts_name_the_same_view_constructors() {
+    let names = |js: &str, from: &str, to: &str| -> Vec<String> {
+        let part = &js[js.find(from).unwrap()..];
+        let part = &part[..part.find(to).unwrap()];
+        let mut found: Vec<String> = part
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.ends_with("Array") || *w == "DataView")
+            .map(str::to_owned)
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    let read = names(IDB_READ_JS, "const views", "];");
+    let write = names(IDB_WRITE_JS, "const ctors", "};");
+    assert!(read.contains(&"Float16Array".to_owned()) && read.contains(&"DataView".to_owned()));
+    assert_eq!(read, write);
+    assert!(IDB_WRITE_JS.contains("__proto__: null"), "only the allowlisted names resolve");
+}
+
+#[test]
 fn apply_script_embeds_values_as_json_literals() {
     let nasty = "a\"b</script>
 c";
@@ -173,7 +194,7 @@ fn a_deep_read_carries_indexed_and_its_left_list() {
     let (mut read, call) = deep_at_step_three();
     assert_eq!((call.step, call.method), (3, "Runtime.evaluate"));
     assert!(call.params.contains(r#""contextId":7"#) && call.params.contains(r#""awaitPromise":true"#));
-    assert!(call.params.contains(r#""returnByValue":true"#) && call.params.contains("(1048576, 1200)"));
+    assert!(call.params.contains(r#""returnByValue":true"#) && call.params.contains("(1048576, 1200, 300)"));
     assert!(!read.finished());
     let dump = r#"{"dbs":[{"name":"\ud800d","version":3,"stores":[]}],"left":["cache","keys"]}"#;
     assert!(read.offer(Some(&idb_reply(dump))).is_none() && read.finished());
@@ -207,7 +228,10 @@ fn a_deep_read_past_its_deadline_still_gives_web_storage() {
     assert!(!read.finished(), "step 3 is outstanding");
     let body = read.body().unwrap();
     assert!(body.local.is_some() && body.indexed.as_ref().is_some_and(|i| i.unread && i.left.is_empty()));
-    for reply in [None, Some(r#"{"result":{"type":"object"},"exceptionDetails":{"text":"x"}}"#), Some("not json")] {
+    let null = r#"{"result":{"type":"object","subtype":"null","value":null}}"#;
+    for reply in
+        [None, Some(null), Some(r#"{"result":{"type":"object"},"exceptionDetails":{"text":"x"}}"#), Some("not json")]
+    {
         let (mut read, _) = deep_at_step_three();
         assert!(read.offer(reply).is_none() && read.finished());
         assert!(read.body().unwrap().indexed.is_some_and(|i| i.unread), "{reply:?}");

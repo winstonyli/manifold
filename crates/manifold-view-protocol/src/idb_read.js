@@ -1,22 +1,27 @@
-async (budget, total) => {
+async (budget, total, grace) => {
     if ((location.protocol !== "http:" && location.protocol !== "https:") || location.origin === "null") return null;
     const put = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
     const toString = (v) => Object.prototype.toString.call(v).slice(8, -1);
     const views = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
-        "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "DataView"];
+        "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "DataView"];
     // Base64 of bytes: the binary string is built in 32 KiB slices, joined, and encoded once.
     const b64 = (bytes) => {
         const parts = [];
         for (let i = 0; i < bytes.length; i += 32768) parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 32768)));
         return btoa(parts.join(""));
     };
+    // The length `JSON.stringify` will write for a string: 6 characters for a control character or a lone surrogate,
+    // 2 for a quote or backslash.
+    const sz = (s) => s.length
+        + 5 * (s.match(/[\u0000-\u001f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g) || []).length
+        + (s.match(/["\\]/g) || []).length;
     const unknown = () => { throw new Error("unknown"); };
     // Tags one value synchronously, adding to `c.size` an estimate of the final text. Binary is not encoded here: a job
     // fills its placeholder once its database is known to be carried.
     const tag = (v, c, stack) => {
         const add = (n) => { c.size += n; if (c.size > budget) throw new Error("over budget"); };
         switch (typeof v) {
-            case "string": add(v.length); return v;
+            case "string": add(sz(v)); return v;
             case "boolean": add(8); return v;
             case "undefined": add(8); return { $u: 1 };
             case "bigint": add(8 + String(v).length); return { $big: String(v) };
@@ -34,6 +39,7 @@ async (budget, total) => {
             const kind = toString(v);
             if (Array.isArray(v)) {
                 for (const k of Object.keys(v)) if (String(k >>> 0) !== k || +k >= v.length) return unknown();
+                if (Object.keys(v).length !== v.length) return unknown();
                 add(8);
                 const out = [];
                 for (let i = 0; i < v.length; i++) out.push(tag(v[i], c, stack));
@@ -77,7 +83,7 @@ async (budget, total) => {
             let wrap = false;
             for (const k of keys) {
                 if (k === "__proto__" || k.startsWith("$")) wrap = true;
-                add(8 + k.length);
+                add(8 + sz(k));
                 put(inner, k, tag(v[k], c, stack));
             }
             return wrap ? { $obj: inner } : inner;
@@ -86,10 +92,9 @@ async (budget, total) => {
         }
     };
 
-    let expired = false;
     let closed = false;
     let timerId = 0;
-    const timer = new Promise((resolve) => { timerId = setTimeout(() => { expired = true; resolve(); }, total); });
+    const timer = new Promise((resolve) => { timerId = setTimeout(resolve, total); });
     const left = [];
     const states = [];
     const finished = [];
@@ -99,6 +104,7 @@ async (budget, total) => {
     const readStores = (db, c) => new Promise((resolve, reject) => {
         const names = Array.from(db.objectStoreNames);
         const tx = db.transaction(names, "readonly");
+        c.tx = tx;
         const stores = [];
         let failed = false;
         const fail = (e) => {
@@ -117,10 +123,10 @@ async (budget, total) => {
                 const ix = os.index(iname);
                 const ikp = Array.isArray(ix.keyPath) ? Array.from(ix.keyPath) : ix.keyPath;
                 indexes.push({ name: iname, keyPath: ikp, unique: ix.unique, multiEntry: ix.multiEntry });
-                c.size += 32 + iname.length + JSON.stringify(ikp).length;
+                c.size += 32 + sz(iname) + JSON.stringify(ikp).length;
             }
             const entry = { name, keyPath, autoIncrement: os.autoIncrement, indexes, records: [] };
-            c.size += 48 + name.length + JSON.stringify(keyPath).length;
+            c.size += 48 + sz(name) + JSON.stringify(keyPath).length;
             stores.push(entry);
             const req = os.openCursor();
             req.onsuccess = () => {
@@ -166,7 +172,9 @@ async (budget, total) => {
         try {
             db = await open(name);
             if (!db || closed) return;
-            const c = { size: name.length + 32, jobs: [] };
+            const c = { size: sz(name) + 32, jobs: [] };
+            st.db = db;
+            st.c = c;
             const stores = db.objectStoreNames.length === 0 ? [] : await readStores(db, c);
             if (!closed) finished.push({ name, version: db.version, stores, size: c.size, jobs: c.jobs });
         } catch (e) {
@@ -186,7 +194,14 @@ async (budget, total) => {
     })();
     await Promise.race([listing, timer]);
     closed = true;
-    for (const st of states) if (!st.done) left.push(st.name.toWellFormed());
+    // Whatever is still reading stops now: abort its transaction and close its connection, so nothing keeps tagging.
+    for (const st of states) {
+        if (st.done) continue;
+        left.push(st.name.toWellFormed());
+        try { if (st.c && st.c.tx) st.c.tx.abort(); } catch (e) {}
+        try { if (st.db) st.db.close(); } catch (e) {}
+    }
+    clearTimeout(timerId);
 
     // Smallest first, whole databases; the first that does not fit stops it.
     finished.sort((a, b) => a.size - b.size);
@@ -207,9 +222,11 @@ async (budget, total) => {
         if (waits.length === 0) { d.ready = true; return Promise.resolve(); }
         return Promise.all(waits).then(() => { d.ready = true; }).catch(() => {});
     };
-    await Promise.race([Promise.all(carry.map(encode)), timer]);
-    expired = true;
-    clearTimeout(timerId);
+    // Encoding has its own grace, past the read's deadline.
+    let graceId = 0;
+    const graceTimer = new Promise((resolve) => { graceId = setTimeout(resolve, grace); });
+    await Promise.race([Promise.all(carry.map(encode)), graceTimer]);
+    clearTimeout(graceId);
     const dbs = [];
     for (const d of carry) {
         if (d.ready) dbs.push({ name: d.name, version: d.version, stores: d.stores });
