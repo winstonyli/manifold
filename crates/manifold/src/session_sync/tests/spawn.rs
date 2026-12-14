@@ -676,7 +676,7 @@ fn only_jar_view_kinds_are_asked_for_cookies() {
     let mut app = app_on(&temp_dir("jar-engines-pull").join("session.mnf"), 1);
     for kind in ViewKind::ALL {
         let (id, mut peer) = live_tab(&mut app, kind, "https://a/");
-        app.pull_cookies(id);
+        app.pull_cookies(id, false);
         let asked = sent(&mut peer).iter().any(|m| matches!(m, HostToView::Pull { last: false, .. }));
         assert_eq!(asked, JAR_VIEW_KINDS.contains(&kind), "{kind:?}");
     }

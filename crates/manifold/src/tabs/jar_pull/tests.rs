@@ -6,7 +6,7 @@ use crate::card_id::testutil::node;
 use crate::jar::{HostJar, ProfileKey, TabCookies};
 use crate::session_sync::tests::{add_jar, default_jar_id, live_tab_at, Peer};
 use crate::tabs::sleep::state::SleepWhy;
-use manifold_view_protocol::{PageState, StorageArea, StorageBody, ViewToHost};
+use manifold_view_protocol::{IdbDump, PageState, StorageArea, StorageBody, ViewToHost};
 
 const ID: NodeId = node(1);
 
@@ -15,8 +15,13 @@ fn body(tag: &str) -> StorageBody {
         origin: "https://a.test".into(),
         local: Some(StorageArea::of(&[["l", tag]])),
         session: StorageArea::of(&[["k", tag]]),
-        indexed: None,
+        indexed: Some(IdbDump { dbs: StorageArea::of(&[["d", tag]]), left: vec!["big".into()], unread: false }),
     }
+}
+
+/// `body` as a shallow pull reports it: no IndexedDB asked for.
+fn shallow(tag: &str) -> StorageBody {
+    StorageBody { indexed: None, ..body(tag) }
 }
 
 fn pulled(storage: Option<StorageBody>) -> ViewToHost {
@@ -88,7 +93,7 @@ fn a_joiner_or_merge_gets_session_only() {
     let key = ProfileKey { jar: node(9), gen: 0 };
     let carry = || Some(StorageCarry { key, body: body("v1") });
     let seeded = seed_storage(carry(), key, false).expect("session still rides");
-    assert!(seeded.local.is_none() && seeded.session == body("v1").session);
+    assert!(seeded.local.is_none() && seeded.indexed.is_none() && seeded.session == body("v1").session);
     assert!(seed_storage(carry(), key, true) == Some(body("v1")));
 }
 
@@ -105,7 +110,7 @@ fn a_sleep_carries_session_only() {
     assert!(carry(&app, ID).is_some(), "the entry outlives the host");
     app.wake_tab(ID, ViewKind::Webview2);
     let seeded = land(&mut app).expect("session rides the wake");
-    assert!(seeded.local.is_none() && seeded.session == body("v1").session);
+    assert!(seeded.local.is_none() && seeded.indexed.is_none() && seeded.session == body("v1").session);
 }
 
 #[test]
@@ -224,7 +229,8 @@ fn a_swap_during_a_pending_sleep_carries_local() {
 fn stash_drops_local_for_a_sleep_and_keeps_nothing_without_storage() {
     let key = ProfileKey { jar: node(9), gen: 0 };
     assert!(stash(key, None, false).is_none());
-    assert!(stash(key, Some(body("v1")), true).unwrap().body.local.is_none());
+    let slept = stash(key, Some(body("v1")), true).unwrap().body;
+    assert!(slept.local.is_none() && slept.indexed.is_none() && slept.session == body("v1").session);
     assert!(stash(key, Some(body("v1")), false).unwrap().body == body("v1"));
 }
 
@@ -247,7 +253,7 @@ fn a_quit_keeps_each_tabs_session_storage_in_its_jar_and_its_file() {
     let _peer = live_on(&mut app, jar);
     quit_with(&mut app, Some(body("v1")));
     let kept = carry(&app, ID).expect("kept as a sleep keeps it").clone();
-    assert!(kept.body.local.is_none() && kept.body.session == body("v1").session);
+    assert!(kept.body.local.is_none() && kept.body.indexed.is_none() && kept.body.session == body("v1").session);
     assert!(app.save_jar(jar), "saved");
     let loaded = crate::jar::Jar::load(&dir, jar);
     assert!(loaded.carries.get(&ID) == Some(&kept), "the jar's protected file holds it");
@@ -302,4 +308,69 @@ fn a_carry_with_a_lone_surrogate_round_trips_through_the_jar_file() {
     jar.carries.insert(ID, StorageCarry { key: ProfileKey { jar: node(9), gen: 2 }, body });
     jar.save(&dir, node(9)).unwrap();
     assert_eq!(crate::jar::Jar::load(&dir, node(9)), jar);
+}
+
+/// The `deep` flag of every `Pull` `peer` was sent.
+fn pulls_sent(peer: &mut Peer) -> Vec<bool> {
+    peer.sent()
+        .into_iter()
+        .filter_map(|m| match m {
+            HostToView::Pull { deep, .. } => Some(deep),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_swap_asks_for_a_deep_pull_and_a_periodic_pull_does_not() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let mut peer = live_on(&mut app, jar);
+    app.pull_cookies(ID, false);
+    assert_eq!(pulls_sent(&mut peer), [false], "a periodic pull");
+    app.cookies.jar_pulls.clear();
+    app.start_swap_to(ID, ViewKind::Cef);
+    assert_eq!(pulls_sent(&mut peer), [true], "a swap's pull");
+}
+
+#[test]
+fn a_shallow_reply_never_replaces_a_stashed_deep_carry() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, pulled(Some(body("v1"))));
+    app.handle_view_message(ID, pulled(Some(shallow("v2")))); // a periodic pull begun after the deep reply
+    assert!(carry(&app, ID).is_some_and(|c| c.body == body("v1")), "indexed survives");
+}
+
+#[test]
+fn a_swap_reply_with_left_databases_queues_one_toast() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, pulled(Some(body("v1"))));
+    let want = body("v1").left_toast(view_label(ViewKind::Webview2)).expect("a database was left");
+    assert_eq!(app.toasts.save_toast_queue, [want], "one toast, naming the old engine");
+
+    // A shallow reply landing in the same swap queues none.
+    app.handle_view_message(ID, pulled(Some(shallow("v2"))));
+    assert_eq!(app.toasts.save_toast_queue.len(), 1);
+
+    // A sleep's reply with the same body queues none.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    assert!(app.request_sleep(ID, SleepWhy::Manual));
+    app.handle_view_message(ID, pulled(Some(body("v1"))));
+    assert!(app.toasts.save_toast_queue.is_empty());
+
+    // A swap whose only reply is shallow queues none.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, pulled(Some(shallow("v1"))));
+    assert!(app.toasts.save_toast_queue.is_empty());
 }

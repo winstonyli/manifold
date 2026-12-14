@@ -836,7 +836,7 @@ impl App {
         if !self.can_switch_jar_now(id) {
             return;
         }
-        self.pull_cookies(id);
+        self.pull_cookies(id, false);
         if let Some(held) = self.hold_for_cookies(id, Held::Snapshot(kind)) {
             self.run_held(id, held);
         }

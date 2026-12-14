@@ -268,7 +268,7 @@ impl App {
         // that falls back writes the old engine back (`handle_tab_spawn_result`).
         self.edit_view_kind(tab_id, target);
         // Cookies first: the old host is dropped once its snapshot arrives (`hold_for_cookies` waits for them).
-        self.pull_cookies(tab_id);
+        self.pull_cookies(tab_id, true);
         if let Some(node) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             node.tab.send(&HostToView::GetState);
         }

@@ -259,7 +259,7 @@ fn finishing_shuts_the_tabs_down_once() {
 fn a_reply_while_a_cookie_pull_is_pending_still_reaches_the_close() {
     let mut app = app("close-cookies");
     let (a, _pa) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
-    app.pull_cookies(a);
+    app.pull_cookies(a, false);
     app.close_node(a);
     reply(&mut app, a, Some(false));
     assert!(app.cookies.cookie_holds.is_empty(), "not held for the pull");

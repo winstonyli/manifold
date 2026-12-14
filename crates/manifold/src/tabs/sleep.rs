@@ -56,7 +56,7 @@ impl App {
         }
         // Only this sleep's own reply fills the stash (D4).
         self.drop_carry(id);
-        self.pull_cookies(id);
+        self.pull_cookies(id, false);
         if self.text_is_stale(id) {
             self.ask_page_text(id);
         }

@@ -12,10 +12,11 @@ pub(crate) enum Held {
 }
 
 /// How long a sleep or swap waits for the host's `Pulled` reply before going ahead without it: a second past the
-/// longest honest answer, a CEF pull of an empty store (`EMPTY_PULL_TIMEOUT`), so that answer's storage still lands
-/// inside the hold (D6).
+/// longest honest answers, a CEF pull of an empty store (`EMPTY_PULL_TIMEOUT`) and a deep read (`DEEP_READ_WAIT`), so
+/// that answer's storage still lands inside the hold (D6).
 const COOKIE_HOLD: std::time::Duration =
     manifold_view_protocol::host_env::EMPTY_PULL_TIMEOUT.saturating_add(std::time::Duration::from_secs(1));
+const _: () = assert!(manifold_view_protocol::host_env::DEEP_READ_WAIT.as_millis() < COOKIE_HOLD.as_millis());
 
 /// The jar's cookies as the merge `Seed` a CEF process's start sends on its control link before its first browser
 /// opens (`HostSpawn::process_seed`, plan D2): for a spawn of a control-link engine whose lease is `Join`, which may
@@ -52,10 +53,10 @@ impl std::fmt::Debug for StorageCarry {
     }
 }
 
-/// What a pull a swap or sleep waits on leaves to carry: its storage, without `local` for a sleep (`sleeping`: a sleep
-/// is pending and no swap is in flight). A reply with no storage leaves nothing. A periodic pull already pending when
-/// a swap starts is not stacked (`App::pull_cookies`), so its reply, taken at most `JAR_PULL_TIMEOUT` before the swap,
-/// supplies the carry.
+/// What a pull a swap or sleep waits on leaves to carry: its storage, without `local` and `indexed` for a sleep
+/// (`sleeping`: a sleep is pending and no swap is in flight). A reply with no storage leaves nothing. A periodic pull
+/// already pending when a swap starts is not stacked (`App::pull_cookies`), so its reply, taken at most
+/// `JAR_PULL_TIMEOUT` before the swap, supplies the carry.
 pub(crate) fn stash(
     host_key: crate::jar::ProfileKey,
     body: Option<StorageBody>,
@@ -63,14 +64,14 @@ pub(crate) fn stash(
 ) -> Option<StorageCarry> {
     let mut body = body?;
     if sleeping {
-        body.local = None;
+        body.drop_kept();
     }
     Some(StorageCarry { key: host_key, body })
 }
 
 /// The storage a landing host on `landing` is seeded with: the carry's, only if it came from a host of the same jar and
 /// generation (a jar switch, Switch Jar Now, Clear Site Data and turning a jar ephemeral all change the key), with
-/// `local` only under `replace` (a folder that may hold newer data keeps its own).
+/// `local` and `indexed` only under `replace` (a folder that may hold newer data keeps its own).
 pub(crate) fn seed_storage(
     carry: Option<StorageCarry>,
     landing: crate::jar::ProfileKey,
@@ -78,7 +79,7 @@ pub(crate) fn seed_storage(
 ) -> Option<StorageBody> {
     let mut body = carry.filter(|carry| carry.key == landing)?.body;
     if !replace {
-        body.local = None;
+        body.drop_kept();
     }
     Some(body)
 }
@@ -206,15 +207,15 @@ impl App {
         }
     }
 
-    /// Asks one jar engine's tab (`Tag::Jars`) for its cookies; the answer arrives as `ViewToHost::Pulled`. Best
-    /// effort: a host may never answer, so nothing waits on it, and a pull still pending (under `JAR_PULL_TIMEOUT`)
-    /// is not stacked.
-    pub(crate) fn pull_cookies(&mut self, id: NodeId) {
+    /// Asks one jar engine's tab (`Tag::Jars`) for its cookies; the answer arrives as `ViewToHost::Pulled`. `deep`
+    /// also reads IndexedDB (a swap's pull). Best effort: a host may never answer, so nothing waits on it, and a pull
+    /// still pending (under `JAR_PULL_TIMEOUT`) is not stacked.
+    pub(crate) fn pull_cookies(&mut self, id: NodeId, deep: bool) {
         let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if node.tab.kind.has(crate::caps::Tag::Jars)
             && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
         {
-            node.tab.send(&HostToView::Pull { last: false, deep: false });
+            node.tab.send(&HostToView::Pull { last: false, deep });
         }
     }
 
@@ -256,7 +257,9 @@ impl App {
     }
 
     /// Keeps `storage` for tab `id`'s next landing if a swap or sleep is in flight (D4). A reply without storage never
-    /// replaces an entry: the periodic pull can answer inside a swap after the swap's own reply.
+    /// replaces an entry, and one without `indexed` never replaces an entry that has it: the periodic pull can answer
+    /// inside a swap after the swap's own reply. A swap's reply also queues the toast naming the databases that stay
+    /// on the old engine (still the tab's engine here).
     fn stash_pulled(&mut self, id: NodeId, storage: Option<StorageBody>) {
         let swapping = self.swap_in_flight(id).is_some();
         let sleeping = self.scoped.pending_sleeps.contains_key(&id);
@@ -267,6 +270,17 @@ impl App {
         else {
             return;
         };
+        if swapping {
+            let old = self.nodes.get(&id).and_then(|n| n.as_tab()).map(|t| view_label(t.tab.kind));
+            if let Some(toast) = old.zip(storage.as_ref()).and_then(|(old, body)| body.left_toast(old)) {
+                self.queue_toast(toast);
+            }
+            let deep_kept =
+                self.cookies.jars.values().any(|jar| jar.carries.get(&id).is_some_and(|c| c.body.indexed.is_some()));
+            if deep_kept && storage.as_ref().is_some_and(|body| body.indexed.is_none()) {
+                return;
+            }
+        }
         if let Some(carry) = stash(key, storage, sleeping && !swapping) {
             self.put_carry(id, carry);
         }
@@ -397,7 +411,7 @@ impl App {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            self.pull_cookies(id);
+            self.pull_cookies(id, false);
         }
     }
 
