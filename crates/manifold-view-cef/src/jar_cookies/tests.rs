@@ -275,11 +275,15 @@ fn missing_cookies_compare_by_name_domain_and_path() {
     assert_eq!(missing[0]["path"], "/other");
 }
 
-/// Both storage areas of pull `seq` answer through `slot`, as the DevTools observer offers them.
+const FRAME: &str = r#"{"frameTree":{"frame":{"id":"F1"}}}"#;
+const WORLD: &str = r#"{"executionContextId":7}"#;
+const PAGE: &str = r#"{"result":{"type":"string","value":"{\"origin\":\"https://a.test\",\"local\":[[\"k\",\"v\"]],\"session\":[[\"s\",\"1\"]]}"}}"#;
+
+/// Pull `seq`'s three steps answer through `slot`, as the DevTools observer offers them.
 fn site_answers(slot: &SharedStorage, seq: u32) {
-    let (local, session) = message_ids(seq);
-    slot.borrow_mut().offer(local, Some(r#"{"entries":[["k","v"]]}"#));
-    slot.borrow_mut().offer(session, Some(r#"{"entries":[["s","1"]]}"#));
+    for (step, reply) in [FRAME, WORLD, PAGE].into_iter().enumerate() {
+        slot.borrow_mut().offer(pull_id(seq, step as u8), Some(reply));
+    }
 }
 
 /// A pull whose cookie visitor has (`done`) or has not completed, with `n` cookies seen, and a storage half expecting
@@ -292,7 +296,7 @@ fn pull_at(started: Instant, done: bool, n: usize, slot: &SharedStorage, seq: Op
         done: Rc::new(Cell::new(done)),
         failed: false,
         storage: seq.map(|seq| {
-            slot.borrow_mut().expect(seq, StorageRead::for_url("https://a.test/x").unwrap());
+            slot.borrow_mut().expect(seq, StorageRead::start().0);
             (slot.clone(), seq)
         }),
     }
@@ -322,7 +326,7 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     assert_eq!(a.storage, Some(("https://a.test".into(), "https://a.test".len() + 2 * r#"[["k","v"]]"#.len())));
     // A storage call that failed does not wait for the deadline either.
     let pull = pull_at(t0, true, 0, &slot, Some(3));
-    slot.borrow_mut().offer(message_ids(3).1, None);
+    slot.borrow_mut().offer(pull_id(3, 0), None);
     assert!(answer_of(pull.poll(true, t0)).0.storage.is_none());
 }
 
@@ -373,27 +377,40 @@ fn a_pull_with_cookies_arriving_wakes_for_its_hard_deadline() {
 }
 
 #[test]
-fn message_ids_map_back_to_their_pull_and_area() {
-    // 0x3FFF_FFFF: `seq * 2` is `i32::MAX - 1`, so adding the base must wrap, not overflow.
-    for seq in [1, 2, 7, 1 << 20, 0x3FFF_FFFF] {
-        let (local, session) = message_ids(seq);
-        assert_ne!(local, session);
-        if seq < 1 << 29 {
-            // The blocker's ids come first and a pull's ids never reach them.
-            assert!(local >= PULL_ID_BASE && session >= PULL_ID_BASE && !BLOCK_IDS.contains(&local));
+fn pull_ids_map_back_to_their_pull() {
+    for seq in [0, 1, 7, 1 << 20] {
+        for step in 0..4u8 {
+            let id = pull_id(seq, step);
+            assert!(id >= PULL_ID_BASE && !BLOCK_IDS.contains(&id), "{seq} {step}");
+            assert_eq!(pull_of(id), seq);
         }
-        assert_eq!((pull_of(local), pull_of(session)), ((seq, true), (seq, false)), "local and session never swap");
     }
-    // One area's answer alone leaves the pull waiting; the right one for each id completes it with both areas.
+    // The ids wrap, never overflow, at the far end of the sequence.
+    assert_eq!(pull_of(pull_id(0x3FFF_FFFF, 3)), 0x3FFF_FFFF);
+    // One step's answer alone leaves the pull waiting; the full chain completes it with both areas.
     let (t0, slot) = (Instant::now(), SharedStorage::default());
     let pull = pull_at(t0, true, 0, &slot, Some(5));
-    slot.borrow_mut().offer(message_ids(5).0, Some(r#"{"entries":[["k","v"]]}"#));
+    let next = slot.borrow_mut().offer(pull_id(5, 0), Some(FRAME)).expect("the next call");
+    assert_eq!(next.0, pull_id(5, 1));
+    assert!(next.1.starts_with(&format!(r#"{{"id":{},"method":"Page.createIsolatedWorld","params":"#, next.0)));
     assert_eq!(pull.poll(false, t0), PullState::Pending);
-    slot.borrow_mut().offer(message_ids(5).1, Some(r#"{"entries":[]}"#));
+    slot.borrow_mut().offer(pull_id(5, 1), Some(WORLD));
+    assert_eq!(pull.poll(false, t0), PullState::Pending);
+    slot.borrow_mut().offer(pull_id(5, 2), Some(PAGE));
     let (body, _) = answer_of(pull.poll(false, t0));
     let storage = body.storage.unwrap();
     assert!(
         storage.local == Some(manifold_view_protocol::StorageArea::of(&[["k", "v"]]))
-            && storage.session == manifold_view_protocol::StorageArea::of(&[])
+            && storage.session == manifold_view_protocol::StorageArea::of(&[["s", "1"]])
     );
+}
+
+#[test]
+fn a_stale_pulls_reply_is_ignored() {
+    let (t0, slot) = (Instant::now(), SharedStorage::default());
+    let pull = pull_at(t0, true, 0, &slot, Some(5));
+    assert!(slot.borrow_mut().offer(pull_id(4, 1), Some(WORLD)).is_none());
+    assert!(slot.borrow_mut().offer(pull_id(4, 0), Some(FRAME)).is_none());
+    assert_eq!(pull.poll(false, t0), PullState::Pending, "the read is untouched");
+    assert!(slot.borrow_mut().offer(pull_id(5, 0), Some(FRAME)).is_some(), "still on its first step");
 }

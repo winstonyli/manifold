@@ -93,14 +93,25 @@ fn pulled(sent: Vec<ViewToHost>) -> Vec<(bool, usize, Option<String>)> {
         .collect()
 }
 
-fn read() -> Option<StorageRead> {
-    StorageRead::for_url("https://a.test/x")
+fn read() -> StorageRead {
+    StorageRead::start().0
 }
 
-/// Both storage areas of pull `id` answer.
-fn both(replies: &mut PullReplies, id: u64) {
-    replies.storage_part(id, true, Some(r#"{"entries":[]}"#));
-    replies.storage_part(id, false, Some(r#"{"entries":[["k","v"]]}"#));
+const FRAME: &str = r#"{"frameTree":{"frame":{"id":"F1"}}}"#;
+const WORLD: &str = r#"{"executionContextId":7}"#;
+const PAGE: &str = r#"{"result":{"type":"string","value":"{\"origin\":\"https://a.test\",\"local\":[],\"session\":[[\"k\",\"v\"]]}"}}"#;
+const NO_PAGE: &str = r#"{"result":{"type":"object","subtype":"null","value":null}}"#;
+
+/// Pull `id`'s three step replies, the last being `last`.
+fn finish_with(replies: &mut PullReplies, id: u64, last: &str) {
+    replies.step(id, Some(FRAME));
+    replies.step(id, Some(WORLD));
+    replies.step(id, Some(last));
+}
+
+/// The storage read of pull `id` answers in full.
+fn finish(replies: &mut PullReplies, id: u64) {
+    finish_with(replies, id, PAGE);
 }
 
 #[test]
@@ -111,9 +122,9 @@ fn pull_reply_echoes_last() {
     let (stale, fresh, failed) =
         (replies.start(false, t0, read()), replies.start(true, t0, read()), replies.start(true, t0, read()));
     replies.cookies_done(stale, Some(vec![json!({})]));
-    replies.storage_part(stale, true, None);
+    replies.step(stale, None);
     replies.cookies_done(fresh, Some(vec![]));
-    replies.storage_part(fresh, false, None);
+    replies.step(fresh, None);
     // A failed read answers nothing.
     replies.cookies_done(failed, None);
     let sent = pulled(replies.drain(t0));
@@ -135,7 +146,7 @@ fn pull_answers_without_storage_after_the_deadline() {
     assert_eq!(sent, [(true, 1, None)], "the cookies go without storage");
     assert_eq!(replies.wake(), None);
     // A storage result that comes after its answer went is dropped.
-    both(&mut replies, id);
+    finish(&mut replies, id);
     assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
 }
 
@@ -166,7 +177,7 @@ fn pull_answers_at_once_when_both_halves_are_in() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
     let id = replies.start(true, t0, read());
-    both(&mut replies, id);
+    finish(&mut replies, id);
     assert!(replies.drain(t0).is_empty(), "the cookies are still out");
     assert_eq!(replies.wake(), None, "no deadline runs while the cookie half is out");
     replies.cookies_done(id, Some(vec![]));
@@ -180,11 +191,11 @@ fn a_failed_cookie_half_answers_nothing_whatever_the_storage_half_did() {
     for storage_first in [true, false] {
         let id = replies.start(true, t0, read());
         if storage_first {
-            both(&mut replies, id);
+            finish(&mut replies, id);
         }
         replies.cookies_done(id, None);
         if !storage_first {
-            both(&mut replies, id);
+            finish(&mut replies, id);
         }
     }
     assert!(replies.drain(t0 + STORAGE_READ_WAIT * 4).is_empty());
@@ -195,34 +206,50 @@ fn a_failed_cookie_half_answers_nothing_whatever_the_storage_half_did() {
 fn a_pull_with_no_read_answers_at_once() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, None);
+    let id = replies.start(true, t0, read());
     replies.cookies_done(id, Some(vec![json!({})]));
+    finish_with(&mut replies, id, NO_PAGE);
     assert_eq!(pulled(replies.drain(t0)), [(true, 1, None)], "a page with no storage origin waits for nothing");
     assert_eq!(replies.wake(), None);
 }
 
 #[test]
-fn a_failed_storage_half_answers_at_once() {
-    let t0 = Instant::now();
-    let mut replies = PullReplies::default();
-    for local_fails in [true, false] {
-        let id = replies.start(true, t0, read());
-        replies.cookies_done(id, Some(vec![]));
-        replies.storage_part(id, local_fails, None);
-        assert_eq!(pulled(replies.drain(t0)), [(true, 0, None)], "no wait for the other half");
-        replies.storage_part(id, !local_fails, Some(r#"{"entries":[]}"#));
-        assert!(replies.drain(t0).is_empty(), "the late half is dropped");
-    }
-}
-
-#[test]
-fn a_missing_storage_half_waits_for_the_deadline() {
+fn a_failed_storage_step_answers_at_once() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
     let id = replies.start(true, t0, read());
     replies.cookies_done(id, Some(vec![]));
-    replies.storage_part(id, true, Some(r#"{"entries":[]}"#));
+    assert!(replies.step(id, Some(FRAME)).is_some());
+    assert!(replies.step(id, None).is_none(), "a failed step asks for nothing next");
+    assert_eq!(pulled(replies.drain(t0)), [(true, 0, None)], "no wait for the rest");
+    assert!(replies.step(id, Some(WORLD)).is_none());
+    assert!(replies.drain(t0).is_empty(), "the late step is dropped");
+}
+
+#[test]
+fn a_missing_storage_step_waits_for_the_deadline() {
+    let t0 = Instant::now();
+    let mut replies = PullReplies::default();
+    let id = replies.start(true, t0, read());
+    replies.cookies_done(id, Some(vec![]));
+    assert!(replies.step(id, Some(FRAME)).is_some());
+    assert!(replies.step(id, Some(WORLD)).is_some());
     assert!(replies.drain(t0 + STORAGE_READ_WAIT - Duration::from_millis(1)).is_empty());
     assert_eq!(replies.wake(), Some(t0 + STORAGE_READ_WAIT));
-    assert_eq!(pulled(replies.drain(t0 + STORAGE_READ_WAIT)), [(true, 0, None)], "one half is no storage");
+    assert_eq!(
+        pulled(replies.drain(t0 + STORAGE_READ_WAIT)),
+        [(true, 0, None)],
+        "an unanswered evaluate is no storage"
+    );
+}
+
+#[test]
+fn a_reply_after_the_entry_answered_sends_no_next_call() {
+    let t0 = Instant::now();
+    let mut replies = PullReplies::default();
+    let id = replies.start(true, t0, read());
+    replies.cookies_done(id, Some(vec![]));
+    finish(&mut replies, id);
+    assert_eq!(pulled(replies.drain(t0)).len(), 1);
+    assert!(replies.step(id, Some(FRAME)).is_none(), "a drained id has no entry");
 }

@@ -779,14 +779,13 @@ impl Browser {
     }
 
     /// Starts a pull: the cookie read, and the top frame's storage read through DevTools (`send_storage_read`, its
-    /// message ids numbered by the pull so a late result cannot answer a later pull). A newer pull replaces an older
-    /// one.
+    /// message ids numbered by the pull and step so a late result cannot answer a later pull). A newer pull replaces an
+    /// older one.
     fn begin_pull(&mut self, last: bool) {
         self.pull_seq = self.pull_seq.wrapping_add(1);
         let seq = self.pull_seq;
         let asked = self.browser.as_ref().is_some_and(|browser| {
-            let url = browser.main_frame().map(|frame| CefString::from(&frame.url()).to_string()).unwrap_or_default();
-            browser.host().is_some_and(|host| jar_cookies::send_storage_read(&host, &url, seq, &self.h.storage))
+            browser.host().is_some_and(|host| jar_cookies::send_storage_read(&host, seq, &self.h.storage))
         });
         self.pull = Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)))));
     }

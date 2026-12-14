@@ -39,7 +39,7 @@ pub use passkey::{
     PASSKEY_SCRIPT, POST_CAP, PULL_ID_BASE, USER_ID_MAX,
 };
 pub use stamp::host_protocol;
-pub use storage::{pull_log_line, storage_apply_script, StorageArea, StorageBody, StorageRead};
+pub use storage::{pull_log_line, storage_apply_script, ReadCall, StorageArea, StorageBody, StorageRead};
 pub use transport::{LocalTransport, RemoteTransport};
 
 /// Written as the first 4 bytes (u32 LE) of every control stream, before any

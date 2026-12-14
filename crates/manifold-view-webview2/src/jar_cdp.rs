@@ -1,7 +1,9 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
 use manifold_view_protocol::host_env::{JAR_PULL_TIMEOUT, STORAGE_READ_WAIT};
-use manifold_view_protocol::{pull_log_line, PulledBody, SeedBody, StorageBody, StorageRead, ViewToHost, BLOCKER};
+use manifold_view_protocol::{
+    pull_log_line, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, ViewToHost, BLOCKER,
+};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -204,28 +206,32 @@ pub fn block(webview: &ICoreWebView2) -> bool {
     BLOCKER.iter().all(|(method, params)| cdp_call(webview, method, params).is_some())
 }
 
-/// Starts a `Pull`'s entry in `replies` and its storage read: the top frame's two storage areas through DevTools
-/// `DOMStorage.getDOMStorageItems` (D10), which a page cannot hide from as it can its `localStorage` global. A page
-/// with no storage origin (`StorageRead::for_url`) reads nothing. Returns the entry's id, for the cookie read.
+/// Starts a `Pull`'s entry in `replies` and its storage read: the top frame's web storage through an isolated world
+/// (`StorageRead`, D10), which a page cannot hide from as it can its `localStorage` global. A page with no storage
+/// origin answers `null` from the page-side read. Returns the entry's id, for the cookie read.
 pub fn start_pull(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, last: bool) -> u64 {
-    let mut raw = windows::core::PWSTR::null();
-    let url = if unsafe { webview.Source(&mut raw) }.is_ok() { webview2_com::take_pwstr(raw) } else { String::new() };
-    let read = StorageRead::for_url(&url);
-    let calls = read.as_ref().map(|read| [(true, read.params(true)), (false, read.params(false))]);
+    let (read, first) = StorageRead::start();
     let id = replies.borrow_mut().start(last, Instant::now(), read);
-    for (local, params) in calls.into_iter().flatten() {
-        let slot = replies.clone();
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
-            // A DevTools error (no frame for the origin, say) arrives as a failed HRESULT.
-            slot.borrow_mut().storage_part(id, local, error.is_ok().then_some(result.as_str()));
-            Ok(())
-        }));
-        let method = HSTRING::from("DOMStorage.getDOMStorageItems");
-        if unsafe { webview.CallDevToolsProtocolMethod(&method, &HSTRING::from(params), &handler) }.is_err() {
-            replies.borrow_mut().storage_part(id, local, None);
-        }
-    }
+    send_step(webview, replies, id, first);
     id
+}
+
+/// Sends one call of pull `id`'s storage read; its answer is offered back, and the next call (if any) goes out from
+/// the completion.
+fn send_step(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, id: u64, call: ReadCall) {
+    let (slot, wv) = (replies.clone(), webview.clone());
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
+        // A DevTools error (no frame, say) arrives as a failed HRESULT. The borrow ends before the next send.
+        let next = slot.borrow_mut().step(id, error.is_ok().then_some(result.as_str()));
+        if let Some(next) = next {
+            send_step(&wv, &slot, id, next);
+        }
+        Ok(())
+    }));
+    let (method, params) = (HSTRING::from(call.method), HSTRING::from(call.params));
+    if unsafe { webview.CallDevToolsProtocolMethod(&method, &params, &handler) }.is_err() {
+        replies.borrow_mut().step(id, None);
+    }
 }
 
 /// One `Pull` in flight: its two reads, joined (D6).
@@ -235,9 +241,8 @@ struct PullEntry {
     started: Instant,
     /// The cookie read, once it succeeded. A failed one removes the entry (`cookies_done`).
     cookies: Option<Vec<Value>>,
-    /// The pull's DevTools storage read (D10); `None` when the page has no storage origin, so there is nothing to wait
-    /// for.
-    read: Option<StorageRead>,
+    /// The pull's DevTools storage read (D10).
+    read: StorageRead,
 }
 
 impl PullEntry {
@@ -251,9 +256,9 @@ impl PullEntry {
         self.cookies.is_some() && (self.storage_in() || now >= self.started + STORAGE_READ_WAIT)
     }
 
-    /// The storage half is done: no read was asked, or both areas answered, or one failed.
+    /// The storage half is done: every step answered, or one failed.
     fn storage_in(&self) -> bool {
-        self.read.as_ref().is_none_or(|read| read.done().is_some())
+        self.read.finished()
     }
 }
 
@@ -267,9 +272,8 @@ pub struct PullReplies {
 }
 
 impl PullReplies {
-    /// A `Pull` arrived at `now`, with its storage read (`None` for a page with no storage origin): its id, which its
-    /// reads complete with.
-    pub fn start(&mut self, last: bool, now: Instant, read: Option<StorageRead>) -> u64 {
+    /// A `Pull` arrived at `now`, with its storage read: its id, which its reads complete with.
+    pub fn start(&mut self, last: bool, now: Instant, read: StorageRead) -> u64 {
         self.next_id += 1;
         self.entries.push_back(PullEntry { id: self.next_id, last, started: now, cookies: None, read });
         self.next_id
@@ -287,12 +291,10 @@ impl PullReplies {
         }
     }
 
-    /// One storage area of pull `id` answered: the DevTools call's result text, `None` for a failed call. A result for
-    /// an entry that already answered is dropped.
-    pub fn storage_part(&mut self, id: u64, local: bool, reply: Option<&str>) {
-        if let Some(read) = self.entries.iter_mut().find(|e| e.id == id).and_then(|e| e.read.as_mut()) {
-            read.offer(local, reply);
-        }
+    /// A step of pull `id`'s storage read answered: the DevTools call's result text, `None` for a failed call. The
+    /// next call to send, if any; a reply for an entry that already answered is dropped.
+    pub fn step(&mut self, id: u64, reply: Option<&str>) -> Option<ReadCall> {
+        self.entries.iter_mut().find(|e| e.id == id).and_then(|e| e.read.offer(reply))
     }
 
     /// The replies to send at `now`, oldest first, each with the `last` its own `Pull` carried. Logs counts, byte sizes
@@ -309,7 +311,7 @@ impl PullReplies {
                 continue;
             }
             let PullEntry { last, started, cookies, read, .. } = entry;
-            let (cookies, storage) = (cookies.unwrap_or_default(), read.and_then(|read| read.done().flatten()));
+            let (cookies, storage) = (cookies.unwrap_or_default(), read.body());
             let took = now.saturating_duration_since(started);
             eprintln!("{}", pull_log_line(cookies.len(), storage.as_ref().map(StorageBody::sized), took));
             if let Ok(json) = serde_json::to_string(&PulledBody { cookies, storage }) {

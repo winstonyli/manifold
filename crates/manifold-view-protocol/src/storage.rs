@@ -31,14 +31,8 @@ impl StorageArea {
         StorageArea(serde_json::value::to_raw_value(entries).expect("a list of string pairs serializes"))
     }
 
-    /// A DevTools `DOMStorage.getDOMStorageItems` result's entries; `None` when the text is not one, or its entries
-    /// are no list.
-    fn from_items(result: &str) -> Option<StorageArea> {
-        #[derive(Deserialize)]
-        struct Items {
-            entries: Box<serde_json::value::RawValue>,
-        }
-        let entries = serde_json::from_str::<Items>(result).ok()?.entries;
+    /// The entries as one raw JSON list; `None` when the text is not a list.
+    fn from_raw(entries: Box<serde_json::value::RawValue>) -> Option<StorageArea> {
         entries.get().starts_with('[').then_some(StorageArea(entries))
     }
 
@@ -70,71 +64,97 @@ pub fn pull_log_line(cookies: usize, storage: Option<(&str, usize)>, took: std::
     format!("jar: reported {cookies} cookies, {storage}, pull took {took:?}")
 }
 
-/// One pull's read of the top frame's web storage through DevTools (`DOMStorage.getDOMStorageItems`, plan D10), shared
-/// by both hosts: a page can delete its own `localStorage` and `sessionStorage` globals, but not this read. Two calls,
-/// one per area, each `offer`ed back as it answers.
+/// The page-side read: one function expression, spliced as `(<js>)()` into a `Runtime.evaluate`.
+const STORAGE_READ_JS: &str = include_str!("storage_read.js");
+
+/// One DevTools call of a `StorageRead`.
+pub struct ReadCall {
+    /// The call's index, 0 from `StorageRead::start`.
+    pub step: u8,
+    pub method: &'static str,
+    pub params: String,
+}
+
+/// One pull's read of the top frame's web storage through DevTools, shared by both hosts: a page can delete its own
+/// `localStorage` and `sessionStorage` globals, and can clobber what a script in its own world sees, but not an
+/// isolated world's. Three calls, each `offer`ed back as it answers: the frame tree, an isolated world in the main
+/// frame, and an evaluate of `storage_read.js` in it.
 pub struct StorageRead {
-    origin: String,
-    /// Each area's reply once it came: `None` inside for a failed call.
-    local: Option<Option<String>>,
-    session: Option<Option<String>>,
+    step: u8,
+    frame: String,
+    finished: bool,
+    body: Option<StorageBody>,
 }
 
 impl StorageRead {
-    /// The read for a top frame at `url`, as its engine reports it (canonical, so no parser is needed here). Only
-    /// `http` and `https` have a storage origin to carry (D10); any other page has none. The origin is serialized as
-    /// `location.origin` gives it, since the seed's apply compares the two: lowercase scheme and host, and the port
-    /// only when it is not the scheme's default.
-    pub fn for_url(url: &str) -> Option<StorageRead> {
-        let (scheme, rest) = url.split_once("://")?;
-        let scheme = scheme.to_ascii_lowercase();
-        let default_port = match scheme.as_str() {
-            "http" => "80",
-            "https" => "443",
-            _ => return None,
-        };
-        let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-        let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase();
-        let (host, port) = match host_port.rfind(':') {
-            Some(i) if !host_port[i..].contains(']') => (&host_port[..i], Some(&host_port[i + 1..])),
-            _ => (host_port.as_str(), None),
-        };
-        if host.is_empty() {
+    /// A read and its first call.
+    pub fn start() -> (StorageRead, ReadCall) {
+        let read = StorageRead { step: 0, frame: String::new(), finished: false, body: None };
+        (read, ReadCall { step: 0, method: "Page.getFrameTree", params: "{}".to_owned() })
+    }
+
+    /// Step `step`'s reply: the call's result text, `None` for a failed call. The next call, or `None` once the read
+    /// is finished (a reply after that changes nothing).
+    pub fn offer(&mut self, reply: Option<&str>) -> Option<ReadCall> {
+        if self.finished {
             return None;
         }
-        let origin = match port {
-            Some(port) if port != default_port && !port.is_empty() => format!("{scheme}://{host}:{port}"),
-            _ => format!("{scheme}://{host}"),
-        };
-        Some(StorageRead { origin, local: None, session: None })
+        let next = reply.and_then(|reply| self.advance(reply));
+        self.finished = next.is_none();
+        next
     }
 
-    pub fn origin(&self) -> &str {
-        &self.origin
-    }
-
-    /// The `DOMStorage.getDOMStorageItems` parameters for one area.
-    pub fn params(&self, local: bool) -> String {
-        serde_json::json!({"storageId": {"securityOrigin": self.origin, "isLocalStorage": local}}).to_string()
-    }
-
-    /// One area's reply: the call's result text, `None` for a failed call.
-    pub fn offer(&mut self, local: bool, reply: Option<&str>) {
-        let slot = if local { &mut self.local } else { &mut self.session };
-        *slot = Some(reply.map(str::to_owned));
-    }
-
-    /// `None` while an area has not answered; `Some(None)` once either failed or is unreadable; the storage once both
-    /// read.
-    pub fn done(&self) -> Option<Option<StorageBody>> {
-        let parse = |reply: &Option<String>| StorageArea::from_items(reply.as_deref()?);
-        let failed = |half: &Option<Option<String>>| half.as_ref().is_some_and(|r| parse(r).is_none());
-        if failed(&self.local) || failed(&self.session) {
-            return Some(None);
+    /// The next call after `reply`, or `None` when the read is over (failed, or the last reply taken).
+    fn advance(&mut self, reply: &str) -> Option<ReadCall> {
+        let value: serde_json::Value = serde_json::from_str(reply).ok()?;
+        self.step += 1;
+        match self.step {
+            1 => {
+                self.frame = value["frameTree"]["frame"]["id"].as_str()?.to_owned();
+                let params = serde_json::json!({"frameId": self.frame, "worldName": "manifold-storage"});
+                Some(ReadCall { step: 1, method: "Page.createIsolatedWorld", params: params.to_string() })
+            }
+            2 => {
+                let context = value["executionContextId"].as_i64()?;
+                let expression = format!("({})()", STORAGE_READ_JS.trim());
+                let params = serde_json::json!({"expression": expression, "contextId": context, "returnByValue": true});
+                Some(ReadCall { step: 2, method: "Runtime.evaluate", params: params.to_string() })
+            }
+            _ => {
+                if value.get("exceptionDetails").is_none() {
+                    self.body = value["result"]["value"].as_str().and_then(parse_page_storage);
+                }
+                None
+            }
         }
-        let (local, session) = (parse(self.local.as_ref()?)?, parse(self.session.as_ref()?)?);
-        Some(Some(StorageBody { origin: self.origin.clone(), local: Some(local), session }))
     }
+
+    /// Every step answered, or one failed.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    /// The web storage, once the evaluate's reply parsed; `None` before that, and for a failed call, an unparsable
+    /// reply, or a page with no storage origin.
+    pub fn body(&self) -> Option<StorageBody> {
+        self.body.clone()
+    }
+}
+
+/// `storage_read.js`'s string result as a `StorageBody` (both areas).
+fn parse_page_storage(text: &str) -> Option<StorageBody> {
+    #[derive(Deserialize)]
+    struct Page {
+        origin: String,
+        local: Box<serde_json::value::RawValue>,
+        session: Box<serde_json::value::RawValue>,
+    }
+    let page: Page = serde_json::from_str(text).ok()?;
+    Some(StorageBody {
+        origin: page.origin,
+        local: Some(StorageArea::from_raw(page.local)?),
+        session: StorageArea::from_raw(page.session)?,
+    })
 }
 
 /// The script a host runs at the creation of a seeded tab's first real document, before the site's own scripts (plan

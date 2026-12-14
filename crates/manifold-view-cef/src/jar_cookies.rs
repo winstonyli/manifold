@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use cef::*;
 use manifold_view_protocol::host_env::{EMPTY_PULL_TIMEOUT, STORAGE_READ_WAIT};
 use manifold_view_protocol::{
-    block_reply, Blocker, PulledBody, SeedBody, StorageBody, StorageRead, BLOCKER, BLOCK_IDS, PULL_ID_BASE,
+    block_reply, Blocker, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, BLOCKER, BLOCK_IDS, PULL_ID_BASE,
 };
 use serde_json::{json, Value};
 
@@ -445,18 +445,16 @@ pub enum PullState {
     Silent,
 }
 
-/// The DevTools message ids of pull `seq`'s two `DOMStorage.getDOMStorageItems` calls: local storage, then session
-/// storage, numbered from `PULL_ID_BASE` (the blocker's calls took the ids below it). `pull_of` maps one back.
-pub fn message_ids(seq: u32) -> (i32, i32) {
-    let local = (seq.wrapping_mul(2) as i32).wrapping_add(PULL_ID_BASE);
-    (local, local.wrapping_add(1))
+/// The DevTools message id of step `step` (0..4) of pull `seq`'s storage read, numbered from `PULL_ID_BASE` (the
+/// blocker's calls took the ids below it), four to a pull since CEF wants every id unique. `pull_of` maps one back.
+pub fn pull_id(seq: u32, step: u8) -> i32 {
+    PULL_ID_BASE.wrapping_add(seq.wrapping_mul(4).wrapping_add(u32::from(step)) as i32)
 }
 
-/// The pull and area a DevTools message id belongs to: `(seq, local)`. Only a pull's ids come here, since the
-/// observer answers the blocker's ids (`BLOCK_IDS`) itself.
-fn pull_of(id: i32) -> (u32, bool) {
-    let id = id.wrapping_sub(PULL_ID_BASE) as u32;
-    (id / 2, id.is_multiple_of(2))
+/// The pull a DevTools message id belongs to. Only a pull's ids come here, since the observer answers the blocker's ids
+/// (`BLOCK_IDS`) itself.
+fn pull_of(id: i32) -> u32 {
+    id.wrapping_sub(PULL_ID_BASE) as u32 / 4
 }
 
 /// A browser's latest storage read (D10), filled by its DevTools observer. A reply counts only for the pull it was sent
@@ -476,24 +474,36 @@ impl StorageSlot {
         self.read = Some(read);
     }
 
-    /// The DevTools reply to message `id`: its result text, `None` for a failed call.
-    pub fn offer(&mut self, id: i32, reply: Option<&str>) {
-        let (seq, local) = pull_of(id);
-        if self.want == Some(seq) {
-            if let Some(read) = self.read.as_mut() {
-                read.offer(local, reply);
-            }
+    /// The DevTools reply to message `id`: its result text, `None` for a failed call. The next call to send, as its
+    /// message id and full message, if the read goes on.
+    pub fn offer(&mut self, id: i32, reply: Option<&str>) -> Option<(i32, String)> {
+        let seq = pull_of(id);
+        if self.want != Some(seq) {
+            return None;
         }
+        let call = self.read.as_mut()?.offer(reply)?;
+        Some(call_message(seq, &call))
     }
 
-    /// Pull `seq`'s read, once both areas answered or one failed (`StorageRead::done`).
-    fn done_for(&self, seq: u32) -> Option<Option<StorageBody>> {
+    /// Whether pull `seq`'s read is over: every step answered, or one failed.
+    fn finished_for(&self, seq: u32) -> bool {
+        self.want == Some(seq) && self.read.as_ref().is_some_and(StorageRead::finished)
+    }
+
+    /// Pull `seq`'s storage, as far as it has arrived (`StorageRead::body`).
+    fn body_for(&self, seq: u32) -> Option<StorageBody> {
         if self.want == Some(seq) {
-            self.read.as_ref()?.done()
+            self.read.as_ref()?.body()
         } else {
             None
         }
     }
+}
+
+/// `call` of pull `seq` as its message id and the DevTools message that carries it.
+fn call_message(seq: u32, call: &ReadCall) -> (i32, String) {
+    let id = pull_id(seq, call.step);
+    (id, format!(r#"{{"id":{id},"method":"{}","params":{}}}"#, call.method, call.params))
 }
 
 /// The state of the passkey blocker (`block`), shared between the observer that hears its replies and the browser's
@@ -502,7 +512,7 @@ pub type SharedBlocker = Rc<Cell<Blocker>>;
 
 // `StorageObserver`: a browser's DevTools observer. It applies the blocker's replies (ids in `BLOCK_IDS`) to the
 // shared blocker state, and hands every other method result to the browser's `StorageSlot`, which keeps only the
-// replies to its current pull's storage read (`message_ids`).
+// replies to its current pull's storage read (`pull_id`), and sends the read's next call from inside the reply.
 wrap_dev_tools_message_observer! {
     pub struct StorageObserver {
         storage: SharedStorage,
@@ -512,7 +522,7 @@ wrap_dev_tools_message_observer! {
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             message_id: ::std::os::raw::c_int,
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
@@ -522,7 +532,13 @@ wrap_dev_tools_message_observer! {
                 return;
             }
             let text = result.filter(|_| success != 0).map(String::from_utf8_lossy);
-            self.storage.borrow_mut().offer(message_id, text.as_deref());
+            let host = browser.and_then(|browser| browser.host());
+            let mut next = self.storage.borrow_mut().offer(message_id, text.as_deref());
+            // Each borrow of the slot ends before the next send; a send CEF refuses is a failed step.
+            while let Some((id, message)) = next {
+                let sent = host.as_ref().is_some_and(|host| host.send_dev_tools_message(Some(message.as_bytes())) != 0);
+                next = if sent { None } else { self.storage.borrow_mut().offer(id, None) };
+            }
         }
     }
 }
@@ -537,22 +553,14 @@ pub fn block(host: &BrowserHost) -> bool {
     })
 }
 
-/// Sends pull `seq`'s storage read for the page at `url` through `host`'s DevTools (D10) and readies `slot` for its
-/// replies. `false` when the page has no storage origin, so nothing was asked. A send CEF refuses counts as a failed
-/// area at once.
-pub fn send_storage_read(host: &BrowserHost, url: &str, seq: u32, slot: &SharedStorage) -> bool {
-    let Some(read) = StorageRead::for_url(url) else { return false };
-    let (local, session) = message_ids(seq);
-    let messages = [(local, true), (session, false)].map(|(id, area)| {
-        (id, format!(r#"{{"id":{id},"method":"DOMStorage.getDOMStorageItems","params":{}}}"#, read.params(area)))
-    });
+/// Sends the first call of pull `seq`'s storage read through `host`'s DevTools (D10) and readies `slot` for its
+/// replies, the observer sending the rest. Whether the first call went out; the page decides from its own `location`
+/// whether it has storage to carry.
+pub fn send_storage_read(host: &BrowserHost, seq: u32, slot: &SharedStorage) -> bool {
+    let (read, call) = StorageRead::start();
     slot.borrow_mut().expect(seq, read);
-    for (id, message) in messages {
-        if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
-            slot.borrow_mut().offer(id, None);
-        }
-    }
-    true
+    let (_, message) = call_message(seq, &call);
+    host.send_dev_tools_message(Some(message.as_bytes())) != 0
 }
 
 /// A running `Pull`, filled by the visitor and, joined with it, by the storage read.
@@ -563,8 +571,8 @@ pub struct JarPull {
     done: Rc<Cell<bool>>,
     /// `visit_all_cookies` could not be started.
     failed: bool,
-    /// The storage half: the browser's slot and the pull number it waits on. `None`: no read was asked for (the
-    /// page has no storage origin), so the answer waits for nothing.
+    /// The storage half: the browser's slot and the pull number it waits on. `None`: no read was asked for (no
+    /// browser or host, or its first call was refused), so the answer waits for nothing.
     storage: Option<(SharedStorage, u32)>,
 }
 
@@ -593,12 +601,12 @@ impl JarPull {
     /// The storage read's result, if its reply for this pull has come (`None` too for a failed or opaque read).
     fn storage_arrived(&self) -> Option<StorageBody> {
         let (slot, seq) = self.storage.as_ref()?;
-        slot.borrow().done_for(*seq).flatten()
+        slot.borrow().body_for(*seq)
     }
 
     /// Whether a storage read was asked for and its reply for this pull is not in.
     fn storage_outstanding(&self) -> bool {
-        self.storage.as_ref().is_some_and(|(slot, seq)| slot.borrow().done_for(*seq).is_none())
+        self.storage.as_ref().is_some_and(|(slot, seq)| !slot.borrow().finished_for(*seq))
     }
 
     /// Whether the answer still waits for the storage read: outstanding, and its deadline not passed.

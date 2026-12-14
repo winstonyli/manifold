@@ -40,69 +40,54 @@ fn pulled_body_round_trips_storage_and_omits_it_when_absent() {
 }
 
 #[test]
-fn storage_read_origin_matches_location_origin() {
-    let origin = |url: &str| StorageRead::for_url(url).map(|r| r.origin().to_owned());
-    assert_eq!(origin("https://discord.com/login?x").as_deref(), Some("https://discord.com"));
-    assert_eq!(origin("http://jar.localhost:8123/ss").as_deref(), Some("http://jar.localhost:8123"));
-    assert_eq!(origin("https://Example.com:443/").as_deref(), Some("https://example.com"), "default port dropped");
-    assert_eq!(origin("HTTP://a.example:80").as_deref(), Some("http://a.example"));
-    assert_eq!(origin("http://[::1]:8123/").as_deref(), Some("http://[::1]:8123"));
-    assert_eq!(origin("https://u:p@a.example/?q=@x://y").as_deref(), Some("https://a.example"));
-    for url in ["about:blank", "data:text/html,x", "file:///C:/x", "blob:https://a.example/1", "manifold://start", ""] {
-        assert!(origin(url).is_none(), "{url} has no storage origin");
+fn the_read_runs_three_steps_and_keeps_a_lone_surrogate_escaped() {
+    let (mut read, call) = StorageRead::start();
+    assert_eq!(call.step, 0);
+    assert_eq!(call.method, "Page.getFrameTree");
+    let call = read.offer(Some(r#"{"frameTree":{"frame":{"id":"F1"}}}"#)).unwrap();
+    assert_eq!((call.step, call.method), (1, "Page.createIsolatedWorld"));
+    assert!(call.params.contains(r#""frameId":"F1""#) && call.params.contains("manifold-storage"));
+    let call = read.offer(Some(r#"{"executionContextId":7}"#)).unwrap();
+    assert_eq!((call.step, call.method), (2, "Runtime.evaluate"));
+    assert!(call.params.contains(r#""contextId":7"#) && call.params.contains(r#""returnByValue":true"#));
+    let value = r#"{\"origin\":\"https://a.test\",\"local\":[[\"k\",\"\\ud800x\"]],\"session\":[]}"#;
+    assert!(!read.finished() && read.body().is_none());
+    assert!(read.offer(Some(&format!(r#"{{"result":{{"type":"string","value":"{value}"}}}}"#))).is_none());
+    assert!(read.finished());
+    let body = read.body().unwrap();
+    assert_eq!(body.origin, "https://a.test");
+    assert!(storage_apply_script(&body).contains(r#"[["k","\ud800x"]]"#));
+}
+
+#[test]
+fn a_failed_step_null_page_or_exception_reads_nothing() {
+    let frame = r#"{"frameTree":{"frame":{"id":"F1"}}}"#;
+    let world = r#"{"executionContextId":7}"#;
+    let cases: [&[Option<&str>]; 6] = [
+        &[None],
+        &[Some(frame), None],
+        &[Some(frame), Some(r#"{"nope":1}"#)],
+        &[Some(frame), Some(world), Some(r#"{"result":{"type":"object","subtype":"null","value":null}}"#)],
+        &[Some(frame), Some(world), Some(r#"{"result":{"type":"object"},"exceptionDetails":{"text":"x"}}"#)],
+        &[Some(frame), Some(world), Some(r#"{"result":{"type":"string","value":"not json"}}"#)],
+    ];
+    for replies in cases {
+        let (mut read, _) = StorageRead::start();
+        for reply in replies {
+            read.offer(*reply);
+        }
+        assert!(read.finished() && read.body().is_none(), "{replies:?}");
+        let ok =
+            r#"{"result":{"type":"string","value":"{\"origin\":\"https://a.test\",\"local\":[],\"session\":[]}"}}"#;
+        assert!(read.offer(Some(ok)).is_none() && read.body().is_none(), "a late reply changes nothing");
     }
 }
 
-/// A value holding a lone UTF-16 surrogate (lz-string's `compress` output can) arrives as a `\ud800` escape, which
-/// no Rust `String` holds: the read keeps it, and the apply script writes it back as the same escape.
 #[test]
-fn storage_read_carries_a_lone_surrogate_unchanged() {
-    let mut read = StorageRead::for_url("https://a.test/").unwrap();
-    read.offer(true, Some(r#"{"entries":[["k","v"],["z","\ud800x"]]}"#));
-    read.offer(false, Some(r#"{"entries":[]}"#));
-    let body = read.done().flatten().expect("the read is not lost");
-    let back: PulledBody<String> = serde_json::from_str(
-        &serde_json::to_string(&PulledBody::<String> { cookies: vec![], storage: Some(body) }).unwrap(),
-    )
-    .unwrap();
-    let script = storage_apply_script(&back.storage.unwrap());
-    assert!(script.contains(r#"[["k","v"],["z","\ud800x"]]"#), "the entries ride the wire and the script as read");
-}
-
-#[test]
-fn storage_read_refuses_entries_that_are_no_list() {
-    let mut read = StorageRead::for_url("https://a.test/").unwrap();
-    read.offer(true, Some(r#"{"entries":{"k":"v"}}"#));
-    read.offer(false, Some(r#"{"entries":[]}"#));
-    assert!(read.done() == Some(None));
-}
-
-#[test]
-fn storage_read_joins_two_halves() {
-    let local = r#"{"entries":[["k","v"],["a","b"]]}"#;
-    let session = r#"{"entries":[["s","1"]]}"#;
-    let want = StorageBody {
-        origin: "https://a.test".into(),
-        local: Some(StorageArea::of(&[["k", "v"], ["a", "b"]])),
-        session: StorageArea::of(&[["s", "1"]]),
-    };
-    let mut read = StorageRead::for_url("https://a.test/x").unwrap();
-    assert!(read.done().is_none(), "nothing in yet");
-    read.offer(true, Some(local));
-    assert!(read.done().is_none(), "one half alone");
-    read.offer(false, Some(session));
-    assert!(read.done() == Some(Some(want.clone())), "both halves in");
-    let mut back = StorageRead::for_url("https://a.test/x").unwrap();
-    back.offer(false, Some(session));
-    back.offer(true, Some(local));
-    assert!(back.done() == Some(Some(want)), "order does not matter");
-    for failed in [None, Some(""), Some(r#"{"code":-32000,"message":"Frame not found for the given storage id"}"#)] {
-        let mut one = StorageRead::for_url("https://a.test/").unwrap();
-        one.offer(true, failed);
-        assert!(one.done() == Some(None), "a failed half fails the read at once: {failed:?}");
-        one.offer(false, Some(session));
-        assert!(one.done() == Some(None), "whatever the other half did");
-    }
+fn every_script_is_one_function_expression() {
+    let js = STORAGE_READ_JS.trim();
+    assert!(js.starts_with('(') || js.starts_with("function") || js.starts_with("async"), "{js}");
+    assert!(js.ends_with('}'), "no trailing ; or comment");
 }
 
 #[test]
@@ -127,15 +112,6 @@ c";
         3,
         "each write in its own try: the clear, and one per area's entry"
     );
-}
-
-#[test]
-fn storage_read_params_name_origin_and_area() {
-    let read = StorageRead::for_url("https://a.test/x").unwrap();
-    let v: serde_json::Value = serde_json::from_str(&read.params(true)).unwrap();
-    assert_eq!(v, serde_json::json!({"storageId": {"securityOrigin": "https://a.test", "isLocalStorage": true}}));
-    let v: serde_json::Value = serde_json::from_str(&read.params(false)).unwrap();
-    assert_eq!(v["storageId"]["isLocalStorage"], false);
 }
 
 #[test]
