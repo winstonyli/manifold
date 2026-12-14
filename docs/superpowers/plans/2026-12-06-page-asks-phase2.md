@@ -117,7 +117,7 @@ Searched (thirty-three deletion passes, after the draft and after each review ro
         - (b) a storage-only rule ("apply `local` when the landing folder is new") beside `replace`.
         - (c) accept that a first swap carries session only, and say so in the goal.
     - Pick: (a): one rule, "a folder that holds nothing the jar lacks is replace-safe: marked synced, or new", and no second bit on the seed. (b) adds a second bit. (c) fails the common case.
-- **D10 [decided 2026-12-10, Decide k1; replaces Task 4's page-script read]: hosts read storage through DevTools, `DOMStorage.getDOMStorageItems`, never through a page script.**
+- **D10 [decided 2026-12-10, Decide k1; replaces Task 4's page-script read]: hosts read storage through DevTools, `DOMStorage.getDOMStorageItems`, never through a page script.** *(Superseded 2026-12-12 by v1, an isolated-world read: see the note below.)*
     - Why: a page can delete its own storage globals. Discord deletes `window.localStorage` and `window.sessionStorage` once loaded, so `STORAGE_READ_SCRIPT` threw on every pull after the first, and Discord's storage would never ride a swap or sleep (devlog "Pull payload measured"). The DevTools read reached all 52 of Discord's localStorage keys and its 1 sessionStorage key on every pull, in WebView2 (`CallDevToolsProtocolMethod`) and in CEF (`execute_dev_tools_method` plus a `DevToolsMessageObserver`) (devlog "Storage read through DevTools", runs `2026-12-10-l1-build`, `2026-12-10-m2-build`).
     - Options:
         - (a) DevTools `DOMStorage.getDOMStorageItems`, called by the host process for the top frame's origin;
