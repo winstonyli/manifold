@@ -398,7 +398,8 @@ impl Probe {
     /// scripts (`&gone`) still rides both ways; (5) a value holding a lone UTF-16 surrogate (`~`, reported escaped
     /// as `Ud800x`) rides both ways, unchanged; the WebView2 -> CEF landing also drops a local key removed on CEF's
     /// side, whose folder still holds it; (6) IndexedDB (`/idb`, `support::IDB_PAGE`) rides CEF -> WebView2 with
-    /// every tag and both store kinds while the over-budget `big` and the `CryptoKey` `k` stay behind, a record
+    /// every tag and both store kinds, and the ~900 KB `near` rides each way (one landing per engine's apply path),
+    /// while the over-budget `big` and the `CryptoKey` `k` stay behind, a record
     /// deleted on WebView2 stays deleted on CEF, whose folder holds a stale `d` (the carry replaces it) and keeps its
     /// own `big` and `k`, and the site's own `?v=5` upgrade then works on the carried database.
     pub(super) fn swapls(&self) -> io::Result<()> {
@@ -462,14 +463,14 @@ impl Probe {
                 (s("Ud800x"), s("none"), true),
             ),
             (
-                "IndexedDB rode CEF -> WebView2: every tag, both store kinds; the over-budget and CryptoKey databases stayed behind",
-                (s("d5_ab123_bhi_n1_xy"), format!("{R}_big0_k0"), true),
+                "IndexedDB rode CEF -> WebView2: every tag, both store kinds, the near-budget one; the over-budget and CryptoKey databases stayed behind",
+                (s("d5_ab123_bhi_n1_xy"), format!("{R}_near1_big0_k0"), true),
             ),
             (
                 "a record deleted on WebView2 stayed deleted on CEF; CEF keeps its own big and k (the u1 Con)",
-                (s("none"), format!("{R}_big1_k1"), true),
+                (s("none"), format!("{R}_near1_big1_k1"), true),
             ),
-            ("the site upgraded its database on CEF after the carry", (s("none"), format!("{R}_big1_k1"), true)),
+            ("the site upgraded its database on CEF after the carry", (s("none"), format!("{R}_near1_big1_k1"), true)),
         ];
         check_eq("every step reported", want.len(), got.len());
         for ((label, want), got) in want.into_iter().zip(got) {

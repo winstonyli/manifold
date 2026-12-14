@@ -134,10 +134,12 @@ const RP_PAGE: &str = "<body><script>var f = document.createElement('iframe'); f
 /// (out-of-line keys, index `i` on `o.n`) and store `t` (`id`, auto-increment); `d2` (version 1) has store `z`. Both
 /// open at load, before any `await`. `?seed` puts a record `r` (Date, ArrayBuffer, Blob, nested object), a record `q`
 /// under key `Date(7)` (Map, Set, BigInt, NaN, -0, undefined, Float32Array, a `$x` key and an own `__proto__`), a `t`
-/// row and a `z` row, and creates database `big` (one 1,200,000-character string, over the carry's budget) and `k` (a
-/// `CryptoKey`, which cannot be carried). `?del` deletes `r`. `?gone` deletes `window.indexedDB` after reading. Every
-/// mode reports only after its transactions completed and its connections closed, by fetching
-/// `/ssr?i=<r summary>&x=<rest summary>` (`none` when `r`, or `q`, is missing; a field that does not read back is `-`).
+/// row and a `z` row, and creates database `near` (one string of 300,000 `x` then 300,000 `"`, about 900 KB of the
+/// carry's 1 MiB budget, whose quotes double in the dump and again in the apply script), `big` (one 1,200,000-character
+/// string, over the budget) and `k` (a `CryptoKey`, which cannot be carried). `?del` deletes `r`. `?gone` deletes
+/// `window.indexedDB` after reading. Every mode reports only after its transactions completed and its connections
+/// closed, by fetching `/ssr?i=<r summary>&x=<rest summary>` (`none` when `r`, or `q`, is missing; a field that does
+/// not read back is `-`).
 const IDB_PAGE: &str = r#"<body><script>
 var q = new URLSearchParams(location.search), ver = +(q.get('v') || 3);
 function ask(r) { return new Promise(function (ok, no) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; }); }
@@ -170,6 +172,7 @@ async function main() {
     tx.objectStore('t').put({ v: 'w' });
     await done(tx);
     var tz = d2.transaction('z', 'readwrite'); tz.objectStore('z').put({ v: 'z' }, 1); await done(tz);
+    await side('near', function () { return Promise.resolve('x'.repeat(300000) + '"'.repeat(300000)); });
     await side('big', function () { return Promise.resolve('x'.repeat(1200000)); });
     await side('k', function () { return crypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, false, ['encrypt']); });
   }
@@ -179,6 +182,13 @@ async function main() {
   var z = await ask(d2.transaction('z', 'readonly').objectStore('z').get(1));
   var names = (await indexedDB.databases()).map(function (x) { return x.name; });
   d.close(); d2.close();
+  var near = '-';
+  if (names.indexOf('near') < 0) near = 0;
+  else {
+    var dn = await open('near', 1, function () {}), nv = await ask(dn.transaction('o', 'readonly').objectStore('o').get(1));
+    dn.close();
+    near = typeof nv === 'string' && nv === 'x'.repeat(300000) + '"'.repeat(300000) ? 1 : '-';
+  }
   var a;
   if (!r) a = 'none';
   else a = (await Promise.all([
@@ -204,6 +214,7 @@ async function main() {
       tok(function () { return 'p' + (pr ? pr.value.p : '-'); }),
       tok(function () { return 't' + (ts[0] ? ts[0].v : '-'); }),
       tok(function () { return 'd2' + (z ? z.v : '-'); }),
+      tok(function () { return 'near' + near; }),
       tok(function () { return 'big' + (names.indexOf('big') >= 0 ? 1 : 0); }),
       tok(function () { return 'k' + (names.indexOf('k') >= 0 ? 1 : 0); })
     ])).join('_');
