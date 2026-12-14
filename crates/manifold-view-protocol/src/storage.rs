@@ -43,12 +43,13 @@ impl IdbDump {
     fn carried_names(&self) -> Vec<String> {
         #[derive(Deserialize)]
         struct Named<'a> {
-            #[serde(borrow)]
-            name: &'a serde_json::value::RawValue,
+            #[serde(borrow, default)]
+            name: Option<&'a serde_json::value::RawValue>,
         }
         let dbs: Vec<Named> = serde_json::from_str(self.dbs.text()).unwrap_or_default();
-        let decode = |raw: &str| serde_json::from_str(raw).unwrap_or_else(|_| raw.trim_matches('"').to_owned());
-        dbs.iter().map(|db| decode(db.name.get())).collect()
+        let unquote = |raw: &str| raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(raw).to_owned();
+        let decode = |raw: &str| serde_json::from_str(raw).unwrap_or_else(|_| unquote(raw));
+        dbs.iter().filter_map(|db| db.name).map(|name| decode(name.get())).collect()
     }
 }
 

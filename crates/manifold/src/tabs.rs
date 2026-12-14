@@ -390,8 +390,9 @@ impl App {
     /// outcome once the result arrives.
     pub(crate) fn spawn_tab_async(&mut self, spawn: TabSpawn) {
         self.spawns.tab_spawns_in_flight += 1;
-        // Only `finish_swap` and a sleeping tab's wake hand the stash on, onto `spawn.storage`; any other spawn (a
-        // crash restart, a failed card's Retry) drops what an abandoned swap or sleep left (D4).
+        // Only a swap (`finish_swap`, or a restart mid-swap) and a sleeping tab's wake hand the stash on, onto
+        // `spawn.storage`; any other spawn (a crash restart, a failed card's Retry) drops what an abandoned
+        // swap or sleep left (D4).
         self.drop_carry(spawn.id);
         // Shared at the pos, url, engine and jar the mirror holds for it (a respawn's `spawn.url` is the live one); a
         // new tab has no entry yet and shares the ones it starts with.
@@ -759,8 +760,13 @@ impl App {
     }
 
     /// Replaces live tab `id`'s engine with one started from `spawn` (`restart_spawn`). Dropping the old `ViewTab`
-    /// ends its host.
+    /// ends its host. A restart that finishes a swap in flight (`fallback_kind`) takes the swap's stash, as
+    /// `finish_swap` would have.
     pub(crate) fn restart_with(&mut self, id: NodeId, spawn: TabSpawn) {
+        let spawn = match spawn.fallback_kind {
+            Some(_) => TabSpawn { storage: self.take_carry_for(&spawn), ..spawn },
+            None => spawn,
+        };
         self.nodes.remove(&id);
         // Same stale-state guard `destroy_tab`/`finish_swap` apply — see `finish_swap`'s own comment on this.
         let card = CardId::from(id);

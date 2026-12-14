@@ -410,12 +410,12 @@ fn the_apply_script_writes_each_carried_database_after_the_web_storage() {
   - `a_swap_asks_for_a_deep_pull_and_a_periodic_pull_does_not`: drive `start_swap_to` and `pull_cookies(id, false)`, and check the sent `Pull`'s `deep`.
   - The existing `stash` and `seed_storage` tests' `body()` helper gains an `indexed` value, and each `local.is_none()` assertion gains `&& indexed.is_none()`, and the stash test asserts `session` is kept.
   - `a_shallow_reply_never_replaces_a_stashed_deep_carry`: stash a deep reply, then a shallow one during the same swap; `indexed` survives.
-  - `a_swap_reply_with_left_databases_queues_one_toast`: the toast queue holds exactly `left_toast(view_label(old))`. A sleep reply with the same body queues none, and a shallow reply (`indexed: None`, a periodic pull already pending when the swap began) landing during a swap queues none.
+  - `a_swap_reply_with_left_databases_queues_one_toast`: the toast queue holds exactly `left_toast(view_label(old))`. A sleep reply with the same body queues none, and a shallow reply (`indexed: None`, a periodic pull already pending when the swap began) landing during a swap queues none. (Superseded 2026-12-14: the toast is decided at the landing; see the spec's s5 note.)
 - [ ] **Step 2: Run** `cargo test -j 8 -p manifold jar_pull`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - `stash` and `seed_storage` call `drop_kept()` in place of `body.local = None`.
   - `pull_cookies` sends `Pull { last: false, deep }`.
-  - `stash_pulled`, when `swapping`, queues `left_toast` before it stashes, and keeps an existing carry whose `indexed` is `Some` rather than replace it with a reply whose `indexed` is `None` (a periodic pull that began after the deep reply).
+  - `stash_pulled`, when `swapping`, queues `left_toast` before it stashes, and keeps an existing carry whose `indexed` is `Some` rather than replace it with a reply whose `indexed` is `None` (a periodic pull that began after the deep reply). (Superseded 2026-12-14: the toast is decided at the landing; see the spec's s5 note.)
   - Add `const _: () = assert!(DEEP_READ_WAIT.as_millis() < COOKIE_HOLD.as_millis());` beside `COOKIE_HOLD`, and reword its doc comment to name both longest honest answers (an empty-store CEF pull and a deep read).
 - [ ] **Step 4: Run** `cargo unit -j 8`. Expected: PASS.
 - [ ] **Step 5: Commit** with the message `app: a swap asks for IndexedDB and names what stayed behind`.
@@ -465,7 +465,7 @@ fn the_apply_script_writes_each_carried_database_after_the_web_storage() {
   - Add PARKED "v1 not re-measured on a signed-in Discord on CEF" (spec s6 open question; trigger: a signed-in run, or a CEF storage carry missing keys).
   - Extend PARKED "A periodic pull already pending when a swap starts…" with "that reply carries no IndexedDB".
   - Extend PARKED "A carry's values reach renderers that never use them" with "up to 1 MiB of IndexedDB".
-  - Mark s5 built, with b1 still held, and note in s5 the plan's departures: `left` holds names only; the toast is queued at stash time, naming the old engine; `IdbDump.unread` and its "could not be read" toast were added; the gate's delete check runs WebView2 -> CEF.
+  - Mark s5 built, with b1 still held, and note in s5 the plan's departures: `left` holds names only; the toast is queued at stash time, naming the old engine; `IdbDump.unread` and its "could not be read" toast were added; the gate's delete check runs WebView2 -> CEF. (Superseded 2026-12-14: the toast is decided at the landing; see the spec's s5 note.)
   - Fix the phase-2 plan's `:491` (IndexedDB "has no gate check of its own") to name `swapls`'s `/idb` steps.
   - In the page-asks spec, replace the "not carried" claims on its IndexedDB lines with one link to the followups spec s5 (the one home for what rides and its budget); update `swapls`'s doc comment for the `/idb` steps.
 - [ ] **Step 5: Commit** with the message `gate: swapls carries IndexedDB both ways; docs for u1`. Then set the plan's front matter to `status: done`.

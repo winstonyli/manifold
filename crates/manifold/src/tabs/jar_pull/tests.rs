@@ -192,13 +192,13 @@ fn a_storage_less_reply_keeps_the_stash() {
 
 #[test]
 fn a_stale_stash_never_seeds() {
-    // An abandoned swap, then a crash restart that claims `Replace`.
+    // A sleep's stash, then a crash restart with no swap in flight that claims `Replace`.
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
     let _peer = live_on(&mut app, jar);
-    app.start_swap_to(ID, ViewKind::Cef);
+    assert!(app.request_sleep(ID, SleepWhy::Manual));
     app.handle_view_message(ID, pulled(Some(body("v1"))));
-    app.nodes.get_mut(&ID).and_then(|n| n.as_tab_mut()).unwrap().swap_target = None; // abandoned
+    assert!(carry(&app, ID).is_some(), "stashed, so the restart proves something");
     let spawn = app.restart_spawn(ID).unwrap();
     app.restart_with(ID, spawn);
     assert!(land(&mut app).is_none(), "a crash restart hands nothing on");
@@ -431,4 +431,41 @@ fn no_offline_toast_without_a_deep_carry_on_its_own_jar() {
     app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Err(err), jar: None });
     land(&mut app);
     assert!(offline_toasts(&app).is_empty());
+}
+
+/// A host that crashes after answering its swap's pull restarts on the target engine (`restart_spawn`): the swap's
+/// stash rides that landing, which names what stayed behind as a swap's would.
+#[test]
+fn a_crash_after_the_swap_reply_still_hands_the_stash_on() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, pulled(Some(body("v1"))));
+    app.handle_view_message(ID, ViewToHost::Crashed { reason: "gone".into() });
+    assert!(land(&mut app) == Some(body("v1")), "the carry rides the restart");
+    let want = body("v1").left_toast(view_label(ViewKind::Webview2), true).expect("a database was left");
+    assert_eq!(offline_toasts(&app), [want]);
+}
+
+/// A landing that joins a folder another host already runs on keeps the folder's own IndexedDB, so the toast names
+/// every carried database.
+#[test]
+fn a_joining_landing_names_every_database() {
+    use crate::process_manager::site_data::{Claim, SiteData};
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    swap_to(&mut app, ViewKind::Cef, Some(body("v1")));
+    let (spawn, generation) = app.test_spawns.pop().expect("the swap's spawn");
+    let (key, _) = app.spawn_key(&spawn);
+    let site = SiteData::for_test(crate::store::testutil::temp_dir("join-landing"));
+    let Claim::Seat(_first) = site.claim(ViewKind::Cef, key, false) else { panic!("a first seat") };
+    let Claim::Seat(joiner) = site.claim(ViewKind::Cef, key, false) else { panic!("a joiner seat") };
+    let (mut tab, _host) = crate::process_manager::ViewTab::fake(spawn.kind);
+    tab.lease = Some(joiner.lease);
+    app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Ok(tab), jar: key });
+    let want = body("v1").left_toast(view_label(ViewKind::Webview2), false).expect("databases stayed");
+    assert!(want.ends_with(": d, big"), "{want}");
+    assert_eq!(offline_toasts(&app), [want]);
 }

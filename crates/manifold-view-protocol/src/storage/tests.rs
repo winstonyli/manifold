@@ -316,3 +316,20 @@ fn the_apply_script_writes_each_carried_database_after_the_web_storage() {
     assert_eq!(script.matches("JSON.parse(").count(), 1);
     assert!(!storage_apply_script(&StorageBody { indexed: None, ..body }).contains("indexedDB"));
 }
+
+/// Names decode their JSON escapes; an entry without a name is skipped, not taken as a sign the dump is unreadable.
+#[test]
+fn carried_names_decode_escapes_and_skip_an_unnamed_entry() {
+    let dbs: StorageArea =
+        serde_json::from_str(r#"[{"name":"a\"b"},{"version":1},{"name":"c\nd"},{"name":"\ud800\""}]"#).unwrap();
+    let body = StorageBody {
+        origin: "https://a.test".into(),
+        local: None,
+        session: StorageArea::of(&[]),
+        indexed: Some(IdbDump { dbs, left: vec![], unread: false }),
+    };
+    assert_eq!(
+        body.left_toast("CEF", false).as_deref(),
+        Some(concat!("Offline data for a.test stayed on CEF: a\"b, c\nd, ", r#"\ud800\""#))
+    );
+}
