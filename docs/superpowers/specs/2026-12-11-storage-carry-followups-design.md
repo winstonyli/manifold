@@ -14,6 +14,7 @@ recommended option; run that before planning.
 ## s5: IndexedDB in the handoff
 
 *Decided 2026-12-11: u1. Its spike was a source read, not a run: Firebase Auth (modular SDK, default persistence) keeps
+*u1 ordering falsifier, 2026-12-13 (runs `2026-12-13-v1u1-spike-cef-3`, `2026-12-13-v1u1-spike-webview2`; throwaway probe, reverted): on CEF 152 and WebView2, `deleteDatabase` then `open(.., 3)` (record put in `onupgradeneeded`) then a second `open` in the same task read back this pull's own nonce on all 13 evaluated pulls of `swapls` in each run (the nonce is unique per pull, so a stale database would show). On the carry path, an apply script doing the same delete-then-open, read by a page that opens the database at load, saw this landing's nonce on all 5 carrying landings of each run, including CEF's first landing on an empty folder; the landing with another origin saw none. Not falsified.*
 its user only in IndexedDB and deletes any localStorage copy after migrating, so the existing localStorage carry does not
 rescue it (`persistence_user_manager.ts` `create`, L207-239 and L316-337 on main; v11.0.0 the same). The IndexedDB carry
 is therefore wanted. Its write-ordering spike passed in Chromium 156 (the desktop app's browser pane, 2026-12-11): over a stale v1 database, a carry queued unawaited as `deleteDatabase`, then `open(name, 3)` filling stores, an index and a record in `onupgradeneeded`, was what the site's own `open` saw first, whether it asked no version (3), the same (3) or a newer one (4, its upgrade then ran over the carried data). Still unchecked on CEF 152 and WebView2.*
@@ -95,6 +96,7 @@ is therefore wanted. Its write-ordering spike passed in Chromium 156 (the deskto
 ## s6: WebView2 storage read with lone surrogates
 
 *Decided 2026-12-11: v1. Its WebView2 spike passed (run `2026-12-11-v1-isolated-world-spike`, a throwaway probe in `jar_cdp.rs` `start_pull`, reverted): on every one of 7 pulls of `swapls`, `Page.getFrameTree`, `Page.createIsolatedWorld` and `Runtime.evaluate {contextId, returnByValue}` answered without enabling any domain, in under 10 ms in all, and on the lone-surrogate page the reply arrived holding the escaped `\ud800` text where `DOMStorage` never answers; no read threw. Unchecked: CEF, whether a named world is reused per frame (a new world per pull may grow memory), and whether the read sees storage after `&gone`.*
+*v1 falsifiers, 2026-12-13 (same runs): the three calls answered without enabling a domain on CEF 152 (observer sends each next call from inside `on_dev_tools_method_result`) and on WebView2; `awaitPromise` through `Runtime.evaluate {contextId}` worked on both (every evaluate answered, slowest 11 ms from the pull's start to the reply); the isolated world is reused, not new per pull (the `executionContextId` of pull 2 equals pull 1's on every host of both engines, so no memory growth to measure and no parked entry); the `&gone` pulls read non-zero storage (local 1, session 1) with `typeof indexedDB` `"object"` in the world. Not falsified.*
 
 ### 1. Today
 
