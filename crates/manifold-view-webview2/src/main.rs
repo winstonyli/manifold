@@ -422,13 +422,16 @@ fn main() {
                 },
                 // Before any document commits, WebView2's Reload reloads its initial about:blank (or nothing, by a
                 // race with the first navigation, runtime tested 2026-11-10): the page the tab asked for is loaded
-                // again instead.
+                // again instead. Stopped first: a `Navigate` to the url of a still-pending first load can merge into
+                // it and fetch nothing new (`gate loads` case `reload-early`, 2026-12-13). With no document committed,
+                // `Stop` aborts only that load.
                 HostToView::Reload => unsafe {
                     ask::withdraw_all(&webview, &asks);
                     if committed.get() {
                         let _ = webview.Reload();
                     } else {
                         nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
+                        let _ = webview.Stop();
                         let _ = webview.Navigate(&HSTRING::from(&requested));
                     }
                 },
