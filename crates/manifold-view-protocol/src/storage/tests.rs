@@ -222,6 +222,21 @@ fn a_deep_read_carries_indexed_and_its_left_list() {
     assert!(read.body().unwrap().left_toast("CEF").is_none(), "everything carried: no toast");
 }
 
+/// The names in a left-behind toast are page data shown in the app's chrome: each is cut to 40 characters and at most
+/// three are named, so a page cannot fill the toast with text of its choosing.
+#[test]
+fn a_left_toast_cuts_long_names_and_counts_the_rest() {
+    let (mut read, _) = deep_at_step_three();
+    let long = "x".repeat(100);
+    let dump = serde_json::json!({"dbs": [], "left": [long, "b", "c", "d", "e"]}).to_string();
+    read.offer(Some(&idb_reply(&dump)));
+    let cut = format!("{}…", "x".repeat(40));
+    assert_eq!(
+        read.body().unwrap().left_toast("CEF"),
+        Some(format!("Offline data for a.test stayed on CEF: {cut}, b, c and 2 more"))
+    );
+}
+
 #[test]
 fn a_deep_read_past_its_deadline_still_gives_web_storage() {
     let (read, _) = deep_at_step_three();

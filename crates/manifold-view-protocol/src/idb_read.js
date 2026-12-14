@@ -10,11 +10,11 @@ async (budget, total, grace) => {
         for (let i = 0; i < bytes.length; i += 32768) parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 32768)));
         return btoa(parts.join(""));
     };
-    // The length `JSON.stringify` will write for a string: 6 characters for a control character or a lone surrogate,
-    // 2 for a quote or backslash.
+    // The length `JSON.stringify` will write for a string: 6 characters for a lone surrogate or a control character
+    // without a short escape, 2 for `\b \t \n \f \r`, a quote or a backslash.
     const sz = (s) => s.length
-        + 5 * (s.match(/[\u0000-\u001f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g) || []).length
-        + (s.match(/["\\]/g) || []).length;
+        + 5 * (s.match(/[\u0000-\u0007\u000b\u000e-\u001f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g) || []).length
+        + (s.match(/["\\\b\t\n\f\r]/g) || []).length;
     const unknown = () => { throw new Error("unknown"); };
     // Tags one value synchronously, adding to `c.size` an estimate of the final text. Binary is not encoded here: a job
     // fills its placeholder once its database is known to be carried.

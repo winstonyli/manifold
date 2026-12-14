@@ -92,7 +92,7 @@ impl StorageBody {
         let indexed = self.indexed.as_ref()?;
         let host = self.origin.split_once("://").map_or(self.origin.as_str(), |(_, host)| host);
         if !indexed.left.is_empty() {
-            Some(format!("Offline data for {host} stayed on {engine}: {}", indexed.left.join(", ")))
+            Some(format!("Offline data for {host} stayed on {engine}: {}", toast_names(&indexed.left)))
         } else if indexed.unread {
             Some(format!("Offline data for {host} could not be read before the switch and stayed on {engine}"))
         } else {
@@ -103,6 +103,22 @@ impl StorageBody {
     /// The origin and `payload_bytes`, what `pull_log_line` reports.
     pub fn sized(&self) -> (&str, usize) {
         (&self.origin, self.payload_bytes())
+    }
+}
+
+/// Page-chosen database names as the app's chrome shows them: each cut to 40 characters, at most three named, the
+/// rest counted, so a page cannot fill a toast with text of its choosing.
+fn toast_names(names: &[String]) -> String {
+    const SHOWN: usize = 3;
+    const CHARS: usize = 40;
+    let cut = |n: &String| match n.char_indices().nth(CHARS) {
+        Some((at, _)) => format!("{}…", &n[..at]),
+        None => n.clone(),
+    };
+    let shown: Vec<String> = names.iter().take(SHOWN).map(cut).collect();
+    match names.len().saturating_sub(SHOWN) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
     }
 }
 
