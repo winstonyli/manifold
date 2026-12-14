@@ -14,6 +14,7 @@ pub mod page_cursor;
 pub mod passkey;
 pub mod render;
 mod stamp;
+pub mod storage;
 pub mod transport;
 pub mod wake;
 pub mod wheel;
@@ -25,11 +26,10 @@ pub use frame_buffer::{frame_path, remove_unused_frame_files, sweep_stale_frames
 pub use frame_sink::{copy_changed_rows, FrameSink};
 pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
-    buttons, clean_page_text, modifiers, page_state_script, page_text_reply, pull_log_line, restore_scroll_script,
-    select_answer_script, select_message, storage_apply_script, Answer, Ask, DialogKind, DownloadFailure, FailureKind,
-    HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PulledBody, Rect,
-    ScrollDelta, SeedBody, SelectItem, StorageArea, StorageBody, StorageRead, ViewToHost, DRAG_GUARD_SCRIPT,
-    PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
+    buttons, clean_page_text, modifiers, page_state_script, page_text_reply, restore_scroll_script,
+    select_answer_script, select_message, Answer, Ask, DialogKind, DownloadFailure, FailureKind, HostSettings,
+    HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PulledBody, Rect, ScrollDelta, SeedBody,
+    SelectItem, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
 };
 pub use page_cursor::PageCursor;
 pub use passkey::{
@@ -39,6 +39,7 @@ pub use passkey::{
     PASSKEY_SCRIPT, POST_CAP, PULL_ID_BASE, USER_ID_MAX,
 };
 pub use stamp::host_protocol;
+pub use storage::{pull_log_line, storage_apply_script, StorageArea, StorageBody, StorageRead};
 pub use transport::{LocalTransport, RemoteTransport};
 
 /// Written as the first 4 bytes (u32 LE) of every control stream, before any
