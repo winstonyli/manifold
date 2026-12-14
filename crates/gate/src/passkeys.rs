@@ -19,10 +19,11 @@
 //!
 //! Throughout, a poll of `procs::snapshot()` every 300 ms during each case that reaches a native call (the `native`
 //! step, and the cases the wrapper refuses before any ask): a new `CredentialUIBroker.exe` fails the stage, naming
-//! its pid and creation time. The sensor has no positive control yet: Step 0 of the plan's Task 6 (one attended native
-//! `create` with the hosts' `block` a no-op, recording whether and how soon a broker appears) has not been run, so
-//! until it is, a clean poll shows only that the poll saw nothing, and the blocker's holding rests on the calls
-//! staying pending.
+//! its pid and creation time. The poll is the only test of the blocker: its positive control (the plan's Task 6 Step 0,
+//! run `2026-12-14-m2-step0-broker` on Windows 25H2 build 26200.10253) ran one native top-frame `create` on WebView2
+//! with `block` a no-op, and `credentialuibroker.exe` appeared 1.275 s after the case was queued, while the call still
+//! read pending then `AbortError`, as it does with the blocker on. A call staying pending proves nothing alone. Rerun
+//! the control after a Windows feature update.
 
 mod server;
 
