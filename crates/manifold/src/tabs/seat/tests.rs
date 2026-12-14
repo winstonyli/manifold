@@ -107,7 +107,7 @@ fn seed(sent: &[HostToView]) -> (bool, usize) {
 }
 
 fn pulled(sent: &[HostToView]) -> bool {
-    sent.iter().any(|m| matches!(m, HostToView::Pull { last: false }))
+    sent.iter().any(|m| matches!(m, HostToView::Pull { last: false, .. }))
 }
 
 #[test]

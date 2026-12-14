@@ -214,7 +214,7 @@ impl App {
         if node.tab.kind.has(crate::caps::Tag::Jars)
             && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
         {
-            node.tab.send(&HostToView::Pull { last: false });
+            node.tab.send(&HostToView::Pull { last: false, deep: false });
         }
     }
 
@@ -352,7 +352,7 @@ impl App {
             if !replace
                 && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
             {
-                tab.send(&HostToView::Pull { last: false });
+                tab.send(&HostToView::Pull { last: false, deep: false });
             }
             crate::jar::TabCookies::seeded(cookies)
         } else {

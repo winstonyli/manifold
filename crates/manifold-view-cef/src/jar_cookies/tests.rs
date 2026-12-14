@@ -1,4 +1,5 @@
 use super::*;
+use manifold_view_protocol::host_env::{DEEP_READ_WAIT, STORAGE_READ_WAIT};
 use serde_json::json;
 
 #[test]
@@ -292,11 +293,12 @@ fn pull_at(started: Instant, done: bool, n: usize, slot: &SharedStorage, seq: Op
     let seen = (0..n).map(|i| neutral(&format!("c{i}"), "a.com", "/", false)).collect();
     JarPull {
         started,
+        wait: STORAGE_READ_WAIT,
         seen: Rc::new(RefCell::new(seen)),
         done: Rc::new(Cell::new(done)),
         failed: false,
         storage: seq.map(|seq| {
-            slot.borrow_mut().expect(seq, StorageRead::start().0);
+            slot.borrow_mut().expect(seq, StorageRead::start(false).0);
             (slot.clone(), seq)
         }),
     }
@@ -328,6 +330,26 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     let pull = pull_at(t0, true, 0, &slot, Some(3));
     slot.borrow_mut().offer(pull_id(3, 0), None);
     assert!(answer_of(pull.poll(true, t0)).0.storage.is_none());
+}
+
+#[test]
+fn a_deep_read_waits_two_seconds_then_answers_with_what_arrived() {
+    let t0 = Instant::now();
+    let slot = SharedStorage::default();
+    let mut pull = pull_at(t0, true, 2, &slot, Some(1));
+    pull.wait = DEEP_READ_WAIT;
+    slot.borrow_mut().expect(1, StorageRead::start(true).0);
+    for (step, reply) in [FRAME, WORLD, PAGE].into_iter().enumerate() {
+        let next = slot.borrow_mut().offer(pull_id(1, step as u8), Some(reply));
+        assert!(next.is_some(), "step {step}: a deep read has a call after each of the first three replies");
+    }
+    assert_eq!(pull.poll(false, t0), PullState::Pending);
+    assert_eq!(pull.poll(false, t0 + Duration::from_secs(1)), PullState::Pending, "not ready at 1 s");
+    assert_eq!(pull.wake(t0), Some(t0 + DEEP_READ_WAIT));
+    let (body, _) = answer_of(pull.poll(false, t0 + DEEP_READ_WAIT));
+    assert_eq!(body.cookies.len(), 2);
+    let storage = body.storage.expect("the web storage that arrived");
+    assert!(storage.indexed.is_some_and(|i| i.unread), "and an unread dump");
 }
 
 #[test]

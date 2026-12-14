@@ -66,7 +66,7 @@ impl Ending {
         let started = Instant::now();
         let last = match self.jar.take() {
             Some(host) if self.kind.desc().tags.has(Tag::Jars) && !self.stuck => {
-                self.writer.send(&HostToView::Pull { last: true });
+                self.writer.send(&HostToView::Pull { last: true, deep: false });
                 self.last_pull(started + HOST_EXIT_WAIT).map(|json| (host, json))
             }
             _ => None,
@@ -96,8 +96,8 @@ impl Ending {
         Ended { last, lease: self.lease.take() }
     }
 
-    /// The answer to `Pull { last: true }`, until `deadline` or the host's end closes. A `Pulled { last: false }` (a
-    /// periodic pull's, queued or in flight) is dropped: the final reply supersedes it; so is everything else.
+    /// The answer to `Pull { last: true, .. }`, until `deadline` or the host's end closes. A `Pulled { last: false }`
+    /// (a periodic pull's, queued or in flight) is dropped: the final reply supersedes it; so is everything else.
     fn last_pull(&self, deadline: Instant) -> Option<String> {
         loop {
             match self.events_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {

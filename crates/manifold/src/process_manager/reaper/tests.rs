@@ -29,7 +29,7 @@ fn await_msg(peer: &mut FakePeer, want: impl Fn(&HostToView) -> bool) {
 }
 
 fn is_last_pull(msg: &HostToView) -> bool {
-    matches!(msg, HostToView::Pull { last: true })
+    matches!(msg, HostToView::Pull { last: true, .. })
 }
 
 fn shutdowns(sent: &[HostToView]) -> usize {

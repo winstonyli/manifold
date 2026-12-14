@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cef::*;
-use manifold_view_protocol::host_env::{EMPTY_PULL_TIMEOUT, STORAGE_READ_WAIT};
+use manifold_view_protocol::host_env::EMPTY_PULL_TIMEOUT;
 use manifold_view_protocol::{
     block_reply, Blocker, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, BLOCKER, BLOCK_IDS, PULL_ID_BASE,
 };
@@ -555,9 +555,9 @@ pub fn block(host: &BrowserHost) -> bool {
 
 /// Sends the first call of pull `seq`'s storage read through `host`'s DevTools (D10) and readies `slot` for its
 /// replies, the observer sending the rest. Whether the first call went out; the page decides from its own `location`
-/// whether it has storage to carry.
-pub fn send_storage_read(host: &BrowserHost, seq: u32, slot: &SharedStorage) -> bool {
-    let (read, call) = StorageRead::start();
+/// whether it has storage to carry. A `deep` read also reads IndexedDB.
+pub fn send_storage_read(host: &BrowserHost, seq: u32, deep: bool, slot: &SharedStorage) -> bool {
+    let (read, call) = StorageRead::start(deep);
     slot.borrow_mut().expect(seq, read);
     let (_, message) = call_message(seq, &call);
     host.send_dev_tools_message(Some(message.as_bytes())) != 0
@@ -566,6 +566,8 @@ pub fn send_storage_read(host: &BrowserHost, seq: u32, slot: &SharedStorage) -> 
 /// A running `Pull`, filled by the visitor and, joined with it, by the storage read.
 pub struct JarPull {
     started: Instant,
+    /// How long past `started` the answer waits for the storage read (`read_wait`).
+    wait: Duration,
     seen: Rc<RefCell<Vec<Value>>>,
     /// The visitor reported the last cookie.
     done: Rc<Cell<bool>>,
@@ -580,7 +582,7 @@ impl JarPull {
     /// The pull's state. `may_hold_cookies`: this host was seeded with cookies or has reported some, so a store that
     /// stays silent past `EMPTY_PULL_TIMEOUT` (or a read that never started) may be slow rather than empty. A pull
     /// still incomplete at `PULL_DEADLINE` is given up even while cookies were arriving, and answers silence. A
-    /// complete cookie read waits for the storage read until `STORAGE_READ_WAIT` from the pull, then answers without
+    /// complete cookie read waits for the storage read until its `wait` from the pull, then answers without
     /// it (D6); a cookie-less answer takes whatever storage has arrived by then.
     pub fn poll(&self, may_hold_cookies: bool, now: Instant) -> PullState {
         let elapsed = now.saturating_duration_since(self.started);
@@ -611,7 +613,7 @@ impl JarPull {
 
     /// Whether the answer still waits for the storage read: outstanding, and its deadline not passed.
     fn storage_pending(&self, elapsed: Duration) -> bool {
-        self.storage_outstanding() && elapsed < STORAGE_READ_WAIT
+        self.storage_outstanding() && elapsed < self.wait
     }
 
     /// How long the pull has run at `now`.
@@ -624,7 +626,7 @@ impl JarPull {
     pub fn wake(&self, now: Instant) -> Option<Instant> {
         let mut at = Vec::new();
         if self.storage_outstanding() {
-            at.push(self.started + STORAGE_READ_WAIT);
+            at.push(self.started + self.wait);
         }
         if !self.done.get() {
             if self.seen.borrow().is_empty() {
@@ -684,8 +686,9 @@ wrap_cookie_visitor! {
 }
 
 /// Starts reading every cookie from the global manager. `storage`: the slot and the pull number whose DevTools storage
-/// read went out with this pull (the browser's `StorageSlot::expect` has been called for it).
-pub fn start_pull(storage: Option<(SharedStorage, u32)>) -> JarPull {
+/// read went out with this pull (the browser's `StorageSlot::expect` has been called for it); `wait`: how long the
+/// answer waits for it (`read_wait`).
+pub fn start_pull(storage: Option<(SharedStorage, u32)>, wait: Duration) -> JarPull {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let done = Rc::new(Cell::new(false));
     let mut visitor = JarVisitor::new(seen.clone(), done.clone());
@@ -693,7 +696,7 @@ pub fn start_pull(storage: Option<(SharedStorage, u32)>) -> JarPull {
     if started != Some(1) {
         eprintln!("jar: could not start the cookie read");
     }
-    JarPull { started: Instant::now(), seen, done, failed: started != Some(1), storage }
+    JarPull { started: Instant::now(), wait, seen, done, failed: started != Some(1), storage }
 }
 
 #[cfg(test)]

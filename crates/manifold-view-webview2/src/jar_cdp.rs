@@ -1,6 +1,6 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
-use manifold_view_protocol::host_env::{JAR_PULL_TIMEOUT, STORAGE_READ_WAIT};
+use manifold_view_protocol::host_env::{read_wait, JAR_PULL_TIMEOUT};
 use manifold_view_protocol::{
     pull_log_line, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, ViewToHost, BLOCKER,
 };
@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
 use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler};
 use windows::core::HSTRING;
@@ -208,10 +208,11 @@ pub fn block(webview: &ICoreWebView2) -> bool {
 
 /// Starts a `Pull`'s entry in `replies` and its storage read: the top frame's web storage through an isolated world
 /// (`StorageRead`, D10), which a page cannot hide from as it can its `localStorage` global. A page with no storage
-/// origin answers `null` from the page-side read. Returns the entry's id, for the cookie read.
-pub fn start_pull(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, last: bool) -> u64 {
-    let (read, first) = StorageRead::start();
-    let id = replies.borrow_mut().start(last, Instant::now(), read);
+/// origin answers `null` from the page-side read. A `deep` pull also reads IndexedDB and waits longer for it. Returns
+/// the entry's id, for the cookie read.
+pub fn start_pull(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, last: bool, deep: bool) -> u64 {
+    let (read, first) = StorageRead::start(deep);
+    let id = replies.borrow_mut().start(last, Instant::now(), read, read_wait(deep));
     send_step(webview, replies, id, first);
     id
 }
@@ -239,6 +240,8 @@ struct PullEntry {
     id: u64,
     last: bool,
     started: Instant,
+    /// How long past `started` the answer waits for the storage read (`read_wait`).
+    wait: Duration,
     /// The cookie read, once it succeeded. A failed one removes the entry (`cookies_done`).
     cookies: Option<Vec<Value>>,
     /// The pull's DevTools storage read (D10).
@@ -248,12 +251,12 @@ struct PullEntry {
 impl PullEntry {
     /// The instant the answer goes without storage, if it is waiting for nothing but storage.
     fn storage_deadline(&self) -> Option<Instant> {
-        (self.cookies.is_some() && !self.storage_in()).then(|| self.started + STORAGE_READ_WAIT)
+        (self.cookies.is_some() && !self.storage_in()).then(|| self.started + self.wait)
     }
 
     /// Whether the answer may go: the cookies are in, and the storage is in or its deadline has passed.
     fn ready(&self, now: Instant) -> bool {
-        self.cookies.is_some() && (self.storage_in() || now >= self.started + STORAGE_READ_WAIT)
+        self.cookies.is_some() && (self.storage_in() || now >= self.started + self.wait)
     }
 
     /// The storage half is done: every step answered, or one failed.
@@ -263,7 +266,7 @@ impl PullEntry {
 }
 
 /// The `Pull`s in flight. Each joins a cookie read and a storage read: the answer goes once both are in, or once
-/// `STORAGE_READ_WAIT` has passed since the `Pull` with the cookies alone. A failed cookie read answers nothing,
+/// the pull's `wait` has passed since the `Pull` with the cookies alone. A failed cookie read answers nothing,
 /// whatever the storage read did (the app's own hold falls back to the jar's older cookies).
 #[derive(Default)]
 pub struct PullReplies {
@@ -272,10 +275,11 @@ pub struct PullReplies {
 }
 
 impl PullReplies {
-    /// A `Pull` arrived at `now`, with its storage read: its id, which its reads complete with.
-    pub fn start(&mut self, last: bool, now: Instant, read: StorageRead) -> u64 {
+    /// A `Pull` arrived at `now`, with its storage read and how long to wait for it: its id, which its reads complete
+    /// with.
+    pub fn start(&mut self, last: bool, now: Instant, read: StorageRead, wait: Duration) -> u64 {
         self.next_id += 1;
-        self.entries.push_back(PullEntry { id: self.next_id, last, started: now, cookies: None, read });
+        self.entries.push_back(PullEntry { id: self.next_id, last, started: now, wait, cookies: None, read });
         self.next_id
     }
 

@@ -7,7 +7,12 @@ fn seed_body_storage_is_optional() {
     assert!(old.storage.is_none(), "a body without storage parses");
     let body = SeedBody::<String> { replace: false, cookies: vec![], storage: None };
     assert!(!serde_json::to_string(&body).unwrap().contains("storage"), "absent storage is not written");
-    let storage = StorageBody { origin: "https://a.test".into(), local: None, session: StorageArea::of(&[["k", "v"]]) };
+    let storage = StorageBody {
+        origin: "https://a.test".into(),
+        local: None,
+        session: StorageArea::of(&[["k", "v"]]),
+        indexed: None,
+    };
     let body = SeedBody::<String> { replace: true, cookies: vec![], storage: Some(storage.clone()) };
     let back: SeedBody<String> = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
     assert!(back.storage == Some(storage));
@@ -15,7 +20,12 @@ fn seed_body_storage_is_optional() {
 
 #[test]
 fn pulled_body_round_trips_storage_and_omits_it_when_absent() {
-    let storage = StorageBody { origin: "https://a.test".into(), local: None, session: StorageArea::of(&[["k", "v"]]) };
+    let storage = StorageBody {
+        origin: "https://a.test".into(),
+        local: None,
+        session: StorageArea::of(&[["k", "v"]]),
+        indexed: None,
+    };
     let json =
         serde_json::to_string(&PulledBody::<String> { cookies: vec!["c".into()], storage: Some(storage.clone()) })
             .unwrap();
@@ -26,6 +36,7 @@ fn pulled_body_round_trips_storage_and_omits_it_when_absent() {
         origin: "https://a.test".into(),
         local: Some(StorageArea::of(&[])),
         session: StorageArea::of(&[]),
+        indexed: None,
     };
     let json =
         serde_json::to_string(&PulledBody::<String> { cookies: vec![], storage: Some(with_local.clone()) }).unwrap();
@@ -41,7 +52,7 @@ fn pulled_body_round_trips_storage_and_omits_it_when_absent() {
 
 #[test]
 fn the_read_runs_three_steps_and_keeps_a_lone_surrogate_escaped() {
-    let (mut read, call) = StorageRead::start();
+    let (mut read, call) = StorageRead::start(false);
     assert_eq!(call.step, 0);
     assert_eq!(call.method, "Page.getFrameTree");
     let call = read.offer(Some(r#"{"frameTree":{"frame":{"id":"F1"}}}"#)).unwrap();
@@ -71,8 +82,8 @@ fn a_failed_step_null_page_or_exception_reads_nothing() {
         &[Some(frame), Some(world), Some(r#"{"result":{"type":"object"},"exceptionDetails":{"text":"x"}}"#)],
         &[Some(frame), Some(world), Some(r#"{"result":{"type":"string","value":"not json"}}"#)],
     ];
-    for replies in cases {
-        let (mut read, _) = StorageRead::start();
+    for (replies, deep) in cases.iter().flat_map(|c| [(*c, false), (*c, true)]) {
+        let (mut read, _) = StorageRead::start(deep);
         for reply in replies {
             read.offer(*reply);
         }
@@ -88,14 +99,22 @@ fn every_script_is_one_function_expression() {
     let js = STORAGE_READ_JS.trim();
     assert!(js.starts_with('(') || js.starts_with("function") || js.starts_with("async"), "{js}");
     assert!(js.ends_with('}'), "no trailing ; or comment");
+    for js in [IDB_READ_JS.trim(), IDB_WRITE_JS.trim()] {
+        assert!(js.starts_with('(') || js.starts_with("function") || js.starts_with("async"), "{js}");
+        assert!(js.ends_with('}'), "no trailing ; or comment");
+    }
 }
 
 #[test]
 fn apply_script_embeds_values_as_json_literals() {
     let nasty = "a\"b</script>
 c";
-    let body =
-        |local| StorageBody { origin: "https://a.test".into(), local, session: StorageArea::of(&[["k", nasty]]) };
+    let body = |local| StorageBody {
+        origin: "https://a.test".into(),
+        local,
+        session: StorageArea::of(&[["k", nasty]]),
+        indexed: None,
+    };
     let script = storage_apply_script(&body(None));
     assert!(script.contains(&serde_json::to_string(nasty).unwrap()), "the value enters as a JSON string literal");
     assert!(!script.contains(nasty), "never raw");
@@ -120,6 +139,7 @@ fn a_pull_log_line_names_the_storage_origin_and_size_but_no_value() {
         origin: "https://a.test".into(),
         local: Some(StorageArea::of(&[["k", "secret"]])),
         session: StorageArea::of(&[]),
+        indexed: None,
     };
     let line = pull_log_line(3, Some(storage.sized()), std::time::Duration::from_millis(42));
     assert_eq!(line, "jar: reported 3 cookies, storage 32 bytes from https://a.test, pull took 42ms");
@@ -128,4 +148,112 @@ fn a_pull_log_line_names_the_storage_origin_and_size_but_no_value() {
         pull_log_line(0, None, std::time::Duration::from_millis(5)),
         "jar: reported 0 cookies, no storage, pull took 5ms"
     );
+}
+
+const FRAME: &str = r#"{"frameTree":{"frame":{"id":"F1"}}}"#;
+const WORLD: &str = r#"{"executionContextId":7}"#;
+const PAGE: &str =
+    r#"{"result":{"type":"string","value":"{\"origin\":\"https://a.test\",\"local\":[],\"session\":[]}"}}"#;
+
+/// A deep read after its web storage answered, and the call it sent next.
+fn deep_at_step_three() -> (StorageRead, ReadCall) {
+    let (mut read, _) = StorageRead::start(true);
+    read.offer(Some(FRAME));
+    read.offer(Some(WORLD));
+    let call = read.offer(Some(PAGE)).expect("a deep read sends its IndexedDB call");
+    (read, call)
+}
+
+fn idb_reply(value: &str) -> String {
+    serde_json::json!({"result": {"type": "string", "value": value}}).to_string()
+}
+
+#[test]
+fn a_deep_read_carries_indexed_and_its_left_list() {
+    let (mut read, call) = deep_at_step_three();
+    assert_eq!((call.step, call.method), (3, "Runtime.evaluate"));
+    assert!(call.params.contains(r#""contextId":7"#) && call.params.contains(r#""awaitPromise":true"#));
+    assert!(call.params.contains(r#""returnByValue":true"#) && call.params.contains("(1048576, 1200)"));
+    assert!(!read.finished());
+    let dump = r#"{"dbs":[{"name":"\ud800d","version":3,"stores":[]}],"left":["cache","keys"]}"#;
+    assert!(read.offer(Some(&idb_reply(dump))).is_none() && read.finished());
+    let body = read.body().unwrap();
+    let indexed = body.indexed.as_ref().unwrap();
+    assert!(indexed.left == ["cache", "keys"] && !indexed.unread);
+    assert!(body.payload_bytes() > body.origin.len() + dump.len() / 2, "the dbs text is counted");
+    assert!(storage_apply_script(&body).contains(r#"\\ud800d"#), "a lone surrogate in a name stays escaped");
+    assert_eq!(body.left_toast("WebView2").as_deref(), Some("Offline data for a.test stayed on WebView2: cache, keys"));
+    for unread in [r#"{"dbs":[],"left":[],"unread":true}"#, "null"] {
+        let (mut read, _) = deep_at_step_three();
+        read.offer(Some(&idb_reply(unread)));
+        let text = read.body().unwrap().left_toast("CEF");
+        assert_eq!(
+            text.as_deref(),
+            Some("Offline data for a.test could not be read before the switch and stayed on CEF"),
+            "{unread}"
+        );
+    }
+    let shallow = StorageBody { indexed: None, ..body };
+    assert!(shallow.left_toast("CEF").is_none());
+    let nothing = r#"{"dbs":[],"left":[]}"#;
+    let (mut read, _) = deep_at_step_three();
+    read.offer(Some(&idb_reply(nothing)));
+    assert!(read.body().unwrap().left_toast("CEF").is_none(), "everything carried: no toast");
+}
+
+#[test]
+fn a_deep_read_past_its_deadline_still_gives_web_storage() {
+    let (read, _) = deep_at_step_three();
+    assert!(!read.finished(), "step 3 is outstanding");
+    let body = read.body().unwrap();
+    assert!(body.local.is_some() && body.indexed.as_ref().is_some_and(|i| i.unread && i.left.is_empty()));
+    for reply in [None, Some(r#"{"result":{"type":"object"},"exceptionDetails":{"text":"x"}}"#), Some("not json")] {
+        let (mut read, _) = deep_at_step_three();
+        assert!(read.offer(reply).is_none() && read.finished());
+        assert!(read.body().unwrap().indexed.is_some_and(|i| i.unread), "{reply:?}");
+    }
+    let (mut shallow, _) = StorageRead::start(false);
+    shallow.offer(Some(FRAME));
+    shallow.offer(Some(WORLD));
+    assert!(shallow.offer(Some(PAGE)).is_none() && shallow.finished());
+    assert!(shallow.body().unwrap().indexed.is_none(), "None means only not asked");
+}
+
+#[test]
+fn indexed_is_absent_when_none_and_counted_when_some() {
+    let body = |indexed| StorageBody {
+        origin: "https://a.test".into(),
+        local: Some(StorageArea::of(&[])),
+        session: StorageArea::of(&[]),
+        indexed,
+    };
+    let bare = body(None);
+    assert!(!serde_json::to_string(&bare).unwrap().contains("indexed"));
+    let dbs: StorageArea = serde_json::from_str(r#"[{"name":"d","version":1,"stores":[]}]"#).unwrap();
+    let dump = IdbDump { dbs, left: vec!["x".into()], unread: false };
+    let some = body(Some(dump));
+    let json = serde_json::to_string(&some).unwrap();
+    assert!(json.contains("indexed") && !json.contains("unread"), "{json}");
+    assert!(serde_json::from_str::<StorageBody>(&json).unwrap() == some);
+    assert_eq!(some.payload_bytes(), bare.payload_bytes() + r#"[{"name":"d","version":1,"stores":[]}]"#.len());
+    let mut kept = some;
+    kept.drop_kept();
+    assert!(kept.local.is_none() && kept.indexed.is_none());
+}
+
+#[test]
+fn the_apply_script_writes_each_carried_database_after_the_web_storage() {
+    let dbs: StorageArea = serde_json::from_str(r#"[{"name":"__proto__","version":2,"stores":[]}]"#).unwrap();
+    let body = StorageBody {
+        origin: "https://a.test".into(),
+        local: None,
+        session: StorageArea::of(&[["k", "v"]]),
+        indexed: Some(IdbDump { dbs, left: vec![], unread: false }),
+    };
+    let script = storage_apply_script(&body);
+    let (session, idb) = (script.find("sessionStorage.setItem").unwrap(), script.find("indexedDB").unwrap());
+    assert!(session < idb, "after the sessionStorage writes");
+    assert!(script.contains(r#"JSON.parse("[{\"name\":\"__proto__\",\"version\":2,\"stores\":[]}]")"#), "{script}");
+    assert_eq!(script.matches("JSON.parse(").count(), 1);
+    assert!(!storage_apply_script(&StorageBody { indexed: None, ..body }).contains("indexedDB"));
 }

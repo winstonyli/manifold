@@ -1,4 +1,5 @@
 use super::*;
+use manifold_view_protocol::host_env::{DEEP_READ_WAIT, STORAGE_READ_WAIT};
 use serde_json::json;
 use std::time::Duration;
 
@@ -94,7 +95,7 @@ fn pulled(sent: Vec<ViewToHost>) -> Vec<(bool, usize, Option<String>)> {
 }
 
 fn read() -> StorageRead {
-    StorageRead::start().0
+    StorageRead::start(false).0
 }
 
 const FRAME: &str = r#"{"frameTree":{"frame":{"id":"F1"}}}"#;
@@ -119,8 +120,11 @@ fn pull_reply_echoes_last() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
     // `Pull { last: false }` then `Pull { last: true }`, both in flight; their reads complete in order.
-    let (stale, fresh, failed) =
-        (replies.start(false, t0, read()), replies.start(true, t0, read()), replies.start(true, t0, read()));
+    let (stale, fresh, failed) = (
+        replies.start(false, t0, read(), STORAGE_READ_WAIT),
+        replies.start(true, t0, read(), STORAGE_READ_WAIT),
+        replies.start(true, t0, read(), STORAGE_READ_WAIT),
+    );
     replies.cookies_done(stale, Some(vec![json!({})]));
     replies.step(stale, None);
     replies.cookies_done(fresh, Some(vec![]));
@@ -136,7 +140,7 @@ fn pull_reply_echoes_last() {
 fn pull_answers_without_storage_after_the_deadline() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     replies.cookies_done(id, Some(vec![json!({})]));
     assert!(replies.drain(t0).is_empty(), "the storage half is still out");
     let before = t0 + STORAGE_READ_WAIT - Duration::from_millis(1);
@@ -151,10 +155,28 @@ fn pull_answers_without_storage_after_the_deadline() {
 }
 
 #[test]
+fn a_deep_read_waits_two_seconds_then_answers_with_what_arrived() {
+    let t0 = Instant::now();
+    let mut replies = PullReplies::default();
+    let id = replies.start(true, t0, StorageRead::start(true).0, DEEP_READ_WAIT);
+    replies.cookies_done(id, Some(vec![json!({})]));
+    replies.step(id, Some(FRAME));
+    replies.step(id, Some(WORLD));
+    assert!(replies.step(id, Some(PAGE)).is_some_and(|call| call.step == 3), "the IndexedDB call goes out");
+    assert!(replies.drain(t0 + Duration::from_secs(1)).is_empty(), "the shallow wait does not apply");
+    assert_eq!(replies.wake(), Some(t0 + DEEP_READ_WAIT));
+    let sent = replies.drain(t0 + DEEP_READ_WAIT);
+    let [ViewToHost::Pulled { json, .. }] = sent.as_slice() else { panic!("one Pulled") };
+    let body: PulledBody<Value> = serde_json::from_str(json).unwrap();
+    let storage = body.storage.expect("the web storage that arrived");
+    assert!(storage.indexed.is_some_and(|i| i.unread), "and an unread dump");
+}
+
+#[test]
 fn a_deadline_that_passed_before_the_wake_is_asked_still_wakes_the_loop() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     replies.cookies_done(id, Some(vec![]));
     assert!(replies.drain(t0).is_empty());
     // The loop drains, then asks for its wake a little later: the deadline may have passed in between.
@@ -165,7 +187,7 @@ fn a_deadline_that_passed_before_the_wake_is_asked_still_wakes_the_loop() {
 fn a_cookie_read_that_never_returns_is_dropped_at_the_pull_timeout() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     assert!(replies.drain(t0 + JAR_PULL_TIMEOUT).is_empty());
     assert!(replies.entries.is_empty(), "the app has given up on it, so the host does too");
     replies.cookies_done(id, Some(vec![]));
@@ -176,7 +198,7 @@ fn a_cookie_read_that_never_returns_is_dropped_at_the_pull_timeout() {
 fn pull_answers_at_once_when_both_halves_are_in() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     finish(&mut replies, id);
     assert!(replies.drain(t0).is_empty(), "the cookies are still out");
     assert_eq!(replies.wake(), None, "no deadline runs while the cookie half is out");
@@ -189,7 +211,7 @@ fn a_failed_cookie_half_answers_nothing_whatever_the_storage_half_did() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
     for storage_first in [true, false] {
-        let id = replies.start(true, t0, read());
+        let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
         if storage_first {
             finish(&mut replies, id);
         }
@@ -206,7 +228,7 @@ fn a_failed_cookie_half_answers_nothing_whatever_the_storage_half_did() {
 fn a_pull_with_no_read_answers_at_once() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     replies.cookies_done(id, Some(vec![json!({})]));
     finish_with(&mut replies, id, NO_PAGE);
     assert_eq!(pulled(replies.drain(t0)), [(true, 1, None)], "a page with no storage origin waits for nothing");
@@ -217,7 +239,7 @@ fn a_pull_with_no_read_answers_at_once() {
 fn a_failed_storage_step_answers_at_once() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     replies.cookies_done(id, Some(vec![]));
     assert!(replies.step(id, Some(FRAME)).is_some());
     assert!(replies.step(id, None).is_none(), "a failed step asks for nothing next");
@@ -230,7 +252,7 @@ fn a_failed_storage_step_answers_at_once() {
 fn a_missing_storage_step_waits_for_the_deadline() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     replies.cookies_done(id, Some(vec![]));
     assert!(replies.step(id, Some(FRAME)).is_some());
     assert!(replies.step(id, Some(WORLD)).is_some());
@@ -247,7 +269,7 @@ fn a_missing_storage_step_waits_for_the_deadline() {
 fn a_reply_after_the_entry_answered_sends_no_next_call() {
     let t0 = Instant::now();
     let mut replies = PullReplies::default();
-    let id = replies.start(true, t0, read());
+    let id = replies.start(true, t0, read(), STORAGE_READ_WAIT);
     replies.cookies_done(id, Some(vec![]));
     finish(&mut replies, id);
     assert_eq!(pulled(replies.drain(t0)).len(), 1);

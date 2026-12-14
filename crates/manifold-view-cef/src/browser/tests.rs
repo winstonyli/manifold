@@ -87,20 +87,20 @@ fn a_pull_behind_the_seed_waits_for_its_sets() {
     let seed = SeedCalls::new(2);
     seed.asking();
     wait.issued(seed.clone());
-    assert!(matches!(wait.offer(HostToView::Pull { last: false }), Offer::Taken));
-    assert!(matches!(wait.offer(HostToView::Pull { last: true }), Offer::Taken), "the newest pull wins");
+    assert!(matches!(wait.offer(HostToView::Pull { last: false, deep: false }), Offer::Taken));
+    assert!(matches!(wait.offer(HostToView::Pull { last: true, deep: true }), Offer::Taken), "the newest pull wins");
     assert_eq!(wait.take_pull(), None, "the sets are still being issued");
     seed.issued_all();
-    assert_eq!(wait.take_pull(), Some(true), "once every set was issued, though not yet answered");
+    assert_eq!(wait.take_pull(), Some((true, true)), "once every set was issued, though not yet answered");
     assert_eq!(wait.take_pull(), None, "at most once");
     assert!(wait.poll(t0, &none).is_none(), "the wait itself still waits for the answers");
 
     // With no seed the pull starts when the wait is over.
     let mut wait = SeedWait::start(t0);
-    let _ = wait.offer(HostToView::Pull { last: true });
+    let _ = wait.offer(HostToView::Pull { last: true, deep: false });
     assert_eq!(wait.take_pull(), None);
     assert!(matches!(wait.poll(t0 + COOKIE_SEED_WAIT, &none), Some(Ready::Create { .. })));
-    assert_eq!(wait.take_pull(), Some(true));
+    assert_eq!(wait.take_pull(), Some((true, false)));
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn a_last_pull_queued_with_a_shutdown_in_the_seed_wait_still_answers() {
     // pull out in the same turn.
     for pull_first in [false, true] {
         let mut wait = SeedWait::start(t0);
-        let pull = || HostToView::Pull { last: true };
+        let pull = || HostToView::Pull { last: true, deep: false };
         if pull_first {
             assert!(matches!(wait.offer(pull()), Offer::Taken));
         }
@@ -183,7 +183,7 @@ fn a_last_pull_queued_with_a_shutdown_in_the_seed_wait_still_answers() {
         assert!(matches!(wait.poll(t0, &none), Some(Ready::Closed)));
         assert_eq!(
             wait.take_pull(),
-            Some(true),
+            Some((true, false)),
             "the pull starts in the turn the wait ends (pull first: {pull_first})"
         );
     }

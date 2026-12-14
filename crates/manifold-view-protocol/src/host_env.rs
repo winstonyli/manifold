@@ -64,6 +64,19 @@ pub const EMPTY_PULL_TIMEOUT: Duration = Duration::from_secs(2);
 /// without storage, so a page whose script never completes cannot hold the cookies back.
 pub const STORAGE_READ_WAIT: Duration = Duration::from_millis(500);
 
+/// How long a deep pull's answer waits for the storage read (web storage and IndexedDB) after its cookie read is in.
+/// Provisional: parked ("The deep read's 2 s wait is a guess").
+pub const DEEP_READ_WAIT: Duration = Duration::from_secs(2);
+
+/// The wait a pull's answer allows its storage read: the deep one, or the shallow.
+pub fn read_wait(deep: bool) -> Duration {
+    if deep {
+        DEEP_READ_WAIT
+    } else {
+        STORAGE_READ_WAIT
+    }
+}
+
 /// A `Pull` unanswered this long is given up on: the app asks again at its next pull, and a host drops a pull whose
 /// cookie read never returned.
 pub const JAR_PULL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -251,9 +264,11 @@ mod tests {
         tx.send(HostToView::Seed("[]".into())).unwrap();
         let got = env.await_cookies(&rx, |_| {});
         assert_eq!((got.cookies.as_deref(), got.first_message.is_some()), (Some("[]"), false));
-        tx.send(HostToView::Pull { last: false }).unwrap();
+        tx.send(HostToView::Pull { last: false, deep: false }).unwrap();
         let got = env.await_cookies(&rx, |_| {});
-        assert!(got.cookies.is_none() && matches!(got.first_message, Some(HostToView::Pull { last: false })));
+        assert!(
+            got.cookies.is_none() && matches!(got.first_message, Some(HostToView::Pull { last: false, deep: false }))
+        );
     }
 
     fn awaiting() -> HostEnv {

@@ -495,9 +495,9 @@ fn main() {
                 }
                 // Both reads start now and complete their halves of one entry (`PullReplies`): the cookie dump, and the
                 // top frame's storage through DevTools (`jar_cdp::start_pull`), which goes unanswered past
-                // `STORAGE_READ_WAIT` and then answers without.
-                HostToView::Pull { last } => {
-                    let id = jar_cdp::start_pull(&webview, &pending_cookies, last);
+                // `read_wait(deep)` and then answers without.
+                HostToView::Pull { last, deep } => {
+                    let id = jar_cdp::start_pull(&webview, &pending_cookies, last, deep);
                     let slot = pending_cookies.clone();
                     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
                         // A failed or unreadable read sends nothing: an answer of `[]` would read as a

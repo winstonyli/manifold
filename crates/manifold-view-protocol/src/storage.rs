@@ -1,3 +1,4 @@
+use crate::host_env::DEEP_READ_WAIT;
 use serde::{Deserialize, Serialize};
 
 /// One origin's web storage. The values are page data (session tokens among them): never log one.
@@ -8,6 +9,34 @@ pub struct StorageBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<StorageArea>,
     pub session: StorageArea,
+    /// The origin's IndexedDB, carried by a deep pull (`StorageRead::start(true)`); `None` only means it was not
+    /// asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed: Option<IdbDump>,
+}
+
+/// What `idb_read.js` returned: the databases it carried and the names it left, both page data (never logged, no
+/// `Debug`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdbDump {
+    /// `[{name, version, stores}, ...]`, raw page JSON in the scripts' tagged encoding, compared by text.
+    pub dbs: StorageArea,
+    /// The databases not carried (blocked, too big, unreadable), by name.
+    pub left: Vec<String>,
+    /// The read failed or had not answered: nothing is known about what stayed behind.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unread: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+impl IdbDump {
+    /// The dump of a read that failed or had not answered.
+    fn unread() -> IdbDump {
+        IdbDump { dbs: StorageArea::of(&[]), left: Vec::new(), unread: true }
+    }
 }
 
 /// One storage area's entries, `[[key, value], ...]`: raw page JSON, kept as the engine returned it and never decoded.
@@ -45,7 +74,30 @@ impl StorageBody {
     /// The size of the payload: the origin and both areas' entries as carried, in bytes. What a host logs for a pull's
     /// storage (sizes only, never a value).
     pub fn payload_bytes(&self) -> usize {
-        self.origin.len() + self.local.as_ref().map_or(0, |l| l.text().len()) + self.session.text().len()
+        self.origin.len()
+            + self.local.as_ref().map_or(0, |l| l.text().len())
+            + self.session.text().len()
+            + self.indexed.as_ref().map_or(0, |i| i.dbs.text().len())
+    }
+
+    /// Clears `local` and `indexed`, the parts of a carry that are only ever written to a site's own storage.
+    pub fn drop_kept(&mut self) {
+        self.local = None;
+        self.indexed = None;
+    }
+
+    /// What to tell the user after a deep read: the databases that stayed on `engine`, or that none could be read.
+    /// `None` when all rode, or when no IndexedDB was asked for.
+    pub fn left_toast(&self, engine: &str) -> Option<String> {
+        let indexed = self.indexed.as_ref()?;
+        let host = self.origin.split_once("://").map_or(self.origin.as_str(), |(_, host)| host);
+        if !indexed.left.is_empty() {
+            Some(format!("Offline data for {host} stayed on {engine}: {}", indexed.left.join(", ")))
+        } else if indexed.unread {
+            Some(format!("Offline data for {host} could not be read before the switch and stayed on {engine}"))
+        } else {
+            None
+        }
     }
 
     /// The origin and `payload_bytes`, what `pull_log_line` reports.
@@ -67,6 +119,20 @@ pub fn pull_log_line(cookies: usize, storage: Option<(&str, usize)>, took: std::
 /// The page-side read: one function expression, spliced as `(<js>)()` into a `Runtime.evaluate`.
 const STORAGE_READ_JS: &str = include_str!("storage_read.js");
 
+/// The page-side IndexedDB read of a deep pull: an async function expression of (budget, total ms).
+const IDB_READ_JS: &str = include_str!("idb_read.js");
+
+/// The page-side IndexedDB write: a function expression of the carried `dbs`.
+const IDB_WRITE_JS: &str = include_str!("idb_write.js");
+
+/// The most tagged-JSON length one origin's carried databases may add up to (`idb_read.js`'s estimate).
+const IDB_BUDGET: usize = 1_048_576;
+
+/// How long `idb_read.js` runs before it returns what it has, in ms.
+const IDB_READ_TOTAL: u32 = 1_200;
+
+const _: () = assert!(IDB_READ_TOTAL as u128 + 500 <= DEEP_READ_WAIT.as_millis());
+
 /// One DevTools call of a `StorageRead`.
 pub struct ReadCall {
     /// The call's index, 0 from `StorageRead::start`.
@@ -77,19 +143,22 @@ pub struct ReadCall {
 
 /// One pull's read of the top frame's web storage through DevTools, shared by both hosts: a page can delete its own
 /// `localStorage` and `sessionStorage` globals, and can clobber what a script in its own world sees, but not an
-/// isolated world's. Three calls, each `offer`ed back as it answers: the frame tree, an isolated world in the main
-/// frame, and an evaluate of `storage_read.js` in it.
+/// isolated world's. Three calls (four when deep), each `offer`ed back as it answers: the frame tree, an isolated world
+/// in the main frame, and an evaluate of `storage_read.js` in it. A deep read adds a fourth, `idb_read.js` with
+/// `awaitPromise`.
 pub struct StorageRead {
+    deep: bool,
     step: u8,
     frame: String,
+    context: i64,
     finished: bool,
     body: Option<StorageBody>,
 }
 
 impl StorageRead {
-    /// A read and its first call.
-    pub fn start() -> (StorageRead, ReadCall) {
-        let read = StorageRead { step: 0, frame: String::new(), finished: false, body: None };
+    /// A read and its first call. A `deep` read also reads IndexedDB, once the web storage is in.
+    pub fn start(deep: bool) -> (StorageRead, ReadCall) {
+        let read = StorageRead { deep, step: 0, frame: String::new(), context: 0, finished: false, body: None };
         (read, ReadCall { step: 0, method: "Page.getFrameTree", params: "{}".to_owned() })
     }
 
@@ -115,14 +184,31 @@ impl StorageRead {
                 Some(ReadCall { step: 1, method: "Page.createIsolatedWorld", params: params.to_string() })
             }
             2 => {
-                let context = value["executionContextId"].as_i64()?;
+                self.context = value["executionContextId"].as_i64()?;
                 let expression = format!("({})()", STORAGE_READ_JS.trim());
-                let params = serde_json::json!({"expression": expression, "contextId": context, "returnByValue": true});
+                let params =
+                    serde_json::json!({"expression": expression, "contextId": self.context, "returnByValue": true});
                 Some(ReadCall { step: 2, method: "Runtime.evaluate", params: params.to_string() })
+            }
+            3 => {
+                if value.get("exceptionDetails").is_none() {
+                    self.body = value["result"]["value"].as_str().and_then(parse_page_storage);
+                }
+                // A deep read's body carries an `unread` dump until the IndexedDB answer replaces it.
+                let body = self.body.as_mut().filter(|_| self.deep)?;
+                body.indexed = Some(IdbDump::unread());
+                let expression = format!("({})({IDB_BUDGET}, {IDB_READ_TOTAL})", IDB_READ_JS.trim());
+                let params = serde_json::json!({
+                    "expression": expression, "contextId": self.context, "returnByValue": true, "awaitPromise": true
+                });
+                Some(ReadCall { step: 3, method: "Runtime.evaluate", params: params.to_string() })
             }
             _ => {
                 if value.get("exceptionDetails").is_none() {
-                    self.body = value["result"]["value"].as_str().and_then(parse_page_storage);
+                    let dump = value["result"]["value"].as_str().and_then(|v| serde_json::from_str::<IdbDump>(v).ok());
+                    if let (Some(dump), Some(body)) = (dump, self.body.as_mut()) {
+                        body.indexed = Some(dump);
+                    }
                 }
                 None
             }
@@ -134,8 +220,8 @@ impl StorageRead {
         self.finished
     }
 
-    /// The web storage, once the evaluate's reply parsed; `None` before that, and for a failed call, an unparsable
-    /// reply, or a page with no storage origin.
+    /// The web storage (and, for a deep read, the IndexedDB or an `unread` dump), once the evaluate's reply parsed;
+    /// `None` before that, and for a failed call, an unparsable reply, or a page with no storage origin.
     pub fn body(&self) -> Option<StorageBody> {
         self.body.clone()
     }
@@ -154,6 +240,7 @@ fn parse_page_storage(text: &str) -> Option<StorageBody> {
         origin: page.origin,
         local: Some(StorageArea::from_raw(page.local)?),
         session: StorageArea::from_raw(page.session)?,
+        indexed: None,
     })
 }
 
@@ -175,6 +262,14 @@ pub fn storage_apply_script(body: &StorageBody) -> String {
         lines.push(writes("localStorage", local));
     }
     lines.push(writes("sessionStorage", &body.session));
+    if let Some(indexed) = &body.indexed {
+        // `JSON.parse` of a string literal keeps a `__proto__` key an own property.
+        lines.push(format!(
+            "try {{ ({})(JSON.parse({})) }} catch (x) {{}}",
+            IDB_WRITE_JS.trim(),
+            lit(indexed.dbs.text())
+        ));
+    }
     format!(
         "(() => {{ if (window !== window.top || location.origin !== {}) return; {} }})();",
         lit(&body.origin),

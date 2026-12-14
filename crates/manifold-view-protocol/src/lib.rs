@@ -39,7 +39,7 @@ pub use passkey::{
     PASSKEY_SCRIPT, POST_CAP, PULL_ID_BASE, USER_ID_MAX,
 };
 pub use stamp::host_protocol;
-pub use storage::{pull_log_line, storage_apply_script, ReadCall, StorageArea, StorageBody, StorageRead};
+pub use storage::{pull_log_line, storage_apply_script, IdbDump, ReadCall, StorageArea, StorageBody, StorageRead};
 pub use transport::{LocalTransport, RemoteTransport};
 
 /// Written as the first 4 bytes (u32 LE) of every control stream, before any
@@ -66,7 +66,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 18: `Pulled` carries a `PulledBody` (cookies and the top frame's storage), `Seed` an optional `storage`;
 ///     `OpenBrowser` on a CEF host's control link.
 /// 19: `Ask::Passkey`, `Answer::Passkey`, `ViewToHost::PasskeySignal` (passkeys on the jar).
-pub const PROTOCOL_VERSION: u32 = 19;
+/// 20: `Pull { last, deep }` (a deep pull also reads IndexedDB); `StorageBody` carries an optional `indexed`.
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

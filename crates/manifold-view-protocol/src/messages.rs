@@ -342,9 +342,10 @@ pub enum HostToView {
     Seed(String),
     /// Asks for every cookie in the engine's jar; the engine answers with `ViewToHost::Pulled`, echoing `last`.
     /// `last` marks the reaper's final pull of a closing tab, so its reply can be told from a periodic one in flight.
+    /// `deep` also reads the page's IndexedDB (a swap's pull), so the host allows its storage read `DEEP_READ_WAIT`.
     /// An engine that cannot answer, or whose read failed or may be incomplete, stays silent: an answer is only ever a
     /// complete read, since a cookie missing from it can be taken as deleted.
-    Pull { last: bool },
+    Pull { last: bool, deep: bool },
     /// Scrolls the page to `(x, y)` once, with retries (`restore_scroll_script`).
     /// Sent after a woken tab's first load.
     RestoreScroll { x: f64, y: f64 },

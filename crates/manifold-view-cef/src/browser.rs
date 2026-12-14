@@ -13,7 +13,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use cef::*;
-use manifold_view_protocol::host_env::COOKIE_SEED_WAIT;
+use manifold_view_protocol::host_env::{read_wait, COOKIE_SEED_WAIT};
 use manifold_view_protocol::nav_state::{
     new_shared_json_body, new_shared_nav_state, new_shared_redirect_content_type, SharedJsonBody, SharedNavState,
     SharedRedirectContentType,
@@ -87,7 +87,7 @@ pub(crate) struct SeedWait {
     deadline: Instant,
     seeds: Vec<SeedCalls>,
     held: Vec<HostToView>,
-    pull: Option<bool>,
+    pull: Option<(bool, bool)>,
     closing: bool,
     over: bool,
 }
@@ -115,8 +115,8 @@ impl SeedWait {
         }
         match msg {
             HostToView::Seed(json) => Offer::Seed { json, late: false },
-            HostToView::Pull { last } => {
-                self.pull = Some(last);
+            HostToView::Pull { last, deep } => {
+                self.pull = Some((last, deep));
                 Offer::Taken
             }
             HostToView::Shutdown => {
@@ -153,9 +153,9 @@ impl SeedWait {
         None
     }
 
-    /// The `last` of the queued `Pull`, once it may start: every call of the seed has been issued, or the wait is over
-    /// with no seed. At most once.
-    pub(crate) fn take_pull(&mut self) -> Option<bool> {
+    /// The `(last, deep)` of the queued `Pull`, once it may start: every call of the seed has been issued, or the wait
+    /// is over with no seed. At most once.
+    pub(crate) fn take_pull(&mut self) -> Option<(bool, bool)> {
         let issued = !self.seeds.is_empty() && self.seeds.iter().all(SeedCalls::all_issued);
         if issued || self.over {
             self.pull.take()
@@ -632,7 +632,7 @@ impl Browser {
             HostToView::Seed(json) => {
                 self.apply_seed(&json, true);
             }
-            HostToView::Pull { last } => self.begin_pull(last),
+            HostToView::Pull { last, deep } => self.begin_pull(last, deep),
             HostToView::QueryPageState { leave_guard } => {
                 if let Some(frame) = browser.main_frame() {
                     if let Some(mut message) = process_message_create(Some(&CHECK_PAGE_STATE.into())) {
@@ -729,8 +729,8 @@ impl Browser {
             Some(Ready::Closed) => self.gone = true,
             None => {}
         }
-        if let Some(last) = self.wait.take_pull() {
-            self.begin_pull(last);
+        if let Some((last, deep)) = self.wait.take_pull() {
+            self.begin_pull(last, deep);
         }
         let may_hold = self.may_hold_cookies || control.may_hold_cookies();
         self.send_pull(may_hold, now);
@@ -781,13 +781,14 @@ impl Browser {
     /// Starts a pull: the cookie read, and the top frame's storage read through DevTools (`send_storage_read`, its
     /// message ids numbered by the pull and step so a late result cannot answer a later pull). A newer pull replaces an
     /// older one.
-    fn begin_pull(&mut self, last: bool) {
+    fn begin_pull(&mut self, last: bool, deep: bool) {
         self.pull_seq = self.pull_seq.wrapping_add(1);
         let seq = self.pull_seq;
         let asked = self.browser.as_ref().is_some_and(|browser| {
-            browser.host().is_some_and(|host| jar_cookies::send_storage_read(&host, seq, &self.h.storage))
+            browser.host().is_some_and(|host| jar_cookies::send_storage_read(&host, seq, deep, &self.h.storage))
         });
-        self.pull = Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)))));
+        self.pull =
+            Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)), read_wait(deep))));
     }
 
     /// Starts nothing: answers the running pull once it has an answer.

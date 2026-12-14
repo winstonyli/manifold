@@ -89,7 +89,10 @@ mod cookie_message_tests {
 
     #[test]
     fn the_cookie_messages_round_trip() {
-        assert!(matches!(round_trip(&HostToView::Pull { last: true }), HostToView::Pull { last: true }));
+        assert!(matches!(
+            round_trip(&HostToView::Pull { last: true, deep: true }),
+            HostToView::Pull { last: true, deep: true }
+        ));
         assert!(matches!(round_trip(&HostToView::Seed("{}".into())), HostToView::Seed(s) if s == "{}"));
         assert!(matches!(
             round_trip(&ViewToHost::Pulled { last: false, json: "[]".into() }),
@@ -329,9 +332,9 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 19;
+    const RECORDED_FOR_VERSION: u32 = 20;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x20cb_438f_818c_b1cb;
+    const RECORDED_FINGERPRINT: u64 = 0x3155_61be_30d1_5aca;
     const HOST_TO_VIEW_VARIANTS: usize = 25;
     const VIEW_TO_HOST_VARIANTS: usize = 24;
     const INPUT_EVENT_VARIANTS: usize = 9;
@@ -482,7 +485,7 @@ mod wire_shape_tests {
             HostToView::GetState,
             HostToView::QueryPageState { leave_guard: true },
             HostToView::Seed(r#"{"replace":true,"cookies":[]}"#.into()),
-            HostToView::Pull { last: true },
+            HostToView::Pull { last: true, deep: true },
             HostToView::RestoreScroll { x: 3.0, y: 4.0 },
             HostToView::FindStart { text: "needle".into(), match_case: true },
             HostToView::FindNext,
@@ -673,7 +676,7 @@ mod wire_shape_tests {
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).
         bytes.extend(frames(&[HostToView::QueryPageState { leave_guard: false }]));
         // `Pull`'s and `Pulled`'s other flag values.
-        bytes.extend(frames(&[HostToView::Pull { last: false }]));
+        bytes.extend(frames(&[HostToView::Pull { last: false, deep: false }]));
         bytes.extend(frames(&[ViewToHost::Pulled { last: false, json: "[]".into() }]));
         bytes.extend(frames(&host));
         bytes.extend(frames(&view_kind));

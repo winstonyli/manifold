@@ -15,6 +15,7 @@ fn body(tag: &str) -> StorageBody {
         origin: "https://a.test".into(),
         local: Some(StorageArea::of(&[["l", tag]])),
         session: StorageArea::of(&[["k", tag]]),
+        indexed: None,
     }
 }
 
@@ -296,7 +297,7 @@ fn clear_site_data_drops_the_jars_carries() {
 fn a_carry_with_a_lone_surrogate_round_trips_through_the_jar_file() {
     let dir = crate::store::testutil::temp_dir("carry-surrogate");
     let session: StorageArea = serde_json::from_str(r#"[["k","\ud800x"]]"#).unwrap();
-    let body = StorageBody { origin: "https://a.test".into(), local: None, session };
+    let body = StorageBody { origin: "https://a.test".into(), local: None, session, indexed: None };
     let mut jar = crate::jar::Jar::default();
     jar.carries.insert(ID, StorageCarry { key: ProfileKey { jar: node(9), gen: 2 }, body });
     jar.save(&dir, node(9)).unwrap();
