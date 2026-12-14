@@ -20,8 +20,9 @@ async (budget, total, grace) => {
     // fills its placeholder once its database is known to be carried.
     const tag = (v, c, stack) => {
         const add = (n) => { c.size += n; if (c.size > budget) throw new Error("over budget"); };
+        const adds = (s, n = 0) => { if (c.size + n + s.length > budget) throw new Error("over budget"); add(n + sz(s)); };
         switch (typeof v) {
-            case "string": add(sz(v)); return v;
+            case "string": adds(v); return v;
             case "boolean": add(8); return v;
             case "undefined": add(8); return { $u: 1 };
             case "bigint": add(8 + String(v).length); return { $big: String(v) };
@@ -83,7 +84,7 @@ async (budget, total, grace) => {
             let wrap = false;
             for (const k of keys) {
                 if (k === "__proto__" || k.startsWith("$")) wrap = true;
-                add(8 + sz(k));
+                adds(k, 8);
                 put(inner, k, tag(v[k], c, stack));
             }
             return wrap ? { $obj: inner } : inner;
