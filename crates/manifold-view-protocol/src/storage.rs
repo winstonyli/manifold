@@ -123,14 +123,15 @@ impl StorageBody {
     }
 }
 
-/// Page-chosen database names as the app's chrome shows them: each cut to 40 characters, at most three named, the
-/// rest counted, so a page cannot fill a toast with text of its choosing.
+/// Page-chosen database names as the app's chrome shows them: control characters as spaces, each cut to 40
+/// characters, at most three named, the rest counted, so a page cannot fill a toast with text of its choosing.
 fn toast_names(names: &[String]) -> String {
     const SHOWN: usize = 3;
     const CHARS: usize = 40;
-    let cut = |n: &String| match n.char_indices().nth(CHARS) {
-        Some((at, _)) => format!("{}…", &n[..at]),
-        None => n.clone(),
+    let cut = |n: &String| {
+        let shown = n.chars().take(CHARS).map(|c| if c.is_control() { ' ' } else { c });
+        let more = n.chars().nth(CHARS).is_some();
+        shown.chain(more.then_some('…')).collect::<String>()
     };
     let shown: Vec<String> = names.iter().take(SHOWN).map(cut).collect();
     match names.len().saturating_sub(SHOWN) {

@@ -257,6 +257,19 @@ fn a_left_toast_cuts_long_names_and_counts_the_rest() {
     );
 }
 
+/// A name's control characters show as spaces, so a page cannot break the toast's line or hide text after a carriage
+/// return.
+#[test]
+fn a_left_toast_shows_control_characters_as_spaces() {
+    let (mut read, _) = deep_at_step_three();
+    let dump = serde_json::json!({"dbs": [], "left": ["a\nb\r\tc\u{7}"]}).to_string();
+    read.offer(Some(&idb_reply(&dump)));
+    assert_eq!(
+        read.body().unwrap().left_toast("CEF", true).as_deref(),
+        Some("Offline data for a.test stayed on CEF: a b  c ")
+    );
+}
+
 #[test]
 fn a_deep_read_past_its_deadline_still_gives_web_storage() {
     let (read, _) = deep_at_step_three();
@@ -317,7 +330,8 @@ fn the_apply_script_writes_each_carried_database_after_the_web_storage() {
     assert!(!storage_apply_script(&StorageBody { indexed: None, ..body }).contains("indexedDB"));
 }
 
-/// Names decode their JSON escapes; an entry without a name is skipped, not taken as a sign the dump is unreadable.
+/// Names decode their JSON escapes (the decoded newline then shows as a space); an entry without a name is skipped, not
+/// taken as a sign the dump is unreadable.
 #[test]
 fn carried_names_decode_escapes_and_skip_an_unnamed_entry() {
     let dbs: StorageArea =
@@ -330,6 +344,6 @@ fn carried_names_decode_escapes_and_skip_an_unnamed_entry() {
     };
     assert_eq!(
         body.left_toast("CEF", false).as_deref(),
-        Some(concat!("Offline data for a.test stayed on CEF: a\"b, c\nd, ", r#"\ud800\""#))
+        Some(concat!("Offline data for a.test stayed on CEF: a\"b, c d, ", r#"\ud800\""#))
     );
 }
