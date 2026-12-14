@@ -5,7 +5,7 @@ status: active
 # Storage carry follow-ups: IndexedDB, WebView2 lone surrogates, sessionStorage across restart
 
 Three designs drafted 2026-12-11 (s5, s6, s7), each by one agent and checked by one adversarial reviewer who verified the
-cites and cut concepts. Each ends in a Decide group for the user; nothing here is decided or built. The parked entries
+cites and cut concepts. Each ends in a Decide group for the user; each section notes its decision and build state (s6 built 2026-12-13, s5 being built). The parked entries
 they answer are in `PARKED.md`: "IndexedDB in the jar's storage handoff" and, until w1 built it, "sessionStorage across restart" (section
 "Page asks"), and "A WebView2 pull whose page storage holds a lone UTF-16 surrogate carries no storage" (section
 "Storage at pull"). Line cites are as of commit 83232850. Each design names the spike that could falsify its
