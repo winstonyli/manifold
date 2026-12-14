@@ -783,9 +783,9 @@ fn a_local_ephemeral_change_deletes_passkeys_with_the_file() {
 }
 
 /// A delete that fails leaves the passkeys on disk, so the jar keeps them in memory too (they are not forgotten here
-/// to come back at the next start).
+/// to come back at the next start), and the user hears it: the confirm said they were deleted.
 #[test]
-fn a_failed_delete_on_a_local_ephemeral_change_keeps_the_passkeys() {
+fn a_failed_delete_on_a_local_ephemeral_change_keeps_the_passkeys_and_says_so() {
     let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("pk-local-eph-fails"));
     let jars = app.jars_dir().unwrap();
     app.cookies.jars.get_mut(&jar).unwrap().passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
@@ -796,6 +796,8 @@ fn a_failed_delete_on_a_local_ephemeral_change_keeps_the_passkeys() {
     std::fs::create_dir(&file).unwrap();
     app.set_jar_ephemeral(jar, true);
     assert_eq!(passkey_ids(&app, jar), ["a1"], "still held: the delete did not happen");
+    let toast = "Couldn't remove this ephemeral jar's saved sign-ins";
+    assert_eq!(app.toasts.save_toast_queue.iter().filter(|t| *t == toast).count(), 1, "one toast says so");
 }
 
 #[test]

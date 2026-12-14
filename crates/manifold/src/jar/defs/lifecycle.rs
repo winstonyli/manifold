@@ -144,12 +144,14 @@ impl App {
                 _ => Vec::new(),
             };
             let removed = match (self.jars_dir(), self.cookies.jars.get(&id).map(Jar::is_locked)) {
-                (Some(dir), Some(false)) => self.drop_cookie_files(&dir, id, kept),
+                (Some(dir), Some(false)) => Self::drop_cookie_files(&dir, id, kept),
                 _ => true,
             };
             // A local toggle forgets the passkeys once their file is gone: a delete that failed leaves them on disk,
-            // where the next start would bring them back, so the jar keeps them too.
-            if !remote && removed {
+            // where the next start would bring them back, so the jar keeps them too, and the user hears it.
+            if !removed {
+                self.queue_toast_once("Couldn't remove this ephemeral jar's saved sign-ins".to_owned());
+            } else if !remote {
                 if let Some(jar) = self.cookies.jars.get_mut(&id) {
                     jar.passkeys.clear();
                 }
@@ -168,10 +170,10 @@ impl App {
 
     /// Removes jar `id`'s files, but keeps `kept` passkeys: with none the files all go. Otherwise the file is first
     /// replaced, atomically, by one holding only them, and only then are the asides and dead temps removed, so a
-    /// failed write loses nothing (it is logged and toasted once, and deletes nothing). A file that already holds
-    /// exactly `kept` is not rewritten (a restored jar finds it so at every start). Returns whether the files are as
-    /// asked.
-    fn drop_cookie_files(&mut self, dir: &std::path::Path, id: NodeId, kept: Vec<crate::jar::Passkey>) -> bool {
+    /// failed write loses nothing (it is logged, and deletes nothing). A file that already holds exactly `kept` is not
+    /// rewritten (a restored jar finds it so at every start). Returns whether the files are as asked; the caller
+    /// toasts when not.
+    fn drop_cookie_files(dir: &std::path::Path, id: NodeId, kept: Vec<crate::jar::Passkey>) -> bool {
         if kept.is_empty() {
             if let Err(e) = Jar::delete_files(dir, id) {
                 eprintln!("jar: could not delete {id}: {e}");
@@ -190,7 +192,6 @@ impl App {
             }
             Err(e) => {
                 eprintln!("jar: could not rewrite {id} with only its passkeys: {e}");
-                self.queue_toast_once("Couldn't remove this ephemeral jar's saved sign-ins".to_owned());
                 false
             }
         }
