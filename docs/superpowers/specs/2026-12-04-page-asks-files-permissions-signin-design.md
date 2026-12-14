@@ -89,9 +89,8 @@ What follows:
 ## Goals
 
 1. A site signed in on a jar stays signed in on WebView2 and CEF:
-    - cookies, localStorage and IndexedDB across sleep, restart and (for cookies and localStorage) an engine swap;
+    - cookies, localStorage and IndexedDB across sleep, restart and an engine swap (what rides and its budget: `2026-12-11-storage-carry-followups-design.md` s5);
     - sessionStorage across sleep and swap.
-    - *As built (phase 2):* IndexedDB rides the same engine root as localStorage and has no gate check of its own.
 2. Two tabs of one jar on one engine see the same storage, as two tabs of one browser profile do.
 3. On WebView2 and CEF, every file, permission and HTTP sign-in request reaches the app as an ask on the tab's card. Grants are kept on the jar file; an accepted HTTP sign-in is reused through the engine's own auth cache in the jar's profile.
 4. A card shows when its page is capturing camera, mic or screen.
@@ -160,7 +159,7 @@ Wire (protocol 16 → 18: 17 was phase 1's, 18 is the control link and the stora
 2. CEF with one host per jar (b1), and the storage handoff. Done (2026-12): see the decisions in `docs/superpowers/plans/2026-12-06-page-asks-phase2.md` (D1-D10), which supersede this spec where they differ.
 3. Part B on WebView2 and CEF. Its first task is a spike of WebView2's file hook, CDP `Page.setInterceptFileChooserDialog`. If the spike fails, WebView2 file asks are parked and Goal 3 says so.
 
-IndexedDB in the handoff, and Servo and WebKit asks, are parked (below).
+Servo and WebKit asks are parked (below).
 
 ### Part B: asks
 
@@ -192,7 +191,7 @@ IndexedDB in the handoff, and Servo and WebKit asks, are parked (below).
 
 ## Parked with this spec
 
-The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popups, client certificates, saved HTTP sign-ins, Servo and WebKit asks) are in `PARKED.md`, "Page asks: files, permissions, sign-in (2026-12-04)", each with its trigger. sessionStorage across restart was built 2026-12-11 (`2026-12-11-storage-carry-followups-design.md`, s7).
+The leftovers (passkeys on the jar, opener-linked popups, client certificates, saved HTTP sign-ins, Servo and WebKit asks) are in `PARKED.md`, "Page asks: files, permissions, sign-in (2026-12-04)", each with its trigger. sessionStorage across restart was built 2026-12-11 (`2026-12-11-storage-carry-followups-design.md`, s7).
 
 ## Risks and what the first task settles
 
@@ -231,7 +230,7 @@ The leftovers (IndexedDB in the handoff, passkeys on the jar, opener-linked popu
 
 ## Sign-in survey (t)
 
-What each kind of sign-in gets under this spec is stated where it is built or parked: cookies and storage in Part A; HTTP auth in Part B; client certificates, popups, passkeys and IndexedDB on swap in Parked. Two kinds are out of scope. Windows integrated sign-in (NTLM, Kerberos) is an engine switch (CEF `--auth-server-allowlist`), not jar data. Entra ID / WAM SSO uses the OS refresh token. DBSC-bound cookies stay on the engine that bound them, so a swap can fail their refresh.
+What each kind of sign-in gets under this spec is stated where it is built or parked: cookies and storage in Part A; HTTP auth in Part B; client certificates, popups and passkeys in Parked. Two kinds are out of scope. Windows integrated sign-in (NTLM, Kerberos) is an engine switch (CEF `--auth-server-allowlist`), not jar data. Entra ID / WAM SSO uses the OS refresh token. DBSC-bound cookies stay on the engine that bound them, so a swap can fail their refresh.
 
 Decide t (HTTP sign-in memory), decided 2026-12-05: t1, ask, and remember for the session per jar. An accepted HTTP sign-in is kept by the engine's own auth cache in the jar's profile and asked again after the profile ends (built in Part B, phase 3). t2, saving the credentials in the jar, is parked as PARKED "Saved HTTP sign-ins".
 

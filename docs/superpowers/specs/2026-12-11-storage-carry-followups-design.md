@@ -5,8 +5,8 @@ status: active
 # Storage carry follow-ups: IndexedDB, WebView2 lone surrogates, sessionStorage across restart
 
 Three designs drafted 2026-12-11 (s5, s6, s7), each by one agent and checked by one adversarial reviewer who verified the
-cites and cut concepts. Each ends in a Decide group for the user; each section notes its decision and build state (s6 built 2026-12-13, s5 being built). The parked entries
-they answer are in `PARKED.md`: "IndexedDB in the jar's storage handoff" and, until w1 built it, "sessionStorage across restart" (section
+cites and cut concepts. Each ends in a Decide group for the user; each section notes its decision and build state (s6 built 2026-12-13, s5 built 2026-12-13 with b1 still held). The parked entries
+they answer were in `PARKED.md`: "IndexedDB in the jar's storage handoff" (deleted when u1 built it) and, until w1 built it, "sessionStorage across restart" (section
 "Page asks"), and "A WebView2 pull whose page storage holds a lone UTF-16 surrogate carries no storage" (section
 "Storage at pull"). Line cites are as of commit 83232850. Each design names the spike that could falsify its
 recommended option; run that before planning.
@@ -18,6 +18,8 @@ recommended option; run that before planning.
 its user only in IndexedDB and deletes any localStorage copy after migrating, so the existing localStorage carry does not
 rescue it (`persistence_user_manager.ts` `create`, L207-239 and L316-337 on main; v11.0.0 the same). The IndexedDB carry
 is therefore wanted. Its write-ordering spike passed in Chromium 156 (the desktop app's browser pane, 2026-12-11): over a stale v1 database, a carry queued unawaited as `deleteDatabase`, then `open(name, 3)` filling stores, an index and a record in `onupgradeneeded`, was what the site's own `open` saw first, whether it asked no version (3), the same (3) or a newer one (4, its upgrade then ran over the carried data). Still unchecked on CEF 152 and WebView2.*
+
+*Built 2026-12-13 (plan `2026-12-12-storage-carry-v1-u1.md`, gate `swapls`' `/idb` steps; b1 still held). The plan departed from this section in four places: `left` holds database names only; the "left behind" toast is queued when the swap's reply is stashed, naming the old engine; `IdbDump.unread` and its "could not be read" toast were added; the gate's delete check runs WebView2 -> CEF (CEF's folder holds the stale `d`).*
 
 *Decided 2026-12-11 (a1, b2): the budget is 1 MiB per origin, filled smallest database first; each database left behind is named to the user after the swap. The 1 MiB is a guess until the size measurement in section 5 runs.*
 

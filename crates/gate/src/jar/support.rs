@@ -89,6 +89,8 @@ pub(super) fn cookie_server(log: Log) -> io::Result<http::Server> {
             LS_PAGE.to_owned()
         } else if path == "/ss" || path == "/hop" {
             SS_PAGE.to_owned()
+        } else if path == "/idb" {
+            IDB_PAGE.to_owned()
         } else if path == "/rp" {
             RP_PAGE.to_owned()
         } else {
@@ -127,6 +129,91 @@ const SS_PAGE: &str = "<body><script>var p = location.search.slice(1).split('&')
 
 /// `/rp`: a relying party's page renewing in a hidden iframe on the host its `h` names (`cookie_server`).
 const RP_PAGE: &str = "<body><script>var f = document.createElement('iframe'); f.style.display = 'none';f.src = 'http://' + new URLSearchParams(location.search).get('h') + ':' + location.port + '/renew';document.body.appendChild(f);</script></body>";
+
+/// `/idb`: IndexedDB for `swapls` (followups spec s5). Database `d` (version `?v=`, default 3) has store `s`
+/// (out-of-line keys, index `i` on `o.n`) and store `t` (`id`, auto-increment); `d2` (version 1) has store `z`. Both
+/// open at load, before any `await`. `?seed` puts a record `r` (Date, ArrayBuffer, Blob, nested object), a record `q`
+/// under key `Date(7)` (Map, Set, BigInt, NaN, -0, undefined, Float32Array, a `$x` key and an own `__proto__`), a `t`
+/// row and a `z` row, and creates database `big` (one 1,200,000-character string, over the carry's budget) and `k` (a
+/// `CryptoKey`, which cannot be carried). `?del` deletes `r`. `?gone` deletes `window.indexedDB` after reading. Every
+/// mode reports only after its transactions completed and its connections closed, by fetching
+/// `/ssr?i=<r summary>&x=<rest summary>` (`none` when `r`, or `q`, is missing; a field that does not read back is `-`).
+const IDB_PAGE: &str = r#"<body><script>
+var q = new URLSearchParams(location.search), ver = +(q.get('v') || 3);
+function ask(r) { return new Promise(function (ok, no) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; }); }
+function done(tx) { return new Promise(function (ok, no) { tx.oncomplete = ok; tx.onerror = tx.onabort = function () { no(tx.error); }; }); }
+function open(name, v, up) {
+  var r = indexedDB.open(name, v);
+  r.onupgradeneeded = function () { up(r.result, r.transaction); };
+  return ask(r).then(function (db) { db.onversionchange = function () { db.close(); }; return db; });
+}
+function upD(db, tx) {
+  var s = db.objectStoreNames.contains('s') ? tx.objectStore('s') : db.createObjectStore('s');
+  if (!s.indexNames.contains('i')) s.createIndex('i', 'o.n');
+  if (!db.objectStoreNames.contains('t')) db.createObjectStore('t', { keyPath: 'id', autoIncrement: true });
+}
+function upD2(db) { if (!db.objectStoreNames.contains('z')) db.createObjectStore('z'); }
+function side(name, make) {
+  return open(name, 1, function (db) { db.createObjectStore('o'); }).then(function (db) {
+    return make().then(function (v) { var tx = db.transaction('o', 'readwrite'); tx.objectStore('o').put(v, 1); return done(tx); }).then(function () { db.close(); });
+  });
+}
+function tok(f) { try { return Promise.resolve(f()).catch(function () { return '-'; }); } catch (e) { return Promise.resolve('-'); } }
+async function main() {
+  var pd = open('d', ver, upD), pd2 = open('d2', 1, upD2), d = await pd, d2 = await pd2;
+  if (q.has('seed')) {
+    var qq = { m: new Map([[1, 'a']]), st: new Set([2]), bi: 3n, nan: NaN, nz: -0, u: undefined, f: new Float32Array([1.5]), $x: 1 };
+    Object.defineProperty(qq, '__proto__', { value: { p: 1 }, enumerable: true, writable: true, configurable: true });
+    var tx = d.transaction(['s', 't'], 'readwrite'), s = tx.objectStore('s');
+    s.put({ d: new Date(5), ab: new Uint8Array([1, 2, 3]).buffer, b: new Blob(['hi'], { type: 'text/plain' }), o: { n: 1, deep: { x: 'y' } } }, 'r');
+    s.put(qq, new Date(7));
+    tx.objectStore('t').put({ v: 'w' });
+    await done(tx);
+    var tz = d2.transaction('z', 'readwrite'); tz.objectStore('z').put({ v: 'z' }, 1); await done(tz);
+    await side('big', function () { return Promise.resolve('x'.repeat(1200000)); });
+    await side('k', function () { return crypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, false, ['encrypt']); });
+  }
+  if (q.has('del')) { var td = d.transaction('s', 'readwrite'); td.objectStore('s').delete('r'); await done(td); }
+  var rd = d.transaction(['s', 't'], 'readonly'), rs = rd.objectStore('s');
+  var r = await ask(rs.index('i').get(1)), qr = await ask(rs.get(new Date(7))), ts = await ask(rd.objectStore('t').getAll());
+  var z = await ask(d2.transaction('z', 'readonly').objectStore('z').get(1));
+  var names = (await indexedDB.databases()).map(function (x) { return x.name; });
+  d.close(); d2.close();
+  var a;
+  if (!r) a = 'none';
+  else a = (await Promise.all([
+    tok(function () { return 'd' + (r.d instanceof Date ? r.d.getTime() : '-'); }),
+    tok(function () { return 'ab' + (r.ab instanceof ArrayBuffer ? Array.from(new Uint8Array(r.ab)).join('') : '-'); }),
+    tok(function () { return r.b instanceof Blob ? new Response(r.b).text().then(function (t) { return 'b' + t; }) : 'b-'; }),
+    tok(function () { return 'n' + r.o.n; }),
+    tok(function () { return 'x' + r.o.deep.x; })
+  ])).join('_');
+  var b;
+  if (!qr) b = 'none';
+  else {
+    var pr = Object.getOwnPropertyDescriptor(qr, '__proto__');
+    b = (await Promise.all([
+      tok(function () { return 'm' + (qr.m instanceof Map ? qr.m.get(1) : '-'); }),
+      tok(function () { return 's' + (qr.st instanceof Set && qr.st.has(2) ? 2 : '-'); }),
+      tok(function () { return 'b' + (typeof qr.bi === 'bigint' ? qr.bi : '-'); }),
+      tok(function () { return 'nan' + (Number.isNaN(qr.nan) ? 1 : 0); }),
+      tok(function () { return 'nz' + (Object.is(qr.nz, -0) ? 1 : 0); }),
+      tok(function () { return 'u' + ('u' in qr && qr.u === undefined ? 1 : 0); }),
+      tok(function () { return 'f' + (qr.f instanceof Float32Array ? qr.f[0] : '-'); }),
+      tok(function () { return 'x' + qr.$x; }),
+      tok(function () { return 'p' + (pr ? pr.value.p : '-'); }),
+      tok(function () { return 't' + (ts[0] ? ts[0].v : '-'); }),
+      tok(function () { return 'd2' + (z ? z.v : '-'); }),
+      tok(function () { return 'big' + (names.indexOf('big') >= 0 ? 1 : 0); }),
+      tok(function () { return 'k' + (names.indexOf('k') >= 0 ? 1 : 0); })
+    ])).join('_');
+  }
+  document.body.textContent = a + ' ' + b;
+  if (q.has('gone')) delete window.indexedDB;
+  fetch('/ssr?i=' + a + '&x=' + b);
+}
+main().catch(function (e) { fetch('/ssr?i=err' + (e && e.name) + '&x=err'); });
+</script></body>"#;
 
 /// DPAPI `CryptUnprotectData` (current user), as the app's jar file uses it.
 pub(super) fn dpapi_unprotect(data: &[u8]) -> io::Result<Vec<u8>> {

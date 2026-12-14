@@ -489,7 +489,7 @@ Done (2026-12-10). Its read mechanism (`STORAGE_READ_SCRIPT`, `parse_storage`, `
     - extend "Post-landing deadline on `Seating.first`" with the CEF case;
 - [ ] **Step 3:** In the spec:
     - set Phases item 2 done, with a pointer to this plan's Decisions;
-    - under Goal 1, that IndexedDB rides the same root as localStorage and has no gate check of its own;
+    - under Goal 1, that IndexedDB rides the same root as localStorage (the u1 plan later added `swapls`'s `/idb` steps as its gate check);
     - in Cookies, change "A brand-new folder has no mark either" to D9's rule;
     - point its Risks lines on the spike and on the pull payload to D7 and Task 4 Step 5's measurement;
     - in Gate, replace "a jar switch carries neither" with D4's stand-in;

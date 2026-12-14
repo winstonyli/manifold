@@ -397,7 +397,10 @@ impl Probe {
     /// origin (`/hop` redirects once loaded) gets none of the carry; (4) storage a page has hidden from its own
     /// scripts (`&gone`) still rides both ways; (5) a value holding a lone UTF-16 surrogate (`~`, reported escaped
     /// as `Ud800x`) rides both ways, unchanged; the WebView2 -> CEF landing also drops a local key removed on CEF's
-    /// side, whose folder still holds it.
+    /// side, whose folder still holds it; (6) IndexedDB (`/idb`, `support::IDB_PAGE`) rides CEF -> WebView2 with
+    /// every tag and both store kinds while the over-budget `big` and the `CryptoKey` `k` stay behind, a record
+    /// deleted on WebView2 stays deleted on CEF, whose folder holds a stale `d` (the carry replaces it) and keeps its
+    /// own `big` and `k`, and the site's own `?v=5` upgrade then works on the carried database.
     pub(super) fn swapls(&self) -> io::Result<()> {
         self.rm_jars();
         let _ = fs::remove_dir_all(self.profile.join("site-data").join("cef"));
@@ -434,9 +437,17 @@ impl Probe {
             self.visit_ss(inst, jar, "/ss?u&v=-", "u")?;
             self.visit_ss(inst, jar, "/ss?u&v&gone", "u")?;
             got.push(swap_read(inst, "cef", "u")?);
+            self.visit_ss(inst, jar, "/idb?seed", "i")?;
+            self.visit_ss(inst, jar, "/idb?gone", "i")?;
+            got.push(swap_read(inst, "webview2", "i")?);
+            self.visit_ss(inst, jar, "/idb?del", "i")?;
+            self.visit_ss(inst, jar, "/idb", "i")?;
+            got.push(swap_read(inst, "cef", "i")?);
+            got.push(self.visit_ss(inst, jar, "/idb?v=5", "i")?);
             Ok(())
         })?;
         let s = |v: &str| v.to_owned();
+        const R: &str = "ma_s2_b3_nan1_nz1_u1_f1.5_x1_p1_tw_d2z";
         println!("swapls: {got:?}");
         let want = [
             ("WebView2 -> CEF carried both keys, signed in", (s("1"), s("1"), true)),
@@ -450,6 +461,15 @@ impl Probe {
                 "a lone UTF-16 surrogate hidden from the page rode WebView2 -> CEF, and a local key removed there stayed removed",
                 (s("Ud800x"), s("none"), true),
             ),
+            (
+                "IndexedDB rode CEF -> WebView2: every tag, both store kinds; the over-budget and CryptoKey databases stayed behind",
+                (s("d5_ab123_bhi_n1_xy"), format!("{R}_big0_k0"), true),
+            ),
+            (
+                "a record deleted on WebView2 stayed deleted on CEF; CEF keeps its own big and k (the u1 Con)",
+                (s("none"), format!("{R}_big1_k1"), true),
+            ),
+            ("the site upgraded its database on CEF after the carry", (s("none"), format!("{R}_big1_k1"), true)),
         ];
         check_eq("every step reported", want.len(), got.len());
         for ((label, want), got) in want.into_iter().zip(got) {
