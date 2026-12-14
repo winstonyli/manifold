@@ -388,15 +388,16 @@ impl Probe {
         Ok(())
     }
 
-    /// `swapls` (plan D4, D5): one signed-in tab moves WebView2 -> CEF -> WebView2 -> CEF -> WebView2 -> CEF by
-    /// SWAPTO, whatever `VIEWS` says, on a CEF folder that starts empty. Each landing reloads the tab's read-only `/ss`
-    /// url, so a value it shows came from the carry: (1) a stored session and local key both ride to CEF (`replace`:
-    /// the folder is new), and a session key changed there holds across a visit to `jar2.localhost` and back (the
-    /// carry runs in the first document only); (2) a local key removed on CEF stays removed on WebView2, whose folder
-    /// still holds it; (3) a landing whose first document is on another origin (`/hop` redirects once loaded) gets
-    /// none of the carry; (4) storage a page has hidden from its own scripts (`&gone`) still rides both ways; (5) a
-    /// value holding a lone UTF-16 surrogate (`~`, reported escaped as `Ud800x`) rides CEF -> WebView2 unchanged (the
-    /// other way is parked: WebView2's DevTools read never answers, see PARKED "Storage at pull").
+    /// `swapls` (plan D4, D5): one signed-in tab moves WebView2 -> CEF -> WebView2 -> CEF -> WebView2 -> CEF ->
+    /// WebView2 -> CEF by SWAPTO (it ends on CEF), whatever `VIEWS` says, on a CEF folder that starts empty. Each
+    /// landing reloads the tab's read-only `/ss` url, so a value it shows came from the carry: (1) a stored session
+    /// and local key both ride to CEF (`replace`: the folder is new), and a session key changed there holds across
+    /// a visit to `jar2.localhost` and back (the carry runs in the first document only); (2) a local key removed on
+    /// CEF stays removed on WebView2, whose folder still holds it; (3) a landing whose first document is on another
+    /// origin (`/hop` redirects once loaded) gets none of the carry; (4) storage a page has hidden from its own
+    /// scripts (`&gone`) still rides both ways; (5) a value holding a lone UTF-16 surrogate (`~`, reported escaped
+    /// as `Ud800x`) rides both ways, unchanged; the WebView2 -> CEF landing also drops a local key removed on CEF's
+    /// side, whose folder still holds it.
     pub(super) fn swapls(&self) -> io::Result<()> {
         self.rm_jars();
         let _ = fs::remove_dir_all(self.profile.join("site-data").join("cef"));
@@ -430,6 +431,9 @@ impl Probe {
             self.visit_ss(inst, jar, "/ss?u=~&v=~", "u")?;
             self.visit_ss(inst, jar, "/ss?u&v", "u")?;
             got.push(swap_read(inst, "webview2", "u")?);
+            self.visit_ss(inst, jar, "/ss?u&v=-", "u")?;
+            self.visit_ss(inst, jar, "/ss?u&v&gone", "u")?;
+            got.push(swap_read(inst, "cef", "u")?);
             Ok(())
         })?;
         let s = |v: &str| v.to_owned();
@@ -442,6 +446,10 @@ impl Probe {
             ("storage hidden from the page's scripts rode CEF -> WebView2", (s("v4"), s("w4"), true)),
             ("storage hidden from the page's scripts rode WebView2 -> CEF", (s("v5"), s("w5"), true)),
             ("a lone UTF-16 surrogate rode CEF -> WebView2 unchanged", (s("Ud800x"), s("Ud800x"), true)),
+            (
+                "a lone UTF-16 surrogate hidden from the page rode WebView2 -> CEF, and a local key removed there stayed removed",
+                (s("Ud800x"), s("none"), true),
+            ),
         ];
         check_eq("every step reported", want.len(), got.len());
         for ((label, want), got) in want.into_iter().zip(got) {
