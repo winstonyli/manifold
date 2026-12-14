@@ -15,8 +15,14 @@ fn body(tag: &str) -> StorageBody {
         origin: "https://a.test".into(),
         local: Some(StorageArea::of(&[["l", tag]])),
         session: StorageArea::of(&[["k", tag]]),
-        indexed: Some(IdbDump { dbs: StorageArea::of(&[["d", tag]]), left: vec!["big".into()], unread: false }),
+        indexed: Some(IdbDump { dbs: dbs(tag), left: vec!["big".into()], unread: false }),
     }
+}
+
+/// One carried database, `d`, holding `tag`.
+fn dbs(tag: &str) -> StorageArea {
+    let text = format!(r#"[{{"name":"d","version":1,"stores":[],"tag":"{tag}"}}]"#);
+    serde_json::from_str(&text).unwrap()
 }
 
 /// `body` as a shallow pull reports it: no IndexedDB asked for.
@@ -344,33 +350,85 @@ fn a_shallow_reply_never_replaces_a_stashed_deep_carry() {
     assert!(carry(&app, ID).is_some_and(|c| c.body == body("v1")), "indexed survives");
 }
 
+/// The toasts about offline data queued so far.
+fn offline_toasts(app: &App) -> Vec<String> {
+    app.toasts.save_toast_queue.iter().filter(|t| t.starts_with("Offline data")).cloned().collect()
+}
+
+/// A swap of tab `ID` to `target` whose old host answers with `storage`, up to its snapshot (not landed).
+fn swap_to(app: &mut App, target: ViewKind, storage: Option<StorageBody>) {
+    app.start_swap_to(ID, target);
+    app.handle_view_message(ID, pulled(storage));
+    app.handle_view_message(ID, ViewToHost::StateSnapshot);
+}
+
+/// The toast is decided where the swap lands, naming the old engine: a fresh folder wrote the carry, so only the
+/// databases the read left are named.
 #[test]
-fn a_swap_reply_with_left_databases_queues_one_toast() {
+fn a_swap_names_what_stayed_on_the_old_engine_once_it_lands() {
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
     let _peer = live_on(&mut app, jar);
-    app.start_swap_to(ID, ViewKind::Cef);
-    app.handle_view_message(ID, pulled(Some(body("v1"))));
-    let want = body("v1").left_toast(view_label(ViewKind::Webview2)).expect("a database was left");
-    assert_eq!(app.toasts.save_toast_queue, [want], "one toast, naming the old engine");
+    swap_to(&mut app, ViewKind::Cef, Some(body("v1")));
+    assert!(offline_toasts(&app).is_empty(), "nothing is known until the landing");
+    land(&mut app);
+    let want = body("v1").left_toast(view_label(ViewKind::Webview2), true).expect("a database was left");
+    assert!(want.ends_with(": big"), "{want}");
+    assert_eq!(offline_toasts(&app), [want]);
+}
 
-    // A shallow reply landing in the same swap queues none.
-    app.handle_view_message(ID, pulled(Some(shallow("v2"))));
-    assert_eq!(app.toasts.save_toast_queue.len(), 1);
+/// A landing that cannot write the carry (here an engine without jars; a shared folder alike) names every database
+/// the swap brought, not only the ones the read left.
+#[test]
+fn a_landing_that_drops_the_carry_names_every_database() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    swap_to(&mut app, ViewKind::Servo, Some(body("v1")));
+    land(&mut app);
+    let want = body("v1").left_toast(view_label(ViewKind::Webview2), false).expect("databases stayed");
+    assert!(want.ends_with(": d, big"), "{want}");
+    assert_eq!(offline_toasts(&app), [want]);
+}
 
-    // A sleep's reply with the same body queues none.
+#[test]
+fn no_offline_toast_without_a_deep_carry_on_its_own_jar() {
+    // A shallow reply.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    swap_to(&mut app, ViewKind::Cef, Some(shallow("v1")));
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
+
+    // A sleep and its wake.
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
     let _peer = live_on(&mut app, jar);
     assert!(app.request_sleep(ID, SleepWhy::Manual));
     app.handle_view_message(ID, pulled(Some(body("v1"))));
-    assert!(app.toasts.save_toast_queue.is_empty());
+    app.finish_sleep(ID, state());
+    app.wake_tab(ID, ViewKind::Webview2);
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
 
-    // A swap whose only reply is shallow queues none.
+    // Clear Site Data before the landing: the data was not meant to survive it.
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
     let _peer = live_on(&mut app, jar);
-    app.start_swap_to(ID, ViewKind::Cef);
-    app.handle_view_message(ID, pulled(Some(shallow("v1"))));
-    assert!(app.toasts.save_toast_queue.is_empty());
+    swap_to(&mut app, ViewKind::Cef, Some(body("v1")));
+    app.clear_site_data(jar);
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
+
+    // A failed swap falls back to the old engine, which still holds everything.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    swap_to(&mut app, ViewKind::Cef, Some(body("v1")));
+    let (spawn, generation) = app.test_spawns.pop().expect("the swap's spawn");
+    let err = crate::process_manager::SpawnError::ViewMissing(ViewKind::Cef);
+    app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Err(err), jar: None });
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
 }

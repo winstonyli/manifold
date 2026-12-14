@@ -63,7 +63,7 @@ impl App {
         }
         match result {
             Ok(mut tab) => {
-                self.seed_landed_host(id, jar, &purpose, storage, &mut tab);
+                self.seed_landed_host(id, jar, (&purpose, fallback_kind), storage, &mut tab);
                 let is_focused = match purpose {
                     SpawnPurpose::Root => true,
                     SpawnPurpose::New | SpawnPurpose::Split => false,

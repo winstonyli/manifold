@@ -50,7 +50,7 @@ status: done
 - **A late or failed IndexedDB read says so (my call; beyond the spec).** `IdbDump.unread` gives the "could not be read before the switch" toast, so the spec's promise that the user hears what stayed behind holds when names are unknown. Dropping it would cut a field and a toast string, at the cost of a silent loss in that case.
 - **The wait is chosen by the host at pull start (my call).** `read_wait(deep)` is stored on `PullEntry` and `JarPull` because CEF's `JarPull` holds only a slot handle, not the read; asking the read would bring back the slot lookup a cut removed.
 - **Two evaluates on a deep read (my call).** Web storage is a synchronous evaluate (`storage_read.js`); IndexedDB is a second evaluate with `awaitPromise` (`idb_read.js`), so the host can send the first without the second.
-- **The toast queues when the deep reply is stashed for a swap (my call).**
+- **The toast queues when the deep reply is stashed for a swap (my call; superseded 2026-12-14: decided at the landing, see the spec's s5 note).**
   - The spec says "after the swap lands". At stash time the tab's engine is still the old one, which the text names, and the carry needs no new field to remember it.
   - The statement is true either way: a swap that falls back leaves the data on that engine, and the user sees its own failure toast.
 - **Tagged values, pinned so read and write agree.** JSON values pass as they are, except:

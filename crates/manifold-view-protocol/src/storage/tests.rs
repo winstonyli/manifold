@@ -203,11 +203,14 @@ fn a_deep_read_carries_indexed_and_its_left_list() {
     assert!(indexed.left == ["cache", "keys"] && !indexed.unread);
     assert!(body.payload_bytes() > body.origin.len() + dump.len() / 2, "the dbs text is counted");
     assert!(storage_apply_script(&body).contains(r#"\\ud800d"#), "a lone surrogate in a name stays escaped");
-    assert_eq!(body.left_toast("WebView2").as_deref(), Some("Offline data for a.test stayed on WebView2: cache, keys"));
+    assert_eq!(
+        body.left_toast("WebView2", true).as_deref(),
+        Some("Offline data for a.test stayed on WebView2: cache, keys")
+    );
     for unread in [r#"{"dbs":[],"left":[],"unread":true}"#, "null"] {
         let (mut read, _) = deep_at_step_three();
         read.offer(Some(&idb_reply(unread)));
-        let text = read.body().unwrap().left_toast("CEF");
+        let text = read.body().unwrap().left_toast("CEF", true);
         assert_eq!(
             text.as_deref(),
             Some("Offline data for a.test could not be read before the switch and stayed on CEF"),
@@ -215,11 +218,28 @@ fn a_deep_read_carries_indexed_and_its_left_list() {
         );
     }
     let shallow = StorageBody { indexed: None, ..body };
-    assert!(shallow.left_toast("CEF").is_none());
+    assert!(shallow.left_toast("CEF", true).is_none() && shallow.left_toast("CEF", false).is_none());
     let nothing = r#"{"dbs":[],"left":[]}"#;
     let (mut read, _) = deep_at_step_three();
     read.offer(Some(&idb_reply(nothing)));
-    assert!(read.body().unwrap().left_toast("CEF").is_none(), "everything carried: no toast");
+    assert!(read.body().unwrap().left_toast("CEF", true).is_none(), "everything carried: no toast");
+    assert!(read.body().unwrap().left_toast("CEF", false).is_none(), "nothing to leave: no toast");
+}
+
+/// A landing that does not write the carried databases (a shared folder, an engine without jars) leaves them on the
+/// old engine too: the toast names them before the ones the read left. A name no Rust string holds shows as escaped.
+#[test]
+fn an_unwritten_landing_names_the_carried_databases_too() {
+    let (mut read, _) = deep_at_step_three();
+    let dump = r#"{"dbs":[{"name":"\ud800d","version":3,"stores":[]},{"name":"auth","version":1,"stores":[]}],
+        "left":["cache"]}"#;
+    read.offer(Some(&idb_reply(dump)));
+    let body = read.body().unwrap();
+    assert_eq!(body.left_toast("WebView2", true).as_deref(), Some("Offline data for a.test stayed on WebView2: cache"));
+    assert_eq!(
+        body.left_toast("WebView2", false).as_deref(),
+        Some(r"Offline data for a.test stayed on WebView2: \ud800d, auth, cache")
+    );
 }
 
 /// The names in a left-behind toast are page data shown in the app's chrome: each is cut to 40 characters and at most
@@ -232,7 +252,7 @@ fn a_left_toast_cuts_long_names_and_counts_the_rest() {
     read.offer(Some(&idb_reply(&dump)));
     let cut = format!("{}…", "x".repeat(40));
     assert_eq!(
-        read.body().unwrap().left_toast("CEF"),
+        read.body().unwrap().left_toast("CEF", true),
         Some(format!("Offline data for a.test stayed on CEF: {cut}, b, c and 2 more"))
     );
 }

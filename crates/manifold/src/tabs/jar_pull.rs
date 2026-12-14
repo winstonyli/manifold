@@ -258,8 +258,7 @@ impl App {
 
     /// Keeps `storage` for tab `id`'s next landing if a swap or sleep is in flight (D4). A reply without storage never
     /// replaces an entry, and one without `indexed` never replaces an entry that has it: the periodic pull can answer
-    /// inside a swap after the swap's own reply. A swap's reply also queues the toast naming the databases that stay
-    /// on the old engine (still the tab's engine here).
+    /// inside a swap after the swap's own reply.
     fn stash_pulled(&mut self, id: NodeId, storage: Option<StorageBody>) {
         let swapping = self.swap_in_flight(id).is_some();
         let sleeping = self.scoped.pending_sleeps.contains_key(&id);
@@ -271,10 +270,6 @@ impl App {
             return;
         };
         if swapping {
-            let old = self.nodes.get(&id).and_then(|n| n.as_tab()).map(|t| view_label(t.tab.kind));
-            if let Some(toast) = old.zip(storage.as_ref()).and_then(|(old, body)| body.left_toast(old)) {
-                self.queue_toast(toast);
-            }
             let deep_kept =
                 self.cookies.jars.values().any(|jar| jar.carries.get(&id).is_some_and(|c| c.body.indexed.is_some()));
             if deep_kept && storage.as_ref().is_some_and(|body| body.indexed.is_none()) {
@@ -338,18 +333,28 @@ impl App {
     /// pull) stay and reach the jar. The first host on an existing, unmarked folder and a joiner's respawn send the
     /// jar, of which the host adds only what the folder lacks; a joiner otherwise sends nothing.
     /// Its baseline is what it was sent, so a cookie the folder lacks is no delete in the first pull.
+    ///
+    /// A swap from engine `from` names the databases that stayed there (`StorageBody::left_toast`): every carried one
+    /// when this landing does not write them (a shared folder, an engine without jars). A carry for another jar or
+    /// generation names none: its data was not meant for this one.
     pub(crate) fn seed_landed_host(
         &mut self,
         id: NodeId,
         key: Option<crate::jar::ProfileKey>,
-        purpose: &SpawnPurpose,
+        landing: (&SpawnPurpose, Option<ViewKind>),
         storage: Option<StorageCarry>,
         tab: &mut process_manager::ViewTab,
     ) {
         use process_manager::site_data::Seed;
+        let (purpose, from) = landing;
         self.clear_cookie_state(id);
         let seed = tab.lease.as_ref().map_or(Seed::Replace, |lease| lease.seed);
         let replace = seed == Seed::Replace;
+        let own = storage.as_ref().filter(|carry| key == Some(carry.key));
+        let written = replace && tab.kind.has(crate::caps::Tag::Jars);
+        if let Some(toast) = from.zip(own).and_then(|(from, carry)| carry.body.left_toast(view_label(from), written)) {
+            self.queue_toast(toast);
+        }
         let jar = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
         let cookies = if seed != Seed::Join || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {

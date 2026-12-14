@@ -37,6 +37,19 @@ impl IdbDump {
     fn unread() -> IdbDump {
         IdbDump { dbs: StorageArea::of(&[]), left: Vec::new(), unread: true }
     }
+
+    /// The carried databases' names, for a toast. A name no Rust string holds (a lone surrogate) shows as its escaped
+    /// JSON text.
+    fn carried_names(&self) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Named<'a> {
+            #[serde(borrow)]
+            name: &'a serde_json::value::RawValue,
+        }
+        let dbs: Vec<Named> = serde_json::from_str(self.dbs.text()).unwrap_or_default();
+        let decode = |raw: &str| serde_json::from_str(raw).unwrap_or_else(|_| raw.trim_matches('"').to_owned());
+        dbs.iter().map(|db| decode(db.name.get())).collect()
+    }
 }
 
 /// One storage area's entries, `[[key, value], ...]`: raw page JSON, kept as the engine returned it and never decoded.
@@ -86,13 +99,16 @@ impl StorageBody {
         self.indexed = None;
     }
 
-    /// What to tell the user after a deep read: the databases that stayed on `engine`, or that none could be read.
-    /// `None` when all rode, or when no IndexedDB was asked for.
-    pub fn left_toast(&self, engine: &str) -> Option<String> {
+    /// What to tell the user once a deep read's carry lands: the databases that stayed on `engine`, or that none could
+    /// be read. Those the read left, and also those it carried unless the landing `written` them. `None` when all
+    /// rode, or when no IndexedDB was asked for.
+    pub fn left_toast(&self, engine: &str, written: bool) -> Option<String> {
         let indexed = self.indexed.as_ref()?;
         let host = self.origin.split_once("://").map_or(self.origin.as_str(), |(_, host)| host);
-        if !indexed.left.is_empty() {
-            Some(format!("Offline data for {host} stayed on {engine}: {}", toast_names(&indexed.left)))
+        let mut names = if written { Vec::new() } else { indexed.carried_names() };
+        names.extend(indexed.left.iter().cloned());
+        if !names.is_empty() {
+            Some(format!("Offline data for {host} stayed on {engine}: {}", toast_names(&names)))
         } else if indexed.unread {
             Some(format!("Offline data for {host} could not be read before the switch and stayed on {engine}"))
         } else {
