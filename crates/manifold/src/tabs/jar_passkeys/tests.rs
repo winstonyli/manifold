@@ -57,7 +57,7 @@ fn a_signal_from_a_tab_without_a_jar_does_nothing() {
 
 // The ask flow: `passkey_arrived`, `passkey_chosen`, `passkey_verified` and what they write.
 
-use crate::hello::PasskeyVerified;
+use crate::hello::{Hello, PasskeyVerified};
 use crate::jar::Jar;
 use crate::page_asks::passkey::tests::{create_ask, front_ui, get_ask, press_after_rest, raise_passkey, real_passkey};
 use crate::page_asks::tests::{answers, draw_at, queued};
@@ -346,7 +346,7 @@ fn discouraged_skips_hello_and_preferred_or_required_sets_verifying_and_a_verifi
         app.passkey_chosen(tab, 1, SAVE);
         app.passkey_chosen(tab, 1, Choice::Pick("x".into()));
         assert_eq!(waiting_nonce(&app, tab), nonce);
-        app.passkey_verified(PasskeyVerified { nonce, ok: true });
+        app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
         let reply = answers(&mut peer);
         assert!(matches!(reply[..], [(1, Answer::Passkey(_))]), "{reply:?}");
         assert_eq!(flags(&reply[0].1), 0x4d, "UV set after a verified Hello ({uv:?})");
@@ -355,26 +355,41 @@ fn discouraged_skips_hello_and_preferred_or_required_sets_verifying_and_a_verifi
 }
 
 #[test]
-fn a_failed_hello_on_preferred_answers_without_uv() {
+fn hello_that_cannot_run_on_preferred_answers_without_uv() {
     let (mut app, jar, tab, mut peer) = asked("pk-hello-preferred", create_ask(b"u1", "alice", &[], Uv::Preferred));
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
-    app.passkey_verified(PasskeyVerified { nonce, ok: false });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Unavailable });
     let reply = answers(&mut peer);
     assert_eq!(flags(&reply[0].1), 0x49);
     assert_eq!(passkeys(&app, jar).len(), 1);
+    assert!(toasts(&app).is_empty());
 }
 
 #[test]
-fn a_failed_hello_cancels_with_a_toast() {
+fn hello_that_cannot_run_cancels_a_required_ask_with_a_toast() {
     let (mut app, jar, tab, mut peer) = asked("pk-hello-required", create_ask(b"u1", "alice", &[], Uv::Required));
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
-    app.passkey_verified(PasskeyVerified { nonce, ok: false });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Unavailable });
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
     assert_eq!(queued(&app, tab), 0);
     assert!(passkeys(&app, jar).is_empty());
-    assert_eq!(toasts(&app), ["Windows Hello isn't set up or didn't confirm it's you, so a.test got no passkey"]);
+    assert_eq!(toasts(&app), ["Windows Hello isn't available, so a.test got no passkey"]);
+}
+
+#[test]
+fn a_refused_hello_cancels_preferred_and_required_without_a_toast() {
+    for uv in [Uv::Preferred, Uv::Required] {
+        let (mut app, jar, tab, mut peer) = asked("pk-hello-refused", create_ask(b"u1", "alice", &[], uv));
+        app.passkey_chosen(tab, 1, SAVE);
+        let nonce = waiting_nonce(&app, tab);
+        app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Refused });
+        assert_eq!(answers(&mut peer), [(1, Answer::Cancel)], "{uv:?}");
+        assert_eq!(queued(&app, tab), 0);
+        assert!(passkeys(&app, jar).is_empty(), "nothing saved without the user ({uv:?})");
+        assert!(toasts(&app).is_empty(), "the user cancelled it themselves ({uv:?})");
+    }
 }
 
 #[test]
@@ -385,14 +400,14 @@ fn cancel_or_withdraw_during_hello_then_verified_leaves_the_jar_unchanged() {
     let nonce = waiting_nonce(&app, tab);
     app.passkey_chosen(tab, 1, Choice::Cancel);
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
-    app.passkey_verified(PasskeyVerified { nonce, ok: true });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
     assert!(answers(&mut peer).is_empty() && passkeys(&app, jar).is_empty());
     // A withdrawal.
     let (mut app, jar, tab, mut peer) = asked("pk-hello-withdraw", create_ask(b"u1", "alice", &[], Uv::Required));
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
     app.handle_view_message(tab, ViewToHost::AskWithdrawn { id: 1 });
-    app.passkey_verified(PasskeyVerified { nonce, ok: true });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
     assert!(answers(&mut peer).is_empty() && passkeys(&app, jar).is_empty());
     // A navigation to another origin.
     let (mut app, jar, tab, mut peer) = asked("pk-hello-moved", create_ask(b"u1", "alice", &[], Uv::Required));
@@ -401,7 +416,7 @@ fn cancel_or_withdraw_during_hello_then_verified_leaves_the_jar_unchanged() {
     app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b.test/".into();
     app.sweep_page_asks();
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
-    app.passkey_verified(PasskeyVerified { nonce, ok: true });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
     assert!(answers(&mut peer).is_empty() && passkeys(&app, jar).is_empty());
 }
 
@@ -410,10 +425,10 @@ fn a_hello_result_with_a_stale_nonce_is_ignored() {
     let (mut app, jar, tab, mut peer) = asked("pk-hello-stale", create_ask(b"u1", "alice", &[], Uv::Required));
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
-    app.passkey_verified(PasskeyVerified { nonce: nonce + 1000, ok: true });
+    app.passkey_verified(PasskeyVerified { nonce: nonce + 1000, hello: Hello::Verified });
     assert!(answers(&mut peer).is_empty() && passkeys(&app, jar).is_empty(), "still waiting");
     assert_eq!(waiting_nonce(&app, tab), nonce);
-    app.passkey_verified(PasskeyVerified { nonce, ok: true });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
     assert!(matches!(answers(&mut peer)[..], [(1, Answer::Passkey(_))]));
 }
 
@@ -423,7 +438,7 @@ fn a_hello_result_after_a_navigation_but_before_the_sweep_cancels_unwritten() {
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
     app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b.test/".into();
-    app.passkey_verified(PasskeyVerified { nonce, ok: true });
+    app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
     assert!(passkeys(&app, jar).is_empty(), "nothing is signed or saved for the old origin");
     assert_eq!(queued(&app, tab), 0);

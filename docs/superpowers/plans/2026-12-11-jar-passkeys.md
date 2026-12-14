@@ -66,7 +66,7 @@ The spec decided o1-v1; this plan implements them. The calls below are the plan'
   - Attestation is always `none`, and `residentKey` is always satisfied.
   - A request for a `cross-platform` authenticator rejects with `NotAllowedError`, as if no such device answered.
   - The UV capability statics report `true`; without Windows Hello a `required` call fails after the press, with a toast.
-  - UV is set only when Windows Hello ran and confirmed (f1, 2026-12-13, reversing p1): Hello runs for `required` and `preferred`, never for `discouraged`. A failed or cancelled Hello cancels a `required` call and answers a `preferred` one with UV=0.
+  - UV is set only when Windows Hello ran and confirmed (f1, 2026-12-13, reversing p1): Hello runs for `required` and `preferred`, never for `discouraged`. A cancelled Hello cancels the call (l1, 2026-12-13; spec f1); Hello that cannot ask cancels a `required` call and answers a `preferred` one with UV=0.
   - `immediate` mediation is unsupported and rejects `NotAllowedError` at once, whatever the jar holds (parked with the limits).
   - Limits stricter than browsers (64 ids, a 3072-byte challenge) refuse with `NotAllowedError`. A `name` over `LABEL_CAP` is truncated by the wrapper, by code point.
 - **The input guard** (`guard_open`), timed on frame time (`frame_time::now`, the repo's clock for drawn things; a page cannot move it, and headless frames move it only when the debug commands ask, so the gate uses `SLEEP`):
@@ -429,7 +429,7 @@ This task is one commit: the signer and the jar helpers below have no caller unt
     - It finds the ask, in any tab, whose `verifying` nonce equals `v.nonce`, and does nothing when there is none. A withdrawal, a navigation, a host restart or Cancel all leave no match.
     - When `ok`: `passkey_finish(.., true)` with the stored `choice`.
     - Otherwise, for `Preferred`: `passkey_finish(.., false)` with the stored `choice` (a missing `hwnd`, as in the headless gate, lands here at once).
-    - Otherwise, for `Required`: it takes the ask, answers `Cancel`, and toasts `"Windows Hello isn't set up or didn't confirm it's you, so {rp} got no passkey"`.
+    - Otherwise, for `Required`: it takes the ask, answers `Cancel`, and toasts `"Windows Hello isn't set up or didn't confirm it's you, so {rp} got no passkey"`. (Superseded by l1, 2026-12-13: `hello::Hello` splits Refused, which cancels any ask without a toast, from Unavailable, which toasts "Windows Hello isn't available, so {rp} got no passkey" on `required`.)
   - `fn passkey_finish(&mut self, tab, id, choice: Choice, uv: bool)` first takes the ask, then:
     - **The jar is gone:** `Cancel`.
     - **Save, with `holds_any(rp, exclude)` true:** `Answer::Passkey(r#"{"error":"InvalidStateError"}"#)`, and nothing is written.

@@ -3,7 +3,7 @@
 //! ask by the host's id with a `Choice`, never a position.
 
 use super::*;
-use crate::hello::{self, PasskeyVerified};
+use crate::hello::{self, Hello, PasskeyVerified};
 use crate::jar::Jar;
 use crate::page_asks::passkey::{host_label, passkey_origin_current};
 use crate::process_manager::{AskOrigin, Choice, PendingAsk, Verifying};
@@ -104,16 +104,17 @@ impl App {
             }
         }
         let proxy = self.event_proxy.clone();
-        hello::verify(hwnd, message, move |ok| {
+        hello::verify(hwnd, message, move |hello| {
             if let Some(proxy) = proxy {
-                let _ = proxy.send_event(crate::event_loop::UserEvent::Passkey(PasskeyVerified { nonce, ok }));
+                let _ = proxy.send_event(crate::event_loop::UserEvent::Passkey(PasskeyVerified { nonce, hello }));
             }
         });
     }
 
     /// Windows Hello answered the prompt `v.nonce` stood for. Nothing happens when no ask waits on that nonce (it was
-    /// cancelled, withdrawn or its page moved on). A verified user finishes the choice with UV set; otherwise a
-    /// `preferred` ask finishes without it and a `required` one is cancelled with a toast.
+    /// cancelled, withdrawn or its page moved on). A verified user finishes the choice with UV set. A refusal (the
+    /// user cancelled Hello) cancels the ask (l1, 2026-12-13). Hello that could not ask finishes a `preferred` ask
+    /// without UV and cancels a `required` one with a toast.
     pub(crate) fn passkey_verified(&mut self, v: PasskeyVerified) {
         let waiting = self.nodes.iter().filter_map(|(tab, n)| Some((*tab, n.as_tab()?))).find_map(|(tab, t)| {
             t.tab.asks.iter().find_map(|a| {
@@ -126,16 +127,15 @@ impl App {
             })
         });
         let Some((tab, id, choice, uv, rp)) = waiting else { return };
-        match (v.ok, uv) {
-            (true, _) => self.passkey_finish(tab, id, choice, true),
-            (false, Uv::Required) => {
+        match (v.hello, uv) {
+            (Hello::Verified, _) => self.passkey_finish(tab, id, choice, true),
+            (Hello::Refused, _) => self.passkey_answer(tab, id, Answer::Cancel),
+            (Hello::Unavailable, Uv::Required) => {
                 self.passkey_answer(tab, id, Answer::Cancel);
                 let rp = host_label(&rp);
-                self.queue_toast_once(format!(
-                    "Windows Hello isn't set up or didn't confirm it's you, so {rp} got no passkey"
-                ));
+                self.queue_toast_once(format!("Windows Hello isn't available, so {rp} got no passkey"));
             }
-            (false, _) => self.passkey_finish(tab, id, choice, false),
+            (Hello::Unavailable, _) => self.passkey_finish(tab, id, choice, false),
         }
     }
 
