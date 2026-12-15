@@ -2,7 +2,7 @@
 //! input gate"). CEF drops input sent before the view's first frame at that size, so every input from the host's
 //! start and from each `Resize` of a new size waits here, and is replayed in order once a paint at that size
 //! arrives. CEF does not always paint after `was_resized()`: a static page got one stale frame of the old size and then
-//! none (PARKED "the click into a 2-deep cross-origin frame", 2026-12-14), which held every later input. So a closed
+//! none (`asks cef frame-nested`, runs `2026-12-14-s1-asks-cef-*`), which held every later input. So a closed
 //! gate also asks for the paint it waits for (`ask`, the host calling `invalidate`). A plain struct fed sizes, events
 //! and times: no browser needed to test it.
 

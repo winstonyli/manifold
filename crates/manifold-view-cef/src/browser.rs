@@ -770,7 +770,7 @@ impl Browser {
         if let Some(size) = self.painted.take() {
             let waiting = self.gate.waiting_for();
             self.gate.painted(size);
-            // Debug builds name each paint a closed gate sees (PARKED "the click into a 2-deep cross-origin frame").
+            // Debug builds name each paint a closed gate sees (`input_gate.rs`: a paint CEF never sent held input).
             if let (true, Some(target)) = (cfg!(debug_assertions), waiting) {
                 eprintln!("input: a paint at {size:?} while the gate waits for {target:?}");
             }
@@ -787,7 +787,7 @@ impl Browser {
                 self.h.nav_state.borrow_mut().label.last_input = Some(Instant::now());
             }
             // Debug builds name each press the host hands CEF, so a press a page never saw shows whether it got here
-            // (PARKED "the click into a 2-deep cross-origin frame sometimes never lands").
+            // (`input_gate.rs`).
             if let (true, InputEvent::MouseDown { x, y, .. }) = (cfg!(debug_assertions), &event) {
                 eprintln!("input: a press at ({x}, {y}) sent to CEF");
             }

@@ -302,7 +302,7 @@ impl Run<'_> {
                 && poll("the select's mousedown", Duration::from_secs(2), || logged(inner, "rect").0 >= 1).is_ok()
         });
         if !landed {
-            // Which way it was lost (PARKED "the click into a 2-deep cross-origin frame sometimes never lands"): a
+            // Which way it was lost (it was the CEF host's input gate, `manifold-view-cef/src/input_gate.rs`): a
             // click held for a paint at the new size lands once another resize paints; one the engine
             // dropped does not. The shot shows whether the page painted at all.
             println!("    clicked at {at:?}; the select's page logged {:?}", inner.lines());
