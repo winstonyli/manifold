@@ -37,9 +37,9 @@ impl InputGate {
         self.open |= size == self.target;
     }
 
-    /// Whether input pushed now passes at the next `drain` (else it waits for a paint at `target`).
-    pub(crate) fn open(&self) -> bool {
-        self.open
+    /// The size a paint must have for input pushed now to pass; `None` when it passes at the next `drain`.
+    pub(crate) fn waiting_for(&self) -> Option<(u32, u32)> {
+        (!self.open).then_some(self.target)
     }
 
     pub(crate) fn push(&mut self, event: InputEvent) {
@@ -151,12 +151,12 @@ mod tests {
     }
 
     #[test]
-    fn open_says_whether_a_push_now_would_be_held() {
+    fn waiting_for_names_the_size_a_closed_gate_waits_for() {
         let mut g = gate();
-        assert!(!g.open(), "closed before the first paint");
+        assert_eq!(g.waiting_for(), Some(A), "closed before the first paint");
         g.painted(A);
-        assert!(g.open());
+        assert_eq!(g.waiting_for(), None);
         g.resized(B.0, B.1);
-        assert!(!g.open(), "closed again by a new size");
+        assert_eq!(g.waiting_for(), Some(B), "closed again by a new size");
     }
 }

@@ -601,6 +601,9 @@ impl Browser {
             HostToView::Resize { width: w, height: h, .. } => {
                 *self.size.borrow_mut() = (w as f32, h as f32);
                 self.gate.resized(w, h);
+                if cfg!(debug_assertions) {
+                    eprintln!("input: resize to {w}x{h}, the input gate waits for {:?}", self.gate.waiting_for());
+                }
                 if let Some(host) = browser.host() {
                     host.was_resized();
                 }
@@ -609,8 +612,10 @@ impl Browser {
             }
             HostToView::Input(event) => {
                 if let (true, InputEvent::MouseDown { x, y, .. }) = (cfg!(debug_assertions), &event) {
-                    let gate = if self.gate.open() { "open" } else { "closed until a paint at the new size" };
-                    eprintln!("input: a press at ({x}, {y}) arrived, the input gate {gate}");
+                    eprintln!(
+                        "input: a press at ({x}, {y}) arrived, the input gate waits for {:?}",
+                        self.gate.waiting_for()
+                    );
                 }
                 self.gate.push(event)
             }
@@ -763,7 +768,12 @@ impl Browser {
         // A paint arrives inside the pump, so it is counted before this turn's `Resize`s, which a paint of the old size
         // must not open.
         if let Some(size) = self.painted.take() {
+            let waiting = self.gate.waiting_for();
             self.gate.painted(size);
+            // Debug builds name each paint a closed gate sees (PARKED "the click into a 2-deep cross-origin frame").
+            if let (true, Some(target)) = (cfg!(debug_assertions), waiting) {
+                eprintln!("input: a paint at {size:?} while the gate waits for {target:?}");
+            }
         }
         // The one send site for input: held until the browser has painted at the current size (`InputGate`).
         for event in self.gate.drain() {
