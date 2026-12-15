@@ -23,7 +23,12 @@
 //! run `2026-12-14-m2-step0-broker` on Windows 25H2 build 26200.10253) ran one native top-frame `create` on WebView2
 //! with `block` a no-op, and `credentialuibroker.exe` appeared 1.275 s after the case was queued, while the call still
 //! read pending then `AbortError`, as it does with the blocker on. A call staying pending proves nothing alone. Rerun
-//! the control after a Windows feature update.
+//! the control after a Windows feature update. On CEF the same control has nothing to catch: with `block` sending two
+//! no-op calls instead, the native `create` rejected `NotAllowedError` in about 20 ms with no broker, and so again
+//! with the page focused (`document.hasFocus()` true after a `CLICK`; runs `2026-12-14-s2-step0-cef-broker-2`,
+//! `-focus`, CEF 152). So CEF's own WebAuthn never reaches Windows here, and its blocker is a guard against a CEF
+//! that would; that this holds for a windowed CEF too (the gate's is headless, but every CEF tab renders offscreen)
+//! is an inference.
 
 mod server;
 
