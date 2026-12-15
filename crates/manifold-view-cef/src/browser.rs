@@ -607,7 +607,13 @@ impl Browser {
                 // The sink resizes its store from the next painted frame's own dimensions: CEF may still
                 // deliver one more frame at the old size after `was_resized()`.
             }
-            HostToView::Input(event) => self.gate.push(event),
+            HostToView::Input(event) => {
+                if let (true, InputEvent::MouseDown { x, y, .. }) = (cfg!(debug_assertions), &event) {
+                    let gate = if self.gate.open() { "open" } else { "closed until a paint at the new size" };
+                    eprintln!("input: a press at ({x}, {y}) arrived, the input gate {gate}");
+                }
+                self.gate.push(event)
+            }
             HostToView::SetZoom { factor } => {
                 // CEF's own `zoom_level` is log-scale (Chromium's internal representation, each whole step ~20%
                 // larger/smaller), not a linear multiplier like WebKit's/Servo's `factor` — convert so the same
@@ -763,6 +769,11 @@ impl Browser {
         for event in self.gate.drain() {
             if matches!(event, InputEvent::MouseDown { .. } | InputEvent::KeyDown { .. }) {
                 self.h.nav_state.borrow_mut().label.last_input = Some(Instant::now());
+            }
+            // Debug builds name each press the host hands CEF, so a press a page never saw shows whether it got here
+            // (PARKED "the click into a 2-deep cross-origin frame sometimes never lands").
+            if let (true, InputEvent::MouseDown { x, y, .. }) = (cfg!(debug_assertions), &event) {
+                eprintln!("input: a press at ({x}, {y}) sent to CEF");
             }
             input::send_input(&browser, event, &mut self.wheel);
         }

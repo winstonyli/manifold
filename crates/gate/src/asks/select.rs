@@ -271,7 +271,17 @@ impl Run<'_> {
         }
         let profile = work.join(format!("appdata-asks-{name}-{v}"));
         seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
-        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-{name}-{v}.log"))?;
+        // Its own TEMP, so a lost click can quote the view host's log (`%TEMP%\manifold-<tab>-<pid>.log`).
+        let tmp = work.join(format!("tmp-asks-{name}-{v}"));
+        std::fs::create_dir_all(&tmp)?;
+        let tmp_s = tmp.display().to_string();
+        let mut inst = Instance::launch_env(
+            exe,
+            &profile,
+            work,
+            &format!("asks-{name}-{v}.log"),
+            &[("TEMP", &tmp_s), ("TMP", &tmp_s)],
+        )?;
         let inst = &mut inst;
         inst.settle()?;
         inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the frame to load", || inner.hits("/select?frame") > 0)?;
@@ -316,6 +326,13 @@ impl Run<'_> {
                 let seen: Vec<String> =
                     site.lines().into_iter().filter(|l| l.starts_with("down ") || l.starts_with("size ")).collect();
                 println!("    embedder {i} saw {seen:?}");
+            }
+            // The view host's side (a debug host logs each press it is given and each it hands its engine; WebView2
+            // logs none): a press that arrived but was never sent was held, one sent that no page saw the engine lost.
+            for entry in std::fs::read_dir(&tmp)?.flatten() {
+                let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+                let presses: Vec<&str> = text.lines().filter(|l| l.starts_with("input: ")).collect();
+                println!("    {} logged {presses:?}", entry.file_name().to_string_lossy());
             }
             let renderers = std::process::Command::new("powershell")
                 .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='manifold-view-cef.exe'\" | ? CommandLine -like '*--type=renderer*').Count"])

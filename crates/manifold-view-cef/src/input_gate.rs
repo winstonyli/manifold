@@ -37,6 +37,11 @@ impl InputGate {
         self.open |= size == self.target;
     }
 
+    /// Whether input pushed now passes at the next `drain` (else it waits for a paint at `target`).
+    pub(crate) fn open(&self) -> bool {
+        self.open
+    }
+
     pub(crate) fn push(&mut self, event: InputEvent) {
         self.held.push_back(event);
     }
@@ -143,5 +148,15 @@ mod tests {
         assert!(g.drain().is_empty());
         g.painted(A);
         assert_eq!(texts(g.drain()), texts(vec![mv(1.0)]));
+    }
+
+    #[test]
+    fn open_says_whether_a_push_now_would_be_held() {
+        let mut g = gate();
+        assert!(!g.open(), "closed before the first paint");
+        g.painted(A);
+        assert!(g.open());
+        g.resized(B.0, B.1);
+        assert!(!g.open(), "closed again by a new size");
     }
 }
