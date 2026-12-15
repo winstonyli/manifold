@@ -32,13 +32,11 @@ impl App {
         }
     }
 
-    /// A frame came in from tab `id`'s engine at `now`; one after its page has loaded starts or extends its settling
-    /// (`FirstFrame`).
+    /// A frame came in from tab `id`'s engine at `now`; it starts or extends its settling (`FirstFrame`), from the
+    /// load's end if the page is still loading.
     pub(crate) fn note_tab_frame(&mut self, id: NodeId, now: std::time::Instant) {
         if let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-            if !tab.loading {
-                tab.tab.first_frame.note(now);
-            }
+            tab.tab.first_frame.note(now, tab.loading);
             tab.tab.framed();
         }
     }
@@ -161,6 +159,30 @@ mod tests {
         app.note_tab_frame(id, ms(t0, 5000));
         app.sync_tab_visibility(false, ms(t0, 5300));
         assert!(framed(&app, id), "quiet for FRAME_QUIET after its frame");
+    }
+
+    /// A page whose only frame came while it loaded (an iframe that reloads itself keeps CEF's whole-tab loading
+    /// flipping) settles `FRAME_QUIET` after the load ends, and the next reload doesn't start it over: the frame is
+    /// on screen already (run `2026-12-15-u1-framenav-loading-log-x10`).
+    #[test]
+    fn a_frame_that_came_while_loading_settles_after_the_load_ends() {
+        let mut app = App::default();
+        let (id, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        let t0 = Instant::now();
+        let set_loading = |app: &mut App, loading: bool, at: Instant| {
+            app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().loading = loading;
+            app.note_tab_loading(id, loading, at);
+        };
+        set_loading(&mut app, true, t0);
+        app.note_tab_frame(id, ms(t0, 500));
+        app.sync_tab_visibility(false, ms(t0, 1500));
+        assert!(!framed(&app, id), "still loading");
+        set_loading(&mut app, false, ms(t0, 2000));
+        set_loading(&mut app, true, ms(t0, 2100));
+        app.sync_tab_visibility(false, ms(t0, 2250));
+        assert!(!framed(&app, id), "250 ms after the load ended");
+        app.sync_tab_visibility(false, ms(t0, 2300));
+        assert!(framed(&app, id), "quiet for FRAME_QUIET since the load ended, though a reload began");
     }
 
     /// While minimized the host is hidden and paints nothing, so the cap waits for the restore.

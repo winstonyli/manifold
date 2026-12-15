@@ -14,6 +14,9 @@ const FRAME_CAP: std::time::Duration = std::time::Duration::from_secs(3);
 pub(crate) enum FirstFrame {
     #[default]
     Waiting,
+    /// A frame came while the page was loading. It is on screen, so the load's end starts the settling from then:
+    /// CEF reports a reloading iframe as the whole tab loading, and a page may send no frame after that.
+    Painted,
     /// The host said at `at` that the page stopped loading, and no frame has come since.
     Loaded {
         at: std::time::Instant,
@@ -26,10 +29,13 @@ pub(crate) enum FirstFrame {
 }
 
 impl FirstFrame {
-    /// A frame of the loaded page came in at `now`.
-    pub(crate) fn note(&mut self, now: std::time::Instant) {
+    /// A frame came in at `now`, while the page was `loading` or not.
+    pub(crate) fn note(&mut self, now: std::time::Instant, loading: bool) {
         *self = match *self {
-            FirstFrame::Waiting | FirstFrame::Loaded { .. } => FirstFrame::Settling { first: now, last: now },
+            FirstFrame::Waiting | FirstFrame::Painted | FirstFrame::Loaded { .. } if loading => FirstFrame::Painted,
+            FirstFrame::Waiting | FirstFrame::Painted | FirstFrame::Loaded { .. } => {
+                FirstFrame::Settling { first: now, last: now }
+            }
             FirstFrame::Settling { first, .. } => FirstFrame::Settling { first, last: now },
             FirstFrame::Framed => FirstFrame::Framed,
         };
@@ -39,7 +45,7 @@ impl FirstFrame {
     /// no frame. `paused` (the host is hidden, so its frames stopped for another reason) starts over.
     pub(crate) fn settle(&mut self, now: std::time::Instant, paused: bool) {
         match *self {
-            FirstFrame::Settling { .. } if paused => *self = FirstFrame::Waiting,
+            FirstFrame::Settling { .. } | FirstFrame::Painted if paused => *self = FirstFrame::Waiting,
             FirstFrame::Loaded { .. } if paused => *self = FirstFrame::Loaded { at: now },
             FirstFrame::Settling { first, last }
                 if now.saturating_duration_since(last) >= FRAME_QUIET
@@ -52,11 +58,12 @@ impl FirstFrame {
         }
     }
 
-    /// The host reported at `now` whether the page is loading: the end of a load starts the cap for a page that sends
-    /// no frame, and a new load before any frame stops it.
+    /// The host reported at `now` whether the page is loading: the end of a load starts the settling of a frame that
+    /// came during it, or else the cap for a page that sends no frame, and a new load before any frame stops the cap.
     pub(crate) fn loading(&mut self, loading: bool, now: std::time::Instant) {
         *self = match (*self, loading) {
             (FirstFrame::Waiting, false) => FirstFrame::Loaded { at: now },
+            (FirstFrame::Painted, false) => FirstFrame::Settling { first: now, last: now },
             (FirstFrame::Loaded { .. }, true) => FirstFrame::Waiting,
             (state, _) => state,
         };
