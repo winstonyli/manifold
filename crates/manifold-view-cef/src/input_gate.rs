@@ -1,9 +1,13 @@
 //! Holds input until the browser has painted at the size the host reports (spec 2026-11-11-page-cursor-design, "CEF
 //! input gate"). CEF drops input sent before the view's first frame at that size, so every input from the host's
 //! start and from each `Resize` of a new size waits here, and is replayed in order once a paint at that size
-//! arrives. A plain struct fed sizes and events: no browser needed to test it.
+//! arrives. CEF does not always paint after `was_resized()`: a static page got one stale frame of the old size and then
+//! none (PARKED "the click into a 2-deep cross-origin frame", 2026-12-14), which held every later input. So a closed
+//! gate also asks for the paint it waits for (`ask`, the host calling `invalidate`). A plain struct fed sizes, events
+//! and times: no browser needed to test it.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use manifold_view_protocol::InputEvent;
 
@@ -13,12 +17,17 @@ pub(crate) struct InputGate {
     /// A paint at `target` has arrived since `target` last changed.
     open: bool,
     held: VecDeque<InputEvent>,
+    /// When the gate last asked for a paint at `target`; `None` since `target` last changed.
+    asked: Option<Instant>,
 }
+
+/// How often a closed gate asks again for its paint.
+pub(crate) const PAINT_ASK_INTERVAL: Duration = Duration::from_millis(100);
 
 impl InputGate {
     /// Closed, at the size the browser starts with.
     pub(crate) fn new(width: u32, height: u32) -> Self {
-        Self { target: (width, height), open: false, held: VecDeque::new() }
+        Self { target: (width, height), open: false, held: VecDeque::new(), asked: None }
     }
 
     /// A `HostToView::Resize`. A zero dimension changes nothing, as `view_rect` ignores it (`render_handler.rs`); the
@@ -29,6 +38,27 @@ impl InputGate {
         }
         self.target = (width, height);
         self.open = false;
+        self.asked = None;
+    }
+
+    /// Whether to ask the browser for a paint now (`invalidate`): a closed gate holding input asks at once, then every
+    /// `PAINT_ASK_INTERVAL` until a paint at `target` opens it. One holding nothing (a hidden tab, which paints
+    /// nothing) asks nothing.
+    pub(crate) fn ask(&mut self, now: Instant) -> bool {
+        let due = self.asking() && self.asked.is_none_or(|at| now >= at + PAINT_ASK_INTERVAL);
+        if due {
+            self.asked = Some(now);
+        }
+        due
+    }
+
+    /// When the next `ask` comes due, for the loop's wake; `None` while nothing is asked for.
+    pub(crate) fn next_ask(&self) -> Option<Instant> {
+        self.asked.filter(|_| self.asking()).map(|at| at + PAINT_ASK_INTERVAL)
+    }
+
+    fn asking(&self) -> bool {
+        !self.open && !self.held.is_empty()
     }
 
     /// A paint at `size` arrived (since the last call). A paint at another size, such as a stale frame of the old size
@@ -59,6 +89,7 @@ impl InputGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     const A: (u32, u32) = (1024, 768);
     const B: (u32, u32) = (800, 600);
@@ -158,5 +189,42 @@ mod tests {
         assert_eq!(g.waiting_for(), None);
         g.resized(B.0, B.1);
         assert_eq!(g.waiting_for(), Some(B), "closed again by a new size");
+    }
+
+    #[test]
+    fn a_closed_gate_holding_input_asks_for_a_paint_at_once_then_every_interval() {
+        let (t, every) = (Instant::now(), PAINT_ASK_INTERVAL);
+        let mut g = gate();
+        g.push(mv(1.0));
+        assert!(g.ask(t), "the first look asks");
+        assert!(!g.ask(t + every / 2));
+        assert_eq!(g.next_ask(), Some(t + every));
+        assert!(g.ask(t + every), "and again once the interval has passed");
+    }
+
+    #[test]
+    fn an_open_gate_asks_for_nothing() {
+        let mut g = open_at_a();
+        g.push(mv(1.0));
+        assert!(!g.ask(Instant::now()));
+        assert_eq!(g.next_ask(), None);
+    }
+
+    /// A hidden tab paints nothing: a closed gate with no input to deliver must not wake the host for a paint.
+    #[test]
+    fn a_closed_gate_holding_nothing_asks_for_nothing() {
+        let mut g = gate();
+        assert!(!g.ask(Instant::now()));
+        assert_eq!(g.next_ask(), None);
+    }
+
+    #[test]
+    fn a_new_size_asks_again_at_once() {
+        let t = Instant::now();
+        let mut g = gate();
+        g.push(mv(1.0));
+        assert!(g.ask(t));
+        g.resized(B.0, B.1);
+        assert!(g.ask(t + Duration::from_millis(1)), "a new target is a new wait");
     }
 }

@@ -775,6 +775,12 @@ impl Browser {
                 eprintln!("input: a paint at {size:?} while the gate waits for {target:?}");
             }
         }
+        // A closed gate asks for the paint it waits for: CEF does not always send one after `was_resized()`.
+        if self.gate.ask(now) {
+            if let Some(host) = browser.host() {
+                host.invalidate(PaintElementType::VIEW);
+            }
+        }
         // The one send site for input: held until the browser has painted at the current size (`InputGate`).
         for event in self.gate.drain() {
             if matches!(event, InputEvent::MouseDown { .. } | InputEvent::KeyDown { .. }) {
@@ -790,8 +796,10 @@ impl Browser {
         self.reports(&browser, now);
         // A pull's own deadlines (its storage read, an empty store's give-up, the hard limit) are wakes of their own:
         // the loop must look again by then, or the answer waits for the audio poll.
+        // So are a closed input gate's next ask for a paint.
         let audio = self.last_audio_poll + AUDIO_PLAYING_POLL_INTERVAL;
-        Tick { next: self.pull_wake(now).map_or(audio, |at| at.min(audio)) }
+        let next = [self.pull_wake(now), self.gate.next_ask()].into_iter().flatten().fold(audio, Instant::min);
+        Tick { next }
     }
 
     /// The next instant the running pull changes state by time alone.
