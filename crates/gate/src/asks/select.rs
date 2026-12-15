@@ -70,14 +70,19 @@ fn list_under(s: &State, at: [f64; 4]) -> Result<(), String> {
 }
 
 impl Run<'_> {
-    /// The page's mousedown reported the select's place (`rect`); the list's first row sits under it.
-    fn under(&self, s: &State, site: &Site, offset: (f64, f64), what: &str) {
+    /// The page's mousedown reported the select's place (`rect`); the list's first row sits under it. Exports (as
+    /// `name`) until a row is drawn: the ask is app state at once, but the frame that draws the list lags, and a new
+    /// `Area` measures itself over a few frames (a CEF list once exported with no row drawn, run
+    /// `2026-12-15-u1-framenav-loading-log-x10`).
+    fn under(&self, inst: &mut Instance, name: &str, site: &Site, offset: (f64, f64), what: &str) -> io::Result<()> {
+        let s = inst.export_until(name, |s| s.controls().iter().any(|c| ITEMS.contains(&c.name.as_str())))?;
         let verdict = match logged(site, "rect").1[..] {
-            [x, y, w, h] => list_under(s, [offset.0 + x, CHROME_HEIGHT + offset.1 + y, w, h]),
+            [x, y, w, h] => list_under(&s, [offset.0 + x, CHROME_HEIGHT + offset.1 + y, w, h]),
             _ => Err("the page logged no rect".to_owned()),
         };
         let why = verdict.as_ref().err().map_or("", |e| e.as_str());
         check(&format!("asks {}: {what} opens under the element ({why})", self.view), verdict.is_ok());
+        Ok(())
     }
 
     /// Waits for the page's first geometry; the window point of its select.
@@ -113,7 +118,7 @@ impl Run<'_> {
             s.page_ask().is_some_and(|a| a["row"] == 1),
         );
         wait_logged(&site, "rect", 1)?;
-        self.under(&s, &site, (0.0, 0.0), "the list");
+        self.under(inst, "sel-open", &site, (0.0, 0.0), "the list")?;
         inst.send("ARROWDOWN")?;
         inst.send("ENTER")?;
         check(&format!("asks {v}: a pick sets the value and fires change"), wait_line(&site, "change b", 1, 10));
@@ -141,14 +146,14 @@ impl Run<'_> {
         inst.send("WAITIDLE")?;
         let n = logged(&site, "rect").0;
         click(inst, at)?;
-        let s = shown(inst, "sel-zoom", "select")?;
+        shown(inst, "sel-zoom", "select")?;
         wait_logged(&site, "rect", n + 1)?;
         let zoomed = logged(&site, "rect").1;
         check(
             &format!("asks {v}: a page zoom makes the select bigger ({zoomed:?} against {geom:?})"),
             zoomed.get(2) > geom.get(2),
         );
-        self.under(&s, &site, (0.0, 0.0), "the list at a page zoom");
+        self.under(inst, "sel-zoom", &site, (0.0, 0.0), "the list at a page zoom")?;
         inst.send("ESCAPE")?;
         cleared(inst, "sel-zoom-gone")?;
         inst.send("ZOOMRESET")?;
@@ -343,7 +348,13 @@ impl Run<'_> {
         );
         // Where the engine reports the element in its own frame, the list is checked against that.
         let listed = if expects("frame-offset", v) { offset } else { (0.0, 0.0) };
-        self.under(&s, inner, listed, &format!("the list over a select {depth} iframe(s) down"));
+        self.under(
+            inst,
+            &format!("{name}-open"),
+            inner,
+            listed,
+            &format!("the list over a select {depth} iframe(s) down"),
+        )?;
         inst.send("ARROWDOWN")?;
         inst.send("ENTER")?;
         check(&format!("asks {v} {name}: a pick reaches the iframe's select"), wait_line(inner, "change b", 1, 10));
