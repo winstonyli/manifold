@@ -229,8 +229,8 @@ impl Run<'_> {
         let inst = &mut inst;
         inst.settle()?;
         inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the page to load", || logged(&outer, "geom").0 > 0)?;
-        // A tab short of its first frame times this out (PARKED "`frame-nav`'s tab sometimes never gets its first
-        // frame"): the view host's lines say whether the engine painted.
+        // A tab short of its first frame times this out (devlog "A frame that came while the page loaded settles"):
+        // the view host's lines say whether the engine painted.
         if let Err(e) = inst.export_until("framenav-tabview", State::tab_view) {
             print_host_lines(&tmp)?;
             return Err(e);
