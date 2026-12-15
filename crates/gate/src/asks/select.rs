@@ -6,6 +6,7 @@
 //! stage's pages.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::check::check;
@@ -219,11 +220,16 @@ impl Run<'_> {
         let url = format!("{}?src={}", outer.url("/askframe"), inner.url("/frgo?1"));
         let profile = work.join(format!("appdata-asks-framenav-{v}"));
         seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
-        let mut inst = Instance::launch(exe, &profile, work, &format!("asks-framenav-{v}.log"))?;
+        let (mut inst, tmp) = launch_with_temp(exe, &profile, work, "framenav", v)?;
         let inst = &mut inst;
         inst.settle()?;
         inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the page to load", || logged(&outer, "geom").0 > 0)?;
-        inst.export_until("framenav-tabview", State::tab_view)?;
+        // A tab short of its first frame times this out (PARKED "`frame-nav`'s tab sometimes never gets its first
+        // frame"): the view host's lines say whether the engine painted.
+        if let Err(e) = inst.export_until("framenav-tabview", State::tab_view) {
+            print_host_lines(&tmp)?;
+            return Err(e);
+        }
         inst.send(&format!("RESIZE {W:.0} {H:.0}"))?;
         inst.send("WAITIDLE")?;
         let at = self.select_at(&outer)?;
@@ -271,17 +277,7 @@ impl Run<'_> {
         }
         let profile = work.join(format!("appdata-asks-{name}-{v}"));
         seed(exe, &profile, v, &[tab_node(Some(&url), v)])?;
-        // Its own TEMP, so a lost click can quote the view host's log (`%TEMP%\manifold-<tab>-<pid>.log`).
-        let tmp = work.join(format!("tmp-asks-{name}-{v}"));
-        std::fs::create_dir_all(&tmp)?;
-        let tmp_s = tmp.display().to_string();
-        let mut inst = Instance::launch_env(
-            exe,
-            &profile,
-            work,
-            &format!("asks-{name}-{v}.log"),
-            &[("TEMP", &tmp_s), ("TMP", &tmp_s)],
-        )?;
+        let (mut inst, tmp) = launch_with_temp(exe, &profile, work, name, v)?;
         let inst = &mut inst;
         inst.settle()?;
         inst.step(&["GRAPHDOWN", "GRAPHOPEN"], "the frame to load", || inner.hits("/select?frame") > 0)?;
@@ -327,13 +323,9 @@ impl Run<'_> {
                     site.lines().into_iter().filter(|l| l.starts_with("down ") || l.starts_with("size ")).collect();
                 println!("    embedder {i} saw {seen:?}");
             }
-            // The view host's side (a debug host logs each press it is given and each it hands its engine; WebView2
-            // logs none): a press that arrived but was never sent was held, one sent that no page saw the engine lost.
-            for entry in std::fs::read_dir(&tmp)?.flatten() {
-                let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-                let presses: Vec<&str> = text.lines().filter(|l| l.starts_with("input: ")).collect();
-                println!("    {} logged {presses:?}", entry.file_name().to_string_lossy());
-            }
+            // The view host's side: a press that arrived but was never sent was held, one sent that no page saw the
+            // engine lost.
+            print_host_lines(&tmp)?;
             let renderers = std::process::Command::new("powershell")
                 .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='manifold-view-cef.exe'\" | ? CommandLine -like '*--type=renderer*').Count"])
                 .output()
@@ -376,4 +368,26 @@ impl Run<'_> {
         quit(inst, &format!("asks {v} {name}"));
         Ok(())
     }
+}
+
+/// Launches with its own `TEMP`, so a failing case can quote the view host's log (`%TEMP%\manifold-<tab>-<pid>.log`).
+fn launch_with_temp(exe: &Path, profile: &Path, work: &Path, name: &str, v: &str) -> io::Result<(Instance, PathBuf)> {
+    let tmp = work.join(format!("tmp-asks-{name}-{v}"));
+    std::fs::create_dir_all(&tmp)?;
+    let tmp_s = tmp.display().to_string();
+    let log = format!("asks-{name}-{v}.log");
+    let inst = Instance::launch_env(exe, profile, work, &log, &[("TEMP", &tmp_s), ("TMP", &tmp_s)])?;
+    Ok((inst, tmp))
+}
+
+/// Prints the `input:` lines of each view host log in `tmp`: a debug CEF host logs each resize, each paint its closed
+/// input gate sees, and each press it is given and hands its engine (`manifold-view-cef/src/browser.rs`); WebView2
+/// logs none.
+fn print_host_lines(tmp: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(tmp)?.flatten() {
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("input: ")).collect();
+        println!("    {} logged {lines:?}", entry.file_name().to_string_lossy());
+    }
+    Ok(())
 }
