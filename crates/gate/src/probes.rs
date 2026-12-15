@@ -221,7 +221,9 @@ pub(crate) fn frame_go(query: &str) -> String {
 /// `__mfSelectAnswer` survived an assignment: the script's bindings must be out of the page's reach), and again as
 /// `rect` on a mousedown on the select, then `input` and `change` with the value. Not zoomed: the stage reads the
 /// geometry from the page, so a page zoom shows. `go` navigates the page itself to `/select?2` 1.5 s after the
-/// select is pressed; `frame` is the copy a cross-origin iframe shows (`select_outer`).
+/// select is pressed; `frame` is the copy a cross-origin iframe shows (`select_outer`). Every mousedown anywhere in
+/// the page beacons `down <x> <y> <target id or tag> <visibilityState> <hasFocus>`, to tell which frame a click
+/// reached.
 pub(crate) fn select_page(query: &str) -> String {
     let go = if query == "go" {
         "s.addEventListener('mousedown', () => setTimeout(() => { location.href = '/select?2'; }, 1500));"
@@ -243,14 +245,18 @@ pub(crate) fn select_page(query: &str) -> String {
              addEventListener('resize', () => m('geom', geom()));\
              s.addEventListener('mousedown', () => m('rect', geom()));\
              s.addEventListener('input', () => m('input', s.value));\
-             s.addEventListener('change', () => m('change', s.value));{go}</script>"
+             s.addEventListener('change', () => m('change', s.value));\
+             addEventListener('mousedown', e => m('down', e.clientX + ' ' + e.clientY + ' ' + (e.target.id || e.target.tagName)\
+             + ' ' + document.visibilityState + ' ' + document.hasFocus()), true);{go}</script>"
     )
 }
 
 /// The outer page of the `<select>` row in a cross-origin iframe: `src` (another origin's `/select?frame`) in an
 /// iframe whose content box starts at CSS (35, 45) (30 + 5 border, 40 + 5 border), 420 x 300. The page is the embedder
 /// a hostile site would be: it listens for every `message` and beacons `msg` for each and `leak` for one whose payload
-/// holds an option label of the select (`select_page`'s), which a framed select's list must never reach it as.
+/// holds an option label of the select (`select_page`'s), which a framed select's list must never reach it as. Like
+/// `select_page`, it beacons `down <x> <y> <tag> <visibilityState> <hasFocus>` for each mousedown in its own document,
+/// and `size <w> <h>` on each resize.
 pub(crate) fn select_outer(src: &str) -> String {
     format!(
         "<!doctype html><title>outer</title><body style=\"margin:0\"><iframe src=\"{}\"\
@@ -261,7 +267,10 @@ pub(crate) fn select_outer(src: &str) -> String {
              try {{ s = JSON.stringify(e.data); }} catch (x) {{ s = String(e.data); }}\
              const t = /alpha|bravo|charlie|echo|Group/.test(s) ? 'leak' : 'msg';\
              fetch('/m?t=' + t + '&c=' + encodeURIComponent(s));\
-             }});</script>",
+             }});\
+             addEventListener('mousedown', e => fetch('/m?t=down&c=' + encodeURIComponent(e.clientX + ' ' + e.clientY + ' '\
+             + e.target.tagName + ' ' + document.visibilityState + ' ' + document.hasFocus())), true);\
+             addEventListener('resize', () => fetch('/m?t=size&c=' + innerWidth + ' ' + innerHeight));</script>",
         src.replace('"', "")
     )
 }

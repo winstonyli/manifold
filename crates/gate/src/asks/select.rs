@@ -308,6 +308,15 @@ impl Run<'_> {
             let moved =
                 poll("a mousedown after a move", Duration::from_secs(5), || logged(inner, "rect").0 >= 1).is_ok();
             println!("    a click after a move {}", if moved { "landed" } else { "did not land either" });
+            // Which document each of the three clicks reached (each page beacons `down x y target visibility focus`
+            // for every mousedown): the outer page's body means the click missed the first iframe, the middle page's
+            // the second, none at all that the engine never gave the click to a page. The top page's `size` from the
+            // resize above tells a dropped click from a renderer that had stopped running script or sending beacons.
+            for (i, site) in embedders.iter().enumerate() {
+                let seen: Vec<String> =
+                    site.lines().into_iter().filter(|l| l.starts_with("down ") || l.starts_with("size ")).collect();
+                println!("    embedder {i} saw {seen:?}");
+            }
             let renderers = std::process::Command::new("powershell")
                 .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='manifold-view-cef.exe'\" | ? CommandLine -like '*--type=renderer*').Count"])
                 .output()
@@ -316,7 +325,8 @@ impl Run<'_> {
             println!("    CEF renderer processes running: {renderers}");
             inst.send(&format!("SCREENSHOT {}", work.join(format!("{name}-{v}-lost-click.png")).display()))?;
         }
-        check(&format!("asks {v} {name}: the click reached the select's mousedown"), landed);
+        let downs: Vec<String> = inner.lines().into_iter().filter(|l| l.starts_with("down ")).collect();
+        check(&format!("asks {v} {name}: the click reached the select's mousedown (the page saw {downs:?})"), landed);
         let s = shown(inst, &format!("{name}-open"), "select")?;
         check(
             &format!("asks {v} {name}: a select in a cross-origin iframe opens a list (got {:?})", s.page_ask()),
