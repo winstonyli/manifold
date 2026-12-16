@@ -165,7 +165,12 @@ pub(crate) fn page_list(
             }
         });
     });
-    if result.is_none() && clicked_outside_popup(ui, shown.rect, Some(anchor)) {
+    // The release of the press that opened the list lands on the element, so only a click elsewhere cancels; a new
+    // press on the element closes the list, as a browser's own does (the page doesn't get it: an ask holds its
+    // pointer). The opening press comes no later than the list's first frame.
+    let pressed_element = !just_opened
+        && ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| anchor.contains(p)));
+    if result.is_none() && (pressed_element || clicked_outside_popup(ui, shown.rect, Some(anchor))) {
         result = Some(None);
     }
     result

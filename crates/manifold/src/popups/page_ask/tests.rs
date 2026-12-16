@@ -215,9 +215,18 @@ fn a_release_on_the_element_keeps_the_list_open() {
         pressed,
         modifiers: egui::Modifiers::NONE,
     };
-    rig.frame(vec![egui::Event::PointerMoved(on_element)]);
-    rig.frame(vec![button(true)]);
+    // The list's first frame carries the opening press at the latest (it opens on the page's answer to that press).
+    assert_eq!(rig.frame(vec![egui::Event::PointerMoved(on_element), button(true)]), None, "the opening press");
     rig.open();
     assert_eq!(rig.frame(vec![button(false)]), None, "the release that follows the opening press");
     assert_eq!(rig.click(egui::pos2(700.0, 500.0)), Some(None), "a click elsewhere still cancels");
+}
+
+/// A new press on the element closes its open list, as a browser's own does; the page doesn't get it (an ask holds
+/// the page's pointer), so nothing reopens it.
+#[test]
+fn a_second_press_on_the_element_closes_the_list() {
+    let mut rig = Rig::new(anchor_at(100.0), plain(5), None);
+    rig.open();
+    assert_eq!(rig.click(rig.anchor.center()), Some(None));
 }
