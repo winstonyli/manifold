@@ -383,8 +383,8 @@ Decided 2026-11-18 (from d2):
   stays open. Settled 2026-11-18 (runs `asks-p1-webview2b`, `asks-p1-cef`): on both hosts Alt+Down, Alt+Up, F4
   (keydown phase) and a primary mousedown open the popup; the draft guard (`preventDefault` on `keydown` and
   `mousedown`, capture and bubble) keeps it closed for all four, and also suppresses `keypress`, so the wide guard adds
-  nothing. Enter and plain ArrowDown open nothing. Space opens it on CEF (via `keypress`) and not on WebView2 (the
-  host's Char becomes `Input.insertText`, no `keypress`). The page still gets `mouseup` and `click`. A value set through
+  nothing. Enter and plain ArrowDown open nothing. Space opens it on both (via `keypress`; WebView2's host sends a
+  Char as a CDP `char` key event since 2026-12-16, before which it was `Input.insertText`, no `keypress`). The page still gets `mouseup` and `click`. A value set through
   the `HTMLSelectElement.prototype` setter with bubbling `input` and `change` is seen by a React-style value tracker
   (`isTrusted` false); an own-property setter is not. Inferred, not tested: a prevented mousedown also stops the select
   taking focus.

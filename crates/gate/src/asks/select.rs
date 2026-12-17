@@ -166,8 +166,12 @@ impl Run<'_> {
         check(&format!("asks {v}: Space on the select opens the list"), wait_line(&site, "key space true", 1, 10));
         inst.send("ESCAPE")?;
         cleared(inst, "sel-space-gone")?;
+        // A typed c is a key and its character, as the app sends a real key press: the select's type-ahead picks
+        // charlie. The Space follows at once: it must land inside the script's type-ahead window (`TYPE_MS`).
         inst.send("KEYPAGE c")?;
+        inst.send("TYPE c")?;
         inst.send("KEYPAGE Space")?;
+        check(&format!("asks {v}: a typed c picks charlie"), wait_line(&site, "change c", 1, 10));
         check(
             &format!("asks {v}: a Space after a typed c is left to the page"),
             wait_line(&site, "key space false", 1, 10),

@@ -13,9 +13,10 @@
 //! `KeyboardEvent`) it triggers default actions: Enter submits a form, Backspace deletes a character, arrow keys
 //! move a text cursor. They cover the physical-key side, as `manifold_view_protocol::InputEvent`'s doc describes.
 //!
-//! **Text:** `Char` uses CDP `Input.insertText`, not a script. It types into whichever frame has focus (a script
-//! runs in the top document only) and shares the key events' channel, so a character and a following Backspace
-//! arrive in order.
+//! **Text:** `Char` is a CDP `Input.dispatchKeyEvent` of type `char`, not a script, as a real `WM_CHAR` becomes a
+//! Chromium char event: the page sees its `keypress` (`Input.insertText` sent none, so a select had no type-ahead).
+//! It types into whichever frame has focus (a script runs in the top document only) and shares the key events'
+//! channel, so a character and a following Backspace arrive in order.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -300,12 +301,16 @@ pub fn send_input(
         // triggers a key's default action.
         InputEvent::KeyDown { key, modifiers } => dispatch_key_event(webview, "keyDown", key, modifiers),
         InputEvent::KeyUp { key, modifiers } => dispatch_key_event(webview, "keyUp", key, modifiers),
-        // CDP `Input.insertText` types into the focused frame (an iframe's
-        // field too, which `execCommand` in the top document never reached)
-        // and shares the key events' channel, so the order is kept.
+        // A CDP `char` key event, as a real WM_CHAR becomes: the page sees a `keypress`, which a select's type-ahead
+        // and a page's own listeners need, and `insertText` never sent. It goes to the focused frame (an iframe's
+        // field too) on the key events' channel, so the order is kept.
         InputEvent::Char { codepoint } => {
             if let Some(c) = char::from_u32(codepoint) {
-                call_cdp(webview, "Input.insertText", serde_json::json!({ "text": c.to_string() }));
+                call_cdp(
+                    webview,
+                    "Input.dispatchKeyEvent",
+                    serde_json::json!({ "type": "char", "text": c.to_string() }),
+                );
             }
         }
     }
