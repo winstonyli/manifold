@@ -64,8 +64,8 @@ const PROFILE_RETRY_PAUSE: Duration = Duration::from_millis(100);
 const DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Logs each WebView2 process failure (a renderer that hangs or exits, a GPU process lost) to this tab's log. The app
-/// sees none of them otherwise: a hung renderer leaves the host reading its pipe, so the tab never reads as
-/// unresponsive (gate `cursor`, 2026-11-14).
+/// sees none of them otherwise (only an exit that takes the page ends its asks, `ask::register`): a hung renderer
+/// leaves the host reading its pipe, so the tab never reads as unresponsive (gate `cursor`, 2026-11-14).
 fn log_process_failures(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
     let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(|_sender, args| {
         let mut kind = Default::default();

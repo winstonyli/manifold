@@ -2,8 +2,9 @@
 //! docs/superpowers/specs/2026-11-15-page-asks-design.md, "Hosts"). The default dialogs are off
 //! (`SetAreDefaultScriptDialogsEnabled(false)`, `main.rs`), so `ScriptDialogOpening` fires instead; it takes a deferral
 //! and keeps it with the event's args in the shared `AskTable` until the app answers (`answer`) or a navigation ends it
-//! (`withdraw_all`, from the app's own navigation commands and from `NavigationStarting` for the page's own). The
-//! callback only fills the table; the loop sends what the table queued (`main.rs` drains `outbox`).
+//! (`withdraw_all`, from the app's own navigation commands, from `NavigationStarting` for the page's own and from a
+//! `ProcessFailed` exit that takes the page). The callback only fills the table; the loop sends what the table queued
+//! (`main.rs` drains `outbox`).
 //!
 //! A single-choice `<select>` is the page script's (`SELECT_SCRIPT`, installed in every frame): it stops the engine's
 //! popup and each frame posts its own options straight to the host, so the embedding page never sees them (spec Risks
@@ -24,16 +25,18 @@ use manifold_view_protocol::{
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7,
     ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14,
-    ICoreWebView2_4, COREWEBVIEW2_SCRIPT_DIALOG_KIND, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT,
-    COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD, COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM,
-    COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
+    ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
+    COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
 };
 use webview2_com::{
     take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler,
     FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler, FrameDestroyedEventHandler,
     FrameNavigationStartingEventHandler, FrameWebMessageReceivedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, ScriptDialogOpeningEventHandler, ServerCertificateErrorDetectedEventHandler,
-    WebMessageReceivedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler, ScriptDialogOpeningEventHandler,
+    ServerCertificateErrorDetectedEventHandler, WebMessageReceivedEventHandler,
 };
 use windows::core::{Interface, HSTRING, PWSTR};
 use windows::Win32::Foundation::E_FAIL;
@@ -92,10 +95,10 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
     Ask::Dialog { message, kind, origin }
 }
 
-/// Registers the dialog handler, the select and passkey scripts and their messages, the page-navigation withdrawal and
-/// the certificate-error cancel on `webview`. Before the first navigation: the scripts are installed for the documents
-/// created from then on. An install that fails is an `Err` (the host ends), since a page left without the passkey
-/// wrapper could reach the engine's own WebAuthn.
+/// Registers the dialog handler, the select and passkey scripts and their messages, the page-navigation and crash
+/// withdrawals and the certificate-error cancel on `webview`. Before the first navigation: the scripts are installed
+/// for the documents created from then on. An install that fails is an `Err` (the host ends), since a page left without
+/// the passkey wrapper could reach the engine's own WebAuthn.
 pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
     let asks: Asks = Rc::default();
     let table = asks.clone();
@@ -129,6 +132,19 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
     }));
     unsafe {
         let _ = webview.add_NavigationStarting(&handler, &mut token);
+    }
+    // A process exit that takes the page ends the asks too: no navigation follows a crash, so a list or dialog would
+    // stay up over a dead page. A frame's renderer ends them all, since a dialog does not say which frame raised it.
+    let (table, failed_webview) = (asks.clone(), webview.clone());
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        if args.is_some_and(|a| unsafe { a.ProcessFailedKind(&mut kind) }.is_ok()) && takes_the_page(kind) {
+            withdraw_all(&failed_webview, &table);
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.add_ProcessFailed(&handler, &mut token);
     }
     // Every certificate error is cancelled, so no page is reached past one and nothing is remembered: no passkey ask
     // comes from a document reached past an error (Global Constraints, "Certificate errors").
@@ -339,6 +355,18 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
     }
 }
 
+/// Whether a WebView2 process failure of `kind` takes the page's document with it: the browser, or a renderer of the
+/// page or one of its frames, exited. A hung renderer may recover, and a GPU or utility process lost leaves the page
+/// running, so their asks stand.
+fn takes_the_page(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
+    [
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+    ]
+    .contains(&kind)
+}
+
 /// Ends every open ask with its default and queues `AskWithdrawn` for each. The table's borrow ends before the engine
 /// is called, since completing a dialog can fire events that come back here.
 pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
@@ -394,7 +422,30 @@ fn new_secret() -> Result<String, webview2_com::Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::secret_hex;
+    use super::{secret_hex, takes_the_page};
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+
+    #[test]
+    fn only_a_process_exit_that_takes_the_page_ends_its_asks() {
+        for kind in [
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        ] {
+            assert!(takes_the_page(kind), "{kind:?}");
+        }
+        for kind in [
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_SANDBOX_HELPER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_PPAPI_PLUGIN_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_PPAPI_BROKER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED,
+        ] {
+            assert!(!takes_the_page(kind), "{kind:?}");
+        }
+    }
 
     #[test]
     fn a_secret_is_never_empty_or_zero() {
