@@ -79,8 +79,6 @@ impl Shots {
             self.open_tab(&tab)?;
             let (url, real) = (server.url("/real.zip"), at("real.zip"));
             send!(self, format!("ADDRESSBAR {url}"), "WAITIDLE", "ENTER", "WAITIDLE")?;
-            // Framed as before (S16): the tab six seconds after the download started.
-            self.shot("download-real-tab")?;
             let saved = |s: &State| matches!(s.downloads_from(&url)[..], [d] if d["completed"] == true && d["path"] == real.as_str());
             let state = self.inst.export_until("download-real", saved)?;
             if !saved(&state) {
@@ -89,6 +87,10 @@ impl Shots {
                     state.downloads_from(&url)
                 )));
             }
+            // The tab once the download is saved: its Saved toast is up by then, so the shot's clear drops it. Shot
+            // before that, the toast came or not depending on whether the download beat the capture (shots-aa
+            // 2026-12-16).
+            self.shot("download-real-tab")?;
             let bytes = fs::read(folder.join("real.zip")).unwrap_or_default();
             if bytes != b"data" {
                 return Err(io::Error::other(format!("{real} holds {} bytes, not the server's 4", bytes.len())));
