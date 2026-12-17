@@ -184,8 +184,9 @@ impl Run<'_> {
         check(&format!("asks {v}: a reload withdraws the list (ask {})", kind_of(&s)), kind_of(&s) == "none");
         check(&format!("asks {v}: and the page loads again"), wait_logged(&site, "load", loads + 1).is_ok());
         // At each load the page posts an open through its own `chrome.webview` (WebView2). Only the script's posts
-        // carry the host's secret, so it shows no list. The first load's forge is not checked: without the secret it
-        // still showed nothing there, while this one showed (run `2026-12-16-a4-red-asks-wv2b`).
+        // carry the host's secret, so it shows no list. The first load's forge is not checked: it comes while the app
+        // is still in Graph view, so `sweep_page_asks` cancels it whatever the host does (run
+        // `2026-12-16-b2b3-probe`).
         wait_logged(&site, "forge", 2)?;
         inst.send("WAITIDLE")?;
         inst.barrier()?;
