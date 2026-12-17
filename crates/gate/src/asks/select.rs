@@ -100,12 +100,12 @@ impl Run<'_> {
         let at = self.select_at(&site)?;
         let geom = logged(&site, "geom").1;
         // The script's bindings are out of the page's reach: CEF deletes its native post global (WebView2's
-        // `chrome.webview` is the page's own, so the app confines the lists instead), and the answer hook holds.
+        // `chrome.webview` is the page's own, so the host drops a line without its secret: `sel-forged` below), and
+        // the answer hook holds.
         check(&format!("asks {v}: the page sees no __manifoldPost"), wait_line(&site, "post undefined", 1, 10));
         if expects("page-script", v) {
             check(&format!("asks {v}: and cannot replace __mfSelectAnswer"), wait_line(&site, "answer kept", 1, 10));
         }
-
         click(inst, at)?;
         let s = shown(inst, "sel-open", "select")?;
         check(
@@ -159,6 +159,22 @@ impl Run<'_> {
         inst.send("ZOOMRESET")?;
         inst.send("WAITIDLE")?;
 
+        // Space on the focused select opens the list, but one right after a typed character is part of the type-ahead
+        // search ("united s") and stays the page's.
+        inst.send("KEYPAGE Space")?;
+        shown(inst, "sel-space", "select")?;
+        check(&format!("asks {v}: Space on the select opens the list"), wait_line(&site, "key space true", 1, 10));
+        inst.send("ESCAPE")?;
+        cleared(inst, "sel-space-gone")?;
+        inst.send("KEYPAGE c")?;
+        inst.send("KEYPAGE Space")?;
+        check(
+            &format!("asks {v}: a Space after a typed c is left to the page"),
+            wait_line(&site, "key space false", 1, 10),
+        );
+        let s = inst.export_state("sel-typed")?;
+        check(&format!("asks {v}: and opens no list (ask {})", kind_of(&s)), kind_of(&s) == "none");
+
         // The app reloads the page while the list is open.
         click(inst, at)?;
         shown(inst, "sel-reload", "select")?;
@@ -167,6 +183,14 @@ impl Run<'_> {
         let s = cleared(inst, "sel-reload-gone")?;
         check(&format!("asks {v}: a reload withdraws the list (ask {})", kind_of(&s)), kind_of(&s) == "none");
         check(&format!("asks {v}: and the page loads again"), wait_logged(&site, "load", loads + 1).is_ok());
+        // At each load the page posts an open through its own `chrome.webview` (WebView2). Only the script's posts
+        // carry the host's secret, so it shows no list. The first load's forge is not checked: without the secret it
+        // still showed nothing there, while this one showed (run `2026-12-16-a4-red-asks-wv2b`).
+        wait_logged(&site, "forge", 2)?;
+        inst.send("WAITIDLE")?;
+        inst.barrier()?;
+        let s = inst.export_state("sel-forged")?;
+        check(&format!("asks {v}: a page's forged open shows no list (ask {})", kind_of(&s)), kind_of(&s) == "none");
 
         // The page navigates itself while the list is open.
         let seen = logged(&site, "geom").0;

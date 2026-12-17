@@ -1,5 +1,5 @@
 function(post) {
-  var KEY = '__mfSelect1', MAX_ITEMS = 10000, LABEL_MAX = 1000, WHERE_MS = 200;
+  var KEY = '__mfSelect1', MAX_ITEMS = 10000, LABEL_MAX = 1000, WHERE_MS = 200, TYPE_MS = 1000;
   // Everything below is taken at install, before the page's own script: the host's `post` (the host binds it), and the
   // built-ins this script calls, so a later page script that replaces them changes nothing here.
   var uncurry = Function.prototype.bind.bind(Function.prototype.call);
@@ -150,8 +150,8 @@ function(post) {
     return el;
   };
 
-  // Stops the engine's own popup and opens ours. Only a real input counts (`isTrusted`), but on WebView2 a page
-  // can still post its own open (spec "Forged opens"); the app confines every list to its tab's pane.
+  // Stops the engine's own popup and opens ours. Only a real input counts (`isTrusted`); a page's own post of an open
+  // has no channel on CEF and lacks the host's secret on WebView2 (spec "Forged opens").
   var opening = function(e) {
     var el = e.isTrusted && target(e);
     if (!el) return;
@@ -159,11 +159,25 @@ function(post) {
     if (e.type !== 'keypress' || !own || own.el !== el) openOwn(el);
   };
 
+  // Type-ahead: a Space within TYPE_MS of a typed character on the same select is part of the search, as Chromium
+  // reads it ("united s"), so it stays the engine's and opens nothing.
+  var typed = null, typedAt = 0;
+  var searching = function(e) { return typed !== null && typed === target(e) && e.timeStamp - typedAt < TYPE_MS; };
+
   listen.call(win, 'mousedown', function(e) { if (e.button === 0) opening(e); }, true);
   listen.call(win, 'keydown', function(e) {
-    if (((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.altKey) || e.key === 'F4' || e.key === ' ') opening(e);
+    var k = e.key;
+    if (k === ' ' && e.isTrusted && searching(e)) {
+      typedAt = e.timeStamp;
+      return;
+    }
+    if (e.isTrusted && typeof k === 'string' && k.length === 1 && k !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      typed = target(e);
+      typedAt = e.timeStamp;
+    }
+    if (((k === 'ArrowDown' || k === 'ArrowUp') && e.altKey) || k === 'F4' || k === ' ') opening(e);
   }, true);
-  listen.call(win, 'keypress', function(e) { if (e.key === ' ') opening(e); }, true);
+  listen.call(win, 'keypress', function(e) { if (e.key === ' ' && !searching(e)) opening(e); }, true);
   listen.call(win, 'pagehide', closeOwn, true);
 
   // Applies a pick to this frame's own select: the prototype's setter (a framework's value tracker sees a change),

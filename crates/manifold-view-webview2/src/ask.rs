@@ -156,11 +156,12 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
         Ok(())
     }));
     unsafe { webview14.add_ServerCertificateErrorDetected(&handler, &mut token) }?;
-    // The posts from the top frame; a child frame's arrive through `watch_frame` (select lines only). A line the
-    // passkey wrapper posted carries the webview's secret, which only a script bound at install knows.
+    // The posts from the top frame; a child frame's arrive through `watch_frame` (select lines only). A line the select
+    // script or the passkey wrapper posted leads with the webview's secret, which only a script bound at install knows:
+    // the page's own `chrome.webview` post cannot forge one.
     let secret = new_secret()?;
-    let lead = format!("{secret} ");
-    let (table, post_webview) = (asks.clone(), webview.clone());
+    let lead: Rc<str> = format!("{secret} ").into();
+    let (table, post_webview, top_lead) = (asks.clone(), webview.clone(), lead.clone());
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let mut text = PWSTR::null();
@@ -168,7 +169,7 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
             return Ok(());
         }
         let text = take_pwstr(text);
-        match text.strip_prefix(&lead) {
+        match text.strip_prefix(&*top_lead) {
             Some(line) if line.starts_with("passkey") => {
                 let (mut document, mut top) = (PWSTR::null(), PWSTR::null());
                 let read = unsafe { args.Source(&mut document).and(post_webview.Source(&mut top)) };
@@ -180,9 +181,9 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
                     run_script(&post_webview, &script);
                 }
             }
-            // A page posting a passkey line directly, without the secret: dropped.
-            _ if text.starts_with("passkey") => {}
-            _ => select_posted(&table, None, &text),
+            Some(line) => select_posted(&table, None, line),
+            // A page posting directly, without the secret: dropped.
+            None => {}
         }
         Ok(())
     }));
@@ -190,10 +191,11 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
         let _ = webview.add_WebMessageReceived(&handler, &mut token);
         // Hard-failed like the drag guard: without the script a `<select>` opens the engine's own popup, a second,
         // unmanaged window (at the host's parked off-screen position, or over the app while lifted). The host's post
-        // is bound here, at install: the page's later script cannot swap it.
+        // is bound here, at install, with the secret its lines lead with: the page's later script cannot swap the post
+        // or read the secret.
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let script = format!(
-            "({SELECT_SCRIPT})(((w, p, a) => m => a(p, w, [m]))(chrome.webview, chrome.webview.postMessage, Reflect.apply))"
+            "({SELECT_SCRIPT})(((w, p, a, s) => m => a(p, w, [s + m]))(chrome.webview, chrome.webview.postMessage, Reflect.apply, \"{lead}\"))"
         );
         webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &added).expect("install the select script");
     }
@@ -216,7 +218,7 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
     if let Ok(webview4) = webview.cast::<ICoreWebView2_4>() {
         let handler = FrameCreatedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(Ok(frame)) = args.map(|a| unsafe { a.Frame() }) {
-                watch_frame(&table, &ids, frame);
+                watch_frame(&table, &ids, &lead, frame);
             }
             Ok(())
         }));
@@ -262,15 +264,15 @@ fn select_posted(asks: &Asks, frame: Option<FrameRef>, text: &str) {
 
 /// Registers `frame`'s select posts, its end (its own navigation or destruction withdraws its lists), and its own child
 /// frames. A frame the runtime cannot give `ICoreWebView2Frame2` (an old runtime) is skipped: its select shows nothing.
-fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, frame: ICoreWebView2Frame) {
+fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, lead: &Rc<str>, frame: ICoreWebView2Frame) {
     let id = ids.get();
     ids.set(id + 1);
     let mut token = Default::default();
     if let Ok(frame7) = frame.cast::<ICoreWebView2Frame7>() {
-        let (table, ids) = (asks.clone(), ids.clone());
+        let (table, ids, lead) = (asks.clone(), ids.clone(), lead.clone());
         let handler = FrameChildFrameCreatedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(Ok(child)) = args.map(|a| unsafe { a.Frame() }) {
-                watch_frame(&table, &ids, child);
+                watch_frame(&table, &ids, &lead, child);
             }
             Ok(())
         }));
@@ -295,14 +297,17 @@ fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, frame: ICoreWebView2Frame) {
         navigating();
         Ok(())
     }));
-    let table = asks.clone();
+    let (table, lead) = (asks.clone(), lead.clone());
     let on_post = FrameWebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
         let (Some(frame), Some(args)) = (sender.and_then(|f| f.cast::<ICoreWebView2Frame2>().ok()), args) else {
             return Ok(());
         };
         let mut text = PWSTR::null();
         if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
-            select_posted(&table, Some(FrameRef { id, frame }), &take_pwstr(text));
+            // Only the select script's lines, which lead with the secret; a frame's own post is dropped.
+            if let Some(line) = take_pwstr(text).strip_prefix(&*lead) {
+                select_posted(&table, Some(FrameRef { id, frame }), line);
+            }
         }
         Ok(())
     }));

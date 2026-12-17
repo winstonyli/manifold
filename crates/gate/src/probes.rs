@@ -219,7 +219,9 @@ pub(crate) fn frame_go(query: &str) -> String {
 /// select's `getBoundingClientRect()` times `devicePixelRatio`: its place in physical pixels in this page's
 /// viewport) at load and on `resize` (and `post <typeof __manifoldPost>` and `answer kept|replaced`, whether
 /// `__mfSelectAnswer` survived an assignment: the script's bindings must be out of the page's reach), and again as
-/// `rect` on a mousedown on the select, then `input` and `change` with the value. Not zoomed: the stage reads the
+/// `rect` on a mousedown on the select, then `input` and `change` with the value, and `key <key> <defaultPrevented>`
+/// for each keydown on it (Space as `space`). At load it forges an open of a list `forged` through the page's own
+/// `chrome.webview` post where it has one (WebView2) and beacons `forge posted|none`. Not zoomed: the stage reads the
 /// geometry from the page, so a page zoom shows. `go` navigates the page itself to `/select?2` 1.5 s after the
 /// select is pressed; `frame` is the copy a cross-origin iframe shows (`select_outer`). Every mousedown anywhere in
 /// the page beacons `down <x> <y> <target id or tag> <visibilityState> <hasFocus>`, to tell which frame a click
@@ -242,10 +244,13 @@ pub(crate) fn select_page(query: &str) -> String {
              m('load', '{query}'); m('dpr', devicePixelRatio); m('geom', geom()); m('post', typeof __manifoldPost);\
              const f = window.__mfSelectAnswer; try {{ window.__mfSelectAnswer = () => 1; }} catch (x) {{}}\
              m('answer', window.__mfSelectAnswer === f ? 'kept' : 'replaced');\
+             const w = window.chrome && chrome.webview;\
+             if (w) w.postMessage('open 1 0 0 10 10 -1\\noforged'); m('forge', w ? 'posted' : 'none');\
              addEventListener('resize', () => m('geom', geom()));\
              s.addEventListener('mousedown', () => m('rect', geom()));\
              s.addEventListener('input', () => m('input', s.value));\
              s.addEventListener('change', () => m('change', s.value));\
+             s.addEventListener('keydown', e => m('key', (e.key === ' ' ? 'space' : e.key) + ' ' + e.defaultPrevented));\
              addEventListener('mousedown', e => m('down', e.clientX + ' ' + e.clientY + ' ' + (e.target.id || e.target.tagName)\
              + ' ' + document.visibilityState + ' ' + document.hasFocus()), true);{go}</script>"
     )

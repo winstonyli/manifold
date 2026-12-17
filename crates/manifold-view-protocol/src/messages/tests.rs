@@ -869,6 +869,7 @@ o",
             "contentWindow",
             "'where'",
             "WHERE_MS",
+            "TYPE_MS",
             "postMessage",
         ] {
             assert!(s.contains(needle), "the select script lacks {needle}");
