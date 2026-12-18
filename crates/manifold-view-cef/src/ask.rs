@@ -72,7 +72,10 @@ pub struct SignInSender {
 
 /// The loop's side of the channel, shared by the request handler (`on_before_browse`) and the browser (`tick`,
 /// `close`). `None` once the browser closed: a later challenge finds no receiver and is cancelled.
-pub type SignIns = Rc<RefCell<Option<Receiver<SignIn>>>>;
+pub type SignIns = Channel<SignIn>;
+
+/// A receiver the loop shares with a handler, `None` once closed.
+type Channel<T> = Rc<RefCell<Option<Receiver<T>>>>;
 
 pub fn signin_channel(wake: Arc<WakeEvent>) -> (SignInSender, SignIns) {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -97,19 +100,45 @@ impl SignInSender {
 
 /// Raises each challenge that crossed since the last turn as an ask (`tick`).
 pub fn raise_signins(asks: &Asks, signins: &SignIns) {
-    let arrived: Vec<SignIn> = signins.borrow().as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
-    for (callback, ask) in arrived {
+    for (callback, ask) in queued(signins) {
         asks.borrow_mut().ask(CefAsk::SignIn(callback), ask);
     }
 }
 
-/// Cancels each challenge still in the channel: a main-frame navigation, or the browser closing (which then drops the
-/// receiver).
+/// What crossed a channel since it was last read; an empty list once it is closed.
+fn queued<T>(channel: &Channel<T>) -> Vec<T> {
+    channel.borrow().as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default()
+}
+
+/// Closes a channel and returns what was still in it. The receiver is taken out first, so a send that lands after this
+/// fails (and its sender cancels the challenge) instead of being lost in a channel nobody reads. Harmless twice.
+fn close_channel<T>(channel: &Channel<T>) -> Vec<T> {
+    let rx = channel.borrow_mut().take();
+    rx.map(|rx| rx.try_iter().collect()).unwrap_or_default()
+}
+
+/// Cancels each challenge still in the channel.
 pub fn drain_signins(signins: &SignIns) {
-    let queued: Vec<SignIn> = signins.borrow().as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
-    for (callback, _) in queued {
+    for (callback, _) in queued(signins) {
         callback.cancel();
     }
+}
+
+/// A main-frame navigation starts, the app's or the page's own, or the renderer died: every held ask ends with its
+/// default and every challenge still crossing is cancelled. (`on_before_browse` only drains: the ask table is ended by
+/// the load start, after a `beforeunload` ask the navigation raised.)
+pub fn page_navigates(asks: &Asks, signins: &SignIns) {
+    drain_signins(signins);
+    withdraw_all(asks);
+}
+
+/// The browser is gone, by the app's `Shutdown` or by CEF itself (`window.close()`): as `page_navigates`, and the
+/// channel is closed. Harmless twice.
+pub fn page_closed(asks: &Asks, signins: &SignIns) {
+    for (callback, _) in close_channel(signins) {
+        callback.cancel();
+    }
+    withdraw_all(asks);
 }
 
 /// Ends a file chooser: paths continue it, anything else cancels it.
@@ -345,5 +374,33 @@ mod tests {
         assert_eq!(callback_args(&Answer::Ok), (1, None));
         assert_eq!(callback_args(&Answer::Text("t".into())), (1, Some("t".into())));
         assert_eq!(callback_args(&Answer::Cancel), (0, None));
+    }
+
+    fn channel<T>() -> (Sender<T>, Channel<T>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (tx, Rc::new(RefCell::new(Some(rx))))
+    }
+
+    #[test]
+    fn queued_takes_what_crossed_and_keeps_the_channel() {
+        let (tx, rx) = channel();
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        assert_eq!(queued(&rx), vec![1, 2]);
+        assert!(queued(&rx).is_empty());
+        tx.send(3).unwrap();
+        assert_eq!(queued(&rx), vec![3]);
+    }
+
+    #[test]
+    fn closing_takes_the_receiver_first_so_a_later_send_fails() {
+        let (tx, rx) = channel();
+        tx.send(1).unwrap();
+        assert_eq!(close_channel(&rx), vec![1]);
+        assert!(rx.borrow().is_none());
+        // The sender's own error hands the item back to be cancelled (`SignInSender::offer`).
+        assert_eq!(tx.send(2).unwrap_err().0, 2);
+        // Closing twice is harmless.
+        assert!(close_channel(&rx).is_empty());
     }
 }

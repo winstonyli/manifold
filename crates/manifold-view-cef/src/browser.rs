@@ -413,7 +413,12 @@ impl Browser {
     /// answer. The loop drops it, which closes its connection; a never-made browser stays until its last pull has
     /// answered (the reaper's final request, D8).
     pub(crate) fn closed(&self) -> bool {
-        finished(self.gone, self.pull.is_some(), *self.h.closed.borrow())
+        let closed_by_cef = *self.h.closed.borrow();
+        if closed_by_cef {
+            // CEF closed it itself (`window.close()`), so `close` never ran: end what the page still held.
+            ask::page_closed(&self.h.asks, &self.h.signins);
+        }
+        finished(self.gone, self.pull.is_some(), closed_by_cef)
     }
 
     /// Reads what the tab sent since the last turn, through the seed wait.
@@ -570,12 +575,9 @@ impl Browser {
 
     /// The tab's `Shutdown`, real or the reader's synthetic one: closes this browser only.
     fn close(&mut self, browser: &cef::Browser) {
-        // Each held ask gets its default (a dialog's callback is answered), then the table is dropped with the client.
-        ask::withdraw_all(&self.h.asks);
-        // A challenge still in the channel is cancelled, and the receiver dropped: a later one is cancelled by its
-        // sender.
-        ask::drain_signins(&self.h.signins);
-        *self.h.signins.borrow_mut() = None;
+        // Each held ask gets its default (a dialog's callback is answered), each queued challenge is cancelled, and
+        // the channel is closed: a later challenge is cancelled by its sender.
+        ask::page_closed(&self.h.asks, &self.h.signins);
         // Must call `close_browser` and wait for `LifeSpanHandler::on_before_close` before `cef::shutdown()` -- CEF's
         // own documented contract. Calling `cef::shutdown()` immediately, with the browser/renderer still alive, risks
         // a crash or hang inside libcef itself. `force_close: true` since there's nothing here (no unsaved-changes
@@ -595,7 +597,7 @@ impl Browser {
                 self.held_navigate = Some(url);
             }
             HostToView::Navigate { url, .. } => {
-                ask::withdraw_all(&self.h.asks);
+                ask::page_navigates(&self.h.asks, &self.h.signins);
                 self.h.nav_state.borrow_mut().label.host_started = Some((false, Instant::now()));
                 if let Some(frame) = browser.main_frame() {
                     frame.load_url(Some(&url.as_str().into()));
@@ -603,20 +605,20 @@ impl Browser {
             }
             HostToView::GoBack => {
                 if browser.can_go_back() != 0 {
-                    ask::withdraw_all(&self.h.asks);
+                    ask::page_navigates(&self.h.asks, &self.h.signins);
                     self.h.nav_state.borrow_mut().label.host_started = Some((true, Instant::now()));
                     browser.go_back();
                 }
             }
             HostToView::GoForward => {
                 if browser.can_go_forward() != 0 {
-                    ask::withdraw_all(&self.h.asks);
+                    ask::page_navigates(&self.h.asks, &self.h.signins);
                     self.h.nav_state.borrow_mut().label.host_started = Some((true, Instant::now()));
                     browser.go_forward();
                 }
             }
             HostToView::Reload => {
-                ask::withdraw_all(&self.h.asks);
+                ask::page_navigates(&self.h.asks, &self.h.signins);
                 browser.reload();
             }
             HostToView::Resize { width: w, height: h, .. } => {

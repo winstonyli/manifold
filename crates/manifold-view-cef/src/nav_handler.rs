@@ -6,7 +6,8 @@ use manifold_view_protocol::nav_state::SharedNavState;
 use manifold_view_protocol::{Ask, PageCursor};
 
 use crate::ask::{
-    drain_signins, frame_id, withdraw_all, withdraw_frame, withdraw_passkeys, Asks, SignInSender, SignIns,
+    drain_signins, frame_id, page_navigates, withdraw_all, withdraw_frame, withdraw_passkeys, Asks, SignInSender,
+    SignIns,
 };
 
 /// The last `HostToView::SetMuted` value requested for this tab -- CEF's
@@ -391,8 +392,7 @@ wrap_request_handler! {
             _error_code: ::std::os::raw::c_int,
             _error_string: Option<&CefString>,
         ) {
-            drain_signins(&self.handler.signins);
-            withdraw_all(&self.handler.asks);
+            page_navigates(&self.handler.asks, &self.handler.signins);
         }
     }
 }
