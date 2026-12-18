@@ -210,7 +210,7 @@ Servo and WebKit asks are parked (below).
 
 - `jar` stage rewritten: two WebView2 tabs of one jar share a login (today's stage asserts the opposite); a tab opened while a sibling is still seeding keeps the sibling's cookies; a sleep and wake keeps a localStorage token; a swap to CEF and back keeps localStorage and sessionStorage, and a key deleted on CEF stays deleted; a jar switch carries neither (*as built, phase 2 plan D4:* no end-to-end run; the unit test `a_different_jar_or_generation_drops_the_carry` and the `clear` run stand in, since a jar switch and Clear Site Data reach the same key comparison); a tab closed right after sign-in is signed in when reopened.
 - New checks: a hidden-iframe renew against a second local origin works on both engines for a persistent jar; Clear Site Data signs each of the jar's tabs out when it switches, with empty sessionStorage; an old host's last pull does not refill the jar, including a tab closed within 2 s before the clear; and the old generation's folder is gone after its hosts end; tabs of one jar restored together are all signed in; a second instance on the same profile runs throwaway. Every stage runs on the gate's own `--profile-dir`, as today.
-- Asks: the page-asks stage gains one page per kind, answered through the app on the private desktop.
+- Asks: the page-asks stage gains one page per kind, answered through the app on the private desktop (*as built, phase 3 Task 10:* `gate asks` runs `file`, `file-nav`, `permission`, `permission-nav`, `capture` (parked: `EXPECT` false), `signin` and `signin-nav` on WebView2 and CEF, where `EXPECT`'s `part-b` is true, on `crates/gate/src/asks/kinds.rs`' two-site server; `*-nav` moves the tab to the other site with an ask up, then asks again. Servo and WebKit skip them. The 401 body is shown by Cancel on both engines (its script beacons); the realm is not in `EXPORTSTATE`, so only the server side names it).
 
 ## Parked with this spec
 
@@ -241,7 +241,20 @@ The leftovers (passkeys on the jar, opener-linked popups, client certificates, s
 | `replace` fixed at spawn, joiner spawn deferred until the first host seeds, joiner pull at landing | `tabs/jar_pull.rs`, `tabs.rs` (`spawn_tab_async`) | seed-every-host | none |
 | reaper-thread exit with its last pull, frame file per spawn | `process_manager.rs` drop path (owns the connection and the `jar_tabs` entry until `Pulled`), `manifold-view-protocol` frame file naming | inline kill; ending without a pull; the `:436-439` ordering rule | that rule |
 | Clear Site Data | `jar/defs/lifecycle.rs` (gen bump added to the clear), `jar/defs/label.rs` (confirm text), `node_menu.rs` (`ClearJarCookies`), their tests | Clear Cookies (the label and confirm) | the "Clear Cookies" wording; `jar_reseed`'s pull filter (replaced by the spawn-generation tag); `jar_reseed` keeps the switch timing |
-| ask kinds, grants, capture badge | `manifold-view-protocol`, `page_asks.rs`, `jar.rs` (`grants`), card badges; the plan's End-state fit has the per-file rows | engine-owned dialogs and bubbles | WebView2 `deny_engine_permission_saving` (replaced by the permission ask) |
+| ask policy (k1), as built | `messages.rs` `AskPolicy`, `Ask::policy` | per-kind arms in arrival, sweep and export | the passkey `Ask` arm in `view_message.rs`; `passkey_arrived` (its checks became `pre_answer`); `passkey_origin_current` (-> `same_origin`) |
+| ask UI state, as built | `process_manager/asks.rs` `AskUi` | `PendingAsk::{text, row, passkey}` | those three fields |
+| shared guard, as built | `page_asks/guard.rs` | `passkey_dialog` and the guard functions in `page_asks/passkey.rs` and `process_manager/asks.rs` | `PasskeyLabels` (-> `GuardLabels`) |
+| tab -> jar lookup, as built | `jar/defs/lifecycle.rs` `tab_jar_id`, `tab_jar` | `passkey_jar_id`, `passkey_jar_of` | the old names |
+| wire 21, as built | `messages.rs`, `ask_table.rs`, `lib.rs` | none | none |
+| capture state and refusal toasts, as built | `node.rs` `Capture`, `view_message.rs`, `card/capture.rs` | silent engine refusals; the WebView2 in-page screen picker | none |
+| grants, as built | `jar.rs` `Grant`, `page_asks/permission.rs`, `jar/defs/lifecycle.rs` | the engine's own permission store (WebView2 `SavesInProfile` stays off) | none |
+| permission and sign-in UI, as built | `page_asks/permission.rs`, `page_asks/signin.rs` | engine bubbles and the in-page sign-in box | none |
+| file UI and temp files, as built | `page_asks/file.rs`; sweep in `process_manager/profiles.rs` | the native "Open" dialog from either engine | none |
+| drop to answer, as built | `card/drop.rs` (moved), `graph_ui/nav.rs` | none | `card.rs`'s drop code (moved; allowlist entry lowered) |
+| menu pages, as built | `node_menu.rs` `pages`, `MenuPage::SitePermissions` | `NodeMenuConfig::jar_page` | `jar_page` |
+| WebView2 hooks, as built | `ask.rs` + `ask/{file,permission,signin}.rs`, `cdp.rs` | `deny_engine_permission_saving`; `input.rs` `call_cdp`; `jar_cdp.rs` `cdp_call` (moved) | those |
+| CEF hooks, as built | `ask_handlers.rs`, `ask.rs`, `nav_handler.rs`, `browser.rs`, `app.rs` | Chromium's login prompt; CEF's default dialog, deny and ignore | none |
+| gate, as built | `gate/src/asks/{kinds,file,permission,signin}.rs`, registered in `asks.rs` (`EXPECT` rows `folder-asks`, `capture-badge`, `part-b`) | none | none |
 | docs | `docs/superpowers/specs/2026-10-02-jars-design.md`:13-16, :131-186, :187-188, :193-196; devlog.md:267, :283, :353, :355, :357; README:198; `docs/superpowers/specs/2026-10-02-user-data-survey.md`:15-17 | statements that only cookies persist and storage is lost on swap | those statements, marked superseded by this spec |
 
 ## Left to the builder

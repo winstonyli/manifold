@@ -8,11 +8,17 @@
 //! `select` adds four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves
 //! the list open); `frame-dialog` has a cross-origin iframe call `alert` and reads the title (`EXPECT`'s
 //! `frame-title`); `nav-dialog` has the page send itself to another site whose inline script alerts as it loads, and
-//! reads which page the dialog names. The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>`
-//! picks the engine (WebKit also needs `SITE_HOST=<ip>`, README "Engine setup for the gate").
-//! Build first: `cargo build -p manifold -p manifold-view-webview2` (plus the engine's host).
+//! reads which page the dialog names. Where `EXPECT`'s `part-b` is true, seven more (`asks/{file,permission,signin}.rs`
+//! on `asks/kinds.rs`' site): `file`, `file-nav`, `permission`, `permission-nav`, `capture`, `signin`, `signin-nav`.
+//! The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>` picks the engine (WebKit also needs
+//! `SITE_HOST=<ip>`, README "Engine setup for the gate"). Build first: `cargo build -p manifold -p
+//! manifold-view-webview2` (plus the engine's host).
 
+mod file;
+mod kinds;
+mod permission;
 mod select;
+mod signin;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +48,13 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 /// - `frame-title`: a dialog from a cross-origin iframe is titled "An embedded page at <its host> says" (the host sends
 ///   the calling frame's origin). False on Servo and WebKitGTK, whose hosts send none (spec "Dialog" says why), so the
 ///   tab's host is named.
+/// - `folder-asks`: a folder input raises a folder ask. False on CEF, whose host refuses it with the `Picker` toast
+///   (spec r1); the other hosts are not run on the new rows.
+/// - `capture-badge`: the camera's `getUserMedia` on a fake device sets the card's `capture` state. False everywhere:
+///   CEF's video capture service crashes about 90 ms after the fake camera starts, so the badge is truthfully off
+///   (`PARKED.md`, "CEF video capture service crashes"); set CEF's column to `true` to run the `capture` instance.
+/// - `part-b`: the file, permission, capture and sign-in instances run at all (the engines with the app's asks of phase
+///   3: WebView2 and CEF).
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
 ///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
 ///   engines.
@@ -51,6 +64,9 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("frame-offset", [true, true, false, true]),
     ("page-script", [true, true, false, false]),
     ("frame-title", [true, true, false, false]),
+    ("folder-asks", [true, false, false, false]),
+    ("capture-badge", [false, false, false, false]),
+    ("part-b", [true, true, false, false]),
 ];
 
 fn expects(row: &str, view: &str) -> bool {
@@ -471,6 +487,17 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         guarded(&format!("{view} asks frame-nested"), || run.frame_nested());
         guarded(&format!("{view} asks frame-dialog"), || run.frame_dialog());
         guarded(&format!("{view} asks nav-dialog"), || run.nav_dialog());
+        if expects("part-b", &view) {
+            guarded(&format!("{view} asks file"), || run.file());
+            guarded(&format!("{view} asks file-nav"), || run.file_nav());
+            guarded(&format!("{view} asks permission"), || run.permission());
+            guarded(&format!("{view} asks permission-nav"), || run.permission_nav());
+            if expects("capture-badge", &view) {
+                guarded(&format!("{view} asks capture"), || run.capture());
+            }
+            guarded(&format!("{view} asks signin"), || run.signin());
+            guarded(&format!("{view} asks signin-nav"), || run.signin_nav());
+        }
     }
     Ok(())
 }
@@ -489,6 +516,8 @@ mod tests {
             }
         }
         assert!(expects("activation", "webview2") && !expects("activation", "cef"));
+        assert!(expects("part-b", "webview2") && expects("part-b", "cef") && !expects("part-b", "servo"));
+        assert!(!expects("part-b", "webkit") && !expects("folder-asks", "cef") && !expects("capture-badge", "cef"));
         for (id, top) in ASKS_BUTTONS {
             let (x, y) = button(id);
             assert!(

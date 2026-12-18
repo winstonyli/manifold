@@ -1,0 +1,244 @@
+//! The page-asks kinds' shared site and drive helpers (spec docs/superpowers/specs/2026-12-04-page-asks-files-
+//! permissions-signin-design.md, "Gate"; plan docs/superpowers/plans/2026-12-17-page-asks-phase3.md, Task 10). One
+//! server answers on two sites, `localhost` and the IP it listens on, so a navigation from one to the other changes
+//! process on a site-isolating engine. Its pages (`/file`, `/perm`, `/capture`, `/plain`, and `/auth`, which answers
+//! 401 with `WWW-Authenticate: Basic realm="gate"` until `Authorization` is `u:p`) beacon what the page saw to `/m`,
+//! each line ending ` @<hostname>`; the sign-in answers are logged as `auth valid=<bool>`, read from the request head
+//! (`http::Server::start_head`). The `file`, `permission` and `signin` modules drive them.
+
+use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use manifold_view_protocol::host_env::ENV_FAKE_MEDIA;
+
+use crate::http::{self, response};
+use crate::instance::{poll, Instance};
+use crate::probes::default_jar_node;
+use crate::state::{State, CHROME_HEIGHT};
+use crate::suggest::query_param;
+
+use super::{bring_up, launch_seeded, Run};
+
+/// `Authorization` for `u:p`, the one the site accepts.
+const AUTH_OK: &str = "Basic dTpw";
+/// The sign-in the gate types.
+pub(super) const USER: &str = "u";
+pub(super) const PASSWORD: &str = "p";
+
+/// The toasts the hosts' refusals show (`Refusal::Picker`, `Refusal::ScreenShare`).
+pub(super) const PICKER_TOAST: &str = "This kind of file picker isn't supported in this engine yet";
+pub(super) const SCREEN_TOAST: &str = "Screen sharing isn't supported yet";
+
+/// A point off the dialog, a pane corner clear of the centred ask: the pointer rests here while an ask appears, so the
+/// guard's first frames see it off every button.
+pub(super) const OFF_DIALOG: (f64, f64) = (20.0, CHROME_HEIGHT + 20.0);
+
+const HEAD: &str = r#"<!doctype html><title>kinds</title><style>html,body{margin:0;overflow:hidden}
+.b{position:absolute;left:10px;width:120px;height:30px;border:1px solid #888;font:12px monospace}
+input{position:absolute;left:10px;width:200px;height:30px}</style>
+<script>document.documentElement.style.zoom = 1 / devicePixelRatio;
+const m=(t,c)=>fetch('/m?t='+encodeURIComponent(t)+'&c='+encodeURIComponent(c+' @'+location.hostname)).catch(()=>{});
+const on=(id,f)=>document.getElementById(id).addEventListener('click',f);
+const err=e=>e.name+': '+e.message;
+addEventListener('error',e=>m('jserr',e.message));
+m('load',location.host);</script>"#;
+
+/// Two file inputs (`f1`: images, `f3`: a folder), each beaconing `change` (its files as `name:size`) and `cancel`.
+const FILE_BODY: &str = r#"<input type=file accept="image/*" id=f1 style="top:10px">
+<input type=file webkitdirectory id=f3 style="top:50px">
+<script>for (const i of document.querySelectorAll('input')) {
+  i.addEventListener('change', ()=>m('change', i.id+' '+[...i.files].map(f=>f.name+':'+f.size).join(',')));
+  i.addEventListener('cancel', ()=>m('cancel', i.id));
+}</script>"#;
+
+const PERM_BODY: &str = r#"<div id=notif class=b style="top:10px">notif</div>
+<div id=display class=b style="top:50px">display</div>
+<script>
+on('notif',()=>Notification.requestPermission().then(r=>m('notif',r),e=>m('notif','err '+err(e))));
+on('display',()=>navigator.mediaDevices.getDisplayMedia({video:true}).then(s=>m('display','ok'),e=>m('display','err '+e.name)));
+</script>"#;
+
+/// `getUserMedia({video:true})`, once more when the first call aborts (the fake device's first call can).
+const CAPTURE_BODY: &str = r#"<div id=gum class=b style="top:10px">gum</div>
+<div id=stop class=b style="top:50px">stop</div>
+<script>
+const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.S=s;m('gum','ok')},
+  e=>{if(retry&&e.name==='AbortError'){m('gum','retry');gum(false)}else m('gum','err '+err(e))});
+on('gum',()=>gum(true));
+on('stop',()=>{for(const t of window.S?window.S.getTracks():[])t.stop();m('stop','stopped')});
+</script>"#;
+
+/// The 401 body: its script beacons, so the page shows it was displayed (the app stores no text for an error page).
+const DENIED: &str = "denied<script>fetch('/m?t=denied&c=shown')</script>";
+
+const AUTH_BODY: &str = "<script>m('authpage','loaded');</script>";
+
+pub(super) struct Kinds {
+    server: http::Server,
+    lines: Arc<Mutex<Vec<String>>>,
+}
+
+impl Kinds {
+    pub(super) fn start() -> io::Result<Kinds> {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let log = lines.clone();
+        let server = http::Server::start_head(Arc::new(move |line: &str, head: &str| {
+            let target = line.split(' ').nth(1).unwrap_or("");
+            let (path, query) = target.split_once('?').unwrap_or((target, ""));
+            let note = |l: String| log.lock().unwrap_or_else(PoisonError::into_inner).push(l);
+            let page = |body: &str| response("200 OK", &[], "text/html", format!("{HEAD}{body}").as_bytes());
+            match path {
+                "/m" => {
+                    let param = |k: &str| query_param(query, k, true).unwrap_or_default();
+                    note(format!("{} {}", param("t"), param("c")));
+                    response("204 No Content", &[], "text/plain", b"")
+                }
+                "/file" => page(FILE_BODY),
+                "/perm" => page(PERM_BODY),
+                "/capture" => page(CAPTURE_BODY),
+                "/plain" => page(""),
+                "/auth" => {
+                    let auth = head
+                        .lines()
+                        .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+                        .map(|l| l["authorization:".len()..].trim().to_owned());
+                    let valid = auth.as_deref() == Some(AUTH_OK);
+                    note(format!("auth valid={valid} present={}", auth.is_some()));
+                    if valid {
+                        page(AUTH_BODY)
+                    } else {
+                        response(
+                            "401 Unauthorized",
+                            &[("WWW-Authenticate", "Basic realm=\"gate\"")],
+                            "text/html",
+                            DENIED.as_bytes(),
+                        )
+                    }
+                }
+                _ => response("404 Not Found", &[], "text/plain", b""),
+            }
+        }))?;
+        Ok(Kinds { server, lines })
+    }
+
+    /// The page at `path` on the `localhost` site.
+    pub(super) fn url(&self, path: &str) -> String {
+        format!("http://localhost:{}{path}", self.server.port())
+    }
+
+    /// The page at `path` on the IP site: another site than `url`'s, so a move between them changes process.
+    pub(super) fn ip_url(&self, path: &str) -> String {
+        format!("{}{path}", self.server.base())
+    }
+
+    pub(super) fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// How many lines start with `prefix`.
+    pub(super) fn count(&self, prefix: &str) -> usize {
+        self.lines().iter().filter(|l| l.starts_with(prefix)).count()
+    }
+
+    /// Whether the page logs `line` (in full) within `secs`.
+    pub(super) fn wait_line(&self, line: &str, secs: u64) -> bool {
+        poll(line, std::time::Duration::from_secs(secs), || self.lines().iter().any(|l| l == line)).is_ok()
+    }
+
+    /// Whether at least `n` lines start with `prefix` within `secs`.
+    pub(super) fn wait_count(&self, prefix: &str, n: usize, secs: u64) -> bool {
+        poll(prefix, std::time::Duration::from_secs(secs), || self.count(prefix) >= n).is_ok()
+    }
+}
+
+/// The window point of the middle of the button or input whose box starts `top` down the page (`x` is its middle).
+pub(super) fn page_at(x: f64, top: f64) -> (f64, f64) {
+    (x, CHROME_HEIGHT + top + 15.0)
+}
+
+/// The labels of the shown ask's rows or buttons (`page_ask`'s `items`).
+pub(super) fn items(s: &State) -> Vec<String> {
+    s.page_ask()
+        .and_then(|a| a["items"].as_array())
+        .map_or(vec![], |a| a.iter().filter_map(|i| i.as_str().map(str::to_owned)).collect())
+}
+
+/// The shown ask's title, else empty.
+pub(super) fn title(s: &State) -> String {
+    s.page_ask().and_then(|a| a["title"].as_str()).unwrap_or_default().to_owned()
+}
+
+/// Where the control named `name` is, `"x y"`, once a frame has drawn it. No `WAITIDLE` (`Instance::control_at`'s):
+/// a tab waiting on a sign-in is still loading (CEF), and that wait would run out its 60 s.
+pub(super) fn control_when(inst: &mut Instance, name: &str) -> io::Result<String> {
+    let s = inst.export_until("kinds-control", |s| s.control(name).is_some())?;
+    s.control(name).ok_or_else(|| io::Error::other(format!("no control {name:?} on screen")))
+}
+
+/// Moves the app's frame clock by `secs`: a `SLEEP 0.2` and a frame (an export) per 0.2 s, so each frame moves it
+/// about 0.22 s, under the guard's frame gap (`passkeys.rs` `rest`, which waits on `WAITIDLE` instead; see
+/// `control_when`).
+pub(super) fn rest(inst: &mut Instance, secs: f64) -> io::Result<()> {
+    for _ in 0..(secs / 0.2).ceil() as usize {
+        inst.send("SLEEP 0.2")?;
+        inst.barrier()?;
+    }
+    Ok(())
+}
+
+/// Presses the shown guarded ask's button `label` as a user would: the pointer rests on it past the guard's 500 ms, the
+/// export says so, then it clicks.
+pub(super) fn press(inst: &mut Instance, label: &str) -> io::Result<()> {
+    let at = control_when(inst, label)?;
+    inst.send(&format!("MOUSEMOVE {at}"))?;
+    rest(inst, 0.6)?;
+    let s = inst.export_until("kinds-rested", |s| s.page_ask().is_some_and(|a| a["rested"] == label))?;
+    if s.page_ask().is_none_or(|a| a["rested"] != label) {
+        return Err(io::Error::other(format!("the guard never rested on {label:?} (ask {:?})", s.page_ask())));
+    }
+    inst.send(&format!("CLICK {at}"))
+}
+
+/// Clicks the control named `name` (`control_when`).
+pub(super) fn click_named(inst: &mut Instance, name: &str) -> io::Result<()> {
+    let at = control_when(inst, name)?;
+    inst.send(&format!("CLICK {at}"))
+}
+
+/// The address bar goes to `url`: typed, seen in the bar (`ADDRESSBAR` and `ENTER` in one frame would put the Enter
+/// first), then entered.
+pub(super) fn navigate(inst: &mut Instance, url: &str) -> io::Result<()> {
+    inst.send(&format!("ADDRESSBAR {url}"))?;
+    let s = inst.export_until("kinds-typed", |s| s.0["address_bar_text"] == url)?;
+    if s.0["address_bar_text"] != url {
+        return Err(io::Error::other(format!("the address bar shows {}, not {url}", s.0["address_bar_text"])));
+    }
+    inst.send("ENTER")
+}
+
+/// Exports until the focused tab's url starts with `prefix`.
+pub(super) fn arrived(inst: &mut Instance, name: &str, prefix: &str) -> io::Result<State> {
+    inst.export_until(name, |s| s.focused_url().starts_with(prefix))
+}
+
+/// Closes the focused tab (`CLOSETAB`) and exports until its card is gone: a tab closed under an ask goes at once.
+pub(super) fn closed(inst: &mut Instance, name: &str) -> io::Result<bool> {
+    let id = inst.export_state(&format!("{name}-id"))?.focused_id().to_owned();
+    inst.send("CLOSETAB")?;
+    Ok(inst.export_until(name, |s| s.card(&id).is_none())?.card(&id).is_none())
+}
+
+impl Run<'_> {
+    /// An instance with one tab on `kinds`' `path`, in Tab view at the stage's window size and the page loaded. `jar`
+    /// puts the tab on the Default jar (a persistent one, so a grant is kept); the CEF host gets a fake camera.
+    pub(super) fn open(&self, name: &str, kinds: &Kinds, path: &str, jar: bool) -> io::Result<Instance> {
+        let tabs = [(kinds.url(path), jar.then_some("d"))];
+        let nodes = if jar { vec![default_jar_node()] } else { vec![] };
+        let fake = [(ENV_FAKE_MEDIA, "1")];
+        let envs: &[(&str, &str)] = if self.view == "cef" { &fake } else { &[] };
+        let (mut inst, _) =
+            launch_seeded(self.exe, self.work, self.view, &format!("asks-{name}"), &tabs, &nodes, envs)?;
+        bring_up(&mut inst, || kinds.count("load") > 0)?;
+        Ok(inst)
+    }
+}
