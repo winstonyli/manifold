@@ -27,6 +27,9 @@ impl App {
         // One drop target per frame, shared by the ring and the
         // release (see `drop_target`).
         let pointer = ui.input(|i| i.pointer.interact_pos());
+        if self.interaction.dragging.is_none() {
+            self.interaction.give_verdict.set(None);
+        }
         let drop_preview =
             self.interaction.dragging.and_then(|dragged| self.drop_target(dragged, pointer, leave_group_button_rect));
         // The ring says where a drop would land; this says what it would do, beside the pointer.

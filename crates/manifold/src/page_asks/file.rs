@@ -151,6 +151,26 @@ impl App {
             .collect()
     }
 
+    /// Whether dropping the drag of `dragged` on tab `tab` gives its front file ask its files: `give_sources`' check,
+    /// kept for the drag (`GraphInteraction::give_verdict`) because it sniffs each file card's head from disk, and the
+    /// preview asks every frame.
+    pub(crate) fn drop_gives(&self, dragged: CardId, tab: NodeId) -> bool {
+        let Some(AskOrigin::Host(ask)) =
+            self.nodes.get(&tab).and_then(|n| n.as_tab()).and_then(|t| t.tab.asks.front()).map(|a| a.origin)
+        else {
+            return false;
+        };
+        let key = (dragged, tab, ask);
+        if let Some((cached, verdict)) = self.interaction.give_verdict.get() {
+            if cached == key {
+                return verdict;
+            }
+        }
+        let verdict = self.give_sources(tab, &self.drag_unit(dragged, CardId::from(tab))).is_some();
+        self.interaction.give_verdict.set(Some((key, verdict)));
+        verdict
+    }
+
     /// What a `Text` row writes: a note's text, an inline Json card's document.
     fn text_of(&self, node: NodeId) -> Option<String> {
         match &self.nodes.get(&node)?.runtime {

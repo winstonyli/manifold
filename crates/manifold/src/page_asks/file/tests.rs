@@ -195,6 +195,17 @@ fn file_card_onto_tab_with_file_ask_is_give() {
     assert_eq!(crate::card::DropEffect::Give.hint("Docs"), "Give to Docs");
 }
 
+/// The preview asks every frame; the disk is read once for a drag (the verdict outlives the file until the drag ends).
+#[test]
+fn a_drag_sniffs_the_disk_once() {
+    let (app, _tab, png, path, _peer) = png_over_asking_tab("file-give-once", file_ask(&["image/*"], false, false));
+    assert_eq!(target_of(&app, png).map(|(effect, _)| effect), Some(crate::card::DropEffect::Give));
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(target_of(&app, png).map(|(effect, _)| effect), Some(crate::card::DropEffect::Give), "not read again");
+    app.interaction.give_verdict.set(None);
+    assert_eq!(target_of(&app, png), None, "a new drag reads it again");
+}
+
 #[test]
 fn a_card_the_ask_does_not_take_is_not_give() {
     let (app, _, png, _, _peer) = png_over_asking_tab("file-give-accept", file_ask(&["application/pdf"], false, false));

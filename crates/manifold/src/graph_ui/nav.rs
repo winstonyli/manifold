@@ -6,6 +6,9 @@ use crate::*;
 /// One card's group, parent and anchor, as `membership_snapshot` records them.
 pub(crate) type Membership = (NodeId, Option<NodeId>, Option<NodeId>, Option<Anchor>);
 
+/// A drag preview's finding: (dragged card, tab, the tab's front ask) and whether dropping gives that ask its files.
+pub(crate) type GiveVerdict = ((CardId, NodeId, u32), bool);
+
 /// The Graph view's pointer-driven state (`App::interaction`): drag, hover, selection and the pending new-card choice.
 #[derive(Default)]
 pub(crate) struct GraphInteraction {
@@ -28,6 +31,10 @@ pub(crate) struct GraphInteraction {
     /// Where each card of the drag released last stood in the document before `release_drag` wrote its new pos, for
     /// the drop's undo (`apply_drop` takes it; a drop with no effect discards it).
     pub(crate) drag_origin: Vec<(CardId, Option<egui::Vec2>, Option<Anchor>)>,
+    /// What the last drag preview found on disk: whether dropping the drag of a card (first) on a tab (second) whose
+    /// front ask is the third gives the ask its files (`App::drop_gives`). Sniffing reads each file card's head, so a
+    /// frame of the same drop does not repeat it; cleared when no drag is live (`draw_graph_cards`).
+    pub(crate) give_verdict: std::cell::Cell<Option<GiveVerdict>>,
     pub(crate) hovered: Option<CardId>,
     /// Set to `hovered` by an Escape press while a hover-peek preview
     /// is showing, so that preview can be dismissed early without needing
@@ -94,6 +101,8 @@ impl GraphInteraction {
             label_section: _,
             // The pending card names no node.
             pending_new_node: _,
+            // Keyed by the ids it names: a gone node never matches again, and the cache ends with the drag.
+            give_verdict: _,
         } = self;
         if *dragging == Some(id) {
             *dragging = None;
@@ -191,9 +200,8 @@ impl App {
         }
         hits.iter().flatten().find_map(|&(target, kind)| {
             // A file card onto a tab whose front ask wants files answers it; anything else is the drop table's.
-            let give = kind.ty == TYPE_TAB
-                && kind.loaded()
-                && target.node().is_some_and(|tab| self.give_sources(tab, &self.drag_unit(id, target)).is_some());
+            let give =
+                kind.ty == TYPE_TAB && kind.loaded() && target.node().is_some_and(|tab| self.drop_gives(id, tab));
             if give {
                 return Some((DropEffect::Give, Some(target)));
             }
