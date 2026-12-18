@@ -3,7 +3,7 @@
 //! beacons), and a second visit types the user and password and presses Sign in after the guard's rest: the page loads
 //! and the server saw the right `Authorization`. `signin-nav`: a move to the other site while the ask is up withdraws
 //! it and the next 401 asks again; then a close with a sign-in ask up. The detail line (the realm) is not in
-//! `EXPORTSTATE`, so the realm is checked on the server's side only (it sends `gate`).
+//! `EXPORTSTATE`, so no gate check asserts the realm (the server sends `gate`); `page_asks/signin/tests.rs` covers it.
 
 use std::io;
 
