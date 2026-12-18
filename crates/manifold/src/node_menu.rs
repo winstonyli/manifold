@@ -78,6 +78,8 @@ pub(crate) enum NodeAction {
     ClearSiteData,
     /// A jar card's "Make Ephemeral" (`true`) / "Stop Ephemeral": asks first when a saved file exists.
     SetJarEphemeral(bool),
+    /// A Site Permissions row's tap: forgets the jar's remembered answer for this origin and kind, and saves the jar.
+    ForgetGrant(String, manifold_view_protocol::PermissionKind),
     /// "Link to…", "Opened from…": starts pick-target mode for this edge (`App::connecting`); the next click on a
     /// valid target draws it (`App::finish_connect`).
     Connect(&'static str),
@@ -100,6 +102,8 @@ pub(crate) enum NodeAction {
 pub(crate) enum MenuPage {
     /// A tab's or group's jar list and its actions.
     Jar,
+    /// A jar card's remembered permissions (`Jar::grants`), one row each.
+    SitePermissions,
 }
 
 impl NodeAction {
@@ -142,6 +146,24 @@ pub(crate) struct JarMenu {
     pub(crate) will_switch: bool,
 }
 
+/// One remembered permission in a jar card's Site Permissions page (`Grant`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GrantRow {
+    pub(crate) origin: String,
+    pub(crate) kind: manifold_view_protocol::PermissionKind,
+    pub(crate) allow: bool,
+}
+
+impl GrantRow {
+    /// "<host> · <what it lets the page do> · Allowed|Blocked".
+    pub(crate) fn label(&self) -> String {
+        let host = self.origin.split_once("://").map_or(self.origin.as_str(), |(_, h)| h);
+        let what = crate::page_asks::permission::permission_phrase(self.kind);
+        let answer = if self.allow { "Allowed" } else { "Blocked" };
+        format!("{} \u{b7} {what} \u{b7} {answer}", crate::page_asks::passkey::host_label(host))
+    }
+}
+
 /// One row of a node menu's "Links" section: a verb that starts pick-target mode, or a "Disconnect from X".
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EdgeMenuRow {
@@ -165,6 +187,8 @@ pub(crate) enum NodeMenuItem {
     },
     /// The "Links" heading, then its rows (`NodeMenuView::edges`).
     Edges(Vec<EdgeMenuRow>),
+    /// A jar's remembered permissions, a row each (a click forgets it), or a weak line when there are none.
+    Grants(Vec<GrantRow>),
     Separator,
 }
 
@@ -177,8 +201,8 @@ pub(crate) struct NodeMenuConfig {
     area_id: &'static str,
     min_width: f32,
     items: Vec<NodeMenuItem>,
-    /// What the Jar page holds (tab and group menus).
-    jar_page: Vec<NodeMenuItem>,
+    /// What each page holds (`MenuPage`), for the kinds that have them.
+    pages: Vec<(MenuPage, Vec<NodeMenuItem>)>,
     /// The page showing instead of `items`, if any (`NodeMenu::page`); the caller sets it.
     page: Option<MenuPage>,
 }
@@ -234,12 +258,8 @@ pub(crate) fn build_node_context_menu(
                     action = Some(NodeAction::MenuBack);
                 }
                 menu_separator(ui);
-                match page {
-                    MenuPage::Jar => {
-                        for item in &config.jar_page {
-                            draw_menu_item(ui, item, &mut action);
-                        }
-                    }
+                for item in config.pages.iter().filter(|(p, _)| *p == page).flat_map(|(_, items)| items) {
+                    draw_menu_item(ui, item, &mut action);
                 }
                 return;
             }
@@ -321,6 +341,17 @@ pub(crate) fn draw_menu_item(ui: &mut egui::Ui, item: &NodeMenuItem, action: &mu
                     }
                 }
             });
+        }
+        NodeMenuItem::Grants(rows) if rows.is_empty() => {
+            ui.label(egui::RichText::new("No saved permissions").weak());
+        }
+        NodeMenuItem::Grants(rows) => {
+            for row in rows {
+                let response = menu_button(ui, row.label(), None).on_hover_text(format!("Forget {}", row.origin));
+                if response.clicked() {
+                    *action = Some(NodeAction::ForgetGrant(row.origin.clone(), row.kind));
+                }
+            }
         }
         NodeMenuItem::Page(label, page) => {
             if menu_button(ui, *label, None).clicked() {
@@ -488,7 +519,7 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
     // Every menu has the same order: the kind's own actions (open, copy, sleep, files), a rule, the shared
     // organising rows (Rename, Duplicate, Pin, Color, Links), then Move into and Remove from Group, then the
     // kind's delete items last.
-    let finish = |min_width, mut items: Vec<NodeMenuItem>, delete_items: Vec<NodeMenuItem>, jar_page| {
+    let finish = |min_width, mut items: Vec<NodeMenuItem>, delete_items: Vec<NodeMenuItem>, pages| {
         if !items.is_empty() {
             items.push(Separator);
         }
@@ -511,7 +542,7 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
             items.push(Separator);
             items.extend(delete_items);
         }
-        NodeMenuConfig { area_id: view.kind.caps().menu_area, min_width, items, jar_page, page: None }
+        NodeMenuConfig { area_id: view.kind.caps().menu_area, min_width, items, pages, page: None }
     };
     let delete = |label| vec![Button(label, A::Delete)];
     // Tab, Unloaded and Group: the jar list and its actions, after the kind's own items. `live`: only a running tab
@@ -525,10 +556,10 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
         out
     };
     // The Jar row, in the place the jar section was; the rows themselves are the Jar page's.
-    let jar_row = |items: &mut Vec<NodeMenuItem>, live: bool| -> Vec<NodeMenuItem> {
+    let jar_row = |items: &mut Vec<NodeMenuItem>, live: bool| -> Vec<(MenuPage, Vec<NodeMenuItem>)> {
         let Some(jars) = &view.jars else { return Vec::new() };
         items.push(Page("Jar...", MenuPage::Jar));
-        jar_items(jars, live)
+        vec![(MenuPage::Jar, jar_items(jars, live))]
     };
     match view.kind.ty {
         TYPE_DOWNLOAD => {
@@ -597,8 +628,13 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
             } else {
                 Button("Make Ephemeral", A::SetJarEphemeral(true))
             };
-            let items = vec![Button("Clear Site Data...", A::ClearSiteData), ephemeral];
-            finish(150.0, items, if view.closable { delete("Close") } else { Vec::new() }, Vec::new())
+            let items = vec![
+                Button("Clear Site Data...", A::ClearSiteData),
+                ephemeral,
+                Page("Site Permissions...", MenuPage::SitePermissions),
+            ];
+            let pages = vec![(MenuPage::SitePermissions, vec![NodeMenuItem::Grants(view.grants.clone())])];
+            finish(150.0, items, if view.closable { delete("Close") } else { Vec::new() }, pages)
         }
         // A type this build doesn't know (`TYPE_UNKNOWN`): the shared rows only (Rename, Duplicate, Pin, Color, links,
         // Move to) and Delete.
@@ -647,6 +683,8 @@ pub(crate) struct NodeMenuView {
     closable: bool,
     /// Tab, Unloaded and Group: their jar list (`App::jar_menu`).
     jars: Option<JarMenu>,
+    /// Jar only: its remembered permissions, empty until the Site Permissions page loads the jar.
+    grants: Vec<GrantRow>,
     /// The Links section (`App::edge_menu`): empty in a JSON level and for a node no edge may join.
     pub(crate) edges: Vec<EdgeMenuRow>,
 }
@@ -740,7 +778,7 @@ impl App {
         config.page = self.menus.node_menu.page;
         let (action, clicked_outside) = build_node_context_menu(ui, pos, fade, live, &config, rename);
         match action {
-            Some(NodeAction::OpenPage(page)) => self.menus.node_menu.page = Some(page),
+            Some(NodeAction::OpenPage(page)) => self.show_menu_page(Some(page)),
             Some(NodeAction::MenuBack) => self.menus.node_menu.page = None,
             _ => {}
         }
@@ -753,9 +791,13 @@ impl App {
             (a, _) => a,
         });
         let close = match action {
-            Some(NodeAction::Rename | NodeAction::StartNewJar | NodeAction::OpenPage(_) | NodeAction::MenuBack) => {
-                false
-            }
+            Some(
+                NodeAction::Rename
+                | NodeAction::StartNewJar
+                | NodeAction::OpenPage(_)
+                | NodeAction::MenuBack
+                | NodeAction::ForgetGrant(..),
+            ) => false,
             Some(_) => true,
             None => clicked_outside && view.renaming.is_none(),
         };
@@ -820,10 +862,26 @@ impl App {
                 .find(|(of, _)| *of == id)
                 .map(|(_, draft)| draft.clone()),
             jars: self.jar_menu(id),
+            grants: self.grant_rows(id),
             edges: self.edge_menu(id),
             ephemeral: matches!(node.runtime, Runtime::Jar) && self.doc.mirror.jar_def(id).ephemeral,
             closable: !self.is_default_jar(id),
         })
+    }
+
+    /// Jar `id`'s remembered permissions, as the Site Permissions page lists them; none for a jar not loaded yet.
+    fn grant_rows(&self, id: NodeId) -> Vec<GrantRow> {
+        let grants = self.cookies.jars.get(&id).map(|j| j.grants.as_slice()).unwrap_or_default();
+        grants.iter().map(|g| GrantRow { origin: g.origin.clone(), kind: g.kind, allow: g.allow }).collect()
+    }
+
+    /// Shows `page` (or the items) in the open node menu. The Site Permissions page needs its jar's grants, so
+    /// showing it loads the jar.
+    pub(crate) fn show_menu_page(&mut self, page: Option<MenuPage>) {
+        if let (Some(MenuPage::SitePermissions), Some((id, _))) = (page, self.menus.node_menu.open) {
+            self.ensure_jar_loaded(id);
+        }
+        self.menus.node_menu.show_page(page);
     }
 
     /// The Links section (links spec "Menus and pick-target mode"): a verb row per user-creatable edge with at least
@@ -1026,6 +1084,12 @@ impl App {
                 self.request_jar_ephemeral(id, on);
             }
             NodeAction::SwitchJarNow => self.switch_jar_now(id),
+            NodeAction::ForgetGrant(origin, kind) => {
+                if let Some(jar) = self.cookies.jars.get_mut(&id) {
+                    jar.forget_grant(&origin, kind);
+                    self.save_jar(id);
+                }
+            }
             NodeAction::Connect(edge) => {
                 if self.nodes.contains_key(&id) {
                     self.link.connecting = Some((id, edge));

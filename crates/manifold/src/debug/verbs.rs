@@ -704,14 +704,15 @@ pub(super) const VERBS: &[Verb] = &[
             _ => None,
         }
     }),
-    row("MENUPAGE name", "Show the open card menu's jar page, or its items for none", |rest| {
+    row("MENUPAGE name", "Show the open card menu's jar or permissions page, or its items for none", |rest| {
         let page = match rest {
             "jar" => Some(crate::node_menu::MenuPage::Jar),
+            "permissions" => Some(crate::node_menu::MenuPage::SitePermissions),
             "none" => None,
             _ => return None,
         };
         job(move |app, _| {
-            app.menus.node_menu.show_page(page);
+            app.show_menu_page(page);
         })
     }),
     row("TOGGLEPOPUP name", "Toggle the Settings page's bookmarks|history|downloads popup (opens the page), the graph toolbar's recentlyclosed list, or the Back|Forward chip's branch list (needs its marker)", |rest| {

@@ -183,6 +183,7 @@ fn every_verb_has_a_parsing_sample() {
         "TOGGLEPOPUP history",
         "TOGGLEPOPUP back",
         "MENUPAGE jar",
+        "MENUPAGE permissions",
         "SPLIT cef",
         "CLOSESPLIT",
         "CLOSENODE 0000000000000001-3",

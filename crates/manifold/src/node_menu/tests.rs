@@ -59,6 +59,7 @@ fn view_of(kind: CardKind) -> NodeMenuView {
         move_targets: Vec::new(),
         renaming: None,
         jars: None,
+        grants: Vec::new(),
         edges: Vec::new(),
         ephemeral: false,
         closable: true,
@@ -78,6 +79,7 @@ fn node_menu_config_matches_each_kinds_menu() {
                 NodeMenuItem::MoveTo(_) => "<move>",
                 NodeMenuItem::Jars { .. } => "<jars>",
                 NodeMenuItem::Edges(_) => "<links>",
+                NodeMenuItem::Grants(_) => "<grants>",
                 NodeMenuItem::Separator => "---",
             })
             .collect();
@@ -227,9 +229,12 @@ fn node_menu_config_matches_each_kinds_menu() {
              Close Group and Contents"
     );
     let page = |view: &NodeMenuView| -> Vec<&'static str> {
-        node_menu_config(view, false)
-            .jar_page
+        let config = node_menu_config(view, false);
+        config
+            .pages
             .iter()
+            .filter(|(p, _)| *p == MenuPage::Jar)
+            .flat_map(|(_, items)| items)
             .map(|item| match item {
                 NodeMenuItem::Button(label, _) => *label,
                 NodeMenuItem::Jars { .. } => "<jars>",
@@ -995,4 +1000,46 @@ fn an_empty_rename_leaves_a_jar_its_name() {
     assert_eq!(app.doc.mirror.name(jar), "Work", "a jar is known by its name alone, like a group");
     app.commit_rename(jar, "Home");
     assert_eq!(app.doc.mirror.name(jar), "Home");
+}
+
+/// A jar card's Site Permissions page lists the jar's grants, one row each, and a row's Forget drops the grant from
+/// the jar and from its saved file; a jar with none says so.
+#[test]
+fn jar_menu_lists_grants_and_forget_removes() {
+    use manifold_view_protocol::PermissionKind;
+    let dir = crate::store::testutil::temp_dir("jar-menu-grants");
+    let mut app = App { jars_dir_override: Some(dir.clone()), ..App::default() };
+    let jar = crate::session_sync::tests::add_jar(&mut app, "Work");
+    let rows = |app: &App| -> Vec<String> {
+        let config = node_menu_config(&app.node_menu_view(jar).unwrap(), false);
+        assert!(config
+            .items
+            .iter()
+            .any(|i| matches!(i, NodeMenuItem::Page("Site Permissions...", MenuPage::SitePermissions))));
+        let page = &config.pages.iter().find(|(p, _)| *p == MenuPage::SitePermissions).expect("the page").1;
+        match page.as_slice() {
+            [NodeMenuItem::Grants(rows)] => rows.iter().map(GrantRow::label).collect(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(rows(&app).is_empty(), "no grants: the page says so");
+    app.show_menu_page(Some(MenuPage::SitePermissions)); // no menu open: nothing happens
+    app.menus.node_menu.open = Some((jar, egui::Pos2::ZERO));
+    app.show_menu_page(Some(MenuPage::SitePermissions));
+    assert_eq!(app.menus.node_menu.page, Some(MenuPage::SitePermissions));
+    let loaded = app.cookies.jars.get_mut(&jar).expect("opening the page loads the jar");
+    loaded.put_grant("https://a.example", PermissionKind::Camera, true);
+    loaded.put_grant("https://b.example", PermissionKind::Geolocation, false);
+    app.save_jar(jar);
+    assert_eq!(
+        rows(&app),
+        ["a.example \u{b7} use your camera \u{b7} Allowed", "b.example \u{b7} know your location \u{b7} Blocked"]
+    );
+    app.apply_node_action(
+        &egui::Context::default(),
+        jar,
+        NodeAction::ForgetGrant("https://a.example".into(), PermissionKind::Camera),
+    );
+    assert_eq!(rows(&app), ["b.example \u{b7} know your location \u{b7} Blocked"]);
+    assert_eq!(crate::jar::Jar::load(&dir, jar).grants.len(), 1, "the saved file has one grant");
 }
