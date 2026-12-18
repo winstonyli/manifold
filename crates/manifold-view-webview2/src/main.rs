@@ -400,9 +400,10 @@ fn main() {
         while let Some(msg) = first_message.take().or_else(|| rx.try_recv().ok()) {
             match msg {
                 HostToView::Navigate { url, .. } => unsafe {
-                    ask::withdraw_all(&webview, &asks);
-                    nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
-                    let _ = webview.Navigate(&HSTRING::from(&url));
+                    ask::withdraw_all_then(&webview, &asks, || {
+                        nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
+                        let _ = webview.Navigate(&HSTRING::from(&url));
+                    });
                     requested = url;
                 },
                 // A Back or Forward cancels a pending load first: WebView2 cancels it itself when the step is the

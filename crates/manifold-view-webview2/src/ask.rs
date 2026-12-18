@@ -409,8 +409,18 @@ fn takes_the_page(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
 /// Ends every open ask with its default and queues `AskWithdrawn` for each. The table's borrow ends before the engine
 /// is called, since completing a dialog can fire events that come back here.
 pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
+    withdraw_all_then(webview, asks, || {});
+}
+
+/// `withdraw_all` for a navigation the app is about to start: `navigate` runs before any sign-in is cancelled. The
+/// engine handles a cancelled sign-in after the call returns, by showing the challenged page's 401 body, and that
+/// cancels a navigation started before it (`NavigationCompleted` OPERATION_CANCELED for the new url, then the old
+/// url again; run `2026-12-18-p3-fix1-wv2-diag`). Started first, the navigation ends the challenge itself and the
+/// late cancel finds nothing to show.
+pub fn withdraw_all_then(webview: &ICoreWebView2, asks: &Asks, navigate: impl FnOnce()) {
     asks.generation.set(asks.generation.get() + 1);
     let taken = asks.borrow_mut().withdraw_where(|_| true);
+    let mut sign_ins = Vec::new();
     for (handle, answer) in taken {
         match handle {
             Handle::Dialog(args, deferral) => complete((args, deferral), answer),
@@ -422,8 +432,12 @@ pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
             // The page is going: a chooser is left alone, a permission denied and a sign-in cancelled.
             Handle::File { .. } => {}
             Handle::Permission(args, deferral) => permission::complete(args, deferral, answer),
-            Handle::SignIn(args, deferral) => signin::complete(args, deferral, answer),
+            Handle::SignIn(args, deferral) => sign_ins.push((args, deferral, answer)),
         }
+    }
+    navigate();
+    for (args, deferral, answer) in sign_ins {
+        signin::complete(args, deferral, answer);
     }
 }
 
