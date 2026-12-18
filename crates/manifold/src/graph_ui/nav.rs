@@ -316,6 +316,16 @@ impl App {
                 if let Some(sources) = self.give_sources(tab, &unit) {
                     self.answer_file_ask(tab, &sources, &crate::page_asks::file::ask_files_dir());
                 }
+                // No card moves: each dragged one goes back where the drag began (`release_drag` already saved the
+                // drop).
+                for (card, pos, anchor) in origin {
+                    let Some(node) = card.node().filter(|n| self.nodes.contains_key(n)) else { continue };
+                    self.edit_anchor(node, anchor);
+                    self.edit_pos(node, pos);
+                    if let Some(pos) = pos {
+                        self.snap_layout(node, pos);
+                    }
+                }
                 self.save_session();
                 return;
             }

@@ -226,3 +226,25 @@ fn give_answers_the_ask() {
     assert!(app.nodes.contains_key(&png), "the card stays");
     assert_eq!(app.doc.mirror.group(png), None);
 }
+
+#[test]
+fn give_puts_the_dragged_card_back_where_the_drag_began() {
+    let (mut app, tab, png, _, _peer) = png_over_asking_tab("file-give-back", file_ask(&[], false, false));
+    let id = crate::card_id::CardId::from(png);
+    // The drag began away from the tab; the release (`release_drag`) saved the card over it.
+    let (start_pos, start_anchor) = (egui::vec2(-900.0, 40.0), None);
+    app.edit_pos(png, Some(start_pos));
+    app.edit_anchor(png, start_anchor);
+    app.snap_layout(png, start_pos);
+    app.interaction.drag_origin.push((id, app.doc.mirror.pos(png), app.doc.mirror.anchor(png)));
+    let over = app.layout_pos(tab);
+    app.edit_pos(png, Some(over));
+    app.snap_layout(png, over);
+    app.drop_at(png);
+    assert_ne!(app.doc.mirror.pos(png), Some(start_pos));
+
+    app.apply_drop(id, Some((crate::card::DropEffect::Give, Some(crate::card_id::CardId::from(tab)))));
+    assert_eq!(app.doc.mirror.pos(png), Some(start_pos));
+    assert_eq!(app.doc.mirror.anchor(png), start_anchor);
+    assert_eq!(app.layout_pos(png), start_pos);
+}
