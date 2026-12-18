@@ -10,6 +10,8 @@ use manifold_view_protocol::{Answer, Ask, DialogKind, PasskeyOp};
 
 pub(crate) mod guard;
 pub(crate) mod passkey;
+pub(crate) mod permission;
+pub(crate) mod signin;
 
 /// Whether `a` and `b` are addresses on one origin (scheme, host and port, `UrlParts`). With no origin on either side
 /// (`about:blank`, a `file:` url) the addresses themselves must be equal.
@@ -17,6 +19,18 @@ pub(crate) fn same_origin(a: &str, b: &str) -> bool {
     match (UrlParts::parse(a).origin(), UrlParts::parse(b).origin()) {
         (None, None) => a == b,
         (a, b) => a == b,
+    }
+}
+
+/// The host a dialog or permission ask names for its asker, and whether it is an embedded page: the host of `origin`
+/// (as the engine gave it) when that is an origin other than `page`'s, else `page`'s own host. A missing or malformed
+/// `origin` names the page. The host is empty when the page has none.
+pub(crate) fn asker_host(origin: Option<&str>, page: &str) -> (String, bool) {
+    let tab = UrlParts::parse(page);
+    let frame = origin.map(UrlParts::parse).filter(|f| f.origin().is_some());
+    match frame {
+        Some(frame) if frame.origin() != tab.origin() => (frame.host(), true),
+        _ => (tab.host(), false),
     }
 }
 
@@ -69,7 +83,8 @@ impl App {
 
     /// The answer that ends `ask` before it queues, per kind, `None` when it queues. A passkey ask is refused when the
     /// tab has no loaded jar, when the tab has moved on to another origin since the page posted, and for a create in
-    /// an ephemeral jar (with a toast).
+    /// an ephemeral jar (with a toast). A permission ask is answered from the jar's grants (`granted`) and cancelled
+    /// when it asks for nothing.
     pub(crate) fn pre_answer(&mut self, tab: NodeId, ask: &Ask) -> Option<Answer> {
         match ask {
             Ask::Passkey(p) => {
@@ -86,11 +101,16 @@ impl App {
                 }
                 None
             }
-            Ask::Dialog { .. }
-            | Ask::Select { .. }
-            | Ask::File { .. }
-            | Ask::Permission { .. }
-            | Ask::SignIn { .. } => None,
+            Ask::Permission { kinds, .. } => {
+                // The key is the page the tab shows now, which `receive_ask` records as the ask's page.
+                let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.clone()).unwrap_or_default();
+                match (kinds.is_empty(), self.granted(tab, &url, kinds)) {
+                    (true, _) | (_, Some(false)) => Some(Answer::Cancel),
+                    (_, Some(true)) => Some(Answer::Ok),
+                    (_, None) => None,
+                }
+            }
+            Ask::Dialog { .. } | Ask::Select { .. } | Ask::File { .. } | Ask::SignIn { .. } => None,
         }
     }
 
@@ -114,16 +134,25 @@ impl App {
     }
 
     /// Draws each shown dialog over its tab's pane and answers it. With two shown, only the focused tab's takes the
-    /// keyboard.
+    /// keyboard. Ends by dropping the text state of a sign-in field no ask drew this frame.
     pub(crate) fn build_page_dialogs(&mut self, ui: &mut egui::Ui) {
         let shown = self.shown_asks();
         let panes = self.content_panes_points(self.ppp() as f32);
+        let mut drawn_fields = Vec::new();
         for (i, &id) in shown.iter().enumerate() {
             let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
             match tab.tab.asks.front().map(|a| &a.ui) {
                 Some(AskUi::Passkey(_)) => {
                     self.build_passkey_ask(ui, id, pane, i == 0);
+                    continue;
+                }
+                Some(AskUi::Permission(_)) => {
+                    self.build_permission_ask(ui, id, pane, i == 0);
+                    continue;
+                }
+                Some(AskUi::SignIn(_)) => {
+                    drawn_fields.extend(self.build_signin_ask(ui, id, pane, i == 0).into_iter().flatten());
                     continue;
                 }
                 Some(AskUi::List(_)) => {
@@ -161,6 +190,7 @@ impl App {
                 None => {}
             }
         }
+        signin::forget_undrawn_fields(ui.ctx(), drawn_fields);
     }
 
     /// Draws tab `id`'s front `Select` under its element (`pane` is where the page is drawn) and answers it. Does
@@ -237,12 +267,7 @@ pub(crate) struct DialogLabels {
 /// <its host>". A missing or malformed origin names the page. A `Leave` is the app's own question and says so.
 pub(crate) fn page_dialog_labels(ask: &Ask, url: &str) -> Option<DialogLabels> {
     let Ask::Dialog { message, kind, origin } = ask else { return None };
-    let tab = crate::url_parts::UrlParts::parse(url);
-    let frame = origin.as_deref().map(crate::url_parts::UrlParts::parse).filter(|f| f.origin().is_some());
-    let (host, embedded) = match frame {
-        Some(frame) if frame.origin() != tab.origin() => (frame.host(), true),
-        _ => (tab.host(), false),
-    };
+    let (host, embedded) = asker_host(origin.as_deref(), url);
     let says = match (host.is_empty(), embedded) {
         (true, _) => "This page says".to_string(),
         (false, true) => format!("An embedded page at {host} says"),

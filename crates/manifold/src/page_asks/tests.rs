@@ -439,7 +439,7 @@ fn a_list_is_confined_to_its_pane() {
     assert!(pane.contains_rect(rect), "list {rect:?} not inside pane {pane:?}");
 }
 
-fn set_url(app: &mut App, id: NodeId, url: &str) {
+pub(crate) fn set_url(app: &mut App, id: NodeId, url: &str) {
     app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().url = url.into();
 }
 

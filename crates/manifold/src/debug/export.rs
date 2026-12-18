@@ -116,14 +116,17 @@ impl App {
     /// page}` (`page`: the url its title names),
     /// a list as `{tab, kind: "select", items (the labels), row (the highlighted index, or null)}`, a passkey ask as
     /// `{tab, kind: "passkey", op, items (its choices' labels, never Cancel), armed (500 ms since it showed), rested
-    /// (the label of the button under the pointer or focus for 500 ms, else null)}`. Its buttons and rows are in
-    /// `controls` by name.
+    /// (the label of the button under the pointer or focus for 500 ms, else null)}`, a permission ask as `{tab, kind:
+    /// "permission", title, items (its button labels), armed, rested, remember}` and a sign-in ask as `{tab, kind:
+    /// "signin", title, armed, rested}`, never what is typed. Its buttons, fields and rows are in `controls` by name.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());
         let Some(ask) = tab.and_then(|t| t.tab.asks.front()) else { return Value::Null };
         match (&ask.ui, &ask.ask) {
             (AskUi::Passkey(_), _) => self.guarded_ask_state(id, ask),
+            (AskUi::Permission(ui), _) => self.permission_ask_state(id, ui.as_ref()),
+            (AskUi::SignIn(ui), _) => self.signin_ask_state(id, ui.as_ref()),
             (AskUi::List(row), Ask::Select { items, .. }) => {
                 let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
                 json!({"tab": id, "kind": "select", "items": labels, "row": row})
@@ -142,28 +145,56 @@ impl App {
         }
     }
 
+    /// A guarded ask's two clocks: `armed` (500 ms since it showed) and `rested` (the label of the button under the
+    /// pointer or focus for 500 ms, else null).
+    fn guard_clocks<'a>(
+        &self,
+        guard: &crate::page_asks::guard::Guard,
+        labels: &'a crate::page_asks::guard::GuardLabels,
+    ) -> (bool, Option<&'a str>) {
+        let now = crate::frame_time::now(&self.egui_ctx);
+        let rested = |since: f64| crate::page_asks::guard::guard_rested(since, now);
+        let held = guard.pointed.as_ref().or(guard.focused.as_ref()).filter(|(_, since)| rested(*since));
+        let label = held.and_then(|(held, _)| labels.buttons.iter().find(|(c, _)| c == held).map(|(_, l)| l.as_str()));
+        (rested(guard.shown), label)
+    }
+
+    /// `page_ask_state` for a permission ask: `{tab, kind: "permission", title, items (its button labels), armed,
+    /// rested, remember (null without a jar to keep it in, else the box's state)}`.
+    fn permission_ask_state(&self, tab: NodeId, ui: Option<&crate::process_manager::PermissionUi>) -> Value {
+        let Some(ui) = ui else {
+            return json!({"tab": tab, "kind": "permission", "title": null, "items": [], "armed": false, "rested": null, "remember": null});
+        };
+        let (armed, rested) = self.guard_clocks(&ui.guard, &ui.labels);
+        let items: Vec<&str> = ui.labels.buttons.iter().map(|(_, l)| l.as_str()).collect();
+        json!({
+            "tab": tab, "kind": "permission", "title": ui.labels.title, "items": items, "armed": armed,
+            "rested": rested, "remember": ui.remember,
+        })
+    }
+
+    /// `page_ask_state` for a sign-in ask: `{tab, kind: "signin", title, armed, rested}`. Never what is typed.
+    fn signin_ask_state(&self, tab: NodeId, ui: Option<&crate::process_manager::SignInUi>) -> Value {
+        let Some(ui) = ui else {
+            return json!({"tab": tab, "kind": "signin", "title": null, "armed": false, "rested": null});
+        };
+        let (armed, rested) = self.guard_clocks(&ui.guard, &ui.labels);
+        json!({"tab": tab, "kind": "signin", "title": ui.labels.title, "armed": armed, "rested": rested})
+    }
+
     /// `page_ask_state` for a guarded ask: no key or credential id, only what the screen shows (`items`: the labels of
     /// its approving choices, never Cancel) and the guard's two clocks (`armed`: 500 ms since it showed; `rested`: the
     /// label of the button under the pointer or focus for 500 ms, else null).
     fn guarded_ask_state(&self, tab: NodeId, ask: &crate::process_manager::PendingAsk) -> Value {
         let Ask::Passkey(passkey) = &ask.ask else { return Value::Null };
         let op = if matches!(passkey.op, manifold_view_protocol::PasskeyOp::Create { .. }) { "create" } else { "get" };
-        let now = crate::frame_time::now(&self.egui_ctx);
-        let rested = |since: f64| crate::page_asks::guard::guard_rested(since, now);
         let AskUi::Passkey(Some(ui)) = &ask.ui else {
             return json!({"tab": tab, "kind": "passkey", "op": op, "items": [], "armed": false, "rested": null});
         };
-        let (guard, labels) = (&ui.guard, &ui.labels);
-        let items: Vec<&str> = labels.buttons.iter().filter(|(c, _)| c.approves()).map(|(_, l)| l.as_str()).collect();
-        let rested_label = guard
-            .pointed
-            .as_ref()
-            .or(guard.focused.as_ref())
-            .filter(|(_, since)| rested(*since))
-            .and_then(|(held, _)| labels.buttons.iter().find(|(c, _)| c == held).map(|(_, label)| label.as_str()));
-        json!({
-            "tab": tab, "kind": "passkey", "op": op, "items": items, "armed": rested(guard.shown), "rested": rested_label,
-        })
+        let (armed, rested) = self.guard_clocks(&ui.guard, &ui.labels);
+        let items: Vec<&str> =
+            ui.labels.buttons.iter().filter(|(c, _)| c.approves()).map(|(_, l)| l.as_str()).collect();
+        json!({"tab": tab, "kind": "passkey", "op": op, "items": items, "armed": armed, "rested": rested})
     }
 
     /// `export_state`'s omnibar keys, and the Graph level it filters.

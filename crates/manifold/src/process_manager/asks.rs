@@ -3,7 +3,7 @@
 
 use super::ViewTab;
 use crate::page_asks::guard::{Guard, GuardLabels};
-use manifold_view_protocol::{Answer, Ask, DialogKind, HostToView};
+use manifold_view_protocol::{Answer, Ask, DialogKind, HostToView, Secret};
 
 /// How many asks wait in one tab's queue; the next one is answered with its default at once.
 pub(crate) const MAX_WAITING_ASKS: usize = 16;
@@ -42,6 +42,10 @@ pub(crate) enum AskUi {
     List(Option<u32>),
     /// A passkey ask's drawing state, created on its first frame (`build_passkey_ask`).
     Passkey(Option<PasskeyUi>),
+    /// A permission ask's drawing state, created on its first frame (`build_permission_ask`).
+    Permission(Option<PermissionUi>),
+    /// A sign-in ask's drawing state and typed text, created on its first frame (`build_signin_ask`).
+    SignIn(Option<SignInUi>),
 }
 
 impl AskUi {
@@ -51,7 +55,9 @@ impl AskUi {
             Ask::Dialog { kind: DialogKind::Prompt { default }, .. } => AskUi::Prompt(default.clone()),
             Ask::Select { selected, .. } => AskUi::List(*selected),
             Ask::Passkey(_) => AskUi::Passkey(None),
-            Ask::Dialog { .. } | Ask::File { .. } | Ask::Permission { .. } | Ask::SignIn { .. } => AskUi::Plain,
+            Ask::Permission { .. } => AskUi::Permission(None),
+            Ask::SignIn { .. } => AskUi::SignIn(None),
+            Ask::Dialog { .. } | Ask::File { .. } => AskUi::Plain,
         }
     }
 }
@@ -66,13 +72,20 @@ pub(crate) enum Choice {
     },
     /// Sign in with the passkey of this id.
     Pick(String),
+    /// Let the page use what it asked for.
+    Allow,
+    /// Refuse a permission ask.
+    Block,
+    /// Send the typed credentials.
+    SignIn,
     Cancel,
 }
 
 impl Choice {
-    /// Whether the choice approves what the page asked for: the buttons the guard weighs (`Save` and `Pick`).
+    /// Whether the choice approves what the page asked for: the buttons the guard weighs (`Save`, `Pick`, `Allow` and
+    /// `SignIn`). `Block` and `Cancel` are the safe ones.
     pub(crate) fn approves(&self) -> bool {
-        !matches!(self, Choice::Cancel)
+        !matches!(self, Choice::Cancel | Choice::Block)
     }
 }
 
@@ -97,6 +110,25 @@ impl PasskeyUi {
     pub(crate) fn new(labels: GuardLabels, now: f64) -> Self {
         Self { guard: Guard::new(now), labels, verifying: None }
     }
+}
+
+/// A permission ask's state between frames: the input guard, what it said (frozen on the first frame) and the remember
+/// box: `None` when there is no jar to keep a grant in, else whether it is checked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PermissionUi {
+    pub(crate) guard: Guard,
+    pub(crate) labels: GuardLabels,
+    pub(crate) remember: Option<bool>,
+}
+
+/// A sign-in ask's state between frames: the input guard, what it said and the two fields. It lives only as long as
+/// the ask: the app keeps no credential.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SignInUi {
+    pub(crate) guard: Guard,
+    pub(crate) labels: GuardLabels,
+    pub(crate) user: String,
+    pub(crate) password: Secret,
 }
 
 /// Whether a list has nothing the user could pick.

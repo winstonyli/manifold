@@ -499,29 +499,17 @@ impl Jar {
     }
 
     /// The remembered answer for `origin` and `kind`: `Some(true)` allowed, `Some(false)` refused, `None` unasked.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the permission ask policy (page-asks phase 3, a later task) is the first caller")
-    )]
     pub fn grant_for(&self, origin: &str, kind: PermissionKind) -> Option<bool> {
         self.grants.iter().find(|g| g.origin == origin && g.kind == kind).map(|g| g.allow)
     }
 
     /// Remembers `allow` for `origin` and `kind`, replacing any earlier answer for that key.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the permission ask policy (page-asks phase 3, a later task) is the first caller")
-    )]
     pub fn put_grant(&mut self, origin: &str, kind: PermissionKind, allow: bool) {
         self.forget_grant(origin, kind);
         self.grants.push(Grant { origin: origin.to_owned(), kind, allow });
     }
 
     /// Drops the remembered answer for `origin` and `kind`, if any.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the permission ask policy (page-asks phase 3, a later task) is the first caller")
-    )]
     pub fn forget_grant(&mut self, origin: &str, kind: PermissionKind) {
         self.grants.retain(|g| !(g.origin == origin && g.kind == kind));
     }

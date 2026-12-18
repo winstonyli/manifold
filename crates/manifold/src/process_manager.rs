@@ -788,7 +788,7 @@ fn tab_on(
 }
 
 mod asks;
-pub(crate) use asks::{AskOrigin, AskUi, Choice, PasskeyUi, PendingAsk, Verifying};
+pub(crate) use asks::{AskOrigin, AskUi, Choice, PasskeyUi, PendingAsk, PermissionUi, SignInUi, Verifying};
 mod availability;
 mod cef_hosts;
 mod connect;

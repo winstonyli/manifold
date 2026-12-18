@@ -143,7 +143,8 @@ fn guard_button(ui: &mut egui::Ui, label: &str, approving: bool, keys: bool) -> 
 
 /// Draws a guarded ask as a modal centred in `pane` and returns the choice the user made, if a press passed the guard
 /// this frame. `body` is drawn between the detail and the buttons. `keys` is whether it owns the keyboard (the first
-/// of the shown asks). The buttons are drawn in `labels` order.
+/// of the shown asks). The buttons are drawn in `labels` order. Escape, once the ask has rested, is `Choice::Cancel`
+/// whether or not a button says so.
 ///
 /// The guard (Decisions, "The input guard"): a press counts only once the ask has shown for 500 ms and its button has
 /// been under the pointer, or held keyboard focus, for 500 ms. The pointer counts only after it has been seen off every
@@ -168,6 +169,10 @@ pub(crate) fn guarded_dialog(
     // is on it says nothing: the guard reads the pointer from the next frame on.
     let fresh = g.shown == now;
     ctx.request_repaint_after(Duration::from_millis(50));
+
+    // Whether a body text field held the keyboard when the frame began: read before the body is drawn, since a
+    // one-line field gives focus up when it takes Enter.
+    let (typing_before, focused_before) = (ctx.text_edit_focused(), ctx.memory(|m| m.focused()));
 
     let buttons = &labels.buttons;
     let area = egui::Area::new(egui::Id::new(area_id))
@@ -217,13 +222,12 @@ pub(crate) fn guarded_dialog(
     }
 
     // A press or key while the guard is closed restarts it. A key typed into a body field is the user's text, not a
-    // press on a button: it restarts nothing.
+    // press on a button: it restarts nothing. Only a text field counts: a key on another body widget (a checkbox) is a
+    // press like any.
     let input = frame_keys(&ctx, keys);
     let in_body = body_rect.is_positive()
-        && ctx
-            .memory(|m| m.focused())
-            .and_then(|id| ctx.read_response(id))
-            .is_some_and(|r| body_rect.contains_rect(r.rect));
+        && typing_before
+        && focused_before.and_then(|id| ctx.read_response(id)).is_some_and(|r| body_rect.contains_rect(r.rect));
     let pressed = input.pointer || (input.keyed && !in_body);
     let rested_open = |slot: &Option<(Choice, f64)>| guard_open(g.shown, slot.as_ref().map(|(_, since)| *since), now);
     if pressed && !rested_open(&g.pointed) && !rested_open(&g.focused) {
@@ -234,7 +238,7 @@ pub(crate) fn guarded_dialog(
     // `labels`, starting at the first choice that does not approve; a widget outside the ask (a body field included)
     // that holds focus keeps its keys.
     let first = buttons.iter().position(|(c, _)| !c.approves()).unwrap_or(0);
-    g.arrowed = if keys { keyboard(&ctx, &responses, buttons, first, g, &input) } else { None };
+    g.arrowed = if keys { keyboard(&ctx, &responses, buttons, first, g, &input, in_body) } else { None };
 
     // What the guard times, each by its own input: the choice under the pointer once it was seen off, and the one an
     // arrow key focused.
@@ -252,7 +256,7 @@ pub(crate) fn guarded_dialog(
             return Some(choice);
         }
     }
-    // Enter in a body field approves with the first approving choice, once the ask has rested.
+    // Enter in a body text field approves with the first approving choice, once the ask has rested.
     if keys && in_body && input.enter {
         ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         if guard_enter(g, now) {
@@ -260,7 +264,7 @@ pub(crate) fn guarded_dialog(
         }
     }
     if keys && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) && guard_escape(g, now) {
-        return buttons.iter().map(|(c, _)| c).find(|c| !c.approves()).cloned();
+        return Some(Choice::Cancel);
     }
     None
 }
@@ -284,12 +288,15 @@ fn keyboard(
     first: usize,
     g: &Guard,
     input: &FrameKeys,
+    in_body: bool,
 ) -> Option<Choice> {
     let focus_of = |id: egui::Id| ctx.memory(|m| m.focused()) == Some(id);
     let held_before = responses.iter().position(|r| ctx.memory(|m| m.had_focus_last_frame(r.id)));
-    let foreign = ctx
-        .memory(|m| m.focused())
-        .is_some_and(|f| !responses.iter().any(|r| r.id == f) && ctx.memory(|m| m.had_focus_last_frame(f)));
+    // A body text field holds its keys, including in the frame Tab moves focus on from it.
+    let foreign = in_body
+        || ctx
+            .memory(|m| m.focused())
+            .is_some_and(|f| !responses.iter().any(|r| r.id == f) && ctx.memory(|m| m.had_focus_last_frame(f)));
     if !foreign && (input.tab || input.arrow.is_some()) {
         // The first Tab or arrow focuses the first button; Tab then stays put; an arrow steps along and stops at the
         // ends.
