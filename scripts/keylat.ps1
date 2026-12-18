@@ -1,6 +1,10 @@
 # Key-to-screen latency, A/B between builds of the host (Windows only; real window, takes the foreground).
 #
-#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH] [-HostPixel]
+#   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH] [-HostPixel|-Split]
+#
+# -Split opens a WebView2 Split pane beside the page, so the page is not lifted (`native_host::lift` is None with a split
+# open) and typing reaches it through the host's CDP char events; the probe moves to the left pane's centre. It fails
+# if a visible host window covers the probe. A browser build gets no split; its probe moves too (its page is full-size).
 #
 # -HostPixel is for a lifted page (native hosting): the WebView2 host's window is shown over the app's pane, so the one
 # probe pixel at the pane reads the host's page and the timing is the lifted path's. It moves nothing; it fails if no
@@ -36,9 +40,11 @@ param(
     [int]$Trials = 25,
     [switch]$PresentMon,
     [string]$ClientSize,
-    [switch]$HostPixel
+    [switch]$HostPixel,
+    [switch]$Split
 )
 $ErrorActionPreference = 'Stop'
+if ($HostPixel -and $Split) { throw '-HostPixel reads a lifted page and -Split keeps it unlifted: pass one' }
 if ($ClientSize) {
     if ($ClientSize -notmatch '^(\d+)x(\d+)$') { throw "-ClientSize wants WxH, got '$ClientSize'" }
     $cw = [int]$Matches[1]; $ch = [int]$Matches[2]
@@ -152,7 +158,8 @@ public static class K {
     return l.ToArray();
   }
   public static RECT Bounds(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
-  public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = r.R / 2, Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
+  public static double ProbeX = 0.5; // across the client area: 0.25 is the left pane's centre with a split open
+  public static POINT Probe(IntPtr h) { RECT r; GetClientRect(h, out r); POINT p = new POINT { X = (int)(r.R * ProbeX), Y = r.B * 3 / 4 }; ClientToScreen(h, ref p); return p; }
   public static uint Pixel(POINT p) { IntPtr dc = GetDC(IntPtr.Zero); uint c = GetPixel(dc, p.X, p.Y); ReleaseDC(IntPtr.Zero, dc); return c; }
   public static void Click(POINT p) { SetCursorPos(p.X, p.Y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
   // Milliseconds from a key press to each probe pixel changing, per probe and trial (NaN: no change within 1 s). The
@@ -200,12 +207,22 @@ Set-Content -Encoding ascii "$work\lat2.html" @'
 '@
 $page = 'http://127.0.0.1:8123/lat2.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
-@('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER', 'SLEEP 600') |
+$splitSteps = if ($Split) { [K]::ProbeX = 0.25; @('SLEEP 2', 'SPLIT webview2') } else { @() }
+@(@('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER') + $splitSteps + 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
 
 function Wait-Until([scriptblock]$cond, [int]$sec, [string]$what) {
     $end = (Get-Date).AddSeconds($sec)
     while (-not (& $cond)) { if ((Get-Date) -gt $end) { throw "timed out: $what" }; Start-Sleep -Milliseconds 100 }
+}
+# A visible WebView2 host window of process $p's children covering screen point $pt, else zero.
+function Get-HostOver($p, $pt) {
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
+    foreach ($w in [K]::WindowsOf($kids, 'manifold-webview2-host')) {
+        $wb = [K]::Bounds($w)
+        if ([K]::IsVisible($w) -and $pt.X -ge $wb.L -and $pt.X -lt $wb.R -and $pt.Y -ge $wb.T -and $pt.Y -lt $wb.B) { return $w }
+    }
+    [IntPtr]::Zero
 }
 function Median($v) { $s = @($v | Sort-Object); if ($s.Count) { $s[[int](($s.Count - 1) / 2)] } }
 # Waits until $read returns the same value for $hold seconds in a row; returns that value. (Not $sec: the condition
@@ -284,16 +301,19 @@ try {
                 # app's probe at the pane reads the host's page; nothing moves. Check that a host window covers the probe.
                 # The page lifts a moment after it loads: wait for a visible host window over the probe, with a deadline.
                 $st = @{ hw = [IntPtr]::Zero }
+                Wait-Until { $st.hw = Get-HostOver $p $pt; $st.hw -ne [IntPtr]::Zero } 20 `
+                    '-HostPixel: a visible host window over the app probe (the page is not lifted over the pane)'
+                "host window lifted over the pane: probe $($pt.X),$($pt.Y); $([K]::Where($st.hw))"
+            }
+            if ($Split -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
+                # The page may lift once loaded and drops back when the split opens: wait for the split's host (a second
+                # host window) and for no host window over the probe, then for the re-laid-out pane to hold still.
                 Wait-Until {
                     $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
-                    foreach ($w in [K]::WindowsOf($kids, 'manifold-webview2-host')) {
-                        $wb = [K]::Bounds($w)
-                        if ([K]::IsVisible($w) -and $pt.X -ge $wb.L -and $pt.X -lt $wb.R -and $pt.Y -ge $wb.T -and $pt.Y -lt $wb.B) { $st.hw = $w }
-                    }
-                    $st.hw -ne [IntPtr]::Zero
-                } 20 '-HostPixel: a visible host window over the app probe (the page is not lifted over the pane)'
-                $hw = $st.hw
-                "host window lifted over the pane: probe $($pt.X),$($pt.Y); $([K]::Where($hw))"
+                    @([K]::WindowsOf($kids, 'manifold-webview2-host')).Count -ge 2 -and (Get-HostOver $p $pt) -eq [IntPtr]::Zero
+                } 30 '-Split: a second host window and none over the probe (the split never opened)'
+                [void](Wait-Still { [K]::Pixel([K]::Probe($h)) } 1 20 'page after the split opened')
+                "page unlifted beside a split: probe $($pt.X),$($pt.Y)"
             }
             Wait-Until { [K]::Foreground($h) } 10 'foreground'
             [K]::Click($pt) # focuses the page's full-size input
