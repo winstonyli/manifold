@@ -594,8 +594,8 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
                 Button("Sleep", A::Sleep),
                 Button("Copy URL", A::CopyUrl),
             ]);
-            let jar_page = jar_row(&mut items, true);
-            finish(150.0, items, delete("Close"), jar_page)
+            let pages = jar_row(&mut items, true);
+            finish(150.0, items, delete("Close"), pages)
         }
         TYPE_TAB => {
             // A failed tab's first row says what retrying does for its engine (`retry_missing_file`): Retry, a
@@ -607,8 +607,8 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
                 items.push(Button("Open in Default Engine", A::OpenInDefaultViewKind));
             }
             items.push(Button("Copy URL", A::CopyUrl));
-            let jar_page = jar_row(&mut items, false);
-            finish(170.0, items, delete("Close"), jar_page)
+            let pages = jar_row(&mut items, false);
+            finish(170.0, items, delete("Close"), pages)
         }
         // Presentation matches the type, not `is_container` (see `card_style`).
         TYPE_GROUP => {
@@ -619,8 +619,8 @@ pub(crate) fn node_menu_config(view: &NodeMenuView, headless: bool) -> NodeMenuC
             if !headless {
                 items.push(Button("Export Group...", A::ExportGroup));
             }
-            let jar_page = jar_row(&mut items, false);
-            finish(150.0, items, delete_items, jar_page)
+            let pages = jar_row(&mut items, false);
+            finish(150.0, items, delete_items, pages)
         }
         TYPE_JAR => {
             let ephemeral = if view.ephemeral {
