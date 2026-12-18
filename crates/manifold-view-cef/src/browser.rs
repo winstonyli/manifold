@@ -22,7 +22,7 @@ use manifold_view_protocol::transport::{self, LocalTransport};
 use manifold_view_protocol::wake::WakeEvent;
 use manifold_view_protocol::{block_fatal, Blocker, FrameSink, HostToView, InputEvent, ViewToHost, HOST_FATAL};
 
-use crate::ask::{self, Asks};
+use crate::ask::{self, Asks, SignInSender, SignIns};
 use crate::client::{
     new_shared_audio_playing, new_shared_page_state, new_shared_page_text, ClientBuilder, SharedAudioPlaying,
     SharedPageState, SharedPageText,
@@ -34,7 +34,9 @@ use crate::input;
 use crate::input_gate::InputGate;
 use crate::jar_cookies::{self, SeedCalls, SharedBlocker, SharedStorage};
 use crate::life_span_handler::{new_shared_closed, new_shared_pending_open_tab, SharedClosed, SharedPendingOpenTab};
-use crate::nav_handler::{new_shared_cursor, new_shared_muted, SharedCursor, SharedMuted};
+use crate::nav_handler::{
+    new_shared_capture, new_shared_cursor, new_shared_muted, SharedCapture, SharedCursor, SharedMuted,
+};
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
 use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT, STORAGE_CARRY};
 
@@ -285,6 +287,12 @@ struct Handles {
     /// The DevTools replies to the running pull's storage read, filled by `devtools`'s observer.
     storage: SharedStorage,
     asks: Asks,
+    /// The challenges that crossed from CEF's IO thread (`auth_credentials`), raised as asks each turn.
+    signins: SignIns,
+    /// The IO-thread end of the same channel, handed to the request handler.
+    signin_sender: SignInSender,
+    /// Whether the page holds the camera and the microphone, `(video, audio)`.
+    capture: SharedCapture,
 }
 
 /// One browser: its connection to its tab, its handles and its CEF browser, once created.
@@ -318,6 +326,7 @@ pub(crate) struct Browser {
     gate: InputGate,
     h: Handles,
     last_reported_audio_playing: bool,
+    last_reported_capture: (bool, bool),
     last_audio_poll: Instant,
     /// The most recent `FindStart`'s term and case-sensitivity: `BrowserHost::find` needs both repeated on every call,
     /// even a plain `FindNext`/`FindPrevious` continuation of an already-running search.
@@ -343,6 +352,7 @@ impl Browser {
     /// from `tick` once the seed wait ends, so a creation failure surfaces there as a closed browser.
     pub(crate) fn open(socket_id: String, initial_url: String, wake: Arc<WakeEvent>) -> std::io::Result<Browser> {
         let (host_to_view, control) = transport::connect_local_pair(&socket_id)?;
+        let (signin_sender, signins) = ask::signin_channel(wake.clone());
         let rx = transport::spawn_host_reader(host_to_view, move || wake.set());
         let sink: SharedFrameSink = Rc::new(RefCell::new(FrameSink::shared(&socket_id)));
         let (render_handler, size, painted) = ViewRenderHandler::new(DEFAULT_WIDTH, DEFAULT_HEIGHT, sink.clone());
@@ -363,6 +373,9 @@ impl Browser {
             page_text: new_shared_page_text(),
             storage: SharedStorage::default(),
             asks: ask::new_asks(),
+            signins,
+            signin_sender,
+            capture: new_shared_capture(),
         };
         let now = Instant::now();
         Ok(Browser {
@@ -384,6 +397,7 @@ impl Browser {
             gate: InputGate::new(DEFAULT_WIDTH, DEFAULT_HEIGHT),
             h,
             last_reported_audio_playing: false,
+            last_reported_capture: (false, false),
             last_audio_poll: now,
             find_term: None,
             wheel: Default::default(),
@@ -475,6 +489,9 @@ impl Browser {
                 h.audio_playing.clone(),
                 h.page_state.clone(),
                 h.page_text.clone(),
+                h.signin_sender.clone(),
+                h.signins.clone(),
+                h.capture.clone(),
             )),
             // Empty: no navigation, no history entry. The first document waits for the passkey blocker (`tick`).
             Some(&"".into()),
@@ -555,6 +572,10 @@ impl Browser {
     fn close(&mut self, browser: &cef::Browser) {
         // Each held ask gets its default (a dialog's callback is answered), then the table is dropped with the client.
         ask::withdraw_all(&self.h.asks);
+        // A challenge still in the channel is cancelled, and the receiver dropped: a later one is cancelled by its
+        // sender.
+        ask::drain_signins(&self.h.signins);
+        *self.h.signins.borrow_mut() = None;
         // Must call `close_browser` and wait for `LifeSpanHandler::on_before_close` before `cef::shutdown()` -- CEF's
         // own documented contract. Calling `cef::shutdown()` immediately, with the browser/renderer still alive, risks
         // a crash or hang inside libcef itself. `force_close: true` since there's nothing here (no unsaved-changes
@@ -793,6 +814,7 @@ impl Browser {
             }
             input::send_input(&browser, event, &mut self.wheel);
         }
+        ask::raise_signins(&self.h.asks, &self.h.signins);
         self.reports(&browser, now);
         // A pull's own deadlines (its storage read, an empty store's give-up, the hard limit) are wakes of their own:
         // the loop must look again by then, or the answer waits for the audio poll.
@@ -898,6 +920,12 @@ impl Browser {
                 self.last_reported_audio_playing = playing;
                 let _ = control.send(&ViewToHost::AudioPlayingChanged { playing });
             }
+        }
+        // Only sent on a change, as the audio state is.
+        let capture = h.capture.get();
+        if capture != self.last_reported_capture {
+            self.last_reported_capture = capture;
+            let _ = control.send(&ViewToHost::Capture { video: capture.0, audio: capture.1 });
         }
         h.download_path.borrow_mut().check_stalls(Instant::now());
         let download_msgs = std::mem::take(&mut h.download_path.borrow_mut().queue);

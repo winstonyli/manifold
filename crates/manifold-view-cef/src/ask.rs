@@ -12,13 +12,20 @@
 //! A passkey ask is the wrapper's (`PASSKEY_SCRIPT`, installed beside it): a `Passkey` entry holds the posting frame
 //! and the checked origin, and its answer, or the withdrawal at a main-frame navigation (`withdraw_passkeys`), runs
 //! the origin-bound answer script in that frame.
+//!
+//! File, media and permission-prompt asks (`ask_handlers.rs`) hold CEF's callback as it is; a sign-in ask holds the
+//! `AuthCallback` that crossed from CEF's IO thread (`SignInSender`, `raise_signins`). Each is ended with the engine's
+//! refusal when the page goes (cancel, or deny for a prompt), so no callback is left unanswered.
 
 use std::cell::RefCell;
 use std::os::raw::c_int;
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::Instant;
 
 use cef::*;
+use manifold_view_protocol::wake::WakeEvent;
 use manifold_view_protocol::{
     passkey_answer_script, posting_origin, route_passkey, select_answer_script, select_message, Answer, Ask, AskTable,
     DialogKind, PasskeyHandle,
@@ -39,6 +46,111 @@ pub enum CefAsk {
         token: u64,
         origin: String,
     },
+    /// A file chooser: paths continue it, anything else cancels it.
+    File(FileDialogCallback),
+    /// A camera or microphone request: a yes grants `mask` whole.
+    Media {
+        callback: MediaAccessCallback,
+        mask: u32,
+    },
+    /// A permission prompt (geolocation, notifications, clipboard): a yes accepts, anything else denies.
+    Prompt(PermissionPromptCallback),
+    /// An HTTP auth challenge: credentials continue it, anything else cancels it.
+    SignIn(AuthCallback),
+}
+
+/// What crosses from CEF's IO thread to the loop: a challenge's callback and its ask.
+type SignIn = (AuthCallback, Ask);
+
+/// The IO-thread side of the sign-in channel (`RequestHandler::auth_credentials`), the only part of the handlers that
+/// runs off the main thread.
+#[derive(Clone)]
+pub struct SignInSender {
+    tx: Sender<SignIn>,
+    wake: Arc<WakeEvent>,
+}
+
+/// The loop's side of the channel, shared by the request handler (`on_before_browse`) and the browser (`tick`,
+/// `close`). `None` once the browser closed: a later challenge finds no receiver and is cancelled.
+pub type SignIns = Rc<RefCell<Option<Receiver<SignIn>>>>;
+
+pub fn signin_channel(wake: Arc<WakeEvent>) -> (SignInSender, SignIns) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    (SignInSender { tx, wake }, Rc::new(RefCell::new(Some(rx))))
+}
+
+impl SignInSender {
+    /// Hands a challenge to the loop and wakes it; `auth_credentials`' return value. A send that fails means the
+    /// receiver is gone (the browser closed): the challenge is cancelled here, the engine's own default, and 1 is still
+    /// returned so no engine dialog follows.
+    pub fn offer(&self, callback: AuthCallback, ask: Ask) -> c_int {
+        match self.tx.send((callback, ask)) {
+            Ok(()) => self.wake.set(),
+            Err(failed) => {
+                let (callback, _) = failed.0;
+                callback.cancel();
+            }
+        }
+        1
+    }
+}
+
+/// Raises each challenge that crossed since the last turn as an ask (`tick`).
+pub fn raise_signins(asks: &Asks, signins: &SignIns) {
+    let arrived: Vec<SignIn> = signins.borrow().as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+    for (callback, ask) in arrived {
+        asks.borrow_mut().ask(CefAsk::SignIn(callback), ask);
+    }
+}
+
+/// Cancels each challenge still in the channel: a main-frame navigation, or the browser closing (which then drops the
+/// receiver).
+pub fn drain_signins(signins: &SignIns) {
+    let queued: Vec<SignIn> = signins.borrow().as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+    for (callback, _) in queued {
+        callback.cancel();
+    }
+}
+
+/// Ends a file chooser: paths continue it, anything else cancels it.
+fn end_file(callback: FileDialogCallback, answer: &Answer) {
+    if let Answer::Files(paths) = answer {
+        let mut list = CefStringList::new();
+        paths.iter().for_each(|p| {
+            list.append(p);
+        });
+        callback.cont(Some(&mut list));
+    } else {
+        callback.cancel();
+    }
+}
+
+/// Ends a media request: `Ok` grants the whole requested mask, anything else cancels.
+fn end_media(callback: MediaAccessCallback, mask: u32, answer: &Answer) {
+    if matches!(answer, Answer::Ok) {
+        callback.cont(mask);
+    } else {
+        callback.cancel();
+    }
+}
+
+/// Ends a permission prompt: `Ok` accepts, anything else denies.
+fn end_prompt(callback: PermissionPromptCallback, answer: &Answer) {
+    callback.cont(if matches!(answer, Answer::Ok) {
+        PermissionRequestResult::ACCEPT
+    } else {
+        PermissionRequestResult::DENY
+    });
+}
+
+/// Ends a challenge: credentials continue it (the password is copied into CEF's string and never formatted), anything
+/// else cancels.
+fn end_signin(callback: AuthCallback, answer: &Answer) {
+    if let Answer::SignIn { user, password } = answer {
+        callback.cont(Some(&user.as_str().into()), Some(&password.0.as_str().into()));
+    } else {
+        callback.cancel();
+    }
 }
 
 impl PasskeyHandle for CefAsk {
@@ -159,6 +271,10 @@ fn withdraw(asks: &Asks, pred: impl Fn(&CefAsk) -> bool) {
             // A page whose navigation never replaced it (a download, a 204) gets `NotAllowedError` and can ask again.
             CefAsk::Passkey { frame, token, origin } => run_passkey_answer(&frame, token, None, &origin),
             CefAsk::Select { .. } => {}
+            CefAsk::File(callback) => end_file(callback, &answer),
+            CefAsk::Media { callback, mask } => end_media(callback, mask, &answer),
+            CefAsk::Prompt(callback) => end_prompt(callback, &answer),
+            CefAsk::SignIn(callback) => end_signin(callback, &answer),
         }
     }
 }
@@ -199,6 +315,10 @@ pub fn answer(asks: &Asks, id: u32, answer: Answer) {
             let reply = if let Answer::Passkey(json) = &answer { Some(json.as_str()) } else { None };
             run_passkey_answer(&frame, token, reply, &origin);
         }
+        Some((CefAsk::File(callback), answer)) => end_file(callback, &answer),
+        Some((CefAsk::Media { callback, mask }, answer)) => end_media(callback, mask, &answer),
+        Some((CefAsk::Prompt(callback), answer)) => end_prompt(callback, &answer),
+        Some((CefAsk::SignIn(callback), answer)) => end_signin(callback, &answer),
         None => {}
     }
 }

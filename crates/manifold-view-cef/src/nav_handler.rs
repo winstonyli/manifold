@@ -3,9 +3,11 @@ use std::time::Instant;
 use cef::sys::cef_cursor_type_t::{self, *};
 use cef::{rc::Rc, *};
 use manifold_view_protocol::nav_state::SharedNavState;
-use manifold_view_protocol::PageCursor;
+use manifold_view_protocol::{Ask, PageCursor};
 
-use crate::ask::{frame_id, withdraw_all, withdraw_frame, withdraw_passkeys, Asks};
+use crate::ask::{
+    drain_signins, frame_id, withdraw_all, withdraw_frame, withdraw_passkeys, Asks, SignInSender, SignIns,
+};
 
 /// The last `HostToView::SetMuted` value requested for this tab -- CEF's
 /// own mute (`main.rs`'s `SetMuted` handler) is a one-shot JS write against
@@ -26,6 +28,15 @@ pub type SharedCursor = std::rc::Rc<std::cell::Cell<Option<PageCursor>>>;
 
 pub fn new_shared_cursor() -> SharedCursor {
     std::rc::Rc::new(std::cell::Cell::new(None))
+}
+
+/// Whether the page holds the camera and the microphone, `(video, audio)`: written by `on_media_access_change`, which
+/// CEF calls on a change only, and read by the main loop, which sends `ViewToHost::Capture` when it differs from the
+/// last report.
+pub type SharedCapture = std::rc::Rc<std::cell::Cell<(bool, bool)>>;
+
+pub fn new_shared_capture() -> SharedCapture {
+    std::rc::Rc::new(std::cell::Cell::new((false, false)))
 }
 
 /// Every `cef_cursor_type_t` value and its kind (spec 2026-11-11-page-cursor-design, "CEF"). `CT_CUSTOM` is `Default`:
@@ -93,11 +104,12 @@ pub(crate) fn page_cursor(t: cef_cursor_type_t) -> PageCursor {
 pub struct ViewDisplayHandler {
     state: SharedNavState,
     cursor: SharedCursor,
+    capture: SharedCapture,
 }
 
 impl ViewDisplayHandler {
-    pub fn new(state: SharedNavState, cursor: SharedCursor) -> Self {
-        Self { state, cursor }
+    pub fn new(state: SharedNavState, cursor: SharedCursor, capture: SharedCapture) -> Self {
+        Self { state, cursor, capture }
     }
 }
 
@@ -147,6 +159,15 @@ wrap_display_handler! {
         ) -> ::std::os::raw::c_int {
             self.handler.cursor.set(Some(page_cursor(type_.into())));
             1
+        }
+
+        fn on_media_access_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            has_video_access: ::std::os::raw::c_int,
+            has_audio_access: ::std::os::raw::c_int,
+        ) {
+            self.handler.capture.set((has_video_access != 0, has_audio_access != 0));
         }
 
         // There is no `on_favicon_urlchange` handler: CEF's own favicon
@@ -292,11 +313,15 @@ impl FrameHandlerBuilder {
 pub struct ViewRequestHandler {
     state: SharedNavState,
     asks: Asks,
+    /// `auth_credentials` runs on CEF's IO thread and touches only this (the sender and the loop's wake): the rest is
+    /// main-thread state.
+    signin_sender: SignInSender,
+    signins: SignIns,
 }
 
 impl ViewRequestHandler {
-    pub fn new(state: SharedNavState, asks: Asks) -> Self {
-        Self { state, asks }
+    pub fn new(state: SharedNavState, asks: Asks, signin_sender: SignInSender, signins: SignIns) -> Self {
+        Self { state, asks, signin_sender, signins }
     }
 }
 
@@ -323,6 +348,8 @@ wrap_request_handler! {
             }
             // A download or a 204 never commits, so `on_load_start` alone would leave a passkey ask unsettled.
             withdraw_passkeys(&self.handler.asks);
+            // A challenge still crossing from the IO thread belongs to the page that is leaving.
+            drain_signins(&self.handler.signins);
             let mut state = self.handler.state.borrow_mut();
             // A redirect continues the navigation it came from, and keeps
             // its label, while that one is under way; a client redirect
@@ -331,6 +358,41 @@ wrap_request_handler! {
                 state.label.label_new(Some(user_gesture != 0), Instant::now());
             }
             0 // let it proceed
+        }
+
+        /// An HTTP auth challenge, on CEF's IO thread. A proxy's is left to CEF (0: cancelled, as before). A site's
+        /// crosses to the main thread with its callback (`SignInSender::offer`, which returns 1), so no engine dialog
+        /// opens.
+        fn auth_credentials(
+            &self,
+            _browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            is_proxy: ::std::os::raw::c_int,
+            _host: Option<&CefString>,
+            _port: ::std::os::raw::c_int,
+            realm: Option<&CefString>,
+            _scheme: Option<&CefString>,
+            callback: Option<&mut AuthCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(callback) = callback else { return 0 };
+            if is_proxy != 0 {
+                return 0;
+            }
+            let text = |s: Option<&CefString>| s.map(|s| s.to_string()).unwrap_or_default();
+            let ask = Ask::SignIn { origin: text(origin_url), realm: text(realm) };
+            self.handler.signin_sender.offer(callback.clone(), ask)
+        }
+
+        /// A renderer that dies takes the page and every callback it was waiting on: the asks end.
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: ::std::os::raw::c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            drain_signins(&self.handler.signins);
+            withdraw_all(&self.handler.asks);
         }
     }
 }

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use cef::{self, rc::Rc, BrowserProcessHandler, ImplBrowserProcessHandler, WrapBrowserProcessHandler, *};
+use manifold_view_protocol::host_env::ENV_FAKE_MEDIA;
 use manifold_view_protocol::wake::WakeEvent;
 
 use crate::render_process_handler::{RenderProcessHandlerBuilder, ViewRenderProcessHandler};
@@ -51,6 +52,12 @@ wrap_app! {
             // (CHROME_RESULT_CODE_EULA_REFUSED). An embedded engine has no
             // first run at all.
             command_line.append_switch(Some(&"no-first-run".into()));
+            // Chromium's own sign-in prompt stays off: a challenge reaches `auth_credentials` (an ask) or is cancelled.
+            command_line.append_switch(Some(&"disable-chrome-login-prompt".into()));
+            // Fake camera and microphone, for tests and the gate: set by the app, not by a user.
+            if std::env::var_os(ENV_FAKE_MEDIA).is_some_and(|v| v == "1") {
+                command_line.append_switch(Some(&"use-fake-device-for-media-stream".into()));
+            }
             if self.app.persistent {
                 command_line.append_switch_with_value(
                     Some(&"disk-cache-size".into()),

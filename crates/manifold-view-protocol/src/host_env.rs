@@ -41,6 +41,9 @@ pub const ENV_CEF_PROFILE_DIR: &str = "VIEW_CEF_PROFILE_DIR";
 pub const ENV_WEBVIEW2_PROFILE: &str = "VIEW_WEBVIEW2_PROFILE";
 /// WebView2: the user-data folder this manifold's WebView2 hosts share, and no other manifold's.
 pub const ENV_WEBVIEW2_USER_DATA: &str = "VIEW_WEBVIEW2_USER_DATA";
+/// CEF: set to `1` by tests and the gate, so the host gives pages fake camera and microphone devices
+/// (`use-fake-device-for-media-stream`).
+pub const ENV_FAKE_MEDIA: &str = "VIEW_FAKE_MEDIA";
 /// WebKit: the first URL, as hex, shell-safe on the WSL command line.
 pub const ENV_WEBKIT_INITIAL_URL_HEX: &str = "VIEW_INITIAL_URL_HEX";
 /// WebKit: the port of manifold's TCP listener.

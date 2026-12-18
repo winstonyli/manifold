@@ -7,6 +7,8 @@
 // CEF would have used its own default. Audited for cef 152 (2026-10-04): every int-returning callback left out
 // of this crate's handlers is one whose 0 is CEF's default too ("false for the default behavior"); the one that
 // wasn't, `can_download`, is overridden (`download_handler.rs`). Recheck when wrapping a handler or overriding less.
+// The file-dialog, permission and sign-in callbacks (`ask_handlers.rs`, `nav_handler.rs`) return 1 on purpose: the
+// host holds each callback as an ask, so CEF opens no dialog and prompts nothing (spec page-asks, Engine UI).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,15 +16,16 @@ use std::rc::Rc;
 use cef::{rc::Rc as CefRc, *};
 use manifold_view_protocol::nav_state::{SharedJsonBody, SharedNavState, SharedRedirectContentType};
 
-use crate::ask::{passkey_posted, select_posted, Asks};
+use crate::ask::{passkey_posted, select_posted, Asks, SignInSender, SignIns};
+use crate::ask_handlers::{DialogHandlerBuilder, PermissionHandlerBuilder, ViewDialogHandler, ViewPermissionHandler};
 use crate::context_menu_handler::{ContextMenuHandlerBuilder, SharedContextMenuLink, ViewContextMenuHandler};
 use crate::download_handler::{DownloadHandlerBuilder, SharedDownloadPath, ViewDownloadHandler};
 use crate::find_handler::{FindHandlerBuilder, SharedFindResult, ViewFindHandler};
 use crate::jsdialog_handler::{JsdialogHandlerBuilder, ViewJsdialogHandler};
 use crate::life_span_handler::{LifeSpanHandlerBuilder, SharedClosed, SharedPendingOpenTab, ViewLifeSpanHandler};
 use crate::nav_handler::{
-    DisplayHandlerBuilder, FrameHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedCursor, SharedMuted,
-    ViewDisplayHandler, ViewFrameHandler, ViewLoadHandler, ViewRequestHandler,
+    DisplayHandlerBuilder, FrameHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedCapture, SharedCursor,
+    SharedMuted, ViewDisplayHandler, ViewFrameHandler, ViewLoadHandler, ViewRequestHandler,
 };
 use crate::render_handler::{RenderHandlerBuilder, ViewRenderHandler};
 use crate::render_process_handler::{
@@ -68,6 +71,8 @@ wrap_client! {
         download_handler: DownloadHandler,
         context_menu_handler: ContextMenuHandler,
         jsdialog_handler: JsdialogHandler,
+        dialog_handler: DialogHandler,
+        permission_handler: PermissionHandler,
         frame_handler: FrameHandler,
         asks: Asks,
         json_body: SharedJsonBody,
@@ -122,8 +127,8 @@ wrap_client! {
                 if let (Some(frame), Some(args)) = (frame, message.argument_list()) {
                     let line = CefString::from(&args.string(0)).to_string();
                     if line.starts_with("passkey") {
-                        // Only the main frame's wrapper is heard; its origin is read against the tab's primary top
-                        // document (`passkey_arrived`'s origin check stays the backstop).
+                        // Only the main frame's wrapper is heard; `posting_origin` reads its origin against the tab's
+                        // primary top document, and the app checks the arrival origin with `same_origin`.
                         if frame.is_main() != 0 {
                             let top = browser.and_then(|b| b.main_frame());
                             let top = top.map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
@@ -175,6 +180,14 @@ wrap_client! {
             Some(self.jsdialog_handler.clone())
         }
 
+        fn dialog_handler(&self) -> Option<cef::DialogHandler> {
+            Some(self.dialog_handler.clone())
+        }
+
+        fn permission_handler(&self) -> Option<cef::PermissionHandler> {
+            Some(self.permission_handler.clone())
+        }
+
         fn frame_handler(&self) -> Option<cef::FrameHandler> {
             Some(self.frame_handler.clone())
         }
@@ -198,17 +211,22 @@ impl ClientBuilder {
         audio_playing: SharedAudioPlaying,
         page_state: SharedPageState,
         page_text: SharedPageText,
+        signin_sender: SignInSender,
+        signins: SignIns,
+        capture: SharedCapture,
     ) -> Client {
         Self::new(
             RenderHandlerBuilder::build(render_handler),
-            DisplayHandlerBuilder::build(ViewDisplayHandler::new(nav_state.clone(), cursor)),
+            DisplayHandlerBuilder::build(ViewDisplayHandler::new(nav_state.clone(), cursor, capture)),
             LoadHandlerBuilder::build(ViewLoadHandler::new(nav_state.clone(), muted, asks.clone())),
-            RequestHandlerBuilder::build(ViewRequestHandler::new(nav_state, asks.clone())),
+            RequestHandlerBuilder::build(ViewRequestHandler::new(nav_state, asks.clone(), signin_sender, signins)),
             LifeSpanHandlerBuilder::build(ViewLifeSpanHandler::new(pending_open_tab, closed)),
             FindHandlerBuilder::build(ViewFindHandler::new(find_result)),
             DownloadHandlerBuilder::build(ViewDownloadHandler::new(download_path)),
             ContextMenuHandlerBuilder::build(ViewContextMenuHandler::new(context_menu_link)),
             JsdialogHandlerBuilder::build(ViewJsdialogHandler::new(asks.clone())),
+            DialogHandlerBuilder::build(ViewDialogHandler::new(asks.clone())),
+            PermissionHandlerBuilder::build(ViewPermissionHandler::new(asks.clone())),
             FrameHandlerBuilder::build(ViewFrameHandler::new(asks.clone())),
             asks,
             json_body,

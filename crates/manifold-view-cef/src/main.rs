@@ -1,5 +1,6 @@
 mod app;
 mod ask;
+mod ask_handlers;
 mod browser;
 mod client;
 mod context_menu_handler;
