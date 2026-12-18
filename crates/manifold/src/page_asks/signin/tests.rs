@@ -117,6 +117,9 @@ fn signin_labels_name_the_site_and_warn_on_http() {
     let long = signin_labels(&format!("https://{}.example.com", "a".repeat(80)), "r");
     assert!(long.title.starts_with("Sign in to …") && long.title.ends_with(".example.com"), "{}", long.title);
     assert_eq!(signin_labels("garbage", "r").title, "Sign in to this site");
+    // No realm: no empty quotes.
+    assert_eq!(signin_labels("https://a.test", "").detail, "");
+    assert_eq!(signin_labels("http://a.test", "").detail, "Your password will be sent unencrypted.");
 }
 
 #[test]

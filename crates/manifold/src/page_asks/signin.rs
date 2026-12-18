@@ -16,10 +16,13 @@ pub(crate) fn signin_labels(origin: &str, realm: &str) -> GuardLabels {
         "" => "Sign in to this site".to_owned(),
         host => format!("Sign in to {}", host_label(host)),
     };
-    let mut detail = format!("The site says: \"{}\"", ask_name(realm));
-    if parts.origin().is_some_and(|o| o.starts_with("http:")) {
-        detail.push_str(" Your password will be sent unencrypted.");
-    }
+    let realm = ask_name(realm);
+    let says = (!realm.is_empty()).then(|| format!("The site says: \"{realm}\""));
+    let warns = parts
+        .origin()
+        .is_some_and(|o| o.starts_with("http:"))
+        .then(|| "Your password will be sent unencrypted.".to_owned());
+    let detail = [says, warns].into_iter().flatten().collect::<Vec<_>>().join(" ");
     GuardLabels {
         title,
         detail,
