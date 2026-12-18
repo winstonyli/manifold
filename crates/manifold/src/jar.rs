@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use manifold_view_protocol::PasskeySignal;
+use manifold_view_protocol::{PasskeySignal, PermissionKind};
 use serde::{Deserialize, Serialize};
 
 use crate::store::model::NodeId;
@@ -74,6 +74,14 @@ impl std::fmt::Debug for Passkey {
     }
 }
 
+/// A permission the user remembered for `origin` in this jar (`UrlParts::origin`): `allow` or refuse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    pub origin: String,
+    pub kind: PermissionKind,
+    pub allow: bool,
+}
+
 /// `(name, domain, path)`: what identifies a cookie.
 pub type Key = (String, String, String);
 
@@ -91,6 +99,10 @@ pub struct Jar {
     /// rewrite in `after_jar_ephemeral_changed`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passkeys: Vec<Passkey>,
+    /// The permissions remembered for this jar. They are site data like cookies: Clear Site Data and Make Ephemeral
+    /// drop them (an ephemeral jar's are never written).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<Grant>,
     /// Set when a jar file exists that could not be read or moved aside: the cookies work for this session, but
     /// `save` writes nothing, so that file is never overwritten.
     #[serde(skip)]
@@ -484,6 +496,34 @@ impl Jar {
     /// The passkey a save for `rp` and `user_id` would replace.
     pub(crate) fn replaced_by(&self, rp: &str, user_id: &str) -> Option<&Passkey> {
         self.passkeys.iter().find(|p| p.rp == rp && p.user_id == user_id)
+    }
+
+    /// The remembered answer for `origin` and `kind`: `Some(true)` allowed, `Some(false)` refused, `None` unasked.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the permission ask policy (page-asks phase 3, a later task) is the first caller")
+    )]
+    pub fn grant_for(&self, origin: &str, kind: PermissionKind) -> Option<bool> {
+        self.grants.iter().find(|g| g.origin == origin && g.kind == kind).map(|g| g.allow)
+    }
+
+    /// Remembers `allow` for `origin` and `kind`, replacing any earlier answer for that key.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the permission ask policy (page-asks phase 3, a later task) is the first caller")
+    )]
+    pub fn put_grant(&mut self, origin: &str, kind: PermissionKind, allow: bool) {
+        self.forget_grant(origin, kind);
+        self.grants.push(Grant { origin: origin.to_owned(), kind, allow });
+    }
+
+    /// Drops the remembered answer for `origin` and `kind`, if any.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the permission ask policy (page-asks phase 3, a later task) is the first caller")
+    )]
+    pub fn forget_grant(&mut self, origin: &str, kind: PermissionKind) {
+        self.grants.retain(|g| !(g.origin == origin && g.kind == kind));
     }
 
     /// Adds `p`, first removing the passkey with the same `rp` and `user_id`.

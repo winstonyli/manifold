@@ -269,14 +269,14 @@ impl App {
         match confirm {
             JarConfirm::Clear(id) if self.jar_exists(id) => Some((
                 format!("Clear site data in {}?", self.jar_label(id)),
-                "Sign-ins, cookies and the data sites stored are removed. Open tabs restart on the empty jar when next \
+                "Sign-ins, cookies, site permissions and the data sites stored are removed. Open tabs restart on the empty jar when next \
                  out of sight; anything signed in before then is not kept. Passkeys stay in this jar."
                     .to_string(),
                 "Clear",
             )),
             JarConfirm::Ephemeral(id) if self.jar_exists(id) && !self.doc.mirror.jar_def(id).ephemeral => Some((
                 format!("Make {} ephemeral?", self.jar_label(id)),
-                "Its saved sign-ins and passkeys are deleted from disk now. Tabs keep the sign-ins until Manifold \
+                "Its saved sign-ins, site permissions and passkeys are deleted from disk now. Tabs keep the sign-ins until Manifold \
                  quits; after that this jar starts empty each time."
                     .to_string(),
                 "Make Ephemeral",

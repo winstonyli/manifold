@@ -831,3 +831,22 @@ fn merge_passkeys_adds_only_absent_ids() {
     assert_eq!(ids(&jar), ["a1", "a2", "b1", "c1", "n1"]);
     assert_eq!(jar.passkeys[0].name, "alice", "the jar's own copy wins");
 }
+
+#[test]
+fn put_grant_replaces_and_forget_removes() {
+    use manifold_view_protocol::PermissionKind::{Camera, Microphone};
+    let mut jar = Jar::default();
+    assert_eq!(jar.grant_for("https://a.test", Camera), None);
+    jar.put_grant("https://a.test", Camera, true);
+    jar.put_grant("https://a.test", Microphone, false);
+    jar.put_grant("https://b.test", Camera, false);
+    assert_eq!(jar.grant_for("https://a.test", Camera), Some(true));
+    jar.put_grant("https://a.test", Camera, false);
+    assert_eq!(jar.grant_for("https://a.test", Camera), Some(false), "replaced");
+    assert_eq!(jar.grants.len(), 3, "not doubled");
+    jar.forget_grant("https://a.test", Camera);
+    assert_eq!(jar.grant_for("https://a.test", Camera), None);
+    assert_eq!(jar.grant_for("https://a.test", Microphone), Some(false), "other kind kept");
+    assert_eq!(jar.grant_for("https://b.test", Camera), Some(false), "other origin kept");
+    jar.forget_grant("https://a.test", Camera); // nothing to forget: no panic
+}

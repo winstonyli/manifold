@@ -139,6 +139,11 @@ impl App {
             if let (false, Some(dir)) = (self.cookies.jars.contains_key(&id), self.jars_dir()) {
                 self.cookies.jars.insert(id, Jar::load(&dir, id));
             }
+            // Grants are site data: gone for a local and a remote toggle alike (`drop_cookie_files` writes only
+            // passkeys).
+            if let Some(jar) = self.cookies.jars.get_mut(&id) {
+                jar.grants.clear();
+            }
             let kept = match self.cookies.jars.get(&id) {
                 Some(jar) if remote => jar.passkeys.clone(),
                 _ => Vec::new(),
@@ -395,6 +400,7 @@ impl App {
         // Cleared in place, so a locked jar stays locked and its unreadable file is still never overwritten.
         jar.cookies.clear();
         jar.carries.clear();
+        jar.grants.clear();
         self.save_jar(id);
         let root = self.cookies.site.root.clone();
         self.cookies.site.gens.clear(id, root.as_deref());

@@ -312,7 +312,10 @@ fn the_confirm_names_the_jar_and_what_it_costs() {
     app.set_jar_edge(t, Some(work));
     let (title, detail, button) = app.jar_confirm_text(JarConfirm::Clear(work)).unwrap();
     assert_eq!((title.as_str(), button), ("Clear site data in Work?", "Clear"));
-    assert!(detail.starts_with("Sign-ins, cookies and the data sites stored are removed."), "{detail}");
+    assert!(
+        detail.starts_with("Sign-ins, cookies, site permissions and the data sites stored are removed."),
+        "{detail}"
+    );
     assert!(detail.contains("restart on the empty jar") && detail.contains("not kept"), "{detail}");
     let (title, _, _) = app.jar_confirm_text(JarConfirm::Clear(default)).unwrap();
     assert_eq!(title, "Clear site data in Default (built-in)?");
@@ -765,7 +768,7 @@ fn the_ephemeral_confirm_names_passkeys() {
     let (_, detail, _) = app.jar_confirm_text(JarConfirm::Ephemeral(jar)).unwrap();
     assert_eq!(
         detail,
-        "Its saved sign-ins and passkeys are deleted from disk now. Tabs keep the sign-ins until Manifold quits; \
+        "Its saved sign-ins, site permissions and passkeys are deleted from disk now. Tabs keep the sign-ins until Manifold quits; \
          after that this jar starts empty each time."
     );
 }
@@ -832,4 +835,35 @@ fn ephemeral_off_merges_the_kept_passkeys() {
     let mut on_disk: Vec<_> = crate::jar::Jar::load(&jars, jar).passkeys.into_iter().map(|p| p.id).collect();
     on_disk.sort();
     assert_eq!(on_disk, ["a1", "n1"]);
+}
+
+#[test]
+fn clear_site_data_drops_grants() {
+    use manifold_view_protocol::PermissionKind::Camera;
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("grant-clear"));
+    let jars = app.jars_dir().unwrap();
+    app.cookies.jars.get_mut(&jar).unwrap().put_grant("https://a.test", Camera, true);
+    assert!(app.save_jar(jar));
+    assert_eq!(crate::jar::Jar::load(&jars, jar).grant_for("https://a.test", Camera), Some(true), "saved");
+    app.clear_site_data(jar);
+    assert!(app.cookies.jars[&jar].grants.is_empty());
+    assert!(crate::jar::Jar::load(&jars, jar).grants.is_empty(), "and on disk");
+}
+
+#[test]
+fn make_ephemeral_drops_grants_locally_and_remotely() {
+    use manifold_view_protocol::PermissionKind::Camera;
+    for remote in [false, true] {
+        let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("grant-eph"));
+        let jars = app.jars_dir().unwrap();
+        let held = app.cookies.jars.get_mut(&jar).unwrap();
+        held.put_grant("https://a.test", Camera, true);
+        held.passkeys.push(crate::jar::test_passkey("a1", "a.test", "u1"));
+        assert!(app.save_jar(jar));
+        app.after_jar_ephemeral_changed(jar, true, remote);
+        assert!(app.cookies.jars[&jar].grants.is_empty(), "in memory (remote: {remote})");
+        let on_disk = crate::jar::Jar::load(&jars, jar);
+        assert!(on_disk.grants.is_empty(), "on disk (remote: {remote})");
+        assert_eq!(on_disk.passkeys.len(), usize::from(remote), "a remote toggle keeps the passkey");
+    }
 }
