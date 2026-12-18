@@ -5,9 +5,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
-use windows::core::HSTRING;
+use webview2_com::{take_pwstr, CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler};
+use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::E_FAIL;
 
 /// Calls DevTools `method` with `params` and waits for it: its result JSON, or the error.
@@ -51,4 +51,22 @@ pub fn call(webview: &ICoreWebView2, method: &str, params: &str, then: impl FnOn
             then(None);
         }
     }
+}
+
+/// Calls `f` with the parameters of each DevTools event `name` (`Null` when they are unreadable). A subscription that
+/// fails is an error, since the caller relies on the event.
+pub fn on_event(
+    webview: &ICoreWebView2,
+    name: &str,
+    f: impl Fn(serde_json::Value) + 'static,
+) -> windows::core::Result<()> {
+    let receiver = unsafe { webview.GetDevToolsProtocolEventReceiver(&HSTRING::from(name)) }?;
+    let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_sender, args| {
+        let mut raw = PWSTR::null();
+        let json = args.and_then(|a| unsafe { a.ParameterObjectAsJson(&mut raw) }.ok().map(|()| take_pwstr(raw)));
+        f(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or(serde_json::Value::Null));
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &mut token) }
 }

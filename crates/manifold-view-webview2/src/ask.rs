@@ -4,7 +4,8 @@
 //! and keeps it with the event's args in the shared `AskTable` until the app answers (`answer`) or a navigation ends it
 //! (`withdraw_all`, from the app's own navigation commands, from `NavigationStarting` for the page's own and from a
 //! `ProcessFailed` exit that takes the page). The callback only fills the table; the loop sends what the table queued
-//! (`main.rs` drains `outbox`).
+//! (`main.rs` drains `outbox`). File, permission and sign-in asks, and the refused screen share, live in `ask/file.rs`,
+//! `permission.rs` and `signin.rs`; every one is answered or held under a deferral here, so no engine dialog opens.
 //!
 //! A single-choice `<select>` is the page script's (`SELECT_SCRIPT`, installed in every frame): it stops the engine's
 //! popup and each frame posts its own options straight to the host, so the embedding page never sees them (spec Risks
@@ -13,8 +14,9 @@
 //! `Select` entry holds the script's token and its frame (`None` for the top one); the answer runs
 //! `select_answer_script` in that frame. A frame's own navigation or destruction withdraws only its selects.
 
+mod file;
 mod permission;
-pub use permission::deny_engine_permission_saving;
+mod signin;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,7 +28,8 @@ use manifold_view_protocol::{
     Answer, Ask, AskTable, DialogKind, PasskeyHandle, PASSKEY_SCRIPT, SELECT_SCRIPT,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7,
+    ICoreWebView2, ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral, ICoreWebView2Frame,
+    ICoreWebView2Frame2, ICoreWebView2Frame7, ICoreWebView2PermissionRequestedEventArgs,
     ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14, ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
@@ -59,6 +62,14 @@ pub enum Handle {
         token: u64,
         origin: String,
     },
+    /// A file input the engine's chooser was intercepted for, by DevTools `backendNodeId`.
+    File {
+        node: i64,
+    },
+    /// A permission request held under a deferral.
+    Permission(ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral),
+    /// A basic-authentication challenge held under a deferral.
+    SignIn(ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral),
 }
 
 impl PasskeyHandle for Handle {
@@ -83,7 +94,21 @@ fn frame_id(frame: &Option<FrameRef>) -> u32 {
 }
 
 /// The host's pending asks.
-pub type Asks = Rc<RefCell<AskTable<Handle>>>;
+#[derive(Clone, Default)]
+pub struct Asks {
+    table: Rc<RefCell<AskTable<Handle>>>,
+    /// Counts the navigations that ended the asks (`withdraw_all`): a DevTools chain that began before one and ends
+    /// after it belongs to a page that is gone.
+    generation: Rc<Cell<u64>>,
+}
+
+impl std::ops::Deref for Asks {
+    type Target = RefCell<AskTable<Handle>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.table
+    }
+}
 
 /// The ask a dialog of `kind` with this text is: `beforeunload` is a `Leave` with an empty message. `uri` is the
 /// calling document's (`ScriptDialogOpeningEventArgs::Uri`, a frame's own for a frame's dialog).
@@ -103,7 +128,7 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
 /// for the documents created from then on. An install that fails is an `Err` (the host ends), since a page left without
 /// the passkey wrapper could reach the engine's own WebAuthn.
 pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
-    let asks: Asks = Rc::default();
+    let asks = Asks::default();
     let table = asks.clone();
     let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
@@ -229,6 +254,9 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
             let _ = webview4.add_FrameCreated(&handler, &mut token);
         }
     }
+    file::register(webview, &asks)?;
+    permission::register(webview, &asks)?;
+    signin::register(webview, &asks)?;
     Ok(asks)
 }
 
@@ -348,6 +376,9 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
             let reply = if let Answer::Passkey(json) = &answer { Some(json.as_str()) } else { None };
             run_script(webview, &passkey_answer_script(token, reply, &origin));
         }
+        Some((Handle::File { node }, answer)) => file::complete(webview, node, answer),
+        Some((Handle::Permission(args, deferral), answer)) => permission::complete(args, deferral, answer),
+        Some((Handle::SignIn(args, deferral), answer)) => signin::complete(args, deferral, answer),
         Some((Handle::Select { frame, token }, answer)) => {
             let pick = if let Answer::Pick(i) = answer { Some(i) } else { None };
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
@@ -378,6 +409,7 @@ fn takes_the_page(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
 /// Ends every open ask with its default and queues `AskWithdrawn` for each. The table's borrow ends before the engine
 /// is called, since completing a dialog can fire events that come back here.
 pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
+    asks.generation.set(asks.generation.get() + 1);
     let taken = asks.borrow_mut().withdraw_where(|_| true);
     for (handle, answer) in taken {
         match handle {
@@ -387,6 +419,10 @@ pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
             Handle::Passkey { token, origin } => run_script(webview, &passkey_answer_script(token, None, &origin)),
             // A list needs no call: its page is the one going away (or its script closed it).
             Handle::Select { .. } => {}
+            // The page is going: a chooser is left alone, a permission denied and a sign-in cancelled.
+            Handle::File { .. } => {}
+            Handle::Permission(args, deferral) => permission::complete(args, deferral, answer),
+            Handle::SignIn(args, deferral) => signin::complete(args, deferral, answer),
         }
     }
 }

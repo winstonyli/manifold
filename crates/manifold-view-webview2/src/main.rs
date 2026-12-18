@@ -338,7 +338,6 @@ fn main() {
     if !jar_cdp::block(&webview) {
         exit_fatal(&mut control, "passkey blocker");
     }
-    ask::deny_engine_permission_saving(&webview);
     // Best-effort -- an `ICoreWebView2_28`/`ICoreWebView2Environment15`-less
     // WebView2 Runtime just means this tab's find bar never reports results.
     let find_state = find::register(&environment, &webview).ok();
