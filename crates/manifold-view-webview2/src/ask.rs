@@ -13,6 +13,9 @@
 //! `Select` entry holds the script's token and its frame (`None` for the top one); the answer runs
 //! `select_answer_script` in that frame. A frame's own navigation or destruction withdraws only its selects.
 
+mod permission;
+pub use permission::deny_engine_permission_saving;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -24,8 +27,8 @@ use manifold_view_protocol::{
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Deferral, ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7,
-    ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14,
-    ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14, ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
@@ -35,8 +38,8 @@ use webview2_com::{
     take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler,
     FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler, FrameDestroyedEventHandler,
     FrameNavigationStartingEventHandler, FrameWebMessageReceivedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler, ScriptDialogOpeningEventHandler,
-    ServerCertificateErrorDetectedEventHandler, WebMessageReceivedEventHandler,
+    ProcessFailedEventHandler, ScriptDialogOpeningEventHandler, ServerCertificateErrorDetectedEventHandler,
+    WebMessageReceivedEventHandler,
 };
 use windows::core::{Interface, HSTRING, PWSTR};
 use windows::Win32::Foundation::E_FAIL;
@@ -386,20 +389,6 @@ pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
             Handle::Select { .. } => {}
         }
     }
-}
-
-/// Keeps the engine from saving a permission answer in its profile (`SavesInProfile(false)`): in a `Persistent`
-/// profile a saved answer would outlive manifold's own record of it. The decision stays `Default`, the engine's own
-/// prompt-free answer, until phase 3 answers from the jar. Registered in both modes.
-pub fn deny_engine_permission_saving(webview: &ICoreWebView2) {
-    let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
-        if let Some(args) = args.and_then(|a| a.cast::<ICoreWebView2PermissionRequestedEventArgs3>().ok()) {
-            let _ = unsafe { args.SetSavesInProfile(false) };
-        }
-        Ok(())
-    }));
-    let mut token = Default::default();
-    let _ = unsafe { webview.add_PermissionRequested(&handler, &mut token) };
 }
 
 /// The per-webview secret's text: lower-case hex of `bytes`, or `None` for an empty or all-zero buffer, which a failed

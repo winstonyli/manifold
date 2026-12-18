@@ -22,6 +22,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use webview2_com::ExecuteScriptCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller3, COREWEBVIEW2_MOUSE_EVENT_KIND,
     COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
@@ -35,7 +36,6 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT,
 };
-use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
 use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::POINT;
 
@@ -96,14 +96,6 @@ fn arm_flush(flush: &mut Flush, event: &InputEvent, now: Instant) {
         InputEvent::Char { .. } => flush.rearm(now),
         InputEvent::PointerCancel { .. } => flush.forget(),
         InputEvent::ReenterMove { .. } => {}
-    }
-}
-
-fn call_cdp(webview: &ICoreWebView2, method: &str, params: serde_json::Value) {
-    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_error, _result| Ok(())));
-    unsafe {
-        let _ =
-            webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler);
     }
 }
 
@@ -306,11 +298,8 @@ pub fn send_input(
         // field too) on the key events' channel, so the order is kept.
         InputEvent::Char { codepoint } => {
             if let Some(c) = char::from_u32(codepoint) {
-                call_cdp(
-                    webview,
-                    "Input.dispatchKeyEvent",
-                    serde_json::json!({ "type": "char", "text": c.to_string() }),
-                );
+                let params = serde_json::json!({ "type": "char", "text": c.to_string() });
+                crate::cdp::call(webview, "Input.dispatchKeyEvent", &params.to_string(), |_| {});
             }
         }
     }
@@ -349,7 +338,7 @@ fn dispatch_key_event(webview: &ICoreWebView2, cdp_type: &str, key: KeyCode, mod
         "key": key_name,
         "modifiers": cdp_modifiers(mods),
     });
-    call_cdp(webview, "Input.dispatchKeyEvent", params);
+    crate::cdp::call(webview, "Input.dispatchKeyEvent", &params.to_string(), |_| {});
 }
 
 #[cfg(test)]

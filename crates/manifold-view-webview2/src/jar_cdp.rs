@@ -1,5 +1,6 @@
 //! Conversions between manifold's jar file and the DevTools `Network` cookie shapes.
 
+use crate::cdp;
 use manifold_view_protocol::host_env::{read_wait, JAR_PULL_TIMEOUT};
 use manifold_view_protocol::{
     pull_log_line, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, ViewToHost, BLOCKER,
@@ -108,12 +109,12 @@ pub fn seed_cookies(webview: &ICoreWebView2, seed_json: &str) -> (SeedOutcome, O
     let mut body = SeedBody { replace: raw.replace, cookies: cdp_cookies_from_jar(&raw.cookies), storage: None };
     for step in seed_plan(&body) {
         match step {
-            "Network.clearBrowserCookies" if cdp_call(webview, step, "{}").is_none() => {
+            "Network.clearBrowserCookies" if cdp::call_blocking(webview, step, "{}").is_err() => {
                 eprintln!("jar: clearing cookies failed; not seeding");
                 return (Failed, raw.storage);
             }
             "Network.getAllCookies" => {
-                let live = cdp_call(webview, step, "{}").and_then(|r| serde_json::from_str(&r).ok());
+                let live = cdp::call_blocking(webview, step, "{}").ok().and_then(|r| serde_json::from_str(&r).ok());
                 let Some(live) = live else {
                     eprintln!("jar: Network.getAllCookies failed; not seeding");
                     return (Failed, raw.storage);
@@ -178,32 +179,13 @@ fn set_all(webview: &ICoreWebView2, cookies: &[serde_json::Value]) {
 /// `Network.setCookies` with `cookies`, awaited. Whether it succeeded. Logs nothing (the params hold cookie values;
 /// the caller logs counts).
 fn set_cookies(webview: &ICoreWebView2, cookies: &[serde_json::Value]) -> bool {
-    cdp_call(webview, "Network.setCookies", &set_cookies_params(cookies)).is_some()
-}
-
-/// Calls DevTools `method` with `params` and waits for it: its result JSON, or `None` when it failed.
-fn cdp_call(webview: &ICoreWebView2, method: &str, params: &str) -> Option<String> {
-    let (webview, method, params) = (webview.clone(), HSTRING::from(method), HSTRING::from(params));
-    let out = Rc::new(RefCell::new(None));
-    let done = out.clone();
-    let res = CallDevToolsProtocolMethodCompletedHandler::wait_for_async_operation(
-        Box::new(move |handler| unsafe {
-            webview.CallDevToolsProtocolMethod(&method, &params, &handler).map_err(webview2_com::Error::WindowsError)
-        }),
-        Box::new(move |error_code, result| {
-            if error_code.is_ok() {
-                *done.borrow_mut() = Some(result.to_string());
-            }
-            Ok(())
-        }),
-    );
-    res.ok().and_then(|_| out.take())
+    cdp::call_blocking(webview, "Network.setCookies", &set_cookies_params(cookies)).is_ok()
 }
 
 /// Runs the passkey blocker (`BLOCKER`) through DevTools, in order, each awaited: no Windows Security dialog can open
 /// for a native WebAuthn call that skipped the wrapper. Whether every call succeeded.
 pub fn block(webview: &ICoreWebView2) -> bool {
-    BLOCKER.iter().all(|(method, params)| cdp_call(webview, method, params).is_some())
+    BLOCKER.iter().all(|(method, params)| cdp::call_blocking(webview, method, params).is_ok())
 }
 
 /// Starts a `Pull`'s entry in `replies` and its storage read: the top frame's web storage through an isolated world

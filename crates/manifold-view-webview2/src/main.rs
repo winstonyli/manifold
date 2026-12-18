@@ -14,6 +14,7 @@ mod accel;
 mod ask;
 mod audio;
 mod capture;
+mod cdp;
 mod composition;
 mod cursor;
 mod download;
