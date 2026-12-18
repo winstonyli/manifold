@@ -43,8 +43,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, BrowserProcessExitedEventHandler,
-    CallDevToolsProtocolMethodCompletedHandler, CreateCoreWebView2CompositionControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    CreateCoreWebView2CompositionControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    ExecuteScriptCompletedHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING};
 use windows::Win32::Foundation::RECT;
@@ -503,26 +503,17 @@ fn main() {
                 HostToView::Pull { last, deep } => {
                     let id = jar_cdp::start_pull(&webview, &pending_cookies, last, deep);
                     let slot = pending_cookies.clone();
-                    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
+                    cdp::call(&webview, "Network.getAllCookies", "{}", move |result| {
                         // A failed or unreadable read sends nothing: an answer of `[]` would read as a
                         // logout of every cookie this tab held. Manifold's pull just times out.
-                        let cookies = error
-                            .ok()
-                            .and_then(|_| serde_json::from_str::<serde_json::Value>(&result.to_string()).ok())
+                        let cookies = result
+                            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
                             .and_then(|parsed| jar_cdp::jar_from_cdp(&parsed));
                         if cookies.is_none() {
                             eprintln!("jar: Network.getAllCookies failed; not answering");
                         }
                         slot.borrow_mut().cookies_done(id, cookies);
-                        Ok(())
-                    }));
-                    let _ = unsafe {
-                        webview.CallDevToolsProtocolMethod(
-                            &HSTRING::from("Network.getAllCookies"),
-                            &HSTRING::from("{}"),
-                            &handler,
-                        )
-                    };
+                    });
                 }
                 HostToView::QueryPageState { leave_guard } => {
                     let pending = pending_page_state.clone();

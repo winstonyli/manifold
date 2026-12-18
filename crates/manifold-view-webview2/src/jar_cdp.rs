@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
-use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler};
 use windows::core::HSTRING;
 
 /// The `Network.setCookies` cookie list from neutral cookies. A cookie without a name or domain is left out: one
@@ -203,18 +203,14 @@ pub fn start_pull(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, l
 /// the completion.
 fn send_step(webview: &ICoreWebView2, replies: &Rc<RefCell<PullReplies>>, id: u64, call: ReadCall) {
     let (slot, wv) = (replies.clone(), webview.clone());
-    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
-        // A DevTools error (no frame, say) arrives as a failed HRESULT. The borrow ends before the next send.
-        let next = slot.borrow_mut().step(id, error.is_ok().then_some(result.as_str()));
+    cdp::call(webview, call.method, &call.params, move |result| {
+        // A DevTools error (no frame, say), or a call that did not start, is `None`. The borrow ends before the next
+        // send.
+        let next = slot.borrow_mut().step(id, result.as_deref());
         if let Some(next) = next {
             send_step(&wv, &slot, id, next);
         }
-        Ok(())
-    }));
-    let (method, params) = (HSTRING::from(call.method), HSTRING::from(call.params));
-    if unsafe { webview.CallDevToolsProtocolMethod(&method, &params, &handler) }.is_err() {
-        replies.borrow_mut().step(id, None);
-    }
+    });
 }
 
 /// One `Pull` in flight: its two reads, joined (D6).
