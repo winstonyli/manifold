@@ -412,11 +412,11 @@ pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
     withdraw_all_then(webview, asks, || {});
 }
 
-/// `withdraw_all` for a navigation the app is about to start: `navigate` runs before any sign-in is cancelled. The
-/// engine handles a cancelled sign-in after the call returns, by showing the challenged page's 401 body, and that
-/// cancels a navigation started before it (`NavigationCompleted` OPERATION_CANCELED for the new url, then the old
-/// url again; run `2026-12-18-p3-fix1-wv2-diag`). Started first, the navigation ends the challenge itself and the
-/// late cancel finds nothing to show.
+/// `withdraw_all` for a navigation (Navigate, Back, Forward, Reload) the app is about to start: `navigate` runs before
+/// any sign-in is cancelled. The engine handles a cancelled sign-in after the call returns, by showing the challenged
+/// page's 401 body, and that cancels a navigation started before it (`NavigationCompleted` OPERATION_CANCELED for the
+/// new url, then the old url again; run `2026-12-18-p3-fix1-wv2-diag`). Started first, the navigation ends the
+/// challenge itself and the late cancel finds nothing to show.
 pub fn withdraw_all_then(webview: &ICoreWebView2, asks: &Asks, navigate: impl FnOnce()) {
     asks.generation.set(asks.generation.get() + 1);
     let taken = asks.borrow_mut().withdraw_where(|_| true);

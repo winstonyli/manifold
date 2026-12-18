@@ -410,16 +410,17 @@ fn main() {
                 // main frame's, but lets it commit over a step that is only an iframe's (runtime tested 2026-11-10).
                 // Only while loading: `Stop` also aborts the page's own fetches (`gate loads` case `spa-back`).
                 HostToView::GoBack => unsafe {
-                    ask::withdraw_all(&webview, &asks);
-                    let mut can_go = BOOL(0);
-                    let _ = webview.CanGoBack(&mut can_go);
-                    if can_go.as_bool() {
-                        nav_state.borrow_mut().label.host_started = Some((true, std::time::Instant::now()));
-                        if nav_state.borrow().loading {
-                            let _ = webview.Stop();
+                    ask::withdraw_all_then(&webview, &asks, || {
+                        let mut can_go = BOOL(0);
+                        let _ = webview.CanGoBack(&mut can_go);
+                        if can_go.as_bool() {
+                            nav_state.borrow_mut().label.host_started = Some((true, std::time::Instant::now()));
+                            if nav_state.borrow().loading {
+                                let _ = webview.Stop();
+                            }
+                            let _ = webview.GoBack();
                         }
-                        let _ = webview.GoBack();
-                    }
+                    });
                 },
                 // Before any document commits, WebView2's Reload reloads its initial about:blank (or nothing, by a
                 // race with the first navigation, runtime tested 2026-11-10): the page the tab asked for is loaded
@@ -427,26 +428,28 @@ fn main() {
                 // it and fetch nothing new (`gate loads` case `reload-early`, 2026-12-13). With no document committed,
                 // `Stop` aborts only that load.
                 HostToView::Reload => unsafe {
-                    ask::withdraw_all(&webview, &asks);
-                    if committed.get() {
-                        let _ = webview.Reload();
-                    } else {
-                        nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
-                        let _ = webview.Stop();
-                        let _ = webview.Navigate(&HSTRING::from(&requested));
-                    }
+                    ask::withdraw_all_then(&webview, &asks, || {
+                        if committed.get() {
+                            let _ = webview.Reload();
+                        } else {
+                            nav_state.borrow_mut().label.host_started = Some((false, std::time::Instant::now()));
+                            let _ = webview.Stop();
+                            let _ = webview.Navigate(&HSTRING::from(&requested));
+                        }
+                    });
                 },
                 HostToView::GoForward => unsafe {
-                    ask::withdraw_all(&webview, &asks);
-                    let mut can_go = BOOL(0);
-                    let _ = webview.CanGoForward(&mut can_go);
-                    if can_go.as_bool() {
-                        nav_state.borrow_mut().label.host_started = Some((true, std::time::Instant::now()));
-                        if nav_state.borrow().loading {
-                            let _ = webview.Stop();
+                    ask::withdraw_all_then(&webview, &asks, || {
+                        let mut can_go = BOOL(0);
+                        let _ = webview.CanGoForward(&mut can_go);
+                        if can_go.as_bool() {
+                            nav_state.borrow_mut().label.host_started = Some((true, std::time::Instant::now()));
+                            if nav_state.borrow().loading {
+                                let _ = webview.Stop();
+                            }
+                            let _ = webview.GoForward();
                         }
-                        let _ = webview.GoForward();
-                    }
+                    });
                 },
                 HostToView::Resize { width, height, dpi_scale } => {
                     window::resize(hwnd, width, height);
