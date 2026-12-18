@@ -116,7 +116,7 @@ pub(crate) fn answer(asks: &mut Asks, id: u32, answer: Answer) {
 
 /// Ends every open ask with its default and queues `AskWithdrawn` for each.
 pub(crate) fn withdraw_all(asks: &mut Asks) {
-    for (handle, answer) in asks.withdraw_where(|_| true) {
+    for (handle, answer) in asks.withdraw_all() {
         complete(handle, answer);
     }
 }

@@ -25,39 +25,36 @@ pub(super) fn register(webview: &ICoreWebView2, asks: &Asks) -> Result<(), webvi
     Ok(())
 }
 
-/// The chain `DOM.resolveNode` -> `Runtime.callFunctionOn` -> the ask. A navigation in between (`withdraw_all` bumps
-/// the generation) drops it at the last step, since the input is gone.
+/// The chain `DOM.resolveNode` -> `Runtime.callFunctionOn` -> the ask. A navigation in between (`withdraw_all` counts
+/// a new epoch) drops it at the last step, since the input is gone.
 fn on_chooser(webview: &ICoreWebView2, asks: &Asks, event: &Value) {
     let Some(node) = event["backendNodeId"].as_i64() else { return };
-    resolve(webview, asks, node, asks.generation.get(), true);
+    resolve(webview, asks, node, asks.borrow().epoch(), true);
 }
 
 /// Resolves `node` to an object. Once, a failure turns `DOM` on and tries again: the node id only resolves with the
 /// DOM domain enabled (the hook spike's finding).
-fn resolve(webview: &ICoreWebView2, asks: &Asks, node: i64, generation: u64, retry: bool) {
+fn resolve(webview: &ICoreWebView2, asks: &Asks, node: i64, epoch: u64, retry: bool) {
     let (wv, table) = (webview.clone(), asks.clone());
     cdp::call(webview, "DOM.resolveNode", &json!({ "backendNodeId": node }).to_string(), move |reply| {
         let object = reply.and_then(|r| serde_json::from_str::<Value>(&r).ok());
         match object.as_ref().and_then(|v| v["object"]["objectId"].as_str()) {
-            Some(object) => read(&wv, &table, node, generation, object),
+            Some(object) => read(&wv, &table, node, epoch, object),
             None if retry => {
                 let again = (wv.clone(), table.clone());
-                cdp::call(&wv, "DOM.enable", "{}", move |_| resolve(&again.0, &again.1, node, generation, false));
+                cdp::call(&wv, "DOM.enable", "{}", move |_| resolve(&again.0, &again.1, node, epoch, false));
             }
             None => {}
         }
     });
 }
 
-fn read(webview: &ICoreWebView2, asks: &Asks, node: i64, generation: u64, object: &str) {
+fn read(webview: &ICoreWebView2, asks: &Asks, node: i64, epoch: u64, object: &str) {
     let params = json!({ "objectId": object, "functionDeclaration": READ_NODE, "returnByValue": true });
     let table = asks.clone();
     cdp::call(webview, "Runtime.callFunctionOn", &params.to_string(), move |reply| {
-        if table.generation.get() != generation {
-            return;
-        }
         if let Some(ask) = reply.as_deref().and_then(file_ask) {
-            table.borrow_mut().ask(Handle::File { node }, ask);
+            let _ = table.borrow_mut().ask_at(epoch, Handle::File { node }, ask);
         }
     });
 }

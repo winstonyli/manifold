@@ -294,6 +294,11 @@ pub fn passkey_posted(asks: &Asks, frame: &Frame, stamped_url: &str, top_url: &s
 /// its default. The table's borrow ends before the engine is called.
 fn withdraw(asks: &Asks, pred: impl Fn(&CefAsk) -> bool) {
     let taken = asks.borrow_mut().withdraw_where(pred);
+    end_taken(taken);
+}
+
+/// Ends each withdrawn ask in the engine with its answer.
+fn end_taken(taken: Vec<(CefAsk, Answer)>) {
     for (handle, answer) in taken {
         match handle {
             CefAsk::Dialog(callback) => complete(callback, &answer),
@@ -315,7 +320,8 @@ pub fn withdraw_passkeys(asks: &Asks) {
 
 /// Ends every open ask with its default and queues `AskWithdrawn` for each: a top-level navigation, or shutdown.
 pub fn withdraw_all(asks: &Asks) {
-    withdraw(asks, |_| true);
+    let taken = asks.borrow_mut().withdraw_all();
+    end_taken(taken);
 }
 
 /// CEF's reset of the dialog state: every dialog ask ends, lists stay.

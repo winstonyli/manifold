@@ -77,7 +77,7 @@ pub(crate) fn answer(asks: &Asks, id: u32, answer: Answer) {
 
 /// Ends every open ask with its default and queues `AskWithdrawn` for each (a top-level navigation, shutdown).
 pub(crate) fn withdraw_all(asks: &Asks) {
-    let ended = asks.borrow_mut().withdraw_where(|_| true);
+    let ended = asks.borrow_mut().withdraw_all();
     for (handle, answer) in ended {
         complete(handle, answer);
     }

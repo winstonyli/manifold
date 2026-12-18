@@ -11,6 +11,9 @@ pub(crate) const LABEL_CAP: usize = 1_000;
 /// `EmbedderControlId` is not `Hash`. The table never sends; `outbox` hands out the queued messages.
 pub struct AskTable<H> {
     next_id: u32,
+    /// Counts the pages that ended (`withdraw_all`): an ask whose engine work began under an older count belongs to
+    /// a page that is gone (`ask_at`).
+    epoch: u64,
     entries: Vec<(u32, Ask, H)>,
     outbox: Vec<ViewToHost>,
     /// The host's passkey post buckets, charged by `route_passkey`.
@@ -19,7 +22,7 @@ pub struct AskTable<H> {
 
 impl<H> Default for AskTable<H> {
     fn default() -> Self {
-        Self { next_id: 1, entries: Vec::new(), outbox: Vec::new(), post_limit: PostLimit::default() }
+        Self { next_id: 1, epoch: 0, entries: Vec::new(), outbox: Vec::new(), post_limit: PostLimit::default() }
     }
 }
 
@@ -94,6 +97,23 @@ impl<H> AskTable<H> {
                 (handle, ask.default_answer())
             })
             .collect()
+    }
+
+    /// The page ended (a navigation or the engine process going): withdraws every entry, as `withdraw_where`, and
+    /// counts a new epoch.
+    pub fn withdraw_all(&mut self) -> Vec<(H, Answer)> {
+        self.epoch += 1;
+        self.withdraw_where(|_| true)
+    }
+
+    /// The current epoch, for an ask the host raises only after asynchronous engine work (`ask_at`).
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// `ask`, unless the page ended since `epoch` was read: then `None`, and nothing is held or queued.
+    pub fn ask_at(&mut self, epoch: u64, handle: H, ask: Ask) -> Option<u32> {
+        (epoch == self.epoch).then(|| self.ask(handle, ask))
     }
 
     /// Queues `msg` for the host to send, after the messages already queued (a passkey signal, which holds no entry).
@@ -210,5 +230,19 @@ mod tests {
         assert_eq!(dbg(t.outbox()), dbg(vec![ViewToHost::AskWithdrawn { id: 1 }, ViewToHost::AskWithdrawn { id: 3 }]));
         assert_eq!(t.withdraw_where(|_| true), vec![(2, Answer::Cancel)]);
         assert_eq!(dbg(t.outbox()), dbg(vec![ViewToHost::AskWithdrawn { id: 2 }]));
+    }
+
+    #[test]
+    fn an_ask_begun_before_the_page_ended_is_refused() {
+        let mut t = AskTable::default();
+        let begun = t.epoch();
+        t.ask(1, alert("x"));
+        assert_eq!(t.withdraw_where(|_| true).len(), 1);
+        assert_eq!(t.epoch(), begun, "a partial withdrawal ends no page");
+        assert_eq!(t.withdraw_all(), vec![]);
+        assert_eq!(t.ask_at(begun, 2, alert("late")), None);
+        t.outbox();
+        assert_eq!(t.ask_at(t.epoch(), 3, alert("now")), Some(2), "a refused ask uses no id");
+        assert_eq!(t.withdraw_all(), vec![(3, Answer::Ok)]);
     }
 }

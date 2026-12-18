@@ -2,10 +2,11 @@
 //! docs/superpowers/specs/2026-11-15-page-asks-design.md, "Hosts"). The default dialogs are off
 //! (`SetAreDefaultScriptDialogsEnabled(false)`, `main.rs`), so `ScriptDialogOpening` fires instead; it takes a deferral
 //! and keeps it with the event's args in the shared `AskTable` until the app answers (`answer`) or a navigation ends it
-//! (`withdraw_all`, from the app's own navigation commands, from `NavigationStarting` for the page's own and from a
-//! `ProcessFailed` exit that takes the page). The callback only fills the table; the loop sends what the table queued
-//! (`main.rs` drains `outbox`). File, permission and sign-in asks, and the refused screen share, live in `ask/file.rs`,
-//! `permission.rs` and `signin.rs`; every one is answered or held under a deferral here, so no engine dialog opens.
+//! (`withdraw    let taken = asks.borrow_mut().withdraw_all();all`, from the app's own navigation commands, from
+//! `NavigationStarting` for the page's own and from a `ProcessFailed` exit that takes the page). The callback only
+//! fills the table; the loop sends what the table queued (`main.rs` drains `outbox`). File, permission and sign-in
+//! asks, and the refused screen share, live in `ask/file.rs`, `permission.rs` and `signin.rs`; every one is answered or
+//! held under a deferral here, so no engine dialog opens.
 //!
 //! A single-choice `<select>` is the page script's (`SELECT_SCRIPT`, installed in every frame): it stops the engine's
 //! popup and each frame posts its own options straight to the host, so the embedding page never sees them (spec Risks
@@ -94,21 +95,7 @@ fn frame_id(frame: &Option<FrameRef>) -> u32 {
 }
 
 /// The host's pending asks.
-#[derive(Clone, Default)]
-pub struct Asks {
-    table: Rc<RefCell<AskTable<Handle>>>,
-    /// Counts the navigations that ended the asks (`withdraw_all`): a DevTools chain that began before one and ends
-    /// after it belongs to a page that is gone.
-    generation: Rc<Cell<u64>>,
-}
-
-impl std::ops::Deref for Asks {
-    type Target = RefCell<AskTable<Handle>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.table
-    }
-}
+pub type Asks = Rc<RefCell<AskTable<Handle>>>;
 
 /// The ask a dialog of `kind` with this text is: `beforeunload` is a `Leave` with an empty message. `uri` is the
 /// calling document's (`ScriptDialogOpeningEventArgs::Uri`, a frame's own for a frame's dialog).
@@ -418,8 +405,7 @@ pub fn withdraw_all(webview: &ICoreWebView2, asks: &Asks) {
 /// new url, then the old url again; run `2026-12-18-p3-fix1-wv2-diag`). Started first, the navigation ends the
 /// challenge itself and the late cancel finds nothing to show.
 pub fn withdraw_all_then(webview: &ICoreWebView2, asks: &Asks, navigate: impl FnOnce()) {
-    asks.generation.set(asks.generation.get() + 1);
-    let taken = asks.borrow_mut().withdraw_where(|_| true);
+    let taken = asks.borrow_mut().withdraw_all();
     let mut sign_ins = Vec::new();
     for (handle, answer) in taken {
         match handle {
