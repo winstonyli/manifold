@@ -103,7 +103,7 @@ fn card_name(app: &App, id: NodeId, fallback: &str) -> String {
 impl App {
     /// The row card `id` makes if `accept` takes it: a file card as its file (its type is what its first bytes say), a
     /// note as Markdown, an inline Json card as JSON.
-    fn file_row(&self, id: NodeId, accept: &[String]) -> Option<FileRow> {
+    pub(crate) fn file_row(&self, id: NodeId, accept: &[String]) -> Option<FileRow> {
         let runtime = &self.nodes.get(&id)?.runtime;
         if let Some(path) = runtime.file_path() {
             let path = PathBuf::from(path);
@@ -129,6 +129,26 @@ impl App {
         let group = self.doc.mirror.group(tab);
         let level = self.node_order.iter().filter(|&&id| id != tab && self.doc.mirror.group(id) == group);
         level.filter_map(|&id| self.file_row(id, accept)).collect()
+    }
+
+    /// The files dropping `unit` on tab `tab` gives its front file ask (`DropEffect::Give`): each card must be one of
+    /// `file_candidates` (same level, taken by the ask's `accept`), and the ask a file one, not a folder, taking
+    /// several when the unit is more than one.
+    pub(crate) fn give_sources(&self, tab: NodeId, unit: &[NodeId]) -> Option<Vec<FileSource>> {
+        let front = self.nodes.get(&tab)?.as_tab()?.tab.asks.front()?;
+        let (AskOrigin::Host(_), Ask::File { accept, multiple, folder: false }) = (front.origin, &front.ask) else {
+            return None;
+        };
+        if unit.is_empty() || (unit.len() > 1 && !*multiple) {
+            return None;
+        }
+        let group = self.doc.mirror.group(tab);
+        unit.iter()
+            .map(|&id| {
+                let same_level = id != tab && self.doc.mirror.group(id) == group;
+                same_level.then(|| self.file_row(id, accept)).flatten().map(|row| row.source)
+            })
+            .collect()
     }
 
     /// What a `Text` row writes: a note's text, an inline Json card's document.

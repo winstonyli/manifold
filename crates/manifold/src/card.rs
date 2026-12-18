@@ -7,6 +7,7 @@ use crate::card_kind::kind_caps;
 use crate::store::model::{Kind, NodeId};
 use crate::store::model::{TYPE_DOWNLOAD, TYPE_GROUP, TYPE_IMAGE, TYPE_JAR, TYPE_JSON, TYPE_NOTE, TYPE_PDF, TYPE_TAB};
 
+mod capture;
 mod download_body;
 mod drop;
 mod group_body;
@@ -354,6 +355,8 @@ pub(crate) struct CardView {
     pub(crate) muted: bool,
     /// Tab only.
     pub(crate) audio_playing: bool,
+    /// Tab only: the devices its page is capturing.
+    pub(crate) capture: crate::node::Capture,
     /// In the rectangle selection (tabs only): washed in ACCENT, and
     /// dragged as one unit.
     pub(crate) selected: bool,
@@ -971,6 +974,7 @@ impl App {
                     pinned: false,
                     muted: false,
                     audio_playing: false,
+                    capture: Default::default(),
                     selected: self.interaction.selected.contains(&card),
                     closable: false,
                 });
@@ -998,6 +1002,7 @@ impl App {
             pinned: self.doc.mirror.pinned(id),
             muted: tab.is_some_and(|t| t.muted),
             audio_playing: tab.is_some_and(|t| t.audio_playing),
+            capture: tab.map(|t| t.capture).unwrap_or_default(),
             selected: self.interaction.selected.contains(&card),
             closable: !self.is_default_jar(id),
         })
@@ -1296,6 +1301,7 @@ impl App {
         let mut control = close;
         let mut control_hovered = false;
         paint_pinned_mark(ui, deferred_overlays, rect, view, inv_zoom, self.graph.detail);
+        capture::paint_capture_badge(ui, deferred_overlays, rect, view, inv_zoom, self.graph.detail);
         paint_label_chips(deferred_overlays, rect, view, inv_zoom, self.graph.detail, ui.visuals().dark_mode);
         for card_control in card_controls(view) {
             if card_control.hover_only() && !is_hovered {

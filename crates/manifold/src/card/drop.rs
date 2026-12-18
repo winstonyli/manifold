@@ -24,6 +24,9 @@ pub(crate) enum DropEffect {
     /// A tab onto a sibling tab inside a group: the target becomes its
     /// parent.
     Reparent,
+    /// A file card onto a tab asking for a file: the card answers the ask and stays where it is. Never from
+    /// `drop_action`: it needs the target's ask (`App::drop_target`).
+    Give,
 }
 
 impl DropEffect {
@@ -35,6 +38,7 @@ impl DropEffect {
             DropEffect::Join => format!("Move into {target}"),
             DropEffect::GroupWith => format!("Group with {target}"),
             DropEffect::Reparent => format!("Make child of {target}"),
+            DropEffect::Give => format!("Give to {target}"),
         }
     }
 }

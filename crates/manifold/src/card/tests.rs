@@ -431,6 +431,7 @@ fn test_view(kind: CardKind) -> CardView {
         pinned: false,
         muted: false,
         audio_playing: false,
+        capture: Default::default(),
         selected: false,
         closable: true,
     }
@@ -1000,4 +1001,24 @@ fn a_long_note_paints_inside_its_card() {
         let below: Vec<_> = texts.iter().filter(|r| r.max.y > rect.max.y + 0.5).collect();
         assert!(below.is_empty(), "editing {editing}: text painted below the card at {below:?}");
     }
+}
+
+#[test]
+fn capture_badge_drawn_only_when_capturing() {
+    use crate::node::Capture;
+    let glyphs = |kind: CardKind, video: bool, audio: bool| {
+        capture::capture_glyphs(&CardView { capture: Capture { video, audio }, ..test_view(kind) })
+    };
+    assert!(glyphs(loaded_tab(), false, false).is_empty());
+    assert_eq!(glyphs(loaded_tab(), true, false), [egui_phosphor::light::VIDEO_CAMERA]);
+    assert_eq!(glyphs(loaded_tab(), false, true), [egui_phosphor::light::MICROPHONE]);
+    assert_eq!(
+        glyphs(loaded_tab(), true, true),
+        [egui_phosphor::light::VIDEO_CAMERA, egui_phosphor::light::MICROPHONE]
+    );
+    // An unloaded card has no engine to capture with.
+    assert!(glyphs(sleeping_tab(), true, true).is_empty());
+    // It is no control: nothing to click.
+    let capturing = CardView { capture: Capture { video: true, audio: true }, ..test_view(loaded_tab()) };
+    assert_eq!(card_controls(&capturing), vec![CardControl::Close]);
 }

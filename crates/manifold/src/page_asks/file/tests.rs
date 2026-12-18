@@ -172,3 +172,57 @@ fn escape_cancels_file_ask() {
     click_row(&mut app, "Cancel", 1.0);
     assert_eq!(answers(&mut peer), [(2, Answer::Cancel)]);
 }
+
+/// A png card and a tab with a front file ask, side by side at the same spot so the card is over the tab.
+fn png_over_asking_tab(name: &str, ask: Ask) -> (App, NodeId, NodeId, PathBuf, FakePeer) {
+    let (mut app, tab, peer, dir) = set_up(name);
+    let (png, path) = add_png(&mut app, &dir, "cat.png");
+    raise(&mut app, tab, 1, ask);
+    let at = app.layout_pos(tab);
+    app.edit_pos(png, Some(at));
+    (app, tab, png, path, peer)
+}
+
+fn target_of(app: &App, card: NodeId) -> Option<(crate::card::DropEffect, Option<crate::card_id::CardId>)> {
+    app.drop_target(crate::card_id::CardId::from(card), None, None)
+}
+
+#[test]
+fn file_card_onto_tab_with_file_ask_is_give() {
+    let (app, tab, png, _, _peer) = png_over_asking_tab("file-give", file_ask(&["image/*"], false, false));
+    let give = (crate::card::DropEffect::Give, Some(crate::card_id::CardId::from(tab)));
+    assert_eq!(target_of(&app, png), Some(give));
+    assert_eq!(crate::card::DropEffect::Give.hint("Docs"), "Give to Docs");
+}
+
+#[test]
+fn a_card_the_ask_does_not_take_is_not_give() {
+    let (app, _, png, _, _peer) = png_over_asking_tab("file-give-accept", file_ask(&["application/pdf"], false, false));
+    assert_eq!(target_of(&app, png), None);
+    let (app, _, png, _, _peer) = png_over_asking_tab("file-give-folder", file_ask(&[], false, true));
+    assert_eq!(target_of(&app, png), None);
+}
+
+#[test]
+fn two_cards_onto_single_file_ask_is_not_give() {
+    let (mut app, tab, png, _, _peer) = png_over_asking_tab("file-give-two", file_ask(&["image/*"], false, false));
+    let dir = temp_dir("file-give-two-b");
+    let (second, _) = add_png(&mut app, &dir, "dog.png");
+    app.interaction.selected.extend([png, second].map(crate::card_id::CardId::from));
+    assert_eq!(target_of(&app, png), None, "a single ask takes one file");
+    // A multiple ask takes both.
+    raise(&mut app, tab, 2, file_ask(&["image/*"], true, false));
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().tab.asks.pop_front();
+    let effect = target_of(&app, png).map(|(effect, _)| effect);
+    assert_eq!(effect, Some(crate::card::DropEffect::Give));
+}
+
+#[test]
+fn give_answers_the_ask() {
+    let (mut app, tab, png, path, mut peer) = png_over_asking_tab("file-give-answer", file_ask(&[], false, false));
+    let give = Some((crate::card::DropEffect::Give, Some(crate::card_id::CardId::from(tab))));
+    app.apply_drop(crate::card_id::CardId::from(png), give);
+    assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&path)]))]);
+    assert!(app.nodes.contains_key(&png), "the card stays");
+    assert_eq!(app.doc.mirror.group(png), None);
+}

@@ -190,6 +190,13 @@ impl App {
             }
         }
         hits.iter().flatten().find_map(|&(target, kind)| {
+            // A file card onto a tab whose front ask wants files answers it; anything else is the drop table's.
+            let give = kind.ty == TYPE_TAB
+                && kind.loaded()
+                && target.node().is_some_and(|tab| self.give_sources(tab, &self.drag_unit(id, target)).is_some());
+            if give {
+                return Some((DropEffect::Give, Some(target)));
+            }
             let effect = drop_action(dragged, DropTarget::Card(kind), inside_group)?;
             Some((effect, Some(target)))
         })
@@ -211,11 +218,22 @@ impl App {
     /// which it empties, else just `id`. `target` (the group or card dropped on) is never part of the unit: it would
     /// be moved into itself.
     pub(crate) fn take_drag_unit(&mut self, id: CardId, target: NodeId) -> Vec<NodeId> {
+        let unit = self.drag_unit(id, CardId::from(target));
         if self.interaction.selected.contains(&id) {
-            self.take_selected_stored().into_iter().filter(|member| *member != target).collect()
+            self.take_selected_stored();
+        }
+        unit
+    }
+
+    /// `take_drag_unit` without taking: the cards a drop of `id` on `target` would carry, in id order.
+    pub(crate) fn drag_unit(&self, id: CardId, target: CardId) -> Vec<NodeId> {
+        let mut unit: Vec<NodeId> = if self.interaction.selected.contains(&id) {
+            self.interaction.selected.iter().filter(|c| **c != target).filter_map(|c| c.node()).collect()
         } else {
             id.node().into_iter().collect()
-        }
+        };
+        unit.sort();
+        unit
     }
 
     /// A drag ends: each card it moved (`drag_moved`) is dropped where it is drawn (`drop_at`: its pos and anchor).
@@ -292,6 +310,15 @@ impl App {
                 let _ = self.connect(crate::caps::OPENED_FROM, id, parent);
             }
             Some((DropEffect::Merge, Some(target))) => self.merge_groups(id, target),
+            // Nothing moves: the cards answer the ask, so there is no undo step either.
+            Some((DropEffect::Give, Some(tab))) => {
+                let unit = self.drag_unit(CardId::from(id), CardId::from(tab));
+                if let Some(sources) = self.give_sources(tab, &unit) {
+                    self.answer_file_ask(tab, &sources, &crate::page_asks::file::ask_files_dir());
+                }
+                self.save_session();
+                return;
+            }
             _ => {}
         }
         // A Merge records its own fold; a drop with no effect or no change records nothing.
@@ -370,7 +397,7 @@ impl App {
             DropEffect::Reparent => {
                 format!("Moved {} under {}", name(moved.first().map(|m| m.id)), name(other))
             }
-            DropEffect::Merge => String::new(),
+            DropEffect::Merge | DropEffect::Give => String::new(),
         }
     }
 
