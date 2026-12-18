@@ -70,16 +70,26 @@ impl App {
             true => Some(ask.default_answer()),
             false => self.pre_answer(tab, &ask),
         };
+        let page = self.committed_url(tab);
         let Some(t) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) else { return };
         match answer {
             Some(answer) => {
                 t.tab.answer_host(id, answer);
             }
             None => {
-                let page = t.url.clone();
                 t.tab.receive_ask(id, ask, &page);
             }
         }
+    }
+
+    /// The url of the page tab `tab`'s engine has committed: the trail's cursor, which a typed load moves only when
+    /// the engine reports the arrival. The tab's own `url` is the address bar's and runs ahead of it (`load_url`),
+    /// while the old document still runs and can raise asks. Before the engine's first report the tab has no trail,
+    /// and the address bar's url stands in. The one page every ask is judged, keyed and bound by.
+    pub(crate) fn committed_url(&self, tab: NodeId) -> String {
+        let cursor = self.scoped.nav_history.get(&tab).and_then(|h| h.cursor_url());
+        let shown = || self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.as_str());
+        cursor.or_else(shown).unwrap_or_default().to_owned()
     }
 
     /// The answer that ends `ask` before it queues, per kind, `None` when it queues. A passkey ask is refused when the
@@ -92,7 +102,7 @@ impl App {
                 let Some(jar) = self.tab_jar_id(tab).filter(|j| self.cookies.jars.contains_key(j)) else {
                     return Some(Answer::Cancel);
                 };
-                let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.clone()).unwrap_or_default();
+                let url = self.committed_url(tab);
                 if !same_origin(&url, &p.origin) {
                     return Some(Answer::Cancel);
                 }
@@ -103,8 +113,8 @@ impl App {
                 None
             }
             Ask::Permission { kinds, .. } => {
-                // The key is the page the tab shows now, which `receive_ask` records as the ask's page.
-                let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.clone()).unwrap_or_default();
+                // The key is the committed page, which `ask_arrived` records as the ask's page.
+                let url = self.committed_url(tab);
                 match (kinds.is_empty(), self.granted(tab, &url, kinds)) {
                     (true, _) | (_, Some(false)) => Some(Answer::Cancel),
                     (_, Some(true)) => Some(Answer::Ok),
@@ -236,16 +246,15 @@ impl App {
             .map(|(id, _)| *id)
             .collect();
         for id in asking {
-            let shown = self.tab_shows_ask(id);
+            let (shown, url) = (self.tab_shows_ask(id), self.committed_url(id));
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
-            let url = &tab.url;
             let mut i = 0;
             while i < tab.tab.asks.len() {
                 let (policy, page) = (tab.tab.asks[i].ask.policy(), &tab.tab.asks[i].page);
                 let alone_in_front = i == 0 && tab.tab.asks.len() == 1 && shown;
                 // A bound ask belongs to the origin of the page that raised it: once the tab's page is of another, it
                 // is gone.
-                let moved = policy.bound && !same_origin(page, url);
+                let moved = policy.bound && !same_origin(page, &url);
                 if (policy.transient && !alone_in_front) || moved {
                     tab.tab.answer_at(i, Answer::Cancel);
                 } else {

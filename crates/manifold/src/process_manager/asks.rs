@@ -22,9 +22,9 @@ pub(crate) enum AskOrigin {
 pub(crate) struct PendingAsk {
     pub(crate) origin: AskOrigin,
     pub(crate) ask: Ask,
-    /// The tab's url when the ask arrived: the page its dialog names, fixed while it shows (the tab's url can move
-    /// first: an address-bar load, a synced edit, a host reporting a commit after the new page's dialog). Empty for a
-    /// close's `Leave`, which names no page.
+    /// The tab's committed page when the ask arrived (`App::committed_url`): the page its dialog names, fixed while it
+    /// shows (the tab's url can move first: an address-bar load, a synced edit, a host reporting a commit after
+    /// the new page's dialog). Empty for a close's `Leave`, which names no page.
     pub(crate) page: String,
     /// What the dialog keeps between frames (`AskUi`).
     pub(crate) ui: AskUi,
@@ -140,8 +140,9 @@ fn nothing_pickable(ask: &Ask) -> bool {
 }
 
 impl ViewTab {
-    /// Queues the host's ask `id`, raised by the page at `page` (the tab's url now). Past `MAX_WAITING_ASKS`, or a list
-    /// with nothing to pick, it is answered with its default at once and never queued.
+    /// Queues the host's ask `id`, raised by the page at `page` (the tab's committed page now). Past
+    /// `MAX_WAITING_ASKS`, or a list with nothing to pick, it is answered with its default at once and never
+    /// queued.
     pub(crate) fn receive_ask(&mut self, id: u32, ask: Ask, page: &str) {
         let default = ask.default_answer();
         let refuse = self.asks.len() >= MAX_WAITING_ASKS || nothing_pickable(&ask);

@@ -4,7 +4,7 @@
 use super::*;
 use crate::jar::{test_passkey, Passkey};
 use crate::page_asks::guard::{guard_enter, guard_escape, guard_open, guard_press, Guard};
-use crate::page_asks::tests::{answers, draw_at, queued, raise};
+use crate::page_asks::tests::{answers, draw_at, queued, raise, steady};
 use crate::process_manager::{AskUi, FakePeer};
 use crate::session_sync::tests::passkey_app;
 use crate::store::testutil::temp_dir;
@@ -347,15 +347,6 @@ fn a_pointer_already_on_a_button_counts_only_after_leaving() {
 
 #[test]
 fn focus_counts_only_after_a_tab_press() {
-    let steady = |from: f64, to: f64| -> Vec<(f64, Vec<egui::Event>)> {
-        let mut t = from;
-        let mut out = vec![];
-        while t < to - 1e-9 {
-            t += 0.1;
-            out.push((t, vec![]));
-        }
-        out
-    };
     // Tab focuses Cancel; Enter on it, 0.6 s later, leaves the ask open (the focus did not come from an arrow).
     let (mut app, _jar, tab, mut peer) = set_up("pk-focus-tab");
     raise_passkey(&mut app, tab, 1, create_ask(b"u", "alice", &[], Uv::Discouraged));
@@ -363,7 +354,7 @@ fn focus_counts_only_after_a_tab_press() {
     assert!(!is_selected(&app, "Save") && !is_selected(&app, "Cancel"), "no button is focused when the ask opens");
     draw_at(&mut app, &[(0.2, key(egui::Key::Tab)), (0.3, vec![])]);
     assert!(is_selected(&app, "Cancel"), "Tab focuses Cancel");
-    draw_at(&mut app, &steady(0.3, 0.8));
+    draw_at(&mut app, &steady(0.4, 0.8));
     draw_at(&mut app, &[(0.9, key(egui::Key::Enter))]);
     assert_eq!(queued(&app, tab), 1, "Tab then 0.6 s then Enter leaves the ask open");
     assert!(peer_answers(&mut peer).is_empty());
@@ -383,21 +374,10 @@ fn focus_counts_only_after_a_tab_press() {
     raise_passkey(&mut app, tab, 1, create_ask(b"u", "alice", &[], Uv::Discouraged));
     draw_at(&mut app, &[(0.0, vec![]), (0.1, vec![]), (0.2, key(egui::Key::Tab)), (0.3, vec![])]);
     draw_at(&mut app, &[(0.4, key(egui::Key::ArrowDown))]);
-    draw_at(&mut app, &steady(0.4, 0.9));
+    draw_at(&mut app, &steady(0.5, 0.9));
     draw_at(&mut app, &[(1.0, key(egui::Key::Enter))]);
     assert_eq!(queued(&app, tab), 0, "approved");
     assert!(matches!(peer_answers(&mut peer)[..], [(1, Answer::Passkey(_))]));
-}
-
-/// Frames at 0.1 s steps over `(from, to]`.
-fn steady(from: f64, to: f64) -> Vec<(f64, Vec<egui::Event>)> {
-    let mut t = from;
-    let mut out = vec![];
-    while t < to - 1e-9 {
-        t += 0.1;
-        out.push((t, vec![]));
-    }
-    out
 }
 
 /// An ask whose keyboard focus an arrow key put on Save at 0.4 s (Tab at 0.2 s focused Cancel first).
@@ -417,7 +397,7 @@ fn a_pointer_resting_on_another_button_does_not_refuse_the_focused_one() {
     // The pointer rests on Cancel (counts as off) while Save keeps keyboard focus: Enter on Save passes.
     let cancel = centre(&app, "Cancel");
     draw_at(&mut app, &[(0.5, vec![moved(cancel)])]);
-    draw_at(&mut app, &steady(0.5, 1.1));
+    draw_at(&mut app, &steady(0.6, 1.1));
     draw_at(&mut app, &[(1.2, key(egui::Key::Enter))]);
     assert_eq!(queued(&app, tab), 0, "approved by the focus's own rest");
     assert!(matches!(peer_answers(&mut peer)[..], [(1, Answer::Passkey(_))]));
@@ -430,7 +410,7 @@ fn a_pointer_resting_on_a_button_cannot_approve_it_by_a_key_before_focus_has_res
     // 1.0 s (Cancel, then Save again) restarts the focus's rest, so Enter at 1.2 s is refused.
     let save = centre(&app, "Save");
     draw_at(&mut app, &[(0.5, vec![moved(save)])]);
-    draw_at(&mut app, &steady(0.5, 0.95));
+    draw_at(&mut app, &steady(0.6, 0.95));
     draw_at(&mut app, &[(1.0, key(egui::Key::ArrowUp)), (1.1, key(egui::Key::ArrowDown))]);
     draw_at(&mut app, &[(1.2, key(egui::Key::Enter))]);
     assert_eq!(queued(&app, tab), 1, "refused: focus has not rested on Save");
@@ -440,7 +420,7 @@ fn a_pointer_resting_on_a_button_cannot_approve_it_by_a_key_before_focus_has_res
 #[test]
 fn a_click_counts_by_the_pointers_rest_not_the_focus() {
     let (mut app, tab, mut peer) = focus_on_save("pk-click-focus");
-    draw_at(&mut app, &steady(0.4, 1.1));
+    draw_at(&mut app, &steady(0.5, 1.1));
     // Focus has rested on Save for 0.7 s, but the pointer arrives and clicks at once.
     let save = centre(&app, "Save");
     draw_at(&mut app, &[(1.2, vec![moved(save)]), (1.3, click(save))]);

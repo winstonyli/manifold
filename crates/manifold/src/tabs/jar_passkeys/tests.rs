@@ -60,7 +60,7 @@ fn a_signal_from_a_tab_without_a_jar_does_nothing() {
 use crate::hello::{Hello, PasskeyVerified};
 use crate::jar::Jar;
 use crate::page_asks::passkey::tests::{create_ask, front_ui, get_ask, press_after_rest, raise_passkey, real_passkey};
-use crate::page_asks::tests::{answers, draw_at, queued};
+use crate::page_asks::tests::{answers, draw_at, queued, set_url};
 use crate::process_manager::Choice;
 use manifold_view_protocol::{b64u, unb64u, Answer, Uv, ViewToHost};
 
@@ -157,7 +157,7 @@ fn an_ask_whose_tab_changed_origin_is_cancelled_unwritten() {
     raise_passkey(&mut app, tab, 2, stale);
     assert_eq!(answers(&mut peer), [(2, Answer::Cancel)], "refused on arrival");
     // The tab moves on while the ask is up.
-    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b.test/".into();
+    set_url(&mut app, tab, "https://b.test/");
     app.sweep_page_asks();
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
     assert_eq!(queued(&app, tab), 0);
@@ -413,7 +413,7 @@ fn cancel_or_withdraw_during_hello_then_verified_leaves_the_jar_unchanged() {
     let (mut app, jar, tab, mut peer) = asked("pk-hello-moved", create_ask(b"u1", "alice", &[], Uv::Required));
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
-    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b.test/".into();
+    set_url(&mut app, tab, "https://b.test/");
     app.sweep_page_asks();
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
     app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
@@ -437,7 +437,7 @@ fn a_hello_result_after_a_navigation_but_before_the_sweep_cancels_unwritten() {
     let (mut app, jar, tab, mut peer) = asked("pk-hello-nav-race", create_ask(b"u1", "alice", &[], Uv::Required));
     app.passkey_chosen(tab, 1, SAVE);
     let nonce = waiting_nonce(&app, tab);
-    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().url = "https://b.test/".into();
+    set_url(&mut app, tab, "https://b.test/");
     app.passkey_verified(PasskeyVerified { nonce, hello: Hello::Verified });
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
     assert!(passkeys(&app, jar).is_empty(), "nothing is signed or saved for the old origin");

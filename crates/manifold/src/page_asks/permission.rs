@@ -61,8 +61,8 @@ impl App {
     /// in memory only). Does nothing once the tab shows another origin than `page`, or without an origin, a jar or a
     /// loaded jar.
     pub(crate) fn remember_grant(&mut self, tab: NodeId, page: &str, kinds: &[PermissionKind], allow: bool) {
-        let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.as_str()).unwrap_or_default();
-        if !same_origin(page, url) {
+        let url = self.committed_url(tab);
+        if !same_origin(page, &url) {
             return;
         }
         let Some(origin) = UrlParts::parse(page).origin() else { return };

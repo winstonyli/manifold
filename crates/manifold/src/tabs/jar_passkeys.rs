@@ -129,7 +129,7 @@ impl App {
         let Some(ask) = self.take_passkey_ask(tab, id) else { return };
         // A navigation message and a Hello result can be handled back to back, before the sweep: the page that asked
         // may no longer be the tab's.
-        let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.clone()).unwrap_or_default();
+        let url = self.committed_url(tab);
         let answer = match same_origin(&url, &ask.origin) {
             true => self.passkey_answer_for(tab, &ask, choice, uv),
             false => Answer::Cancel,

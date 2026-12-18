@@ -3,7 +3,7 @@
 use super::*;
 use crate::page_asks::passkey::tests::{centre, key, moved, settle};
 use crate::page_asks::permission::tests::click_on;
-use crate::page_asks::tests::{answers, draw_at, queued, raise};
+use crate::page_asks::tests::{answers, draw_at, queued, raise, set_url, steady};
 use crate::process_manager::{AskUi, FakePeer};
 use crate::session_sync::tests::passkey_app;
 use crate::store::testutil::temp_dir;
@@ -26,11 +26,6 @@ fn front_ui(app: &App, tab: NodeId) -> Option<SignInUi> {
 
 fn typed(text: &str) -> Vec<egui::Event> {
     vec![egui::Event::Text(text.into())]
-}
-
-/// Steady frames 0.1 s apart from `from` to `to`.
-fn steady(from: f64, to: f64) -> Vec<(f64, Vec<egui::Event>)> {
-    (0..=((to - from) / 0.1).round() as u32).map(|k| (from + 0.1 * f64::from(k), vec![])).collect()
 }
 
 fn credentials(user: &str, password: &str) -> Answer {
@@ -102,7 +97,7 @@ fn fields_are_forgotten_when_the_ask_ends() {
             }
             "withdraw" => tab_node.tab.withdraw_ask(1),
             _ => {
-                tab_node.url = "https://b.test/".into();
+                set_url(&mut app, tab, "https://b.test/");
                 app.sweep_page_asks();
             }
         }

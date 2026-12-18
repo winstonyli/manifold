@@ -3,7 +3,7 @@
 use super::*;
 use crate::jar::{Grant, Jar};
 use crate::page_asks::passkey::tests::{centre, click, key, moved, press_after_rest, settle};
-use crate::page_asks::tests::{answers, draw_at, queued, raise, set_url};
+use crate::page_asks::tests::{answers, draw_at, queued, raise, set_url, steady};
 use crate::process_manager::{AskUi, FakePeer, ViewKind};
 use crate::session_sync::tests::{add_jar, bind_jar, live_tab, passkey_app};
 use crate::store::testutil::temp_dir;
@@ -41,11 +41,6 @@ pub(crate) fn click_on(app: &mut App, label: &str, t: &mut f64) {
     frames.push((*t + 0.8, click(pos)));
     draw_at(app, &frames);
     *t += 0.8;
-}
-
-/// Steady frames 0.1 s apart from `from` to `to`.
-fn steady(from: f64, to: f64) -> Vec<(f64, Vec<egui::Event>)> {
-    (0..=((to - from) / 0.1).round() as u32).map(|k| (from + 0.1 * f64::from(k), vec![])).collect()
 }
 
 #[test]
@@ -106,6 +101,35 @@ fn answer_after_move_stores_no_grant() {
     press_after_rest(&mut app, "Allow", 0.0);
     assert_eq!(answers(&mut peer), [(1, Answer::Ok)], "the press went through before the sweep");
     assert!(grants(&app, jar).is_empty(), "no grant for either origin");
+}
+
+/// The old document runs until the new one commits: an ask raised after a typed load began is the committed page's,
+/// judged by its grants and remembered under its origin, never the typed site's.
+#[test]
+fn an_ask_during_a_typed_navigation_belongs_to_the_committed_page() {
+    let (mut app, jar, tab, mut peer) = set_up("perm-typed-nav");
+    set_url(&mut app, tab, "https://a.test/");
+    app.cookies.jars.get_mut(&jar).unwrap().put_grant("https://b.test", Camera, true);
+    app.load_url(tab, "https://b.test/".into());
+    peer.sent();
+    raise(&mut app, tab, 1, ask("https://a.test", &[Camera]));
+    assert!(answers(&mut peer).is_empty(), "b.test's grant does not answer the old page");
+    assert_eq!(queued(&app, tab), 1);
+    settle(&mut app, 0.0);
+    press_after_rest(&mut app, "Allow", 0.0);
+    assert_eq!(answers(&mut peer), [(1, Answer::Ok)]);
+    let old = Grant { origin: "https://a.test".into(), kind: Camera, allow: true };
+    assert_eq!(grants(&app, jar).len(), 2, "b.test's own grant, and the old page's");
+    assert!(grants(&app, jar).contains(&old), "remembered under the page that asked");
+    // The commit lands before the answer: nothing is remembered for either page.
+    let (mut app, jar, tab, _peer) = set_up("perm-typed-nav-commit");
+    set_url(&mut app, tab, "https://a.test/");
+    app.load_url(tab, "https://b.test/".into());
+    raise(&mut app, tab, 1, ask("https://a.test", &[Camera]));
+    settle(&mut app, 0.0);
+    set_url(&mut app, tab, "https://b.test/");
+    press_after_rest(&mut app, "Allow", 0.0);
+    assert!(grants(&app, jar).is_empty(), "no grant under b.test");
 }
 
 #[test]

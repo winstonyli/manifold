@@ -439,8 +439,15 @@ fn a_list_is_confined_to_its_pane() {
     assert!(pane.contains_rect(rect), "list {rect:?} not inside pane {pane:?}");
 }
 
+/// Steady frames 0.1 s apart from `from` to `to`, each with no events.
+pub(crate) fn steady(from: f64, to: f64) -> Vec<(f64, Vec<egui::Event>)> {
+    (0..=((to - from) / 0.1).round() as u32).map(|k| (from + 0.1 * f64::from(k), vec![])).collect()
+}
+
+/// The tab's page becomes `url`, committed: the address bar and the trail's cursor (`App::committed_url`) both move.
 pub(crate) fn set_url(app: &mut App, id: NodeId, url: &str) {
     app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().url = url.into();
+    app.scoped.nav_history.entry(id).or_default().observe(url, "", false, false, std::time::Instant::now());
 }
 
 #[test]
