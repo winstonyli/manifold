@@ -127,7 +127,7 @@ impl App {
             buttons: vec![(Choice::Cancel, "Cancel".to_owned())],
         };
         let labels = if pk.verifying.is_some() { &waiting } else { &pk.labels };
-        let choice = guarded_dialog(ui, &area_id, pane, &mut pk.guard, labels, keys, |_| {});
+        let choice = guarded_dialog(ui, &area_id, pane, &mut pk.guard, labels, keys, |_| None);
         if let Some(front) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.asks.front_mut())
         {
             front.ui = AskUi::Passkey(Some(pk));

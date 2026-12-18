@@ -102,6 +102,7 @@ impl App {
             if let Some(remember) = remember {
                 ui.checkbox(remember, box_label);
             }
+            None
         });
         let remembering = state.remember == Some(true);
         if let Some(front) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.asks.front_mut())

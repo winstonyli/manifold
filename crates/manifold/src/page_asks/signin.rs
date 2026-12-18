@@ -40,21 +40,13 @@ pub(crate) fn field_ids(area_id: &str) -> [egui::Id; 2] {
     ["user", "password"].map(|name| field_id(area_id, name))
 }
 
-/// Where a sign-in ask notes that its user field has taken the keyboard.
-fn opened_id(user_id: egui::Id) -> egui::Id {
-    egui::Id::new((user_id, "opened"))
-}
-
 /// Drops the text state (cursor and undo history, which keep earlier copies of the text) of every sign-in field that
 /// was drawn last frame and is not in `drawn`: its ask has ended by an answer, a withdrawal or a sweep.
 pub(crate) fn forget_undrawn_fields(ctx: &egui::Context, drawn: Vec<egui::Id>) {
     let key = egui::Id::new("signin_drawn_fields");
     let before: Vec<egui::Id> = ctx.data_mut(|d| d.get_temp(key)).unwrap_or_default();
     for id in before.into_iter().filter(|id| !drawn.contains(id)) {
-        ctx.data_mut(|d| {
-            d.remove::<egui::text_edit::TextEditState>(id);
-            d.remove::<bool>(opened_id(id));
-        });
+        ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
     }
     ctx.data_mut(|d| d.insert_temp(key, drawn));
 }
@@ -95,21 +87,14 @@ impl App {
         };
         let area_id = format!("page_ask_{tab}_Host({id})");
         let [user_id, password_id] = field_ids(&area_id);
-        // The user field takes the keyboard once, on the first frame that is kept (the sizing pass is discarded).
-        let ctx = ui.ctx().clone();
-        let opened = opened_id(user_id);
-        let opening = ctx.data(|d| d.get_temp::<bool>(opened)).is_none();
+        // No field takes the keyboard by itself: keys typed for the page as the ask arrives reach neither field, and
+        // the user chooses one with a click or Tab (the guard's rest starts there).
         let SignInUi { guard, labels, user, password } = &mut state;
         let choice = guarded_dialog(ui, &area_id, pane, guard, labels, keys, |ui| {
-            let first = add_field(ui, user, user_id, "user", false);
-            if opening {
-                first.request_focus();
-            }
+            add_field(ui, user, user_id, "user", false);
             add_field(ui, &mut password.0, password_id, "password", true);
+            Some(user_id)
         });
-        if opening && !ctx.will_discard() {
-            ctx.data_mut(|d| d.insert_temp(opened, true));
-        }
         let answer = match choice {
             Some(Choice::SignIn) => Some(Answer::SignIn {
                 user: std::mem::take(&mut state.user),

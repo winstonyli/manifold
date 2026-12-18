@@ -13,9 +13,10 @@ use crate::instance::Instance;
 use super::kinds::{arrived, click_named, closed, navigate, press, title, Kinds, OFF_DIALOG, PASSWORD, USER};
 use super::{cleared, kind_of, shown, Run};
 
-/// Types the sign-in into the shown ask (the user field has the keyboard when it shows; the password's is clicked).
+/// Types the sign-in into the shown ask, clicking each field first (no field takes the keyboard by itself).
 fn type_in(inst: &mut Instance) -> io::Result<()> {
     inst.barrier()?;
+    click_named(inst, "user")?;
     inst.send(&format!("EGUITEXT {USER}"))?;
     click_named(inst, "password")?;
     inst.send(&format!("EGUITEXT {PASSWORD}"))?;

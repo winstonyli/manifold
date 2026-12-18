@@ -32,13 +32,44 @@ fn credentials(user: &str, password: &str) -> Answer {
     Answer::SignIn { user: user.into(), password: Secret(password.into()) }
 }
 
-/// The ask drawn from 0.0 to 0.1, `u` typed in the user field, Tab to the password field and `p` typed there.
+/// The ask drawn from 0.0 to 0.1, Tab into the user field, `u` typed there, Tab to the password field and `p` typed
+/// there.
 fn typed_credentials(app: &mut App, tab: NodeId) {
     let mut frames = steady(0.0, 0.1);
-    frames.extend([(0.15, typed("u")), (0.2, key(egui::Key::Tab)), (0.25, typed("p"))]);
+    frames.extend([(0.15, key(egui::Key::Tab)), (0.2, typed("u")), (0.25, key(egui::Key::Tab)), (0.3, typed("p"))]);
     draw_at(app, &frames);
     let ui = front_ui(app, tab).expect("drawn");
     assert_eq!((ui.user.as_str(), ui.password.0.as_str()), ("u", "p"));
+}
+
+#[test]
+fn keys_before_a_field_is_chosen_reach_no_field() {
+    let (mut app, tab, mut peer) = set_up("signin-no-autofocus");
+    raise(&mut app, tab, 1, challenge("https://a.test", "realm"));
+    // Typing that was meant for the page goes on as the ask arrives, and Enter comes after the rest.
+    let mut frames = steady(0.0, 0.1);
+    frames.extend([(0.15, typed("secret")), (0.2, vec![])]);
+    frames.extend(steady(0.3, 0.9));
+    frames.push((1.0, key(egui::Key::Enter)));
+    draw_at(&mut app, &frames);
+    let ui = front_ui(&app, tab).expect("drawn");
+    assert_eq!((ui.user.as_str(), ui.password.0.as_str()), ("", ""), "no field has the keyboard until chosen");
+    assert!(answers(&mut peer).is_empty(), "Enter with no field chosen sends nothing");
+}
+
+#[test]
+fn choosing_a_field_restarts_the_guard() {
+    let (mut app, tab, mut peer) = set_up("signin-field-rests");
+    raise(&mut app, tab, 1, challenge("https://a.test", "realm"));
+    // Long shown, then Tab into the user field, a name and Enter within the rest: refused.
+    let mut frames = steady(0.0, 2.0);
+    frames.extend([(2.05, key(egui::Key::Tab)), (2.1, typed("u")), (2.2, key(egui::Key::Enter))]);
+    draw_at(&mut app, &frames);
+    assert!(answers(&mut peer).is_empty(), "the rest runs from the field taking the keyboard");
+    let mut frames = steady(2.3, 2.8);
+    frames.push((2.9, key(egui::Key::Enter)));
+    draw_at(&mut app, &frames);
+    assert_eq!(answers(&mut peer), [(1, credentials("u", ""))]);
 }
 
 #[test]
@@ -46,10 +77,10 @@ fn signin_sends_credentials_after_guard() {
     let (mut app, tab, mut peer) = set_up("signin-enter");
     raise(&mut app, tab, 1, challenge("https://a.test", "realm"));
     typed_credentials(&mut app, tab);
-    assert_eq!(front_ui(&app, tab).unwrap().guard.shown, 0.0, "typing and Tab restart nothing");
+    assert_eq!(front_ui(&app, tab).unwrap().guard.shown, 0.2, "the user field taking the keyboard restarts it");
 
     // Enter before the rest sends nothing and restarts the guard; after a rest it sends.
-    draw_at(&mut app, &[(0.3, key(egui::Key::Enter))]);
+    draw_at(&mut app, &[(0.35, key(egui::Key::Enter))]);
     assert_eq!(queued(&app, tab), 1);
     assert!(answers(&mut peer).is_empty(), "too soon");
     let mut frames = steady(0.4, 0.8);
@@ -64,7 +95,7 @@ fn signin_button_sends_after_rest() {
     let (mut app, tab, mut peer) = set_up("signin-button");
     raise(&mut app, tab, 1, challenge("https://a.test", "realm"));
     typed_credentials(&mut app, tab);
-    let mut t = 0.25;
+    let mut t = 0.3;
     click_on(&mut app, "Sign in", &mut t);
     assert_eq!(answers(&mut peer), [(1, credentials("u", "p"))]);
 
@@ -72,7 +103,7 @@ fn signin_button_sends_after_rest() {
     let (mut app, tab, mut peer) = set_up("signin-cancel");
     raise(&mut app, tab, 1, challenge("https://a.test", "realm"));
     typed_credentials(&mut app, tab);
-    let mut t = 0.25;
+    let mut t = 0.3;
     click_on(&mut app, "Cancel", &mut t);
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
 }
