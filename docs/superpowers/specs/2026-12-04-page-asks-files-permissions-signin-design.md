@@ -26,7 +26,9 @@ Two parts, one owner: the jar. Part A gives each jar its own on-disk engine prof
     - **m1 wait, guard, sweep.** File, Permission and SignIn wait while their tab is hidden, as dialogs do. Permission and SignIn take the passkey guard (500 ms) and are cancelled when the tab's origin changes; File is withdrawn by the host on navigation.
     - **n1 grants follow cookies.** Clear Site Data and turning a jar ephemeral drop them; an ephemeral jar remembers for the session only, in memory. The confirm texts say so.
     - **o1 grants on the jar card menu.** A "Site permissions" submenu lists each grant (origin, kind, allowed or blocked); clicking a row forgets it.
-    - **p1 the capture badge from engine signals only.** CEF video and audio from `on_media_access_change`; WebView2 screen from `ScreenCaptureStarting`, cleared on navigation. WebView2 camera and mic in-use are parked, since the engine reports neither. Rejected: a page script around `getUserMedia` (a page could hide its own capture).
+    - **r1 CEF folder picks are cancelled (2026-12-17, after the hook spike).** On CEF a `webkitdirectory` (`OPEN_FOLDER`) or `SAVE` chooser is cancelled at once and the card says folder upload is not supported on CEF; WebView2 folder picks are File asks. Rejected: answering `cont([dir])` (Chromium's own "Upload … to this site?" window, an anti-goal), driving that window (fragile, still flashes), and handing the folder's files as a multiple pick (novel; untested, and the page loses `webkitRelativePath`). PARKED "CEF folder upload".
+    - **s1 screen share is denied on both engines (2026-12-17, after the hook spike).** Neither engine offers a picker the app controls: WebView2's draws in the page and CEF's `cont` captures a default source with no choice. `getDisplayMedia` is refused, with a notice on the card. Rejected: a Permission ask followed by the engine's default source (the user cannot choose what is shared). PARKED "Screen share".
+    - **p1 the capture badge from engine signals only.** CEF video and audio from `on_media_access_change`; WebView2 screen dropped by s1. WebView2 camera and mic in-use are parked, since the engine reports neither. Rejected: a page script around `getUserMedia` (a page could hide its own capture).
 - **One CEF host per jar (b1).** Chromium lets one process use a CEF root, so further CEF tabs of a jar open as more browsers in the first tab's host process, each still its own tab with its own frame stream and connection. A crash of that process takes down every CEF tab of the jar; this reverses devlog:355's "one process per tab" for CEF tabs of one jar. Rejected: the first tab owning the root with later tabs throwaway (signs them out of localStorage and IndexedDB sites), profiles on WebView2 only (CEF sleep and restart still sign out), spilling a second tab to WebView2 (novel; overrides the chosen engine).
 
 ## What the engines do today
@@ -114,7 +116,7 @@ So the engine's auth cache lasts one host's life on both engines, not the profil
     - sessionStorage across sleep and swap.
 2. Two tabs of one jar on one engine see the same storage, as two tabs of one browser profile do.
 3. On WebView2 and CEF, every file, permission and HTTP sign-in request reaches the app as an ask on the tab's card. Grants are kept on the jar file; an accepted HTTP sign-in is reused through the engine's own auth cache for the host's life (a restarted host asks again: "Part B hooks").
-4. A card shows when its page is capturing camera, mic or screen.
+4. A card shows when its page is capturing camera or mic, where the engine reports it (CEF; WebView2 is parked, p1). Screen share is refused on both engines (s1).
 5. Deleting a jar, or clearing its site data, removes everything the engines kept for it, at the next sweep that may run (Part A says when one may not).
 
 ## Non-goals
@@ -184,9 +186,9 @@ Servo and WebKit asks are parked (below).
 
 ### Part B: asks
 
-**Ask kinds** (extending `Ask{Dialog, Select}` / `Answer{Ok, Cancel, Text, Pick}`, same protocol bump):
-- `File { accept, multiple, folder }` → `Answer::Files(Vec<path>)`. The app lists the level's file cards filtered by `accept` plus "Choose from disk…" (r1); a file card dropped on the asking tab's card answers it.
-- `Permission { origin, kind }` → allow or deny, with "remember for this jar" (s1). The host asks the app instead of the engine; the app answers from the jar's grants when it has one.
+**Ask kinds** (extending `Ask{Dialog, Select, Passkey}` / `Answer{Ok, Cancel, Text, Pick, Passkey}`, one protocol bump, 20 → 21):
+- `File { accept, multiple, folder }` → `Answer::Files(Vec<path>)`. The app lists the level's file cards filtered by `accept` plus "Choose from disk…" (r1); a file card dropped on the asking tab's card answers it. CEF never raises `folder` (r1, 2026-12-17).
+- `Permission { origin, kinds }` → `Ok` (allow) or `Cancel` (deny), with "remember for this jar" kept app-side (s1, l1). The host asks the app instead of the engine; the app answers from the jar's grants when it has one. Screen share is not a kind: hosts refuse it (s1).
 - `SignIn { origin, realm, scheme }` → user and password, or cancel. The app keeps no credential: the engine caches an answered challenge in the profile, which is per jar after Part A. Both engines reuse it for later requests while the host lives and ask again after a restart (spike, "Part B hooks"); that is the finding for the user, not a silent app cache. Saving it is parked.
 
 **Hooks** per engine:
@@ -200,7 +202,7 @@ Servo and WebKit asks are parked (below).
 | client cert (parked) | `ClientCertificateRequested` (OS store list) | `on_select_client_certificate` (OS store list) | none (rustls, no client auth) | `authenticate` with a cert credential (v2_34) |
 | opener-linked popup | `NewWindowRequested` + `SetNewWindow` (same host process) | `on_before_popup` returning 0 (same process) | `request_create_new` (same instance) | `create` with `with_related_view` |
 
-**In use.** A `Capture { video, audio, screen }` message from the host (on each change) drives a badge on the tab's card. WebView2 reports screen capture only.
+**In use.** A `Capture { video, audio }` message from the host (on each change) drives a badge on the tab's card. Only CEF sends it (p1, s1).
 
 **Grants on the jar.** A `grants` field on the jar (`{origin, kind, allow}`), serde-default so old jar files read as empty; the jar file has no version field to bump (jars-as-cards precedent). Revoking a grant takes effect at the next request.
 
@@ -239,7 +241,7 @@ The leftovers (passkeys on the jar, opener-linked popups, client certificates, s
 | `replace` fixed at spawn, joiner spawn deferred until the first host seeds, joiner pull at landing | `tabs/jar_pull.rs`, `tabs.rs` (`spawn_tab_async`) | seed-every-host | none |
 | reaper-thread exit with its last pull, frame file per spawn | `process_manager.rs` drop path (owns the connection and the `jar_tabs` entry until `Pulled`), `manifold-view-protocol` frame file naming | inline kill; ending without a pull; the `:436-439` ordering rule | that rule |
 | Clear Site Data | `jar/defs/lifecycle.rs` (gen bump added to the clear), `jar/defs/label.rs` (confirm text), `node_menu.rs` (`ClearJarCookies`), their tests | Clear Cookies (the label and confirm) | the "Clear Cookies" wording; `jar_reseed`'s pull filter (replaced by the spawn-generation tag); `jar_reseed` keeps the switch timing |
-| ask kinds, grants, capture badge | `manifold-view-protocol`, `page_asks.rs`, `jar.rs` (`grants`), card badges | engine-owned dialogs and bubbles | none |
+| ask kinds, grants, capture badge | `manifold-view-protocol`, `page_asks.rs`, `jar.rs` (`grants`), card badges; the plan's End-state fit has the per-file rows | engine-owned dialogs and bubbles | WebView2 `deny_engine_permission_saving` (replaced by the permission ask) |
 | docs | `docs/superpowers/specs/2026-10-02-jars-design.md`:13-16, :131-186, :187-188, :193-196; devlog.md:267, :283, :353, :355, :357; README:198; `docs/superpowers/specs/2026-10-02-user-data-survey.md`:15-17 | statements that only cookies persist and storage is lost on swap | those statements, marked superseded by this spec |
 
 ## Left to the builder
