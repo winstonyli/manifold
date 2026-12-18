@@ -8,6 +8,7 @@ use crate::store::model::NodeId;
 use crate::url_parts::UrlParts;
 use manifold_view_protocol::{Answer, Ask, DialogKind, PasskeyOp};
 
+pub(crate) mod file;
 pub(crate) mod guard;
 pub(crate) mod passkey;
 pub(crate) mod permission;
@@ -149,6 +150,10 @@ impl App {
                 }
                 Some(AskUi::Permission(_)) => {
                     self.build_permission_ask(ui, id, pane, i == 0);
+                    continue;
+                }
+                Some(AskUi::File(_)) => {
+                    self.build_file_ask(ui, id, pane, i == 0);
                     continue;
                 }
                 Some(AskUi::SignIn(_)) => {

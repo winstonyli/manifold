@@ -837,7 +837,8 @@ use profiles::{
 #[cfg(test)]
 use profiles::{claim_slot, sweep_view_logs_in, WEBVIEW2_PROFILE_POOL};
 pub use profiles::{
-    finish_cache_removals, sweep_cef_cache, sweep_frame_files, sweep_view_logs, sweep_webview2_profiles,
+    finish_cache_removals, sweep_ask_files, sweep_cef_cache, sweep_frame_files, sweep_view_logs,
+    sweep_webview2_profiles,
 };
 pub(crate) use reaper::{join_reapers, Ended};
 use runtime::{HostLink, HostRuntime};

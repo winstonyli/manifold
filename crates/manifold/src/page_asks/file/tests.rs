@@ -1,0 +1,174 @@
+use super::*;
+use crate::node::{ImagePayload, PdfPayload, Runtime};
+use crate::page_asks::passkey::tests::{centre, click, key, moved};
+use crate::page_asks::tests::{answers, draw_at, queued, raise};
+use crate::process_manager::FakePeer;
+use crate::session_sync::tests::{add, add_group, add_note, passkey_app};
+use crate::store::model::Kind;
+use crate::store::testutil::temp_dir;
+use manifold_view_protocol::{Answer, Ask};
+
+fn file_ask(accept: &[&str], multiple: bool, folder: bool) -> Ask {
+    Ask::File { accept: accept.iter().map(|s| s.to_string()).collect(), multiple, folder }
+}
+
+fn strings(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// A png card named by its file.
+fn add_png(app: &mut App, dir: &Path, name: &str) -> (NodeId, PathBuf) {
+    let path = dir.join(name);
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n0000000000000000").unwrap();
+    let payload = ImagePayload { path: strings(&path), width: 1, height: 1, error: None };
+    (add(app, Kind::Image, Runtime::Image(payload)), path)
+}
+
+fn add_pdf(app: &mut App, dir: &Path, name: &str) -> NodeId {
+    let path = dir.join(name);
+    std::fs::write(&path, b"%PDF-1.4\n").unwrap();
+    add(app, Kind::Pdf, Runtime::Pdf(PdfPayload { path: strings(&path), outcome: None }))
+}
+
+fn set_up(name: &str) -> (App, NodeId, FakePeer, PathBuf) {
+    let dir = temp_dir(name);
+    let (app, _jar, tab, peer) = passkey_app(&dir);
+    (app, tab, peer, dir)
+}
+
+fn front_ui(app: &App, tab: NodeId) -> Option<FileUi> {
+    match &app.nodes.get(&tab)?.as_tab()?.tab.asks.front()?.ui {
+        AskUi::File(ui) => ui.clone(),
+        _ => None,
+    }
+}
+
+fn labels(rows: &[FileRow]) -> Vec<&str> {
+    rows.iter().map(|r| r.label.as_str()).collect()
+}
+
+/// Draws the ask at `t`, then clicks on the control called `label`.
+fn click_row(app: &mut App, label: &str, t: f64) {
+    draw_at(app, &[(t, vec![]), (t + 0.05, vec![]), (t + 0.1, vec![])]);
+    let pos = centre(app, label);
+    draw_at(app, &[(t + 0.15, vec![moved(pos)]), (t + 0.2, click(pos))]);
+}
+
+#[test]
+fn accepts_rules() {
+    assert!(accepts(&[], "a.bin", "application/octet-stream"));
+    assert!(accepts(&[".png".into()], "A.PNG", "image/png"));
+    assert!(accepts(&["image/*".into()], "a.webp", "image/webp"));
+    assert!(!accepts(&["application/pdf".into()], "a.png", "image/png"));
+    assert!(accepts(&["text/*".into()], "n.md", "text/markdown"));
+}
+
+#[test]
+fn text_file_cleans_the_name() {
+    let dir = temp_dir("file-text");
+    let node = crate::card_id::testutil::node(7);
+    let path = text_file(&dir, node, "../a:b*c d.e", "md", "hi").unwrap();
+    assert_eq!(path, dir.join(node.to_string()).join("..abc d.e.md"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "hi");
+    let path = text_file(&dir, node, "?*", "json", "{}").unwrap();
+    assert_eq!(path.file_name().unwrap(), "untitled.json");
+}
+
+#[test]
+fn candidates_are_the_tabs_level_filtered() {
+    let (mut app, tab, mut peer, dir) = set_up("file-candidates");
+    let group = add_group(&mut app, "G");
+    let other = add_group(&mut app, "H");
+    app.edit_group(tab, Some(group));
+    let (png, _) = add_png(&mut app, &dir, "cat.png");
+    let pdf = add_pdf(&mut app, &dir, "paper.pdf");
+    let note = add_note(&mut app, "hello");
+    let (elsewhere, _) = add_png(&mut app, &dir, "dog.png");
+    add_png(&mut app, &dir, "top.png");
+    for node in [png, pdf, note] {
+        app.edit_group(node, Some(group));
+    }
+    app.edit_group(elsewhere, Some(other));
+
+    let all = app.file_candidates(tab, &[]);
+    assert_eq!(labels(&all), ["cat.png", "paper.pdf", "hello"]);
+    assert_eq!(all[2].source, FileSource::Text { node: note, name: "hello".into(), ext: "md" });
+    let images = app.file_candidates(tab, &["image/*".into()]);
+    assert_eq!(labels(&images), ["cat.png"]);
+    let notes = app.file_candidates(tab, &["text/markdown".into()]);
+    assert_eq!(notes.len(), 1);
+
+    // A folder ask lists none.
+    raise(&mut app, tab, 1, file_ask(&[], false, true));
+    draw_at(&mut app, &[(0.0, vec![]), (0.1, vec![])]);
+    assert!(front_ui(&app, tab).expect("drawn").rows.is_empty());
+    assert!(answers(&mut peer).is_empty());
+}
+
+#[test]
+fn note_answer_writes_a_temp_file() {
+    let (mut app, tab, mut peer, dir) = set_up("file-note");
+    let note = add_note(&mut app, "hello there");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    let rows = [FileSource::Text { node: note, name: "My note".into(), ext: "md" }];
+    app.answer_file_ask(tab, &rows, &dir);
+    let path = dir.join(note.to_string()).join("My note.md");
+    assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&path)]))]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello there");
+    assert_eq!(queued(&app, tab), 0);
+}
+
+#[test]
+fn a_failed_write_cancels() {
+    let (mut app, tab, mut peer, dir) = set_up("file-write-fails");
+    let note = add_note(&mut app, "x");
+    // A file where the dir should be, so nothing can be created under it.
+    let blocked = dir.join("blocked");
+    std::fs::write(&blocked, b"").unwrap();
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    app.answer_file_ask(tab, &[FileSource::Text { node: note, name: "n".into(), ext: "md" }], &blocked);
+    assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
+}
+
+#[test]
+fn single_click_answers_one_file() {
+    let (mut app, tab, mut peer, dir) = set_up("file-single");
+    let (_, cat) = add_png(&mut app, &dir, "cat.png");
+    add_pdf(&mut app, &dir, "paper.pdf");
+    raise(&mut app, tab, 1, file_ask(&["image/*"], false, false));
+    click_row(&mut app, "cat.png", 0.0);
+    assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&cat)]))]);
+    assert_eq!(queued(&app, tab), 0);
+}
+
+#[test]
+fn multiple_toggles_then_upload() {
+    let (mut app, tab, mut peer, dir) = set_up("file-multiple");
+    let (_, cat) = add_png(&mut app, &dir, "cat.png");
+    add_png(&mut app, &dir, "dog.png");
+    let (_, eel) = add_png(&mut app, &dir, "eel.png");
+    raise(&mut app, tab, 1, file_ask(&[], true, false));
+    click_row(&mut app, "eel.png", 0.0);
+    click_row(&mut app, "cat.png", 0.5);
+    assert!(answers(&mut peer).is_empty(), "a click only toggles");
+    assert_eq!(front_ui(&app, tab).unwrap().picked, [true, false, true]);
+    // Toggling again unpicks.
+    click_row(&mut app, "cat.png", 1.0);
+    click_row(&mut app, "cat.png", 1.5);
+    assert_eq!(front_ui(&app, tab).unwrap().picked, [true, false, true]);
+    click_row(&mut app, "Upload", 2.0);
+    assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&cat), strings(&eel)]))]);
+}
+
+#[test]
+fn escape_cancels_file_ask() {
+    let (mut app, tab, mut peer, dir) = set_up("file-escape");
+    add_png(&mut app, &dir, "cat.png");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    draw_at(&mut app, &[(0.0, vec![]), (0.1, vec![]), (0.2, key(egui::Key::Escape))]);
+    assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
+
+    raise(&mut app, tab, 2, file_ask(&[], false, false));
+    click_row(&mut app, "Cancel", 1.0);
+    assert_eq!(answers(&mut peer), [(2, Answer::Cancel)]);
+}

@@ -46,6 +46,8 @@ pub(crate) enum AskUi {
     Permission(Option<PermissionUi>),
     /// A sign-in ask's drawing state and typed text, created on its first frame (`build_signin_ask`).
     SignIn(Option<SignInUi>),
+    /// A file ask's rows and picks, created on its first frame (`build_file_ask`).
+    File(Option<crate::page_asks::file::FileUi>),
 }
 
 impl AskUi {
@@ -57,7 +59,8 @@ impl AskUi {
             Ask::Passkey(_) => AskUi::Passkey(None),
             Ask::Permission { .. } => AskUi::Permission(None),
             Ask::SignIn { .. } => AskUi::SignIn(None),
-            Ask::Dialog { .. } | Ask::File { .. } => AskUi::Plain,
+            Ask::File { .. } => AskUi::File(None),
+            Ask::Dialog { .. } => AskUi::Plain,
         }
     }
 }

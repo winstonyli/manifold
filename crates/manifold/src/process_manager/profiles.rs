@@ -237,3 +237,30 @@ pub(super) fn sweep_cache_dirs(root: &Path, min_age: Duration) {
         let _ = std::fs::remove_dir_all(&aside);
     }
 }
+
+/// Temp files `Text` rows of file asks left under `dir` (`page_asks::file::ask_files_dir`): every entry not touched
+/// within `max_age`, by age alone since a page may upload long after the pick. A folder is as old as its newest file
+/// (its own age when empty).
+pub(crate) fn sweep_ask_files_in(dir: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let newest = |path: &Path| {
+        let own = path.metadata().and_then(|m| m.modified()).ok();
+        let inside = std::fs::read_dir(path).into_iter().flatten().flatten();
+        let inside = inside.filter_map(|e| e.metadata().and_then(|m| m.modified()).ok()).max();
+        inside.or(own)
+    };
+    let old = std::time::SystemTime::now().checked_sub(max_age);
+    let gone = |path: &Path| match path.is_dir() {
+        true => std::fs::remove_dir_all(path).is_ok(),
+        false => std::fs::remove_file(path).is_ok(),
+    };
+    entries.flatten().map(|e| e.path()).filter(|p| newest(p) < old && gone(p)).count()
+}
+
+/// Startup sweep of the temp files file asks wrote (`page_asks::file::ask_files_dir`): a day old and untouched since.
+pub fn sweep_ask_files() {
+    let removed = sweep_ask_files_in(&crate::page_asks::file::ask_files_dir(), Duration::from_secs(24 * 3600));
+    if removed > 0 {
+        eprintln!("removed {removed} old file-ask temp file(s)");
+    }
+}

@@ -452,6 +452,32 @@ fn the_log_sweep_drops_old_tab_logs_and_all_but_the_newest_crash_reports() {
     assert_eq!(removed, 2);
 }
 
+#[test]
+fn ask_files_sweep_removes_old_entries_by_age() {
+    let dir = crate::store::testutil::temp_dir("ask-sweep");
+    let now = std::time::SystemTime::now();
+    let age = |days: u64| now - Duration::from_secs(days * 24 * 3600 + 60);
+    let make = |name: &str, file: &str, days: u64| {
+        let folder = dir.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let f = std::fs::File::create(folder.join(file)).unwrap();
+        f.set_modified(age(days)).unwrap();
+    };
+    make("old", "a.md", 2);
+    make("fresh", "a.md", 0);
+    // An old file beside one rewritten since (a folder's age is its newest file's).
+    make("rewritten", "old.md", 3);
+    make("rewritten", "new.md", 0);
+    let stray = std::fs::File::create(dir.join("stray.md")).unwrap();
+    stray.set_modified(age(5)).unwrap();
+    let removed = profiles::sweep_ask_files_in(&dir, Duration::from_secs(24 * 3600));
+    let mut left: Vec<_> =
+        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["fresh", "rewritten"]);
+    assert_eq!(removed, 2);
+}
+
 /// The host copy tests only need a file name; the platform's suffix is not what they check.
 const HOST: &str = "manifold-view-cef";
 
