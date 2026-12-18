@@ -329,7 +329,7 @@ fn complete((args, deferral): (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreW
                 let _ = args.SetResultText(&HSTRING::from(text));
                 let _ = args.Accept();
             }
-            Answer::Cancel | Answer::Pick(_) | Answer::Passkey(_) => {}
+            Answer::Cancel | Answer::Pick(_) | Answer::Passkey(_) | Answer::Files(_) | Answer::SignIn { .. } => {}
         }
         let _ = deferral.Complete();
     }

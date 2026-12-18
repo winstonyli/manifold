@@ -49,6 +49,15 @@ impl<H> AskTable<H> {
             }
             // The routing bounds `name` at `LABEL_CAP`; cutting a challenge or an id would break a signature.
             Ask::Passkey(_) => {}
+            Ask::File { accept, .. } => {
+                accept.truncate(ITEMS_CAP);
+                accept.iter_mut().for_each(|t| cut(t, LABEL_CAP));
+            }
+            Ask::Permission { origin, .. } => cut(origin, LABEL_CAP),
+            Ask::SignIn { origin, realm } => {
+                cut(origin, LABEL_CAP);
+                cut(realm, LABEL_CAP);
+            }
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -153,6 +162,22 @@ mod tests {
         let out = t.outbox();
         let ViewToHost::Ask { ask: Ask::Dialog { origin: Some(origin), .. }, .. } = &out[0] else { panic!() };
         assert_eq!(origin.chars().count(), 1_000);
+    }
+
+    #[test]
+    fn caps_file_and_signin_text() {
+        let mut t = AskTable::default();
+        t.ask((), Ask::File { accept: vec!["é".repeat(1_005); ITEMS_CAP + 5], multiple: false, folder: false });
+        t.ask((), Ask::SignIn { origin: "o".repeat(LABEL_CAP + 5), realm: "ü".repeat(LABEL_CAP + 5) });
+        t.ask((), Ask::Permission { origin: "p".repeat(LABEL_CAP + 5), kinds: vec![] });
+        let out = t.outbox();
+        let ViewToHost::Ask { ask: Ask::File { accept, .. }, .. } = &out[0] else { panic!() };
+        assert_eq!(accept.len(), ITEMS_CAP);
+        assert_eq!(accept[0].chars().count(), LABEL_CAP);
+        let ViewToHost::Ask { ask: Ask::SignIn { origin, realm }, .. } = &out[1] else { panic!() };
+        assert_eq!((origin.chars().count(), realm.chars().count()), (LABEL_CAP, LABEL_CAP));
+        let ViewToHost::Ask { ask: Ask::Permission { origin, .. }, .. } = &out[2] else { panic!() };
+        assert_eq!(origin.chars().count(), LABEL_CAP);
     }
 
     #[test]

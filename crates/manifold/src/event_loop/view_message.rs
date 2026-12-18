@@ -200,6 +200,20 @@ impl App {
                     tab.audio_playing = playing;
                 }
             }
+            ViewToHost::Capture { video, audio } => {
+                if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
+                    tab.capture = crate::node::Capture { video, audio };
+                }
+            }
+            ViewToHost::Refused(refusal) => self.queue_toast_once(
+                match refusal {
+                    manifold_view_protocol::Refusal::Picker => {
+                        "This kind of file picker isn't supported in this engine yet"
+                    }
+                    manifold_view_protocol::Refusal::ScreenShare => "Screen sharing isn't supported yet",
+                }
+                .to_owned(),
+            ),
             // The engine's own in-memory page text, already sent over IPC --
             // saved and converted right away, same as any other content
             // kind. Written on the UI thread, unlike every other kind's
@@ -311,6 +325,7 @@ mod tests {
             can_go_forward: false,
             loading: false,
             audio_playing: false,
+            capture: Default::default(),
             muted: false,
             zoom_factor: 1.0,
             swap_target: None,
@@ -445,6 +460,7 @@ mod tests {
             can_go_forward: false,
             loading: false,
             audio_playing: false,
+            capture: Default::default(),
             muted: false,
             zoom_factor: 1.0,
             swap_target: None,

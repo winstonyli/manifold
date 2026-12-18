@@ -225,6 +225,17 @@ mod ask_tests {
         Ask::Dialog { message: "hi".into(), kind, origin: Some("https://a.test:8080".into()) }
     }
 
+    fn new_asks() -> Vec<Ask> {
+        vec![
+            Ask::File { accept: vec![".png".into(), "image/*".into()], multiple: true, folder: false },
+            Ask::Permission {
+                origin: "https://a.test".into(),
+                kinds: vec![PermissionKind::Camera, PermissionKind::Microphone],
+            },
+            Ask::SignIn { origin: "https://a.test".into(), realm: "r".into() },
+        ]
+    }
+
     fn all_dialogs() -> Vec<Ask> {
         vec![
             dialog(DialogKind::Alert),
@@ -237,14 +248,21 @@ mod ask_tests {
 
     #[test]
     fn every_ask_and_answer_round_trips() {
-        for ask in all_dialogs().into_iter().chain([select()]) {
+        for ask in all_dialogs().into_iter().chain([select()]).chain(new_asks()) {
             match round_trip(&ViewToHost::Ask { id: 7, ask: ask.clone() }) {
                 ViewToHost::Ask { id: 7, ask: back } => assert_eq!(back, ask),
                 other => panic!("{other:?}"),
             }
         }
         assert!(matches!(round_trip(&ViewToHost::AskWithdrawn { id: 9 }), ViewToHost::AskWithdrawn { id: 9 }));
-        for answer in [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(3)] {
+        for answer in [
+            Answer::Ok,
+            Answer::Cancel,
+            Answer::Text("t".into()),
+            Answer::Pick(3),
+            Answer::Files(vec!["a".into()]),
+            Answer::SignIn { user: "u".into(), password: Secret("p".into()) },
+        ] {
             match round_trip(&HostToView::Answer { id: 5, answer: answer.clone() }) {
                 HostToView::Answer { id: 5, answer: back } => assert_eq!(back, answer),
                 other => panic!("{other:?}"),
@@ -332,6 +350,37 @@ mod ask_tests {
             assert_eq!(ask.default_answer(), Answer::Cancel);
         }
     }
+
+    #[test]
+    fn new_asks_admit_their_answers() {
+        let file = Ask::File { accept: vec![], multiple: false, folder: false };
+        assert!(file.admits(&Answer::Files(vec!["a".into()])) && file.admits(&Answer::Cancel));
+        assert!(!file.admits(&Answer::Files(vec!["a".into(), "b".into()])) && !file.admits(&Answer::Files(vec![])));
+        let perm = Ask::Permission { origin: "https://a.test".into(), kinds: vec![PermissionKind::Camera] };
+        assert!(
+            perm.admits(&Answer::Ok) && perm.admits(&Answer::Cancel) && !perm.admits(&Answer::Files(vec!["a".into()]))
+        );
+        let sign = Ask::SignIn { origin: "https://a.test".into(), realm: "r".into() };
+        assert!(
+            sign.admits(&Answer::SignIn { user: "u".into(), password: Secret("p".into()) })
+                && !sign.admits(&Answer::Ok)
+        );
+        assert_eq!(
+            [file.default_answer(), perm.default_answer(), sign.default_answer()],
+            [Answer::Cancel, Answer::Cancel, Answer::Cancel]
+        );
+        assert!(
+            perm.policy().bound
+                && sign.policy().bound
+                && file.policy() == AskPolicy { front_only: false, transient: false, bound: false }
+        );
+    }
+
+    #[test]
+    fn secret_debug_redacts() {
+        let a = Answer::SignIn { user: "u".into(), password: Secret("hunter2".into()) };
+        assert!(!format!("{a:?}").contains("hunter2"));
+    }
 }
 
 /// Fails when the wire shape of `HostToView` or `ViewToHost` changes without `PROTOCOL_VERSION` changing.
@@ -343,11 +392,11 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 20;
+    const RECORDED_FOR_VERSION: u32 = 21;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x3155_61be_30d1_5aca;
+    const RECORDED_FINGERPRINT: u64 = 0xa41b_391e_6866_11c5;
     const HOST_TO_VIEW_VARIANTS: usize = 25;
-    const VIEW_TO_HOST_VARIANTS: usize = 24;
+    const VIEW_TO_HOST_VARIANTS: usize = 26;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -411,6 +460,8 @@ mod wire_shape_tests {
             ViewToHost::AppKey { .. } => 21,
             ViewToHost::Seeded => 22,
             ViewToHost::PasskeySignal(_) => 23,
+            ViewToHost::Capture { .. } => 24,
+            ViewToHost::Refused(_) => 25,
         }
     }
 
@@ -574,6 +625,8 @@ mod wire_shape_tests {
             ViewToHost::AppKey { key: KeyCode::F12, modifiers: modifiers::CONTROL, pressed: true, repeat: false },
             ViewToHost::Seeded,
             ViewToHost::PasskeySignal(PasskeySignal::Unknown { rp: "example.com".into(), id: "AQID".into() }),
+            ViewToHost::Capture { video: true, audio: false },
+            ViewToHost::Refused(Refusal::Picker),
         ]
     }
 
@@ -647,8 +700,15 @@ mod wire_shape_tests {
             id: 1,
             ask: Ask::Dialog { message: "m".into(), kind, origin: Some("https://a.test".into()) },
         })));
-        let answers =
-            [Answer::Ok, Answer::Cancel, Answer::Text("t".into()), Answer::Pick(2), Answer::Passkey("{}".into())];
+        let answers = [
+            Answer::Ok,
+            Answer::Cancel,
+            Answer::Text("t".into()),
+            Answer::Pick(2),
+            Answer::Passkey("{}".into()),
+            Answer::Files(vec!["a".into(), "b".into()]),
+            Answer::SignIn { user: "u".into(), password: Secret("p".into()) },
+        ];
         bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
         // Every `PasskeyOp` and `Uv`, as `Ask::Passkey` carries them, and the other `PasskeySignal`s.
         let passkey = |uv, op| ViewToHost::Ask {
@@ -683,6 +743,24 @@ mod wire_shape_tests {
                 user_id: "AQ".into(),
                 name: "n".into(),
             }),
+        ]));
+        // Every new `Ask`, and the other `PermissionKind`s and `Refusal`.
+        let ask = |ask| ViewToHost::Ask { id: 1, ask };
+        bytes.extend(frames(&[
+            ask(Ask::File { accept: vec![".png".into()], multiple: true, folder: true }),
+            ask(Ask::Permission {
+                origin: "https://a.test".into(),
+                kinds: vec![
+                    PermissionKind::Camera,
+                    PermissionKind::Microphone,
+                    PermissionKind::Geolocation,
+                    PermissionKind::Notifications,
+                    PermissionKind::ClipboardRead,
+                ],
+            }),
+            ask(Ask::SignIn { origin: "https://a.test".into(), realm: "r".into() }),
+            ViewToHost::Refused(Refusal::ScreenShare),
+            ViewToHost::Capture { video: false, audio: true },
         ]));
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).
         bytes.extend(frames(&[HostToView::QueryPageState { leave_guard: false }]));

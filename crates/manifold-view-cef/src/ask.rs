@@ -85,7 +85,7 @@ fn callback_args(answer: &Answer) -> (c_int, Option<String>) {
     match answer {
         Answer::Ok => (1, None),
         Answer::Text(t) => (1, Some(t.clone())),
-        Answer::Cancel | Answer::Pick(_) | Answer::Passkey(_) => (0, None),
+        Answer::Cancel | Answer::Pick(_) | Answer::Passkey(_) | Answer::Files(_) | Answer::SignIn { .. } => (0, None),
     }
 }
 

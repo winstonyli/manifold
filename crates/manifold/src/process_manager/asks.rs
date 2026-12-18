@@ -51,7 +51,7 @@ impl AskUi {
             Ask::Dialog { kind: DialogKind::Prompt { default }, .. } => AskUi::Prompt(default.clone()),
             Ask::Select { selected, .. } => AskUi::List(*selected),
             Ask::Passkey(_) => AskUi::Passkey(None),
-            Ask::Dialog { .. } => AskUi::Plain,
+            Ask::Dialog { .. } | Ask::File { .. } | Ask::Permission { .. } | Ask::SignIn { .. } => AskUi::Plain,
         }
     }
 }

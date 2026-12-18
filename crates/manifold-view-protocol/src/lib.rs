@@ -28,9 +28,9 @@ pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
     buttons, clean_page_text, modifiers, page_state_script, page_text_reply, restore_scroll_script,
     select_answer_script, select_message, Answer, Ask, AskPolicy, DialogKind, DownloadFailure, FailureKind,
-    HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PulledBody, Rect,
-    ScrollDelta, SeedBody, SelectItem, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT,
-    SELECT_SCRIPT, TEXT_CAP_UNITS,
+    HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PermissionKind, PulledBody,
+    Rect, Refusal, ScrollDelta, Secret, SeedBody, SelectItem, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT,
+    PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
 };
 pub use page_cursor::PageCursor;
 pub use passkey::{
@@ -68,7 +68,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 ///     `OpenBrowser` on a CEF host's control link.
 /// 19: `Ask::Passkey`, `Answer::Passkey`, `ViewToHost::PasskeySignal` (passkeys on the jar).
 /// 20: `Pull { last, deep }` (a deep pull also reads IndexedDB); `StorageBody` carries an optional `indexed`.
-pub const PROTOCOL_VERSION: u32 = 20;
+/// 21: `Ask::File`, `Permission` and `SignIn`; `Answer::Files` and `SignIn`; `ViewToHost::Capture` and `Refused`.
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

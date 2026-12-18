@@ -354,6 +354,7 @@ fn payload(tab: ViewTab) -> crate::node::TabPayload {
         can_go_forward: false,
         loading: false,
         audio_playing: false,
+        capture: Default::default(),
         muted: false,
         zoom_factor: 1.0,
         swap_target: None,

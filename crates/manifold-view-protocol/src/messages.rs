@@ -552,6 +552,41 @@ pub enum Ask {
     /// A page's `navigator.credentials.create` or `get`, raised by `route_passkey` from the wrapper's post. Admits
     /// `Answer::Passkey` and `Cancel`.
     Passkey(PasskeyAsk),
+    /// A file or folder chooser. `accept` is lower-cased tokens (".png", "image/*"). Admits `Answer::Files`
+    /// (non-empty, one path unless `multiple`) and `Cancel`.
+    File { accept: Vec<String>, multiple: bool, folder: bool },
+    /// A page's request for `kinds`. `origin` is the asker's, as the engine gives it. Admits `Ok` and `Cancel`.
+    Permission { origin: String, kinds: Vec<PermissionKind> },
+    /// An HTTP auth challenge. Admits `Answer::SignIn` and `Cancel`.
+    SignIn { origin: String, realm: String },
+}
+
+/// What a `Ask::Permission` asks to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PermissionKind {
+    Camera,
+    Microphone,
+    Geolocation,
+    Notifications,
+    ClipboardRead,
+}
+
+/// What an engine could not do for a page, which the app says in a toast (`ViewToHost::Refused`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    Picker,
+    ScreenShare,
+}
+
+/// A sign-in password: never printed by `Debug`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 /// Which script dialog a `Ask::Dialog` is.
@@ -577,7 +612,7 @@ pub struct SelectItem {
 
 /// The answer to an `Ask` (`HostToView::Answer`): `Alert` takes `Ok`; `Confirm` `Ok`/`Cancel`; `Prompt`
 /// `Text`/`Cancel`; `Leave` `Ok` (leave) or `Cancel` (stay); `Select` `Pick`/`Cancel` (unchanged); `Passkey`
-/// `Passkey`/`Cancel`.
+/// `Passkey`/`Cancel`; `File` `Files`/`Cancel`; `Permission` `Ok`/`Cancel`; `SignIn` `SignIn`/`Cancel`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     Ok,
@@ -587,6 +622,13 @@ pub enum Answer {
     Pick(u32),
     /// A passkey ask's reply: the JSON the wrapper settles the page's call with (`passkey_answer_script`).
     Passkey(String),
+    /// A file ask's chosen paths.
+    Files(Vec<String>),
+    /// A sign-in ask's credentials.
+    SignIn {
+        user: String,
+        password: Secret,
+    },
 }
 
 /// How the app treats one kind of ask, the same way for every kind (`Ask::policy`).
@@ -608,6 +650,9 @@ impl Ask {
             Ask::Dialog { .. } => none,
             Ask::Select { .. } => AskPolicy { transient: true, ..none },
             Ask::Passkey(_) => AskPolicy { front_only: true, bound: true, ..none },
+            // A file ask waits while hidden; the host withdraws it on navigation.
+            Ask::File { .. } => none,
+            Ask::Permission { .. } | Ask::SignIn { .. } => AskPolicy { bound: true, ..none },
         }
     }
 
@@ -628,6 +673,10 @@ impl Ask {
             (Ask::Dialog { kind: DialogKind::Prompt { .. }, .. }, Answer::Text(_) | Answer::Cancel) => true,
             (Ask::Select { .. }, Answer::Cancel) => true,
             (Ask::Passkey(_), Answer::Passkey(_) | Answer::Cancel) => true,
+            (Ask::File { multiple, .. }, Answer::Files(v)) => !v.is_empty() && (*multiple || v.len() == 1),
+            (Ask::File { .. }, Answer::Cancel) => true,
+            (Ask::Permission { .. }, Answer::Ok | Answer::Cancel) => true,
+            (Ask::SignIn { .. }, Answer::SignIn { .. } | Answer::Cancel) => true,
             (Ask::Select { items, .. }, Answer::Pick(i)) => {
                 items.get(*i as usize).is_some_and(|item| item.enabled && !item.group)
             }
@@ -913,6 +962,10 @@ pub enum ViewToHost {
     Seeded,
     /// A `signal*` call a page made (`route_passkey` queues it); the app updates the jar's passkeys by it.
     PasskeySignal(PasskeySignal),
+    /// Whether the page is capturing the camera (`video`) or microphone (`audio`) now; sent on every change.
+    Capture { video: bool, audio: bool },
+    /// The engine could not do something the page asked; the app says so in a toast.
+    Refused(Refusal),
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

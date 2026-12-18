@@ -274,6 +274,8 @@ impl App {
                     "is_default": self.is_default_jar(id),
                     // A live tab whose engine stopped reading (`ViewTab::is_unresponsive`).
                     "unresponsive": node.as_tab().is_some_and(|t| t.tab.is_unresponsive(now)),
+                    // Whether a loaded tab's page is capturing the camera or microphone, null for any other card.
+                    "capture": node.as_tab().map(|t| json!({"video": t.capture.video, "audio": t.capture.audio})),
                     "editing": node.as_note().is_some_and(|n| n.editing),
                     // Why a tab's engine couldn't start, null if it could.
                     "failed": node.as_unloaded().and_then(|t| match &t.state {

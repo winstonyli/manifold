@@ -93,6 +93,7 @@ impl App {
                             can_go_forward: false,
                             loading: false,
                             audio_playing: false,
+                            capture: Default::default(),
                             muted,
                             zoom_factor,
                             swap_target: None,

@@ -394,6 +394,7 @@ pub(crate) fn insert_live_tab(app: &mut App, id: NodeId, tab: crate::process_man
         can_go_forward: false,
         loading: false,
         audio_playing: false,
+        capture: Default::default(),
         muted: false,
         zoom_factor: 1.0,
         swap_target: None,

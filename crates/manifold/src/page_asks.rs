@@ -86,7 +86,11 @@ impl App {
                 }
                 None
             }
-            Ask::Dialog { .. } | Ask::Select { .. } => None,
+            Ask::Dialog { .. }
+            | Ask::Select { .. }
+            | Ask::File { .. }
+            | Ask::Permission { .. }
+            | Ask::SignIn { .. } => None,
         }
     }
 

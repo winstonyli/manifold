@@ -338,6 +338,13 @@ pub(crate) enum UnloadedState {
     Failed(String),
 }
 
+/// Which devices a page is capturing now, from the engine (`ViewToHost::Capture`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Capture {
+    pub(crate) video: bool,
+    pub(crate) audio: bool,
+}
+
 /// A tab's own data -- was `TabNode`'s non-shared fields (`parent`/`group`, `color`, `pinned` and the
 /// document pos live in the `Mirror`; where its card is drawn is `App::layout`). See
 /// `Runtime`'s own doc comment.
@@ -353,6 +360,8 @@ pub(crate) struct TabPayload {
     /// which engines actually send this (WebView2, WebKit; never CEF or
     /// Servo, so this just stays `false` for those tabs).
     pub(crate) audio_playing: bool,
+    /// Whether the page is capturing the camera or microphone (`ViewToHost::Capture`); `false` until a host says so.
+    pub(crate) capture: Capture,
     /// User-toggled via the toolbar's "Muted" button — host-tracked (not
     /// read back from the engine), see `manifold_view_protocol::HostToView::
     /// SetMuted`'s doc comment. Resets to `false` on a fresh spawn/respawn/
@@ -637,6 +646,7 @@ second"
                 can_go_forward: false,
                 loading: false,
                 audio_playing: false,
+                capture: Default::default(),
                 muted: false,
                 zoom_factor: 1.0,
                 swap_target: None,

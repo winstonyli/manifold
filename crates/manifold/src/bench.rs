@@ -63,6 +63,7 @@ pub(crate) fn level_fixture(live_tabs: bool) -> Fixture {
                     can_go_forward: false,
                     loading: false,
                     audio_playing: false,
+                    capture: Default::default(),
                     muted: false,
                     zoom_factor: 1.0,
                     swap_target: None,

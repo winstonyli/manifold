@@ -491,3 +491,16 @@ fn same_origin_rules() {
     assert!(same_origin("about:blank", "about:blank"));
     assert!(!same_origin("file:///a", "file:///b"));
 }
+
+#[test]
+fn capture_and_refused_messages() {
+    let (mut app, a, _pa, _b, _pb) = rig();
+    app.handle_view_message(a, ViewToHost::Capture { video: true, audio: false });
+    let capture = app.nodes.get(&a).and_then(|n| n.as_tab()).unwrap().capture;
+    assert_eq!((capture.video, capture.audio), (true, false));
+    app.handle_view_message(a, ViewToHost::Refused(manifold_view_protocol::Refusal::Picker));
+    app.handle_view_message(a, ViewToHost::Refused(manifold_view_protocol::Refusal::ScreenShare));
+    let toasts: Vec<_> = app.toasts.save_toast_queue.iter().cloned().collect();
+    assert!(toasts.contains(&"This kind of file picker isn't supported in this engine yet".to_owned()), "{toasts:?}");
+    assert!(toasts.contains(&"Screen sharing isn't supported yet".to_owned()), "{toasts:?}");
+}
