@@ -93,13 +93,27 @@ What follows:
 - *e2 (Windows Hello in WebView2 on this desktop):* availability holds outside remote desktop (`isUserVerifyingPlatformAuthenticatorAvailable` true, conditional mediation true, `getClientCapabilities` lists the platform authenticator; run `2026-12-11-e1-passkey-vauth`), unlike WebView2Feedback #5663's VDI report. *x2 (2026-12-12, runs `2026-12-12-x2-hello-probe` and `-2`):* p1's `UserConsentVerifier` prompt works from an unpackaged Win32 window parented to its HWND (`Verified` on verify, `Canceled` on Cancel, 3-5 s); an `HWND(0)` call shows an unowned dialog rather than failing; each prompt runs in a `CredentialUIBroker` process. Decided 2026-12-12: y1 (`psl` crate for the rp suffix rule), z1 (WebView2 cancels every certificate error), a1 (keep keyboard approval).
 - *Built 2026-12-13 (plan `docs/superpowers/plans/2026-12-11-jar-passkeys.md`, the commits after `1ec23280`):* the gate stage `passkeys` passes on both engines (runs `2026-12-13-pk-j1-webview2` and `2026-12-13-pk-j1-cef-2`); the CEF wrapper installs after a `Window` touch (j1, PARKED "The CEF wrapper relies on a `Window` touch"). What was left out is in PARKED under "Page asks: files, permissions, sign-in".
 
+### Part B hooks (spike 2026-12-17)
+
+Throwaway gate stage `spike-p3` on the private desktop, reverted. Runs: `2026-12-17-p3-run6` (WebView2), `-p3-cef-run10` and `-p3-cef-auth-full` (CEF); sources in their `probe-src` folders, the complete final tree in `-p3-cef-auth-full\probe-src-final`. A second agent checked every answer against the raw logs.
+
+| Question | WebView2 | CEF (Alloy style, windowless) |
+|---|---|---|
+| file hook | CDP `Page.setInterceptFileChooserDialog` + event `Page.fileChooserOpened` (`mode` single or multiple, `backendNodeId`; the first CDP event subscription in the host). `DOM.resolveNode` + `Runtime.callFunctionOn` read `accept`, `multiple`, `webkitdirectory`; `DOM.setFileInputFiles` fires the page's `change`, a folder path included. No native dialog. An unanswered chooser hangs nothing and the page navigates. | `on_file_dialog` returning 1: modes `OPEN`, `OPEN_MULTIPLE`, `OPEN_FOLDER`; `accept_filters` and `accept_extensions` given, title empty. `cont([file])` fires `change`. **A folder answer `cont([dir])` opens Chromium's "Upload … to this site?" window** (engine UI); no window-free form found. A held callback blocks every later chooser in the browser, even after navigation, until it is answered or dropped (dropping cancels it). |
+| permission | `PermissionRequested` at webview level for geolocation (3), notifications (4), clipboard-read (6), camera (1) and mic (2) as two events; an iframe's request carries the **top page's** origin. Allow through a deferral works. Asks again after the tracks stop. | `on_request_media_access_permission` (camera+mic one call, mask `0x3`; screen `0x8`) and `on_show_permission_prompt` (geolocation `0x100`, notifications `0x8000`, clipboard `0x10`); an iframe's media request carries the **frame's** origin; iframe geolocation and clipboard never reach the handler. `on_dismiss_permission_prompt` follows our own `cont`. All on the UI thread. |
+| geolocation | denied after Allow (`code=1`), both engines; cause not found (the OS location setting, inferred). | same |
+| HTTP sign-in | `BasicAuthenticationRequested` (Uri, challenge); answering sets the credentials, and later requests to the realm carry them with no second event. A new host on the same profile asks again. | **Only with the command-line switch `disable-chrome-login-prompt`**: without it Chromium's own "Sign in" window takes the 401 and `auth_credentials` is never called (6 of 6 runs; with it, 4 of 4). The callback runs on the **IO thread**. Later requests carry the credentials; a restarted host asks again. |
+| capture | `ScreenCaptureStarting` for `getDisplayMedia` (no `PermissionRequested`); Cancel gives the page `NotAllowedError`. No camera or mic in-use signal. | `on_media_access_change` on start and stop for camera, mic and screen (screen as video). |
+
+So the engine's auth cache lasts one host's life on both engines, not the profile's: Goal 3's reuse holds within a host, and a restart asks again (saving stays parked, PARKED "Saved HTTP sign-ins"). The fake media device (`--use-fake-device-for-media-stream`) lets `getUserMedia` reach the ask headlessly; CEF's first `getUserMedia` of a run aborted ("Failed due to shutdown") in every run, cause not found.
+
 ## Goals
 
 1. A site signed in on a jar stays signed in on WebView2 and CEF:
     - cookies, localStorage and IndexedDB across sleep, restart and an engine swap (what rides and its budget: `2026-12-11-storage-carry-followups-design.md` s5);
     - sessionStorage across sleep and swap.
 2. Two tabs of one jar on one engine see the same storage, as two tabs of one browser profile do.
-3. On WebView2 and CEF, every file, permission and HTTP sign-in request reaches the app as an ask on the tab's card. Grants are kept on the jar file; an accepted HTTP sign-in is reused through the engine's own auth cache in the jar's profile.
+3. On WebView2 and CEF, every file, permission and HTTP sign-in request reaches the app as an ask on the tab's card. Grants are kept on the jar file; an accepted HTTP sign-in is reused through the engine's own auth cache for the host's life (a restarted host asks again: "Part B hooks").
 4. A card shows when its page is capturing camera, mic or screen.
 5. Deleting a jar, or clearing its site data, removes everything the engines kept for it, at the next sweep that may run (Part A says when one may not).
 
@@ -164,7 +178,7 @@ Wire (protocol 16 → 18: 17 was phase 1's, 18 is the control link and the stora
 **Phases.**
 1. WebView2 profiles, the cookie rules, the sweep, graceful exit and Clear Site Data.
 2. CEF with one host per jar (b1), and the storage handoff. Done (2026-12): see the decisions in `docs/superpowers/plans/2026-12-06-page-asks-phase2.md` (D1-D10), which supersede this spec where they differ.
-3. Part B on WebView2 and CEF. Its first task is a spike of WebView2's file hook, CDP `Page.setInterceptFileChooserDialog`. If the spike fails, WebView2 file asks are parked and Goal 3 says so.
+3. Part B on WebView2 and CEF. The hook spike ran 2026-12-17 ("Part B hooks" above): every hook works on both engines, CEF's HTTP sign-in only with `disable-chrome-login-prompt`, and a CEF folder pick shows engine UI.
 
 Servo and WebKit asks are parked (below).
 
@@ -173,13 +187,13 @@ Servo and WebKit asks are parked (below).
 **Ask kinds** (extending `Ask{Dialog, Select}` / `Answer{Ok, Cancel, Text, Pick}`, same protocol bump):
 - `File { accept, multiple, folder }` → `Answer::Files(Vec<path>)`. The app lists the level's file cards filtered by `accept` plus "Choose from disk…" (r1); a file card dropped on the asking tab's card answers it.
 - `Permission { origin, kind }` → allow or deny, with "remember for this jar" (s1). The host asks the app instead of the engine; the app answers from the jar's grants when it has one.
-- `SignIn { origin, realm, scheme }` → user and password, or cancel. The app keeps no credential: the engine caches an answered challenge in the profile, which is per jar after Part A. The phase-3 spike checks that both engines reuse it for a second request; if one doesn't, that is a finding for the user, not a silent app cache. Saving it is parked.
+- `SignIn { origin, realm, scheme }` → user and password, or cancel. The app keeps no credential: the engine caches an answered challenge in the profile, which is per jar after Part A. Both engines reuse it for later requests while the host lives and ask again after a restart (spike, "Part B hooks"); that is the finding for the user, not a silent app cache. Saving it is parked.
 
 **Hooks** per engine:
 
 | Ask | WebView2 | CEF | Servo | WebKitGTK |
 |---|---|---|---|---|
-| file | none (CDP `Page.setInterceptFileChooserDialog` + `DOM.setFileInputFiles`, unverified) | `DialogHandler::on_file_dialog` (accept, multiple, folder) | `EmbedderControl::FilePicker` (accept, multiple) | `run-file-chooser` |
+| file | none (CDP `Page.setInterceptFileChooserDialog` + `DOM.setFileInputFiles`, spiked 2026-12-17) | `DialogHandler::on_file_dialog` (accept, multiple, folder) | `EmbedderControl::FilePicker` (accept, multiple) | `run-file-chooser` |
 | permission | `PermissionRequested` (13 kinds); screen share through `ScreenCaptureStarting` (`Cancel`/`Handled`, deferral) | `PermissionHandler` (media + prompt kinds) and `RequestContext` content settings | `request_permission` (13 features) | `permission-request` (media, geo, notifications, storage access) |
 | in-use state | `ScreenCaptureStarting` only | `on_media_access_change` (video, audio) | none | capture-state properties (feature v2_34; host is on v2_30) |
 | HTTP auth | `BasicAuthenticationRequested` (deferral) | `RequestHandler::auth_credentials` (async) | `request_authentication` (user + password only) | `authenticate` signal (Basic, Digest, NTLM, Negotiate) |
@@ -209,7 +223,7 @@ The leftovers (passkeys on the jar, opener-linked popups, client certificates, s
 - **Disk.** Profiles keep HTTP cache; the cap bounds it per jar, and many jars multiply it. Measure one jar's folder after a day's use.
 - **Memory.** Each jar with live tabs runs its own browser process on both engines (b1, d1). Phase 1 measures WebView2's total working set with three jars live against one jar with three tabs: run `2026-12-05-p1-memory` (`gate jar` `memory`; numbers in `docs/devlog.md`).
 - **Pull payload.** Every pull carries the top frame's storage. Measured in phase 2 (plan D7, Task 4 Step 5; devlog "Pull payload measured"): the largest payload is 114.5 KiB, under the 256 KiB line, so the flag on `Pull` is not needed.
-- **Engine auth cache.** Part B leans on WebView2 and CEF reusing an answered HTTP challenge; the phase-3 spike checks it.
+- **Engine auth cache.** Part B leans on WebView2 and CEF reusing an answered HTTP challenge. The spike ("Part B hooks"): both reuse it within one host's life and ask again after a restart.
 - **Liveness** rules are in Part A; a first host that never reports its first navigation keeps joiners unspawned until it ends. The spawn timeout bounds only the wait for it to land: a host that hangs after landing keeps them waiting until the user closes it (PARKED "Post-landing deadline on `Seating.first`").
 
 ## End-state fit
