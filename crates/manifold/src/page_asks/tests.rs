@@ -438,3 +438,56 @@ fn a_list_is_confined_to_its_pane() {
     let rect = app.egui_ctx.memory(|m| m.area_rect(list_id(2))).expect("drawn");
     assert!(pane.contains_rect(rect), "list {rect:?} not inside pane {pane:?}");
 }
+
+fn set_url(app: &mut App, id: NodeId, url: &str) {
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().url = url.into();
+}
+
+#[test]
+fn bound_ask_cancelled_when_tab_moves() {
+    use crate::page_asks::passkey::tests::{create_ask, raise_passkey};
+    use crate::store::testutil::temp_dir;
+    use manifold_view_protocol::Uv;
+    for (to, stays) in [("https://b.test/", false), ("https://a.test/y", true)] {
+        let (mut app, _jar, tab, mut peer) = crate::session_sync::tests::passkey_app(&temp_dir("bound-moves"));
+        set_url(&mut app, tab, "https://a.test/x");
+        raise_passkey(&mut app, tab, 1, create_ask(b"u", "alice", &[], Uv::Discouraged));
+        assert_eq!(queued(&app, tab), 1);
+        set_url(&mut app, tab, to);
+        app.sweep_page_asks();
+        assert_eq!(queued(&app, tab), usize::from(stays), "moved to {to}");
+        let want: Vec<(u32, Answer)> = if stays { vec![] } else { vec![(1, Answer::Cancel)] };
+        assert_eq!(answers(&mut peer), want, "moved to {to}");
+    }
+}
+
+#[test]
+fn ask_arrived_refuses_front_only_on_hidden_tab() {
+    use crate::page_asks::passkey::tests::{create_ask, raise_passkey};
+    use crate::store::testutil::temp_dir;
+    use manifold_view_protocol::Uv;
+    let (mut app, jar, _tab, _peer) = crate::session_sync::tests::passkey_app(&temp_dir("front-only-hidden"));
+    let (other, mut peer) = live_tab(&mut app, ViewKind::Webview2, "https://a.test/");
+    crate::session_sync::tests::bind_jar(&mut app, other, jar);
+    assert!(!app.tab_in_front(other));
+    raise_passkey(&mut app, other, 4, create_ask(b"u", "alice", &[], Uv::Discouraged));
+    assert_eq!(answers(&mut peer), [(4, Answer::Cancel)]);
+    assert_eq!(queued(&app, other), 0);
+}
+
+#[test]
+fn ask_arrived_queues_dialog_on_hidden_tab() {
+    let (mut app, _a, _pa, b, mut pb) = rig();
+    assert!(!app.tab_in_front(b));
+    raise(&mut app, b, 1, Ask::Dialog { message: "m".into(), kind: DialogKind::Alert, origin: None });
+    assert_eq!(queued(&app, b), 1);
+    assert!(answers(&mut pb).is_empty());
+}
+
+#[test]
+fn same_origin_rules() {
+    assert!(same_origin("http://127.0.0.1:8080/a", "http://127.0.0.1:8080/b"));
+    assert!(!same_origin("https://a.test", "http://a.test"));
+    assert!(same_origin("about:blank", "about:blank"));
+    assert!(!same_origin("file:///a", "file:///b"));
+}

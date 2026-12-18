@@ -347,6 +347,16 @@ impl App {
         self.cookies.jars.insert(id, jar);
     }
 
+    /// The jar tab `tab`'s host was spawned with, `None` for a tab without a jar binding.
+    pub(crate) fn tab_jar_id(&self, tab: NodeId) -> Option<NodeId> {
+        self.nodes.get(&tab)?.as_tab()?.tab.jar.as_ref().map(|j| j.key.jar)
+    }
+
+    /// Tab `tab`'s jar, when it has one and it is loaded.
+    pub(crate) fn tab_jar(&self, tab: NodeId) -> Option<&Jar> {
+        self.cookies.jars.get(&self.tab_jar_id(tab)?)
+    }
+
     pub(crate) fn is_ephemeral(&self, id: NodeId) -> bool {
         // The mirror, not `jar_defs`: a jar being removed (`forget_jar_memory`) has left `nodes` but not yet the
         // mirror.

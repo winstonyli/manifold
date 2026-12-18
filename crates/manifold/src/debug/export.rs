@@ -22,6 +22,7 @@
 //!
 //! The file is replaced atomically (`store::atomic::replace`), so a test may read it as soon as it exists.
 
+use crate::process_manager::AskUi;
 use crate::*;
 use manifold_view_protocol::{Ask, DialogKind};
 use serde_json::{json, Map, Value};
@@ -120,27 +121,49 @@ impl App {
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());
-        let ask = tab.and_then(|t| t.tab.asks.front());
-        if let Some(ask) = ask.filter(|a| matches!(a.ask, Ask::Passkey(_))) {
-            return self.passkey_ask_state(id, ask);
-        }
-        match ask.map(|a| (&a.ask, a.row, &a.page)) {
-            Some((Ask::Select { items, .. }, row, _)) => {
+        let Some(ask) = tab.and_then(|t| t.tab.asks.front()) else { return Value::Null };
+        match (&ask.ui, &ask.ask) {
+            (AskUi::Passkey(_), _) => self.guarded_ask_state(id, ask),
+            (AskUi::List(row), Ask::Select { items, .. }) => {
                 let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
                 json!({"tab": id, "kind": "select", "items": labels, "row": row})
             }
-            Some((dialog @ Ask::Dialog { message, kind, .. }, _, page)) => {
+            (_, dialog @ Ask::Dialog { message, kind, .. }) => {
                 let kind = match kind {
                     DialogKind::Alert => "alert",
                     DialogKind::Confirm => "confirm",
                     DialogKind::Prompt { .. } => "prompt",
                     DialogKind::Leave => "leave",
                 };
-                let title = crate::page_asks::page_dialog_labels(dialog, page).map(|l| l.title);
-                json!({"tab": id, "kind": kind, "message": message, "title": title, "page": page})
+                let title = crate::page_asks::page_dialog_labels(dialog, &ask.page).map(|l| l.title);
+                json!({"tab": id, "kind": kind, "message": message, "title": title, "page": ask.page})
             }
             _ => Value::Null,
         }
+    }
+
+    /// `page_ask_state` for a guarded ask: no key or credential id, only what the screen shows (`items`: the labels of
+    /// its approving choices, never Cancel) and the guard's two clocks (`armed`: 500 ms since it showed; `rested`: the
+    /// label of the button under the pointer or focus for 500 ms, else null).
+    fn guarded_ask_state(&self, tab: NodeId, ask: &crate::process_manager::PendingAsk) -> Value {
+        let Ask::Passkey(passkey) = &ask.ask else { return Value::Null };
+        let op = if matches!(passkey.op, manifold_view_protocol::PasskeyOp::Create { .. }) { "create" } else { "get" };
+        let now = crate::frame_time::now(&self.egui_ctx);
+        let rested = |since: f64| crate::page_asks::guard::guard_rested(since, now);
+        let AskUi::Passkey(Some(ui)) = &ask.ui else {
+            return json!({"tab": tab, "kind": "passkey", "op": op, "items": [], "armed": false, "rested": null});
+        };
+        let (guard, labels) = (&ui.guard, &ui.labels);
+        let items: Vec<&str> = labels.buttons.iter().filter(|(c, _)| c.approves()).map(|(_, l)| l.as_str()).collect();
+        let rested_label = guard
+            .pointed
+            .as_ref()
+            .or(guard.focused.as_ref())
+            .filter(|(_, since)| rested(*since))
+            .and_then(|(held, _)| labels.buttons.iter().find(|(c, _)| c == held).map(|(_, label)| label.as_str()));
+        json!({
+            "tab": tab, "kind": "passkey", "op": op, "items": items, "armed": rested(guard.shown), "rested": rested_label,
+        })
     }
 
     /// `export_state`'s omnibar keys, and the Graph level it filters.

@@ -263,6 +263,17 @@ mod ask_tests {
     }
 
     #[test]
+    fn policy_rows_for_todays_kinds() {
+        let none = AskPolicy { front_only: false, transient: false, bound: false };
+        for ask in all_dialogs() {
+            assert_eq!(ask.policy(), none, "{ask:?}");
+        }
+        assert_eq!(select().policy(), AskPolicy { transient: true, ..none });
+        let get = passkey(PasskeyOp::Get { allow: vec![] });
+        assert_eq!(get.policy(), AskPolicy { front_only: true, bound: true, ..none });
+    }
+
+    #[test]
     fn passkey_asks_admit_their_answers() {
         let create = PasskeyOp::Create { user_id: "AQ".into(), name: "n".into(), exclude: vec![], cred_props: false };
         for ask in [passkey(create), passkey(PasskeyOp::Get { allow: vec!["Ag".into()] })] {

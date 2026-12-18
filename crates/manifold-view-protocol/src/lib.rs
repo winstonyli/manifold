@@ -27,9 +27,10 @@ pub use frame_sink::{copy_changed_rows, FrameSink};
 pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
     buttons, clean_page_text, modifiers, page_state_script, page_text_reply, restore_scroll_script,
-    select_answer_script, select_message, Answer, Ask, DialogKind, DownloadFailure, FailureKind, HostSettings,
-    HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PulledBody, Rect, ScrollDelta, SeedBody,
-    SelectItem, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
+    select_answer_script, select_message, Answer, Ask, AskPolicy, DialogKind, DownloadFailure, FailureKind,
+    HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, PulledBody, Rect,
+    ScrollDelta, SeedBody, SelectItem, ViewToHost, DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT,
+    SELECT_SCRIPT, TEXT_CAP_UNITS,
 };
 pub use page_cursor::PageCursor;
 pub use passkey::{

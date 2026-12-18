@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::jar::{test_passkey, Passkey};
+use crate::page_asks::guard::{guard_enter, guard_escape, guard_open, guard_press, Guard};
 use crate::page_asks::tests::{answers, draw_at, queued, raise};
-use crate::process_manager::FakePeer;
+use crate::process_manager::{AskUi, FakePeer};
 use crate::session_sync::tests::passkey_app;
 use crate::store::testutil::temp_dir;
 use manifold_view_protocol::{b64u, Answer};
@@ -44,7 +45,10 @@ pub(crate) fn raise_passkey(app: &mut App, tab: NodeId, id: u32, ask: PasskeyAsk
 }
 
 pub(crate) fn front_ui(app: &App, tab: NodeId) -> Option<PasskeyUi> {
-    app.nodes.get(&tab)?.as_tab()?.tab.asks.front()?.passkey.clone()
+    match &app.nodes.get(&tab)?.as_tab()?.tab.asks.front()?.ui {
+        AskUi::Passkey(ui) => ui.clone(),
+        _ => None,
+    }
 }
 
 /// The centre of the button called `label` as of the last drawn frame.
@@ -110,8 +114,7 @@ fn guard_open_needs_half_a_second_and_a_resting_pointer() {
 
     // Presses at 100, 300 and 520 ms at one spot are all refused (each restarts the guard), and a press 500 ms after
     // the last one passes once the button has been rested on since.
-    let labels = PasskeyLabels { title: String::new(), detail: String::new(), buttons: vec![] };
-    let mut ui = PasskeyUi::new(labels, 0.0);
+    let mut ui = Guard::new(0.0);
     let save = Choice::Save { replaces: None };
     for t in [0.1, 0.3, 0.52] {
         ui.pointed = Some((save.clone(), 0.0));
@@ -135,6 +138,15 @@ fn guard_open_needs_half_a_second_and_a_resting_pointer() {
 }
 
 #[test]
+fn enter_in_a_body_field_counts_once_the_ask_has_rested() {
+    let mut g = Guard::new(0.0);
+    assert!(!guard_enter(&mut g, 0.3), "too soon");
+    assert_eq!(g.shown, 0.3, "the refusal restarts the guard, as Escape's does");
+    assert!(!guard_enter(&mut g, 0.7));
+    assert!(guard_enter(&mut g, 1.3));
+}
+
+#[test]
 fn labels_name_a_sibling_asker_and_its_port() {
     let jar = Jar::default();
     let sibling =
@@ -149,7 +161,7 @@ fn labels_name_a_sibling_asker_and_its_port() {
     assert_eq!(own.title, "Save a passkey for a.test?");
     assert_eq!(own.detail, "Saved in this tab's jar as \"alice\". Windows Hello will confirm it's you.");
     let names: Vec<&str> = own.buttons.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(names, ["Save", "Cancel"]);
+    assert_eq!(names, ["Cancel", "Save"]);
     assert_eq!(passkey_labels(&get_ask(&[], Uv::Preferred), &jar).title, "Sign in to a.test with a passkey");
     // An origin with a port the rp lacks still names both.
     let local = PasskeyAsk {
@@ -193,12 +205,12 @@ fn labels_are_cleaned() {
         .push(Passkey { name: "Cancel".into(), ..test_passkey("p1", "a.test", "u1") });
     let labels = passkey_labels(&get_ask(&[], Uv::Discouraged), &app.cookies.jars[&jar]);
     let names: Vec<&str> = labels.buttons.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(names, ["Use \"Cancel\"", "Cancel"], "a passkey named Cancel is not the Cancel button");
+    assert_eq!(names, ["Cancel", "Use \"Cancel\""], "a passkey named Cancel is not the Cancel button");
     let unnamed = Passkey { name: String::new(), ..test_passkey("abcdefghijk", "a.test", "u2") };
     let mut jar2 = Jar::default();
     jar2.passkeys.push(unnamed);
     let labels = passkey_labels(&get_ask(&[], Uv::Discouraged), &jar2);
-    assert_eq!(labels.buttons[0].1, "Use passkey abcdefgh");
+    assert_eq!(labels.buttons[1].1, "Use passkey abcdefgh");
 }
 
 #[test]
@@ -224,7 +236,7 @@ fn a_named_hidden_passkey_is_offered() {
     assert_eq!(plain.detail, "This jar has no passkey for a.test.", "a hidden passkey is not offered unasked");
     let named = passkey_labels(&get_ask(&["h1"], Uv::Discouraged), jar);
     let names: Vec<&str> = named.buttons.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(names, ["Use \"alice\"", "Cancel"]);
+    assert_eq!(names, ["Cancel", "Use \"alice\""]);
 }
 
 #[test]
@@ -234,7 +246,7 @@ fn an_excluded_create_shows_save_never_replace_and_skips_hello() {
     let ask = create_ask(b"u1", "new", &[&held], Uv::Preferred);
     let labels = passkey_labels(&ask, &app.cookies.jars[&jar]);
     let names: Vec<&str> = labels.buttons.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(names, ["Save", "Cancel"], "the ask never says what the jar holds");
+    assert_eq!(names, ["Cancel", "Save"], "the ask never says what the jar holds");
     assert!(!labels.detail.contains("replaces"), "{}", labels.detail);
     raise_passkey(&mut app, tab, 1, ask);
     draw_at(&mut app, &[(0.0, vec![])]);
@@ -252,7 +264,7 @@ fn a_create_that_replaces_says_so() {
     app.cookies.jars.get_mut(&jar).unwrap().passkeys.push(old);
     let labels = passkey_labels(&create_ask(b"u1", "new", &[], Uv::Discouraged), &app.cookies.jars[&jar]);
     assert_eq!(labels.detail, "This replaces the passkey \"alice\" in this tab's jar.");
-    assert_eq!(labels.buttons[0], (Choice::Save { replaces: Some("old1".into()) }, "Replace".to_owned()));
+    assert_eq!(labels.buttons[1], (Choice::Save { replaces: Some("old1".into()) }, "Replace".to_owned()));
 }
 
 #[test]
@@ -440,7 +452,7 @@ fn a_click_counts_by_the_pointers_rest_not_the_focus() {
 fn only_the_keyboard_ask_takes_focus() {
     let (mut app, _jar, a, mut pa) = set_up("pk-two-asks");
     // A second tab on the same jar, in the split pane, with its own ask.
-    let jar = app.passkey_jar_id(a).unwrap();
+    let jar = app.tab_jar_id(a).unwrap();
     let (b, mut pb) =
         crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "https://a.test/");
     crate::session_sync::tests::bind_jar(&mut app, b, jar);
@@ -516,7 +528,7 @@ fn labels_stay_as_first_drawn_after_a_signal_mid_ask() {
     raise_passkey(&mut app, tab, 1, get_ask(&[], Uv::Discouraged));
     settle(&mut app, 0.0);
     let before = front_ui(&app, tab).unwrap().labels;
-    assert_eq!(before.buttons[0].1, "Use \"alice\"");
+    assert_eq!(before.buttons[1].1, "Use \"alice\"");
     // The page renames the passkey, then hides it, while the ask is up.
     let rename = manifold_view_protocol::PasskeySignal::Details {
         rp: "a.test".into(),

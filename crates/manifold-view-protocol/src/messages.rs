@@ -589,7 +589,28 @@ pub enum Answer {
     Passkey(String),
 }
 
+/// How the app treats one kind of ask, the same way for every kind (`Ask::policy`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskPolicy {
+    /// Refused unseen (answered its default) when its tab is not in front at arrival.
+    pub front_only: bool,
+    /// Cancelled unless alone at the front of a shown tab.
+    pub transient: bool,
+    /// Drawn by the input guard, and cancelled when the tab's origin leaves the origin of the page that raised it.
+    pub bound: bool,
+}
+
 impl Ask {
+    /// The rules for this kind of ask: the one table the app's arrival, sweep and draw read.
+    pub fn policy(&self) -> AskPolicy {
+        let none = AskPolicy { front_only: false, transient: false, bound: false };
+        match self {
+            Ask::Dialog { .. } => none,
+            Ask::Select { .. } => AskPolicy { transient: true, ..none },
+            Ask::Passkey(_) => AskPolicy { front_only: true, bound: true, ..none },
+        }
+    }
+
     /// What the engine gets when nobody answers: `Ok` for an alert, `Cancel` for everything else.
     pub fn default_answer(&self) -> Answer {
         match self {

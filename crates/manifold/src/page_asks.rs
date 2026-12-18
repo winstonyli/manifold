@@ -3,13 +3,33 @@
 //! `ViewTab::asks` (`process_manager::asks`).
 
 use super::*;
-use crate::process_manager::AskOrigin;
+use crate::process_manager::{AskOrigin, AskUi};
 use crate::store::model::NodeId;
-use manifold_view_protocol::{Answer, Ask, DialogKind};
+use crate::url_parts::UrlParts;
+use manifold_view_protocol::{Answer, Ask, DialogKind, PasskeyOp};
 
+pub(crate) mod guard;
 pub(crate) mod passkey;
 
+/// Whether `a` and `b` are addresses on one origin (scheme, host and port, `UrlParts`). With no origin on either side
+/// (`about:blank`, a `file:` url) the addresses themselves must be equal.
+pub(crate) fn same_origin(a: &str, b: &str) -> bool {
+    match (UrlParts::parse(a).origin(), UrlParts::parse(b).origin()) {
+        (None, None) => a == b,
+        (a, b) => a == b,
+    }
+}
+
 impl App {
+    /// Whether tab `id` is where a dialog may show: the focused view tab, or the split pane's tab in Tab view with no
+    /// transition running. A page's ask raised anywhere else is refused (as Chromium refuses an unfocused frame).
+    pub(crate) fn tab_in_front(&self, id: NodeId) -> bool {
+        let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else { return false };
+        let in_tab_view = self.showing_tab_view() && self.transition.is_none();
+        let split = self.split_tab == Some(id) && in_tab_view && tab.tab.shown();
+        self.focused_view_tab() == Some(id) || split
+    }
+
     /// Whether `id`'s front ask is shown: the tab has one and is the focused view tab, or the split pane's tab in Tab
     /// view with no transition running (either one also needs its view shown: a minimized window hides every tab).
     /// Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the page stays blocked.
@@ -25,6 +45,49 @@ impl App {
         ids.dedup();
         ids.retain(|&id| self.tab_shows_ask(id));
         ids
+    }
+
+    /// Tab `tab`'s host raised ask `id`: the one funnel every kind arrives through. A `front_only` kind is refused
+    /// unseen (answered its default) when the tab is not in front; then the kind's own checks (`pre_answer`) may
+    /// end it too; otherwise it queues.
+    pub(crate) fn ask_arrived(&mut self, tab: NodeId, id: u32, ask: Ask) {
+        let answer = match ask.policy().front_only && !self.tab_in_front(tab) {
+            true => Some(ask.default_answer()),
+            false => self.pre_answer(tab, &ask),
+        };
+        let Some(t) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) else { return };
+        match answer {
+            Some(answer) => {
+                t.tab.answer_host(id, answer);
+            }
+            None => {
+                let page = t.url.clone();
+                t.tab.receive_ask(id, ask, &page);
+            }
+        }
+    }
+
+    /// The answer that ends `ask` before it queues, per kind, `None` when it queues. A passkey ask is refused when the
+    /// tab has no loaded jar, when the tab has moved on to another origin since the page posted, and for a create in
+    /// an ephemeral jar (with a toast).
+    pub(crate) fn pre_answer(&mut self, tab: NodeId, ask: &Ask) -> Option<Answer> {
+        match ask {
+            Ask::Passkey(p) => {
+                let Some(jar) = self.tab_jar_id(tab).filter(|j| self.cookies.jars.contains_key(j)) else {
+                    return Some(Answer::Cancel);
+                };
+                let url = self.nodes.get(&tab).and_then(|n| n.as_tab()).map(|t| t.url.clone()).unwrap_or_default();
+                if !same_origin(&url, &p.origin) {
+                    return Some(Answer::Cancel);
+                }
+                if matches!(p.op, PasskeyOp::Create { .. }) && self.is_ephemeral(jar) {
+                    self.queue_toast_once(passkey::EPHEMERAL_NOTICE.to_owned());
+                    return Some(Answer::Cancel);
+                }
+                None
+            }
+            Ask::Dialog { .. } | Ask::Select { .. } => None,
+        }
     }
 
     /// Sends the user's `answer` for tab `id`'s front ask and pops it. A close's own `Leave` goes to its pending close
@@ -54,18 +117,24 @@ impl App {
         for (i, &id) in shown.iter().enumerate() {
             let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
-            if tab.tab.asks.front().is_some_and(|a| matches!(a.ask, Ask::Passkey(_))) {
-                self.build_passkey_ask(ui, id, pane, i == 0);
-                continue;
+            match tab.tab.asks.front().map(|a| &a.ui) {
+                Some(AskUi::Passkey(_)) => {
+                    self.build_passkey_ask(ui, id, pane, i == 0);
+                    continue;
+                }
+                Some(AskUi::List(_)) => {
+                    self.build_page_list(ui, id, pane, i == 0);
+                    continue;
+                }
+                _ => {}
             }
-            let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &a.page)) else {
-                self.build_page_list(ui, id, pane, i == 0);
-                continue;
-            };
+            let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &a.page)) else { continue };
             let front = tab.tab.asks.front_mut().expect("page_dialog_labels found it");
             let area_id = format!("page_ask_{id}_{:?}", front.origin);
-            let mut text = std::mem::take(&mut front.text);
-            let is_prompt = matches!(front.ask, Ask::Dialog { kind: DialogKind::Prompt { .. }, .. });
+            let mut text = match &mut front.ui {
+                AskUi::Prompt(text) => Some(std::mem::take(text)),
+                _ => None,
+            };
             let opts = DialogOptions {
                 area_id: &area_id,
                 title: labels.title,
@@ -73,17 +142,17 @@ impl App {
                 ok: labels.ok,
                 cancel: labels.cancel,
                 destructive: false,
-                text: is_prompt.then_some(&mut text),
+                text: text.as_mut(),
                 centre: Some(pane),
                 keys: i == 0,
             };
             let result = confirm_dialog(ui, opts);
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
-            if let Some(front) = tab.tab.asks.front_mut() {
-                front.text = text.clone();
+            if let (Some(front), Some(text)) = (tab.tab.asks.front_mut(), &text) {
+                front.ui = AskUi::Prompt(text.clone());
             }
             match result {
-                Some(true) => self.answer_page_ask(id, if is_prompt { Answer::Text(text) } else { Answer::Ok }),
+                Some(true) => self.answer_page_ask(id, text.map_or(Answer::Ok, Answer::Text)),
                 Some(false) => self.answer_page_ask(id, Answer::Cancel),
                 None => {}
             }
@@ -96,7 +165,7 @@ impl App {
         let ppp = self.ppp() as f32;
         let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         let Some(front) = tab.tab.asks.front_mut() else { return };
-        let Ask::Select { rect, items, .. } = &front.ask else { return };
+        let (Ask::Select { rect, items, .. }, AskUi::List(row)) = (&front.ask, &mut front.ui) else { return };
         // The element's rect is in the page's physical pixels: points, from the pane's corner.
         let origin = pane.min + egui::vec2(rect.x as f32, rect.y as f32) / ppp;
         let anchor = egui::Rect::from_min_size(origin, egui::vec2(rect.w as f32, rect.h as f32) / ppp);
@@ -108,7 +177,7 @@ impl App {
             return;
         }
         let area_id = format!("page_ask_{id}_{:?}", front.origin);
-        let result = page_list(ui, &area_id, anchor, pane, items, &mut front.row, keys);
+        let result = page_list(ui, &area_id, anchor, pane, items, row, keys);
         match result {
             Some(Some(pick)) => self.answer_page_ask(id, Answer::Pick(pick)),
             Some(None) => self.answer_page_ask(id, Answer::Cancel),
@@ -116,10 +185,10 @@ impl App {
         }
     }
 
-    /// Ends every `Select` that cannot be shown, and every passkey ask whose tab has moved to another origin, with
-    /// `Answer::Cancel`: one anywhere but the front of a shown tab
-    /// (it never waits: its rect would be stale), one with another ask queued behind it (the page has moved on), and
-    /// one whose tab stopped being shown. Runs each frame after the engines' messages are applied.
+    /// Ends with `Answer::Cancel` every `transient` ask (a `Select`) that cannot be shown: one anywhere but the front
+    /// of a shown tab (it never waits: its rect would be stale), one with another ask queued behind it (the page has
+    /// moved on), and one whose tab stopped being shown; and every `bound` ask (a passkey) whose tab has moved to
+    /// another origin than its page's. Runs each frame after the engines' messages are applied.
     pub(crate) fn sweep_page_asks(&mut self) {
         let asking: Vec<NodeId> = self
             .nodes
@@ -133,12 +202,12 @@ impl App {
             let url = &tab.url;
             let mut i = 0;
             while i < tab.tab.asks.len() {
-                let is_select = matches!(tab.tab.asks[i].ask, Ask::Select { .. });
+                let (policy, page) = (tab.tab.asks[i].ask.policy(), &tab.tab.asks[i].page);
                 let alone_in_front = i == 0 && tab.tab.asks.len() == 1 && shown;
-                // A passkey ask belongs to the origin that raised it: once the tab's page is of another, it is gone.
-                let moved =
-                    matches!(&tab.tab.asks[i].ask, Ask::Passkey(a) if !passkey::passkey_origin_current(url, &a.origin));
-                if (is_select && !alone_in_front) || moved {
+                // A bound ask belongs to the origin of the page that raised it: once the tab's page is of another, it
+                // is gone.
+                let moved = policy.bound && !same_origin(page, url);
+                if (policy.transient && !alone_in_front) || moved {
                     tab.tab.answer_at(i, Answer::Cancel);
                 } else {
                     i += 1;

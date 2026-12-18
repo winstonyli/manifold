@@ -55,7 +55,7 @@ fn a_signal_from_a_tab_without_a_jar_does_nothing() {
     assert_eq!(saves(&app), before);
 }
 
-// The ask flow: `passkey_arrived`, `passkey_chosen`, `passkey_verified` and what they write.
+// The ask flow: `ask_arrived`, `passkey_chosen`, `passkey_verified` and what they write.
 
 use crate::hello::{Hello, PasskeyVerified};
 use crate::jar::Jar;
@@ -198,7 +198,7 @@ fn save_replaces_the_same_user_and_says_so() {
     draw_at(&mut app, &[(0.0, vec![])]);
     let ui = front_ui(&app, tab).unwrap();
     assert!(ui.labels.detail.contains("This replaces the passkey \"alice\""), "{}", ui.labels.detail);
-    app.passkey_chosen(tab, 1, ui.labels.buttons[0].0.clone());
+    app.passkey_chosen(tab, 1, ui.labels.buttons[1].0.clone());
     let kept = passkeys(&app, jar);
     assert_eq!(
         kept.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),

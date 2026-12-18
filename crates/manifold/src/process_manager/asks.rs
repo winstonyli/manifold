@@ -2,7 +2,7 @@
 //! queuing one. The front one is the one shown (`App::tab_shows_ask`); `page_asks` decides which waiting `Select`s go.
 
 use super::ViewTab;
-use crate::page_asks::passkey::{guard_open, PasskeyLabels};
+use crate::page_asks::guard::{Guard, GuardLabels};
 use manifold_view_protocol::{Answer, Ask, DialogKind, HostToView};
 
 /// How many asks wait in one tab's queue; the next one is answered with its default at once.
@@ -26,15 +26,37 @@ pub(crate) struct PendingAsk {
     /// first: an address-bar load, a synced edit, a host reporting a commit after the new page's dialog). Empty for a
     /// close's `Leave`, which names no page.
     pub(crate) page: String,
-    /// A prompt's field, which starts as its `default` and which the user edits while the dialog is up.
-    pub(crate) text: String,
-    /// A list's highlighted row: its `selected` item on arrival, then wherever the keys and pointer move it.
-    pub(crate) row: Option<u32>,
-    /// A passkey ask's drawing state, created on its first frame (`build_passkey_ask`); `None` for other asks.
-    pub(crate) passkey: Option<PasskeyUi>,
+    /// What the dialog keeps between frames (`AskUi`).
+    pub(crate) ui: AskUi,
 }
 
-/// What a passkey ask's buttons mean: never a position, so a signal or a reordering cannot make a press mean another
+/// What an ask keeps between frames, by how it is drawn: one variant per drawing.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "at most 16 asks wait per tab, so the guard's size costs nothing")]
+pub(crate) enum AskUi {
+    /// A confirm dialog with nothing to keep.
+    Plain,
+    /// A prompt's field, which starts as its `default` and which the user edits while the dialog is up.
+    Prompt(String),
+    /// A list's highlighted row: its `selected` item on arrival, then wherever the keys and pointer move it.
+    List(Option<u32>),
+    /// A passkey ask's drawing state, created on its first frame (`build_passkey_ask`).
+    Passkey(Option<PasskeyUi>),
+}
+
+impl AskUi {
+    /// The state `ask` starts with.
+    pub(crate) fn for_ask(ask: &Ask) -> AskUi {
+        match ask {
+            Ask::Dialog { kind: DialogKind::Prompt { default }, .. } => AskUi::Prompt(default.clone()),
+            Ask::Select { selected, .. } => AskUi::List(*selected),
+            Ask::Passkey(_) => AskUi::Passkey(None),
+            Ask::Dialog { .. } => AskUi::Plain,
+        }
+    }
+}
+
+/// What a guarded ask's buttons mean: never a position, so a signal or a reordering cannot make a press mean another
 /// button.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Choice {
@@ -47,6 +69,13 @@ pub(crate) enum Choice {
     Cancel,
 }
 
+impl Choice {
+    /// Whether the choice approves what the page asked for: the buttons the guard weighs (`Save` and `Pick`).
+    pub(crate) fn approves(&self) -> bool {
+        !matches!(self, Choice::Cancel)
+    }
+}
+
 /// A press that waits on Windows Hello: which `PasskeyVerified` it is for, and what the user chose.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Verifying {
@@ -54,61 +83,20 @@ pub(crate) struct Verifying {
     pub(crate) choice: Choice,
 }
 
-/// A passkey ask's state between frames: when it was shown (`shown`, restarted by a refused press), when it was last
-/// drawn, what it said (frozen on the first frame so a signal cannot move a button under the pointer) and what the
-/// input guard has seen (Decisions, "The input guard").
+/// A passkey ask's state between frames: the input guard, what it said (frozen on the first frame so a signal cannot
+/// move a button under the pointer) and the Windows Hello press it waits on.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PasskeyUi {
-    pub(crate) shown: f64,
-    pub(crate) last_frame: f64,
-    /// The pointer has been seen off every approving button since `shown`.
-    pub(crate) off_seen: bool,
-    /// The button that took keyboard focus in a frame with an arrow key, while it keeps it.
-    pub(crate) arrowed: Option<Choice>,
-    pub(crate) labels: PasskeyLabels,
-    /// The choice under the pointer (once `off_seen`), and since when: what a click is weighed by.
-    pub(crate) pointed: Option<(Choice, f64)>,
-    /// The choice holding `arrowed` focus, and since when: what Enter or Space is weighed by.
-    pub(crate) focused: Option<(Choice, f64)>,
+    pub(crate) guard: Guard,
+    pub(crate) labels: GuardLabels,
     pub(crate) verifying: Option<Verifying>,
 }
 
 impl PasskeyUi {
     /// The state of an ask drawn for the first time at frame time `now`, saying `labels` from now on.
-    pub(crate) fn new(labels: PasskeyLabels, now: f64) -> Self {
-        Self {
-            shown: now,
-            last_frame: now,
-            off_seen: false,
-            arrowed: None,
-            labels,
-            pointed: None,
-            focused: None,
-            verifying: None,
-        }
+    pub(crate) fn new(labels: GuardLabels, now: f64) -> Self {
+        Self { guard: Guard::new(now), labels, verifying: None }
     }
-}
-
-/// Whether a press of `choice` at `now` may count: a click (`key` false) by the pointer's rest on it, Enter or Space
-/// (`key` true) by the keyboard focus's. When it may not, the guard restarts: `shown` moves to `now` and both rests
-/// are forgotten, so a user clicking again and again at one spot never arms it.
-pub(crate) fn guard_press(ui: &mut PasskeyUi, choice: &Choice, key: bool, now: f64) -> bool {
-    let slot = if key { &ui.focused } else { &ui.pointed };
-    let entered = slot.as_ref().filter(|(c, _)| c == choice).map(|(_, since)| *since);
-    settle_guard(ui, guard_open(ui.shown, entered, now), now)
-}
-
-/// `guard_press` for Escape, which has no button to rest on: it counts once the ask has shown for 500 ms.
-pub(crate) fn guard_escape(ui: &mut PasskeyUi, now: f64) -> bool {
-    settle_guard(ui, guard_open(ui.shown, Some(ui.shown), now), now)
-}
-
-fn settle_guard(ui: &mut PasskeyUi, open: bool, now: f64) -> bool {
-    if !open {
-        ui.shown = now;
-        (ui.pointed, ui.focused) = (None, None);
-    }
-    open
 }
 
 /// Whether a list has nothing the user could pick.
@@ -122,16 +110,9 @@ impl ViewTab {
     pub(crate) fn receive_ask(&mut self, id: u32, ask: Ask, page: &str) {
         let default = ask.default_answer();
         let refuse = self.asks.len() >= MAX_WAITING_ASKS || nothing_pickable(&ask);
-        let text = match &ask {
-            Ask::Dialog { kind: DialogKind::Prompt { default }, .. } => default.clone(),
-            _ => String::new(),
-        };
-        let row = match &ask {
-            Ask::Select { selected, .. } => *selected,
-            _ => None,
-        };
+        let ui = AskUi::for_ask(&ask);
         let page = page.to_owned();
-        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, page, text, row, passkey: None });
+        self.asks.push_back(PendingAsk { origin: AskOrigin::Host(id), ask, page, ui });
         if refuse {
             self.answer_at(self.asks.len() - 1, default);
         }
@@ -177,14 +158,7 @@ impl ViewTab {
     /// Puts a pending close's `Leave` question at the front of the queue, so it shows first.
     pub(crate) fn ask_close_question(&mut self) {
         let ask = Ask::Dialog { message: String::new(), kind: DialogKind::Leave, origin: None };
-        self.asks.push_front(PendingAsk {
-            origin: AskOrigin::Close,
-            ask,
-            page: String::new(),
-            text: String::new(),
-            row: None,
-            passkey: None,
-        });
+        self.asks.push_front(PendingAsk { origin: AskOrigin::Close, ask, page: String::new(), ui: AskUi::Plain });
     }
 
     /// Drops every close `Leave` queued here, with no answer (its close is over).
