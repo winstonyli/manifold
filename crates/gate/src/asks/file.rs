@@ -124,7 +124,7 @@ impl Run<'_> {
             &format!("asks {v} file-nav: the tab moves (at {})", s.focused_url()),
             s.focused_url().starts_with(&kinds.ip_url("")),
         );
-        check(&format!("asks {v} file-nav: the other site's page loads"), kinds.wait_count("load 127.0.0.1", 1, 30));
+        check(&format!("asks {v} file-nav: the other site's page loads"), kinds.wait_count("ready 127.0.0.1", 1, 30));
         check(
             &format!("asks {v} file-nav: the move withdraws the first ask"),
             cleared(inst, "file-nav-withdrawn")?.page_ask().is_none(),
@@ -133,7 +133,11 @@ impl Run<'_> {
         click(inst, page_at(40.0, 10.0))?;
         let s = shown(inst, "file-nav-second", "file")?;
         check(
-            &format!("asks {v} file-nav: a chooser on the new site asks again (got {:?})", s.page_ask()),
+            &format!(
+                "asks {v} file-nav: a chooser on the new site asks again (got {:?}; the page saw {} click)",
+                s.page_ask(),
+                kinds.count("click f1 @127.0.0.1")
+            ),
             items(&s).iter().any(|l| l.contains("pick-me")),
         );
         self.pick_png(inst, &s)?;

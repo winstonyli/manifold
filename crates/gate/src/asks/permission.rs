@@ -47,7 +47,7 @@ impl Run<'_> {
         );
 
         inst.send("RELOAD")?;
-        check(&format!("asks {v} permission: the page reloads"), kinds.wait_count("load localhost", 2, 30));
+        check(&format!("asks {v} permission: the page reloads"), kinds.wait_count("ready localhost", 2, 30));
         inst.send("WAITIDLE")?;
         click(inst, page_at(FIRST.0, FIRST.1))?;
         check(
@@ -87,7 +87,7 @@ impl Run<'_> {
             &format!("asks {v} permission-nav: the tab moves (at {})", s.focused_url()),
             s.focused_url().starts_with(&kinds.ip_url("")),
         );
-        check(&format!("asks {v} permission-nav: the other site loads"), kinds.wait_count("load 127.0.0.1", 1, 30));
+        check(&format!("asks {v} permission-nav: the other site loads"), kinds.wait_count("ready 127.0.0.1", 1, 30));
         check(
             &format!("asks {v} permission-nav: the move withdraws the first ask"),
             cleared(inst, "perm-nav-withdrawn")?.page_ask().is_none(),
@@ -127,7 +127,8 @@ impl Run<'_> {
         );
         press(inst, "Allow")?;
         check(&format!("asks {v} capture: Allow gives the page a stream"), kinds.wait_line("gum ok @localhost", 30));
-        println!("    asks {v} capture: first-call retries: {}", kinds.count("gum retry"));
+        let retries: Vec<_> = kinds.lines().into_iter().filter(|l| l.starts_with("gum retry")).collect();
+        println!("    asks {v} capture: first-call retries: {retries:?}");
         let s = inst.export_until("capture-on", &video)?;
         check(
             &format!(

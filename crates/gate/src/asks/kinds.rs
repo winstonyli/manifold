@@ -3,8 +3,10 @@
 //! server answers on two sites, `localhost` and the IP it listens on, so a navigation from one to the other changes
 //! process on a site-isolating engine. Its pages (`/file`, `/perm`, `/capture`, `/plain`, and `/auth`, which answers
 //! 401 with `WWW-Authenticate: Basic realm="gate"` until `Authorization` is `u:p`) beacon what the page saw to `/m`,
-//! each line ending ` @<hostname>`; the sign-in answers are logged as `auth valid=<bool>`, read from the request head
-//! (`http::Server::start_head`). The `file`, `permission` and `signin` modules drive them.
+//! each line ending ` @<hostname>`: `load` as the head runs, and `ready` once the loaded page has drawn two frames, the
+//! first moment a click reaches it (CEF drops input to a new page that hasn't drawn yet); the sign-in answers are
+//! logged as `auth valid=<bool>`, read from the request head (`http::Server::start_head`). The `file`, `permission` and
+//! `signin` modules drive them.
 
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -41,12 +43,15 @@ const m=(t,c)=>fetch('/m?t='+encodeURIComponent(t)+'&c='+encodeURIComponent(c+' 
 const on=(id,f)=>document.getElementById(id).addEventListener('click',f);
 const err=e=>e.name+': '+e.message;
 addEventListener('error',e=>m('jserr',e.message));
-m('load',location.host);</script>"#;
+m('load',location.host);
+addEventListener('load',()=>requestAnimationFrame(()=>requestAnimationFrame(()=>m('ready',location.host))));</script>"#;
 
-/// Two file inputs (`f1`: images, `f3`: a folder), each beaconing `change` (its files as `name:size`) and `cancel`.
+/// Two file inputs (`f1`: images, `f3`: a folder), each beaconing `click` (so a missed ask tells a lost click from a
+/// refused chooser), `change` (its files as `name:size`) and `cancel`.
 const FILE_BODY: &str = r#"<input type=file accept="image/*" id=f1 style="top:10px">
 <input type=file webkitdirectory id=f3 style="top:50px">
 <script>for (const i of document.querySelectorAll('input')) {
+  i.addEventListener('click', ()=>m('click', i.id));
   i.addEventListener('change', ()=>m('change', i.id+' '+[...i.files].map(f=>f.name+':'+f.size).join(',')));
   i.addEventListener('cancel', ()=>m('cancel', i.id));
 }</script>"#;
@@ -58,13 +63,15 @@ on('notif',()=>Notification.requestPermission().then(r=>m('notif',r),e=>m('notif
 on('display',()=>navigator.mediaDevices.getDisplayMedia({video:true}).then(s=>m('display','ok'),e=>m('display','err '+e.name)));
 </script>"#;
 
-/// `getUserMedia({video:true})`, once more when the first call aborts (the fake device's first call can).
+/// `getUserMedia({video:true})`, once more when the first call aborts: on CEF the first call fails `AbortError: Failed
+/// due to shutdown` after Allow, on the real camera too (`PARKED.md`, "CEF: a page's first `getUserMedia` fails after
+/// Allow").
 const CAPTURE_BODY: &str = r#"<div id=gum class=b style="top:10px">gum</div>
 <div id=stop class=b style="top:50px">stop</div>
 <script>
 const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.S=s;m('gum','ok')},
-  e=>{if(retry&&e.name==='AbortError'){m('gum','retry');gum(false)}else m('gum','err '+err(e))});
-on('gum',()=>gum(true));
+  e=>{if(retry&&e.name==='AbortError'){m('gum','retry '+err(e)+' after '+Math.round(performance.now()-T)+' ms');gum(false)}else m('gum','err '+err(e))});
+let T=0;on('gum',()=>{T=performance.now();gum(true)});
 on('stop',()=>{for(const t of window.S?window.S.getTracks():[])t.stop();m('stop','stopped')});
 </script>"#;
 
