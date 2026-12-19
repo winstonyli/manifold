@@ -81,14 +81,21 @@ pub(crate) enum Choice {
     Block,
     /// Send the typed credentials.
     SignIn,
+    /// Give the page the files picked in the dialog's rows.
+    #[allow(dead_code, reason = "drawn by the file ask in the next commit")]
+    Upload,
+    /// Open the app's own file picker: the page gets what the user picks there, nothing from this press.
+    #[allow(dead_code, reason = "drawn by the file ask in the next commit")]
+    Disk,
     Cancel,
 }
 
 impl Choice {
-    /// Whether the choice approves what the page asked for: the buttons the guard weighs (`Save`, `Pick`, `Allow` and
-    /// `SignIn`). `Block` and `Cancel` are the safe ones.
+    /// Whether the choice approves what the page asked for: the buttons the guard sets apart (`Save`, `Pick`, `Allow`,
+    /// `SignIn` and `Upload`). `Block`, `Cancel` and `Disk` (which hands over nothing until the user picks in the
+    /// system's picker) are the safe ones.
     pub(crate) fn approves(&self) -> bool {
-        !matches!(self, Choice::Cancel | Choice::Block)
+        !matches!(self, Choice::Cancel | Choice::Block | Choice::Disk)
     }
 }
 

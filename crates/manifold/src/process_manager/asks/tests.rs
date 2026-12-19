@@ -83,3 +83,12 @@ fn a_select_with_nothing_pickable_is_answered_cancel_at_once() {
     tab.receive_ask(3, list(&[(true, true), (false, true)]), "");
     assert_eq!(ids(&tab), [3], "one enabled item is enough");
 }
+
+#[test]
+fn only_the_choices_that_hand_the_page_something_approve() {
+    let approving =
+        [Choice::Save { replaces: None }, Choice::Pick("id".into()), Choice::Allow, Choice::SignIn, Choice::Upload];
+    let safe = [Choice::Block, Choice::Cancel, Choice::Disk];
+    assert!(approving.iter().all(Choice::approves), "{approving:?}");
+    assert!(safe.iter().all(|c| !c.approves()), "{safe:?}");
+}

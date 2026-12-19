@@ -372,7 +372,7 @@ mod ask_tests {
         assert!(
             perm.policy().bound
                 && sign.policy().bound
-                && file.policy() == AskPolicy { front_only: false, transient: false, bound: false }
+                && file.policy() == AskPolicy { front_only: false, transient: false, bound: true }
         );
     }
 

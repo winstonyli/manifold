@@ -650,9 +650,9 @@ impl Ask {
             Ask::Dialog { .. } => none,
             Ask::Select { .. } => AskPolicy { transient: true, ..none },
             Ask::Passkey(_) => AskPolicy { front_only: true, bound: true, ..none },
-            // A file ask waits while hidden; the host withdraws it on navigation.
-            Ask::File { .. } => none,
-            Ask::Permission { .. } | Ask::SignIn { .. } => AskPolicy { bound: true, ..none },
+            // A file ask waits while hidden, and is drawn by the guard like the others: a keystroke or click meant for
+            // the page must not choose what the page gets.
+            Ask::File { .. } | Ask::Permission { .. } | Ask::SignIn { .. } => AskPolicy { bound: true, ..none },
         }
     }
 
