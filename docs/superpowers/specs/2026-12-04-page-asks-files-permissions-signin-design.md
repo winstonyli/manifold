@@ -107,7 +107,7 @@ Throwaway gate stage `spike-p3` on the private desktop, reverted. Runs: `2026-12
 | HTTP sign-in | `BasicAuthenticationRequested` (Uri, challenge); answering sets the credentials, and later requests to the realm carry them with no second event. A new host on the same profile asks again. | **Only with the command-line switch `disable-chrome-login-prompt`**: without it Chromium's own "Sign in" window takes the 401 and `auth_credentials` is never called (6 of 6 runs; with it, 4 of 4). The callback runs on the **IO thread**. Later requests carry the credentials; a restarted host asks again. |
 | capture | `ScreenCaptureStarting` for `getDisplayMedia` (no `PermissionRequested`); Cancel gives the page `NotAllowedError`. No camera or mic in-use signal. | `on_media_access_change` on start and stop for camera, mic and screen (screen as video). |
 
-So the engine's auth cache lasts one host's life on both engines, not the profile's: Goal 3's reuse holds within a host, and a restart asks again (saving stays parked, PARKED "Saved HTTP sign-ins"). The fake media device (`--use-fake-device-for-media-stream`) lets `getUserMedia` reach the ask headlessly; CEF's first `getUserMedia` of a run aborted ("Failed due to shutdown") in every run, cause not found.
+So the engine's auth cache lasts one host's life on both engines, not the profile's: Goal 3's reuse holds within a host, and a restart asks again (saving stays parked, PARKED "Saved HTTP sign-ins"). The fake media device (`--use-fake-device-for-media-stream`) lets `getUserMedia` reach the ask headlessly; CEF's first `getUserMedia` in a host aborts ("Failed due to shutdown"); cause and fix are in PARKED "CEF: a page's first `getUserMedia` fails after Allow".
 
 ## Goals
 
