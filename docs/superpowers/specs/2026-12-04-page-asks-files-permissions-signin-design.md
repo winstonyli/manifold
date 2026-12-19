@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 
 # Pages keep their sign-ins and ask for files, permissions and sign-in (v0.13 candidate q1)
@@ -23,7 +23,7 @@ Two parts, one owner: the jar. Part A gives each jar its own on-disk engine prof
 - **Phase 3 decisions (2026-12-17), from a read-only map of the code (workflow `wf_3320935c-380`):**
     - **k1 one policy per ask kind.** `Ask::policy() -> AskPolicy` (front-only; transient, the select rule; bound: drawn guarded and cancelled when the tab leaves the origin; the plan merged guarded and origin-bound, which no kind sets apart, and left "blocks the page" to the close probe's `Dialog` match) beside `admits`, and one `AskUi` enum on `PendingAsk` in place of its passkey-only field. Arrival, sweep, the 500 ms guard and the debug export read the policy. Passkeys move onto it first, before any new kind lands. Rejected: a trait per kind (four methods where one data row does), and three more copies of the passkey arms.
     - **l1 remember stays in the app.** Permission is answered with `Ok`/`Cancel`; `Ask::Permission { origin, kinds }` carries a set, since CEF asks for video and audio in one callback. The app answers from the jar's grants on arrival, so a revoke applies at the next request. A grant is keyed by the tab's top origin and one kind. Rejected: a host-side grant cache seeded like cookies (a second copy to keep in step), and grants kept by each engine in the jar's profile (lost on every engine swap and every Clear Site Data, and no single list to show).
-    - **m1 wait, guard, sweep.** File, Permission and SignIn wait while their tab is hidden, as dialogs do. Permission and SignIn take the passkey guard (500 ms) and are cancelled when the tab's origin changes; File is withdrawn by the host on navigation.
+    - **m1 wait, guard, sweep.** File, Permission and SignIn wait while their tab is hidden, as dialogs do. Permission and SignIn take the passkey guard (500 ms) and are cancelled when the tab's origin changes; File is withdrawn by the host on navigation. (Superseded 2026-12-18 by decision z1: File takes the guard as a two-step choice and is bound too; `docs/devlog.md`, "Every approving ask goes through the guard".)
     - **n1 grants follow cookies.** Clear Site Data and turning a jar ephemeral drop them; an ephemeral jar remembers for the session only, in memory. The confirm texts say so.
     - **o1 grants on the jar card menu.** A "Site permissions" submenu lists each grant (origin, kind, allowed or blocked); clicking a row forgets it.
     - **r1 CEF folder picks are cancelled (2026-12-17, after the hook spike).** On CEF a `webkitdirectory` (`OPEN_FOLDER`) or `SAVE` chooser is cancelled at once with a toast saying that picker is not supported there; WebView2 folder picks are File asks. Rejected: answering `cont([dir])` (Chromium's own "Upload … to this site?" window, an anti-goal), driving that window (fragile, still flashes), and handing the folder's files as a multiple pick (novel; untested, and the page loses `webkitRelativePath`). PARKED "CEF folder upload".
