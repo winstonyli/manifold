@@ -69,7 +69,8 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 19: `Ask::Passkey`, `Answer::Passkey`, `ViewToHost::PasskeySignal` (passkeys on the jar).
 /// 20: `Pull { last, deep }` (a deep pull also reads IndexedDB); `StorageBody` carries an optional `indexed`.
 /// 21: `Ask::File`, `Permission` and `SignIn`; `Answer::Files` and `SignIn`; `ViewToHost::Capture` and `Refused`.
-pub const PROTOCOL_VERSION: u32 = 21;
+/// 22: `HostToView::Revoke`.
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and
 /// exits before connecting, e.g. a CEF runtime that doesn't support the host's API version. manifold shows the rest

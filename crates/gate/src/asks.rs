@@ -52,8 +52,9 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 /// - `folder-asks`: a folder input raises a folder ask. False on CEF, whose host refuses it with the `Picker` toast
 ///   (spec r1); the other hosts are not run on the new rows.
 /// - `capture-badge`: the camera's `getUserMedia` on a fake device sets the card's `capture` state. False everywhere:
-///   CEF's video capture service crashes about 90 ms after the fake camera starts, so the badge is truthfully off
-///   (`PARKED.md`, "CEF video capture service crashes"); set CEF's column to `true` to run the `capture` instance.
+///   WebView2 has no camera signal, and CEF's video capture service crashes about 90 ms after the fake camera starts,
+///   so the badge is truthfully off (`PARKED.md`, "CEF video capture service crashes"); set CEF's column to `true` to
+///   run the `capture` instance's badge checks. Its stream check runs wherever `part-b` does.
 /// - `part-b`: the file, permission, capture and sign-in instances run at all (the engines with the app's asks of phase
 ///   3: WebView2 and CEF).
 /// - `signin-page-runs`: the page under a sign-in ask still runs, so its own move away can come while the ask is up
@@ -497,9 +498,7 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
             guarded(&format!("{view} asks file-nav"), || run.file_nav());
             guarded(&format!("{view} asks permission"), || run.permission());
             guarded(&format!("{view} asks permission-nav"), || run.permission_nav());
-            if expects("capture-badge", &view) {
-                guarded(&format!("{view} asks capture"), || run.capture());
-            }
+            guarded(&format!("{view} asks capture"), || run.capture());
             guarded(&format!("{view} asks signin"), || run.signin());
             guarded(&format!("{view} asks signin-nav"), || run.signin_nav());
             guarded(&format!("{view} asks signin-pagenav"), || run.signin_pagenav());

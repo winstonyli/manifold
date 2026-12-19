@@ -11,6 +11,7 @@ mod input_gate;
 mod jar_cookies;
 mod jsdialog_handler;
 mod life_span_handler;
+mod media_grant;
 mod nav_handler;
 mod pages;
 mod render_handler;

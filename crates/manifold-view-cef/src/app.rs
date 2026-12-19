@@ -130,6 +130,11 @@ wrap_browser_process_handler! {
         fn on_schedule_message_pump_work(&self, _delay_ms: i64) {
             self.handler.wake.set();
         }
+
+        /// Clears the camera and microphone copies a run before this one left in the profile (`media_grant`).
+        fn on_context_initialized(&self) {
+            crate::media_grant::clear_all();
+        }
     }
 }
 

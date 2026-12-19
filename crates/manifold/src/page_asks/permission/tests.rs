@@ -287,3 +287,40 @@ fn enter_on_the_remember_box_does_not_allow() {
     assert!(answers(&mut peer).is_empty());
     assert!(grants(&app, jar).is_empty());
 }
+
+/// What the fake host was told the jar no longer allows (`HostToView::Revoke`).
+fn revokes(peer: &mut FakePeer) -> Vec<(String, Vec<PermissionKind>)> {
+    peer.sent()
+        .into_iter()
+        .filter_map(|m| match m {
+            HostToView::Revoke { origin, kinds } => Some((origin, kinds)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Forgetting a grant drops it and tells the jar's live hosts, which may keep an engine copy (CEF); a tab on another
+/// jar hears nothing.
+#[test]
+fn forgetting_a_grant_tells_the_jars_hosts() {
+    let (mut app, jar, _tab, mut peer) = set_up("perm-forget-revokes");
+    let other = add_jar(&mut app, "Home");
+    let (elsewhere, mut other_peer) = live_tab(&mut app, ViewKind::Webview2, "https://a.test/");
+    bind_jar(&mut app, elsewhere, other);
+    app.cookies.jars.get_mut(&jar).unwrap().put_grant("https://a.test", Camera, true);
+
+    app.forget_grant(jar, "https://a.test", Camera);
+    assert!(grants(&app, jar).is_empty());
+    assert_eq!(revokes(&mut peer), [("https://a.test".to_owned(), vec![Camera])]);
+    assert!(revokes(&mut other_peer).is_empty(), "another jar's host keeps its own");
+}
+
+/// A remembered Block revokes what an earlier Allow left in the hosts; a remembered Allow revokes nothing.
+#[test]
+fn a_remembered_block_tells_the_jars_hosts() {
+    let (mut app, _jar, tab, mut peer) = set_up("perm-block-revokes");
+    app.remember_grant(tab, "https://a.test/", &[Camera, Microphone], true);
+    assert!(revokes(&mut peer).is_empty());
+    app.remember_grant(tab, "https://a.test/", &[Camera, Microphone], false);
+    assert_eq!(revokes(&mut peer), [("https://a.test".to_owned(), vec![Camera, Microphone])]);
+}

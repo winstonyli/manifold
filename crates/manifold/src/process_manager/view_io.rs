@@ -129,7 +129,7 @@ impl Default for SendQueue {
 impl SendQueue {
     /// Queues `msg`, or merges it into the newest queued message (`coalesce`, allowed even when full). False when
     /// the queue is full and `msg` was dropped. Button events (`MouseDown`, `MouseUp`, `PointerCancel`) and
-    /// `Answer` and `ForegroundToApp` are queued past the cap.
+    /// `Answer`, `ForegroundToApp` and `Revoke` are queued past the cap.
     pub(crate) fn push(&mut self, msg: HostToView) -> bool {
         if let Some(last) = self.items.back_mut() {
             if let Some(merged) = coalesce(last, &msg) {
@@ -139,13 +139,14 @@ impl SendQueue {
         }
         // A dropped button event leaves the page with a button stuck down or a drag never ended; a dropped answer
         // leaves its page blocked on the dialog for good; a dropped `ForegroundToApp` leaves the keyboard in a host
-        // window the user has already left.
+        // window the user has already left; a dropped `Revoke` leaves an engine copy of a grant the jar dropped.
         let essential = matches!(
             msg,
             HostToView::Input(
                 InputEvent::MouseDown { .. } | InputEvent::MouseUp { .. } | InputEvent::PointerCancel { .. }
             ) | HostToView::Answer { .. }
                 | HostToView::ForegroundToApp
+                | HostToView::Revoke { .. }
         );
         if self.items.len() >= self.cap && !essential {
             return false;

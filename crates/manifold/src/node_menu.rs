@@ -1084,12 +1084,7 @@ impl App {
                 self.request_jar_ephemeral(id, on);
             }
             NodeAction::SwitchJarNow => self.switch_jar_now(id),
-            NodeAction::ForgetGrant(origin, kind) => {
-                if let Some(jar) = self.cookies.jars.get_mut(&id) {
-                    jar.forget_grant(&origin, kind);
-                    self.save_jar(id);
-                }
-            }
+            NodeAction::ForgetGrant(origin, kind) => self.forget_grant(id, &origin, kind),
             NodeAction::Connect(edge) => {
                 if self.nodes.contains_key(&id) {
                     self.link.connecting = Some((id, edge));

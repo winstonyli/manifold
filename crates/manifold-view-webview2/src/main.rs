@@ -590,7 +590,7 @@ fn main() {
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
                 // Only a CEF host has a control link to open browsers on.
-                HostToView::OpenBrowser { .. } => {}
+                HostToView::OpenBrowser { .. } | HostToView::Revoke { .. } => {}
                 HostToView::Shutdown => {
                     // Each open dialog gets its default, so the engine is not left waiting on a deferral.
                     ask::withdraw_all(&webview, &asks);

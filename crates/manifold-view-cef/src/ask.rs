@@ -48,10 +48,12 @@ pub enum CefAsk {
     },
     /// A file chooser: paths continue it, anything else cancels it.
     File(FileDialogCallback),
-    /// A camera or microphone request: a yes grants `mask` whole.
+    /// A camera or microphone request: a yes grants `mask` whole, after copying it for the tab's `top` url
+    /// (`media_grant::allow`).
     Media {
         callback: MediaAccessCallback,
         mask: u32,
+        top: String,
     },
     /// A permission prompt (geolocation, notifications, clipboard): a yes accepts, anything else denies.
     Prompt(PermissionPromptCallback),
@@ -154,9 +156,11 @@ fn end_file(callback: FileDialogCallback, answer: &Answer) {
     }
 }
 
-/// Ends a media request: `Ok` grants the whole requested mask, anything else cancels.
-fn end_media(callback: MediaAccessCallback, mask: u32, answer: &Answer) {
+/// Ends a media request: `Ok` copies the grant for the tab's `top` url (`media_grant::allow`) and grants the whole
+/// requested mask, anything else cancels.
+fn end_media(callback: MediaAccessCallback, mask: u32, top: &str, answer: &Answer) {
     if matches!(answer, Answer::Ok) {
+        crate::media_grant::allow(top, mask);
         callback.cont(mask);
     } else {
         callback.cancel();
@@ -306,7 +310,7 @@ fn end_taken(taken: Vec<(CefAsk, Answer)>) {
             CefAsk::Passkey { frame, token, origin } => run_passkey_answer(&frame, token, None, &origin),
             CefAsk::Select { .. } => {}
             CefAsk::File(callback) => end_file(callback, &answer),
-            CefAsk::Media { callback, mask } => end_media(callback, mask, &answer),
+            CefAsk::Media { callback, mask, top } => end_media(callback, mask, &top, &answer),
             CefAsk::Prompt(callback) => end_prompt(callback, &answer),
             CefAsk::SignIn(callback) => end_signin(callback, &answer),
         }
@@ -351,7 +355,7 @@ pub fn answer(asks: &Asks, id: u32, answer: Answer) {
             run_passkey_answer(&frame, token, reply, &origin);
         }
         Some((CefAsk::File(callback), answer)) => end_file(callback, &answer),
-        Some((CefAsk::Media { callback, mask }, answer)) => end_media(callback, mask, &answer),
+        Some((CefAsk::Media { callback, mask, top }, answer)) => end_media(callback, mask, &top, &answer),
         Some((CefAsk::Prompt(callback), answer)) => end_prompt(callback, &answer),
         Some((CefAsk::SignIn(callback), answer)) => end_signin(callback, &answer),
         None => {}

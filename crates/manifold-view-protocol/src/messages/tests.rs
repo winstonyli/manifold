@@ -392,10 +392,10 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 21;
+    const RECORDED_FOR_VERSION: u32 = 22;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xa41b_391e_6866_11c5;
-    const HOST_TO_VIEW_VARIANTS: usize = 25;
+    const RECORDED_FINGERPRINT: u64 = 0x164a_608b_3dea_6d05;
+    const HOST_TO_VIEW_VARIANTS: usize = 26;
     const VIEW_TO_HOST_VARIANTS: usize = 26;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
@@ -430,6 +430,7 @@ mod wire_shape_tests {
             HostToView::Answer { .. } => 22,
             HostToView::ForegroundToApp => 23,
             HostToView::OpenBrowser { .. } => 24,
+            HostToView::Revoke { .. } => 25,
         }
     }
 
@@ -564,6 +565,7 @@ mod wire_shape_tests {
             HostToView::Answer { id: 3, answer: Answer::Text("typed".into()) },
             HostToView::ForegroundToApp,
             HostToView::OpenBrowser { socket_id: "s1".into(), initial_url: "https://example.com".into() },
+            HostToView::Revoke { origin: "https://a.test".into(), kinds: vec![PermissionKind::Camera] },
         ]
     }
 

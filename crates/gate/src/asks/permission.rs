@@ -109,8 +109,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// `getUserMedia({video:true})` on the fake camera: Allow sets the card's capture state, and stopping the track
-    /// clears it.
+    /// `getUserMedia({video:true})` on the fake camera: Allow gives the page a stream on its first call; where
+    /// `EXPECT`'s `capture-badge` holds, the card's capture state follows the stream, and stopping the track clears it.
     pub(super) fn capture(&self) -> io::Result<()> {
         let (v, kinds) = (self.view, Kinds::start()?);
         let mut inst = self.open("capture", &kinds, "/capture", true)?;
@@ -128,23 +128,28 @@ impl Run<'_> {
         press(inst, "Allow")?;
         let got = kinds.wait_count("gum ", 1, 30);
         let outcome = kinds.lines().into_iter().find(|l| l.starts_with("gum ")).unwrap_or_default();
+        // "gum ok @<host>" with nothing between: the page retries an `AbortError` once and writes ", first call: ..."
+        // after "ok" when the first call failed (CEF's first-capture cancel, `manifold-view-cef` `media_grant`).
         check(
-            &format!("asks {v} capture: Allow gives the page a stream (got {outcome:?})"),
-            got && outcome.starts_with("gum ok"),
+            &format!("asks {v} capture: Allow gives the page a stream on the first call (got {outcome:?})"),
+            got && outcome.starts_with("gum ok @"),
         );
-        let s = inst.export_until("capture-on", &video)?;
-        check(
-            &format!(
-                "asks {v} capture: the card shows the camera on (got {})",
-                s.card(&id).map_or_else(Default::default, |c| c["capture"].clone())
-            ),
-            video(&s),
-        );
-
+        if super::expects("capture-badge", v) {
+            let s = inst.export_until("capture-on", &video)?;
+            check(
+                &format!(
+                    "asks {v} capture: the card shows the camera on (got {})",
+                    s.card(&id).map_or_else(Default::default, |c| c["capture"].clone())
+                ),
+                video(&s),
+            );
+        }
         click(inst, page_at(FIRST.0, SECOND_TOP))?;
         check(&format!("asks {v} capture: the page stops its track"), kinds.wait_line("stop stopped @localhost", 20));
-        let s = inst.export_until("capture-off", |s| !video(s))?;
-        check(&format!("asks {v} capture: and the card's camera badge clears"), !video(&s));
+        if super::expects("capture-badge", v) {
+            let s = inst.export_until("capture-off", |s| !video(s))?;
+            check(&format!("asks {v} capture: and the card's camera badge clears"), !video(&s));
+        }
         super::quit(inst, &format!("asks {v} capture"));
         Ok(())
     }

@@ -81,7 +81,7 @@ fn file_dialog(
 
 /// Takes a media request. A screen share is cancelled and refused; a request naming neither camera nor microphone is
 /// cancelled unasked; any other is held with its mask, which a yes grants whole.
-fn media_request(asks: &Asks, origin: String, mask: u32, callback: MediaAccessCallback) {
+fn media_request(asks: &Asks, origin: String, top: String, mask: u32, callback: MediaAccessCallback) {
     let (kinds, screen) = media_kinds(mask);
     if screen {
         callback.cancel();
@@ -89,7 +89,7 @@ fn media_request(asks: &Asks, origin: String, mask: u32, callback: MediaAccessCa
     } else if kinds.is_empty() {
         callback.cancel();
     } else {
-        asks.borrow_mut().ask(CefAsk::Media { callback, mask }, Ask::Permission { origin, kinds });
+        asks.borrow_mut().ask(CefAsk::Media { callback, mask, top }, Ask::Permission { origin, kinds });
     }
 }
 
@@ -167,14 +167,20 @@ wrap_permission_handler! {
         /// Always 1: camera, microphone and screen requests are answered by the host.
         fn on_request_media_access_permission(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             requesting_origin: Option<&CefString>,
             requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
             if let Some(callback) = callback {
-                media_request(&self.handler.asks, text(requesting_origin), requested_permissions, callback.clone());
+                let origin = text(requesting_origin);
+                // The tab's top page, whose origin keys the app's grant and the engine copy (`media_grant`).
+                let top = browser
+                    .and_then(|b| b.main_frame())
+                    .map(|f| CefString::from(&f.url()).to_string())
+                    .unwrap_or_else(|| origin.clone());
+                media_request(&self.handler.asks, origin, top, requested_permissions, callback.clone());
             }
             1
         }

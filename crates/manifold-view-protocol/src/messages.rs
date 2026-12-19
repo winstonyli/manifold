@@ -413,6 +413,10 @@ pub enum HostToView {
     /// On a CEF host's control link: opens one more browser in the host's process, whose own pipe pair is named by
     /// `socket_id`, loading `initial_url`. The tab's `Seed` follows on that pair.
     OpenBrowser { socket_id: String, initial_url: String },
+    /// The tab's jar no longer allows `kinds` on `origin` (a forgotten grant or a remembered Block). A host that keeps
+    /// an engine copy of a grant drops it (CEF's media content settings, `manifold-view-cef` `media_grant`); the
+    /// others keep none and ignore it. Never refused or coalesced by the app's send queue.
+    Revoke { origin: String, kinds: Vec<PermissionKind> },
 }
 
 /// The script every engine that reports `JsonBody`/`RedirectableContent` (all but CEF, which

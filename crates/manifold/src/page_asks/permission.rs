@@ -8,7 +8,7 @@ use super::passkey::host_label;
 use super::*;
 use crate::frame_time;
 use crate::process_manager::{AskUi, Choice, PermissionUi};
-use manifold_view_protocol::PermissionKind;
+use manifold_view_protocol::{HostToView, PermissionKind};
 
 /// What `kind` lets the page do, as the dialog's title says it after "<host> wants to".
 pub(crate) fn permission_phrase(kind: PermissionKind) -> &'static str {
@@ -58,8 +58,8 @@ impl App {
     }
 
     /// Remembers `allow` for `kinds` on the origin of `page` in tab `tab`'s jar and saves it (an ephemeral jar keeps it
-    /// in memory only). Does nothing once the tab shows another origin than `page`, or without an origin, a jar or a
-    /// loaded jar.
+    /// in memory only); a Block also revokes the kinds in the jar's hosts (`revoke_in_hosts`). Does nothing once the
+    /// tab shows another origin than `page`, or without an origin, a jar or a loaded jar.
     pub(crate) fn remember_grant(&mut self, tab: NodeId, page: &str, kinds: &[PermissionKind], allow: bool) {
         let url = self.committed_url(tab);
         if !same_origin(page, &url) {
@@ -71,6 +71,31 @@ impl App {
             kinds.iter().for_each(|&kind| jar.put_grant(&origin, kind, allow));
         }
         self.save_jar(id);
+        if !allow {
+            self.revoke_in_hosts(id, &origin, kinds);
+        }
+    }
+
+    /// Drops jar `jar`'s grant for `kind` on `origin` (Site Permissions' Forget), saves the jar and revokes the kind in
+    /// its hosts. A jar not loaded has nothing to drop.
+    pub(crate) fn forget_grant(&mut self, jar: NodeId, origin: &str, kind: PermissionKind) {
+        let Some(j) = self.cookies.jars.get_mut(&jar) else { return };
+        j.forget_grant(origin, kind);
+        self.save_jar(jar);
+        self.revoke_in_hosts(jar, origin, &[kind]);
+    }
+
+    /// Tells every live tab whose host runs on jar `jar` that it no longer allows `kinds` on `origin`
+    /// (`HostToView::Revoke`), so a host that keeps an engine copy of a grant (CEF) drops it. A tab whose jar edge
+    /// moved but has not switched yet still runs on `jar`'s host and is told; a Clear Site Data needs no revoke,
+    /// since its hosts switch to a new profile folder.
+    fn revoke_in_hosts(&mut self, jar: NodeId, origin: &str, kinds: &[PermissionKind]) {
+        let msg = HostToView::Revoke { origin: origin.to_owned(), kinds: kinds.to_vec() };
+        for node in self.nodes.values_mut() {
+            if let Some(tab) = node.as_tab_mut().filter(|t| t.tab.jar.as_ref().is_some_and(|j| j.key.jar == jar)) {
+                tab.tab.send(&msg);
+            }
+        }
     }
 
     /// Draws tab `tab`'s front permission ask in `pane` and answers what the user chose. `keys`: whether it owns the
