@@ -2,7 +2,7 @@
 //! docs/superpowers/specs/2026-11-15-page-asks-design.md, "Hosts"). The default dialogs are off
 //! (`SetAreDefaultScriptDialogsEnabled(false)`, `main.rs`), so `ScriptDialogOpening` fires instead; it takes a deferral
 //! and keeps it with the event's args in the shared `AskTable` until the app answers (`answer`) or a navigation ends it
-//! (`withdraw    let taken = asks.borrow_mut().withdraw_all();all`, from the app's own navigation commands, from
+//! (`withdraw_all`, from the app's own navigation commands, from
 //! `NavigationStarting` for the page's own and from a `ProcessFailed` exit that takes the page). The callback only
 //! fills the table; the loop sends what the table queued (`main.rs` drains `outbox`). File, permission and sign-in
 //! asks, and the refused screen share, live in `ask/file.rs`, `permission.rs` and `signin.rs`; every one is answered or

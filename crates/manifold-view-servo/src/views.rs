@@ -213,7 +213,6 @@ impl Views {
         self.pending = Some(self.build_pending(servo, ctx, target));
     }
 
-    /// In place, with no entry lookup: Servo completes an out-of-range traversal at once, so the count can't stick.
     /// Whether the shown view has an entry to go `back` (else forward) to, by the history Servo last reported.
     pub(crate) fn can_traverse(&self, back: bool) -> bool {
         let (entries, current) = &*self.shown.delegate.entries.borrow();
@@ -224,6 +223,7 @@ impl Views {
         }
     }
 
+    /// In place, with no entry lookup: Servo completes an out-of-range traversal at once, so the count can't stick.
     pub(crate) fn traverse(&mut self, servo: &Servo, ctx: &Rc<SoftwareRenderingContext>, back: bool) {
         if self.shown.delegate.load.borrow().history_in_place() {
             eprintln!("[views] history in place");
