@@ -458,14 +458,14 @@ fn main() {
                     webview.load_uri(&url);
                 }
                 HostToView::GoBack => {
-                    ask::withdraw_all(&asks);
                     if webview.can_go_back() {
+                        ask::withdraw_all(&asks);
                         webview.go_back();
                     }
                 }
                 HostToView::GoForward => {
-                    ask::withdraw_all(&asks);
                     if webview.can_go_forward() {
+                        ask::withdraw_all(&asks);
                         webview.go_forward();
                     }
                 }

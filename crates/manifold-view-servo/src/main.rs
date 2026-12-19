@@ -124,14 +124,18 @@ fn main() {
                         views.load(&servo, &rendering_context, Load::Url(parsed));
                     }
                 }
-                HostToView::GoBack | HostToView::GoForward | HostToView::Reload => {
-                    // A navigation the app starts ends the page's open asks, as the page's own does elsewhere.
-                    ask::end_all(&mut delegate.asks.borrow_mut(), &mut asks);
-                    match msg {
-                        HostToView::GoBack => views.traverse(&servo, &rendering_context, true),
-                        HostToView::GoForward => views.traverse(&servo, &rendering_context, false),
-                        _ => views.load(&servo, &rendering_context, Load::Reload),
+                HostToView::GoBack | HostToView::GoForward => {
+                    // A step the history has ends the page's open asks, as the page's own navigation does elsewhere;
+                    // one it lacks does nothing.
+                    let back = matches!(msg, HostToView::GoBack);
+                    if views.can_traverse(back) {
+                        ask::end_all(&mut delegate.asks.borrow_mut(), &mut asks);
+                        views.traverse(&servo, &rendering_context, back);
                     }
+                }
+                HostToView::Reload => {
+                    ask::end_all(&mut delegate.asks.borrow_mut(), &mut asks);
+                    views.load(&servo, &rendering_context, Load::Reload);
                 }
                 HostToView::Resize { width: w, height: h, .. } => {
                     // A minimized window delivers a real 0x0 `inner_size()`
