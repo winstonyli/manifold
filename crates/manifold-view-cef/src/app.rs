@@ -66,9 +66,11 @@ wrap_app! {
             }
             command_line.append_switch_with_value(Some(&"enable-logging".into()), Some(&"stderr".into()));
             // Chromium's verbose log is a debugging aid, and per-tab logs append across spawns:
-            // only on request.
+            // only on request. `--v=1` alone logs nothing: CEF then applies its own `log-severity` (info by default),
+            // which raises the minimum level back above `VLOG(1)` (run `2026-12-19-cef-verbose-sev`).
             if std::env::var_os("MANIFOLD_CEF_VERBOSE").is_some_and(|v| v == "1") {
                 command_line.append_switch_with_value(Some(&"v".into()), Some(&"1".into()));
+                command_line.append_switch_with_value(Some(&"log-severity".into()), Some(&"verbose".into()));
             }
         }
 
