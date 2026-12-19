@@ -8,8 +8,9 @@
 //! `select` adds four for the `<select>` rows (`asks/select.rs`, with `frame-nav`: an iframe navigating itself leaves
 //! the list open); `frame-dialog` has a cross-origin iframe call `alert` and reads the title (`EXPECT`'s
 //! `frame-title`); `nav-dialog` has the page send itself to another site whose inline script alerts as it loads, and
-//! reads which page the dialog names. Where `EXPECT`'s `part-b` is true, seven more (`asks/{file,permission,signin}.rs`
-//! on `asks/kinds.rs`' site): `file`, `file-nav`, `permission`, `permission-nav`, `capture`, `signin`, `signin-nav`.
+//! reads which page the dialog names. Where `EXPECT`'s `part-b` is true, eight more (`asks/{file,permission,signin}.rs`
+//! on `asks/kinds.rs`' site): `file`, `file-nav`, `permission`, `permission-nav`, `capture`, `signin`, `signin-nav`,
+//! `signin-pagenav`.
 //! The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>` picks the engine (WebKit also needs
 //! `SITE_HOST=<ip>`, README "Engine setup for the gate"). Build first: `cargo build -p manifold -p
 //! manifold-view-webview2` (plus the engine's host).
@@ -55,6 +56,9 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   (`PARKED.md`, "CEF video capture service crashes"); set CEF's column to `true` to run the `capture` instance.
 /// - `part-b`: the file, permission, capture and sign-in instances run at all (the engines with the app's asks of phase
 ///   3: WebView2 and CEF).
+/// - `signin-page-runs`: the page under a sign-in ask still runs, so its own move away can come while the ask is up
+///   (`signin-pagenav`). False on WebView2, where the old page neither beacons nor moves until the challenge ends (run
+///   `2026-12-18-a1z1-asks3`): the row then checks the page stays still and the ask stays up.
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
 ///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
 ///   engines.
@@ -67,6 +71,7 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("folder-asks", [true, false, false, false]),
     ("capture-badge", [false, false, false, false]),
     ("part-b", [true, true, false, false]),
+    ("signin-page-runs", [false, true, false, false]),
 ];
 
 fn expects(row: &str, view: &str) -> bool {
@@ -497,6 +502,7 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
             }
             guarded(&format!("{view} asks signin"), || run.signin());
             guarded(&format!("{view} asks signin-nav"), || run.signin_nav());
+            guarded(&format!("{view} asks signin-pagenav"), || run.signin_pagenav());
         }
     }
     Ok(())

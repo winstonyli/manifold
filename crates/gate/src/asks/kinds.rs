@@ -97,6 +97,18 @@ impl Kinds {
                 "/perm" => page(PERM_BODY),
                 "/capture" => page(CAPTURE_BODY),
                 "/plain" => page(""),
+                // Moves itself to `first` at once, then to `to` after `ms`: two navigations the page starts, the second
+                // while the first is still pending (Chromium lets a page's move without a gesture replace only a
+                // pending move the page started, not one the app did).
+                "/leave" => {
+                    let first = query_param(query, "first", true).unwrap_or_default();
+                    let to = query_param(query, "to", true).unwrap_or_default();
+                    let ms: u32 = query_param(query, "ms", true).and_then(|m| m.parse().ok()).unwrap_or(0);
+                    page(&format!(
+                        "<script>setTimeout(()=>{{location.href={first:?}}},300);\
+                         setTimeout(()=>{{m('leave','moving');setTimeout(()=>{{location.href={to:?}}},300)}},{ms})</script>"
+                    ))
+                }
                 "/auth" => {
                     let auth = head
                         .lines()
