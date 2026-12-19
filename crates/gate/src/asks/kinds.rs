@@ -252,14 +252,14 @@ pub(super) fn closed(inst: &mut Instance, name: &str) -> io::Result<bool> {
 
 impl Run<'_> {
     /// An instance with one tab on `kinds`' `path`, in Tab view at the stage's window size and the page loaded. `jar`
-    /// puts the tab on the Default jar (a persistent one, so a grant is kept); the CEF host gets a fake camera.
+    /// puts the tab on the Default jar (a persistent one, so a grant is kept); the host gets a fake camera (CEF and
+    /// WebView2 read it).
     pub(super) fn open(&self, name: &str, kinds: &Kinds, path: &str, jar: bool) -> io::Result<Instance> {
         let tabs = [(kinds.url(path), jar.then_some("d"))];
         let nodes = if jar { vec![default_jar_node()] } else { vec![] };
-        let fake = [(ENV_FAKE_MEDIA, "1")];
-        let envs: &[(&str, &str)] = if self.view == "cef" { &fake } else { &[] };
+        let envs = [(ENV_FAKE_MEDIA, "1")];
         let (mut inst, _) =
-            launch_seeded(self.exe, self.work, self.view, &format!("asks-{name}"), &tabs, &nodes, envs)?;
+            launch_seeded(self.exe, self.work, self.view, &format!("asks-{name}"), &tabs, &nodes, &envs)?;
         bring_up(&mut inst, || kinds.count("load") > 0)?;
         Ok(inst)
     }

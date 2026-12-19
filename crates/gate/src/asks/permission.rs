@@ -134,7 +134,8 @@ impl Run<'_> {
             &format!("asks {v} capture: Allow gives the page a stream on the first call (got {outcome:?})"),
             got && outcome.starts_with("gum ok @"),
         );
-        if super::expects("capture-badge", v) {
+        let badge = super::expects("capture-badge", v);
+        if badge {
             let s = inst.export_until("capture-on", &video)?;
             check(
                 &format!(
@@ -146,7 +147,7 @@ impl Run<'_> {
         }
         click(inst, page_at(FIRST.0, SECOND_TOP))?;
         check(&format!("asks {v} capture: the page stops its track"), kinds.wait_line("stop stopped @localhost", 20));
-        if super::expects("capture-badge", v) {
+        if badge {
             let s = inst.export_until("capture-off", |s| !video(s))?;
             check(&format!("asks {v} capture: and the card's camera badge clears"), !video(&s));
         }
