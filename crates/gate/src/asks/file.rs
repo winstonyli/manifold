@@ -9,7 +9,7 @@ use std::io;
 use crate::check::check;
 use crate::state::State;
 
-use super::kinds::{arrived, closed, items, page_at, Kinds, PICKER_TOAST};
+use super::kinds::{arrived, closed, items, page_at, press, rest, Kinds, PICKER_TOAST};
 use super::{cleared, click, expects, kind_of, shown, Run};
 
 /// The png card's file name; the card's row is named from it.
@@ -25,13 +25,15 @@ impl Run<'_> {
         Ok(std::fs::metadata(&path)?.len())
     }
 
-    /// Clicks the png card's row of the shown file ask; its label.
+    /// Picks the png card of the shown file ask as a user would: a click on its row only selects it, then Upload is
+    /// pressed once the guard has rested on it (`kinds::press`); the row's label.
     fn pick_png(&self, inst: &mut crate::instance::Instance, s: &State) -> io::Result<String> {
         let label = items(s)
             .into_iter()
             .find(|l| l.contains("pick-me"))
             .ok_or_else(|| io::Error::other(format!("no row names the png card (ask {:?})", s.page_ask())))?;
         inst.click_control(&label)?;
+        press(inst, "Upload")?;
         Ok(label)
     }
 
@@ -68,6 +70,7 @@ impl Run<'_> {
                 &format!("asks {v} file: the folder input raises a folder ask with no rows (got {ask})"),
                 ask["kind"] == "file" && ask["folder"] == true && items(&s).is_empty(),
             );
+            rest(inst, 0.6)?;
             inst.send("ESCAPE")?;
             check(
                 &format!("asks {v} file: Escape cancels it"),
@@ -83,6 +86,7 @@ impl Run<'_> {
                 &format!("asks {v} file: a file chooser asks again after the folder one was cancelled"),
                 items(&s).iter().any(|l| l.contains("pick-me")),
             );
+            rest(inst, 0.6)?;
             inst.send("ESCAPE")?;
             check(
                 &format!("asks {v} file: and Escape cancels that"),

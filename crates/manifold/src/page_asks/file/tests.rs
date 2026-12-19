@@ -1,7 +1,7 @@
 use super::*;
 use crate::node::{ImagePayload, PdfPayload, Runtime};
-use crate::page_asks::passkey::tests::{centre, click, key, moved};
-use crate::page_asks::tests::{answers, draw_at, queued, raise};
+use crate::page_asks::passkey::tests::{centre, click, key, moved, press_after_rest, settle};
+use crate::page_asks::tests::{answers, draw_at, queued, raise, steady};
 use crate::process_manager::FakePeer;
 use crate::session_sync::tests::{add, add_group, add_note, passkey_app};
 use crate::store::model::Kind;
@@ -41,6 +41,10 @@ fn front_ui(app: &App, tab: NodeId) -> Option<FileUi> {
         AskUi::File(ui) => ui.clone(),
         _ => None,
     }
+}
+
+fn is_selected(app: &App, label: &str) -> bool {
+    app.debug.controls.iter().find(|c| c.label == label).is_some_and(|c| c.selected)
 }
 
 fn labels(rows: &[FileRow]) -> Vec<&str> {
@@ -130,15 +134,62 @@ fn a_failed_write_cancels() {
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
 }
 
+/// The ask shown from `t`, the card `label` clicked, then Upload pressed as a user would (the pointer rests on it past
+/// the guard's 500 ms). Returns the time of the press.
+fn pick_and_upload(app: &mut App, label: &str, t: f64) -> f64 {
+    click_row(app, label, t);
+    press_after_rest(app, "Upload", t + 0.3)
+}
+
 #[test]
-fn single_click_answers_one_file() {
+fn a_row_only_selects() {
+    let (mut app, tab, mut peer, dir) = set_up("file-row-selects");
+    add_png(&mut app, &dir, "cat.png");
+    add_png(&mut app, &dir, "dog.png");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    click_row(&mut app, "cat.png", 0.0);
+    assert!(answers(&mut peer).is_empty(), "a click on a row answers nothing");
+    assert_eq!(front_ui(&app, tab).unwrap().picked, [true, false]);
+    // A single ask is a radio: the second pick takes the first one's place, and picking it again keeps it.
+    click_row(&mut app, "dog.png", 0.4);
+    assert_eq!(front_ui(&app, tab).unwrap().picked, [false, true]);
+    click_row(&mut app, "dog.png", 0.8);
+    assert_eq!(front_ui(&app, tab).unwrap().picked, [false, true]);
+    assert_eq!(queued(&app, tab), 1);
+}
+
+#[test]
+fn upload_answers_the_picked_file_after_the_rest() {
     let (mut app, tab, mut peer, dir) = set_up("file-single");
     let (_, cat) = add_png(&mut app, &dir, "cat.png");
     add_pdf(&mut app, &dir, "paper.pdf");
     raise(&mut app, tab, 1, file_ask(&["image/*"], false, false));
-    click_row(&mut app, "cat.png", 0.0);
+    pick_and_upload(&mut app, "cat.png", 0.0);
     assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&cat)]))]);
     assert_eq!(queued(&app, tab), 0);
+}
+
+#[test]
+fn a_stray_click_on_upload_answers_nothing() {
+    let (mut app, tab, mut peer, dir) = set_up("file-stray");
+    add_png(&mut app, &dir, "cat.png");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    click_row(&mut app, "cat.png", 0.0);
+    // The pointer arrives on Upload and clicks at once: no rest, so the guard refuses it.
+    let pos = centre(&app, "Upload");
+    draw_at(&mut app, &[(0.25, vec![moved(pos)]), (0.3, click(pos))]);
+    assert!(answers(&mut peer).is_empty(), "Upload needs the rest");
+    assert_eq!(queued(&app, tab), 1);
+}
+
+#[test]
+fn upload_with_nothing_picked_answers_nothing() {
+    let (mut app, tab, mut peer, dir) = set_up("file-upload-nothing");
+    add_png(&mut app, &dir, "cat.png");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    press_after_rest(&mut app, "Upload", 0.0);
+    assert!(answers(&mut peer).is_empty(), "no row is picked");
+    assert_eq!(queued(&app, tab), 1);
 }
 
 #[test]
@@ -156,21 +207,109 @@ fn multiple_toggles_then_upload() {
     click_row(&mut app, "cat.png", 1.0);
     click_row(&mut app, "cat.png", 1.5);
     assert_eq!(front_ui(&app, tab).unwrap().picked, [true, false, true]);
-    click_row(&mut app, "Upload", 2.0);
+    press_after_rest(&mut app, "Upload", 2.0);
     assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&cat), strings(&eel)]))]);
 }
 
+/// Tab lands on the first row, Space picks it, the arrows walk on to Upload, and Enter on it answers once it has held
+/// the focus for the guard's rest: no pointer at all.
 #[test]
-fn escape_cancels_file_ask() {
+fn the_keyboard_picks_a_row_and_presses_upload() {
+    let (mut app, tab, mut peer, dir) = set_up("file-keyboard");
+    let (_, cat) = add_png(&mut app, &dir, "cat.png");
+    add_png(&mut app, &dir, "dog.png");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    let mut frames = steady(0.0, 0.5);
+    frames.extend([(0.6, key(egui::Key::Tab)), (0.7, vec![]), (0.8, key(egui::Key::Space)), (0.9, vec![])]);
+    draw_at(&mut app, &frames);
+    assert!(is_selected(&app, "cat.png"), "the first Tab lands on the first row");
+    assert_eq!(front_ui(&app, tab).unwrap().picked, [true, false], "Space picks it");
+    let mut t = 0.9;
+    for _ in 0..8 {
+        t += 0.1;
+        draw_at(&mut app, &[(t, key(egui::Key::ArrowDown)), (t + 0.05, vec![])]);
+        t += 0.05;
+        if is_selected(&app, "Upload") {
+            break;
+        }
+    }
+    assert!(is_selected(&app, "Upload"), "the arrows reach Upload");
+    // Enter before the rest is refused; after it, it answers.
+    draw_at(&mut app, &[(t + 0.1, key(egui::Key::Enter))]);
+    assert!(answers(&mut peer).is_empty(), "too soon");
+    let mut frames = steady(t + 0.2, t + 0.8);
+    frames.push((t + 0.9, key(egui::Key::Enter)));
+    draw_at(&mut app, &frames);
+    assert_eq!(answers(&mut peer), [(1, Answer::Files(vec![strings(&cat)]))]);
+}
+
+#[test]
+fn escape_and_cancel_cancel_the_file_ask_after_the_rest() {
     let (mut app, tab, mut peer, dir) = set_up("file-escape");
     add_png(&mut app, &dir, "cat.png");
     raise(&mut app, tab, 1, file_ask(&[], false, false));
+    // Too soon: Escape in the first half second answers nothing.
     draw_at(&mut app, &[(0.0, vec![]), (0.1, vec![]), (0.2, key(egui::Key::Escape))]);
+    assert!(answers(&mut peer).is_empty(), "the guard refuses an early Escape");
+    let mut frames = steady(0.3, 0.9);
+    frames.push((1.0, key(egui::Key::Escape)));
+    draw_at(&mut app, &frames);
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
 
     raise(&mut app, tab, 2, file_ask(&[], false, false));
-    click_row(&mut app, "Cancel", 1.0);
+    press_after_rest(&mut app, "Cancel", 2.0);
     assert_eq!(answers(&mut peer), [(2, Answer::Cancel)]);
+}
+
+#[test]
+fn a_file_ask_is_cancelled_when_the_tab_leaves_its_origin() {
+    for (to, stays) in [("https://b.test/", false), ("https://a.test/y", true)] {
+        let (mut app, tab, mut peer, _dir) = set_up("file-bound");
+        crate::page_asks::tests::set_url(&mut app, tab, "https://a.test/x");
+        raise(&mut app, tab, 1, file_ask(&[], false, false));
+        crate::page_asks::tests::set_url(&mut app, tab, to);
+        app.sweep_page_asks();
+        assert_eq!(queued(&app, tab), usize::from(stays), "moved to {to}");
+        let want: Vec<(u32, Answer)> = if stays { vec![] } else { vec![(1, Answer::Cancel)] };
+        assert_eq!(answers(&mut peer), want, "moved to {to}");
+    }
+}
+
+#[test]
+fn file_labels_by_kind() {
+    let [cancel, disk, upload] = [Choice::Cancel, Choice::Disk, Choice::Upload];
+    let titles = |l: &GuardLabels| l.buttons.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>();
+    let one = file_labels("https://a.test/", false, false, true, true);
+    assert_eq!(one.title, "a.test asks for a file");
+    assert_eq!(titles(&one), [cancel.clone(), disk.clone(), upload.clone()]);
+    assert_eq!(file_labels("https://a.test/", true, false, true, true).title, "a.test asks for files");
+    // A folder ask has no rows, so no Upload; headless there is no picker either.
+    let folder = file_labels("https://a.test/", false, true, false, true);
+    assert_eq!(folder.title, "a.test asks for a folder");
+    assert_eq!(folder.buttons, [(cancel.clone(), "Cancel".to_owned()), (disk, FOLDER_LABEL.to_owned())]);
+    assert_eq!(titles(&file_labels("https://a.test/", false, true, false, false)), std::slice::from_ref(&cancel));
+    assert_eq!(titles(&file_labels("https://a.test/", false, false, true, false)), [cancel, upload]);
+    assert_eq!(file_labels("", false, false, true, false).title, "This page asks for a file");
+}
+
+#[test]
+fn export_file_state_has_the_guard_clocks() {
+    let (mut app, tab, _peer, dir) = set_up("file-export");
+    add_png(&mut app, &dir, "cat.png");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    settle(&mut app, 0.0);
+    let state = app.export_state();
+    let ask = &state["page_ask"];
+    assert_eq!(
+        (&ask["kind"], &ask["items"], &ask["armed"]),
+        (&"file".into(), &serde_json::json!(["cat.png"]), &false.into())
+    );
+    let pos = centre(&app, "Upload");
+    let mut frames = vec![(0.2, vec![moved(pos)])];
+    frames.extend((3..=9).map(|k| (0.1 * f64::from(k), vec![])));
+    draw_at(&mut app, &frames);
+    let ask = app.export_state()["page_ask"].clone();
+    assert_eq!((&ask["armed"], &ask["rested"]), (&true.into(), &"Upload".into()), "{ask}");
 }
 
 /// A png card and a tab with a front file ask, side by side at the same spot so the card is over the tab.

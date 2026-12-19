@@ -1,11 +1,15 @@
 //! A file ask on the app side: the cards of the tab's own level it may take (`App::file_candidates`), the modal that
 //! lists them beside the app's own picker (`build_file_ask`) and the answer (`answer_file_ask`), which writes a note
-//! or an inline Json card to a temp file first. Not guarded: the user picks what the page gets, so a stray click
-//! hands it nothing it was not asked for.
+//! or an inline Json card to a temp file first. Drawn on the shared guard (`page_asks::guard`) as a two-step choice:
+//! a row only selects (one at a time in a single ask, any number in a multiple one), and the answer is the Upload
+//! button, pressed after the guard's rest, so a stray key or click meant for the page picks nothing. Upload with no
+//! row selected answers nothing. Dropping a card on the tab (`give_sources`) is a deliberate drag and is not guarded.
 
+use super::guard::{guarded_dialog, Guard, GuardLabels};
 use super::passkey::host_label;
 use super::*;
-use crate::process_manager::{AskOrigin, AskUi};
+use crate::frame_time;
+use crate::process_manager::{AskOrigin, AskUi, Choice};
 use std::path::{Path, PathBuf};
 
 /// Whether a file called `file_name` of type `mime` fits `accept` (lower-cased tokens): an empty list takes any; a
@@ -36,13 +40,14 @@ pub(crate) struct FileRow {
     pub(crate) source: FileSource,
 }
 
-/// A file ask's state between frames: its rows (frozen on the first frame), which are picked (a multiple ask) and
-/// the highlighted row.
+/// A file ask's state between frames: the input guard, what it said, its rows (all three frozen on the first frame)
+/// and which rows are picked.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FileUi {
+    pub(crate) guard: Guard,
+    pub(crate) labels: GuardLabels,
     pub(crate) rows: Vec<FileRow>,
     pub(crate) picked: Vec<bool>,
-    pub(crate) row: Option<usize>,
 }
 
 /// Where temp files for `Text` rows go: one folder per card in this one, swept at startup
@@ -63,17 +68,28 @@ pub(crate) fn text_file(dir: &Path, node: NodeId, name: &str, ext: &str, text: &
     Ok(path)
 }
 
-/// What the dialog's user did in one frame.
-enum Act {
-    Pick(usize),
-    Toggle(usize),
-    Upload,
-    Disk,
-    Cancel,
-}
-
 const DISK_LABEL: &str = "Choose from disk…";
 const FOLDER_LABEL: &str = "Choose folder…";
+
+/// The words of a file ask raised while the tab showed `page`: Cancel first (so the first arrow lands on it), the
+/// app's own picker where there is one (`disk`, not headless) and Upload where rows can be picked (`rows`).
+fn file_labels(page: &str, multiple: bool, folder: bool, rows: bool, disk: bool) -> GuardLabels {
+    let (host, _) = asker_host(None, page);
+    let asker = if host.is_empty() { "This page".to_owned() } else { host_label(&host) };
+    let what = match (folder, multiple) {
+        (true, _) => "a folder",
+        (false, true) => "files",
+        (false, false) => "a file",
+    };
+    let mut buttons = vec![(Choice::Cancel, "Cancel".to_owned())];
+    if disk {
+        buttons.push((Choice::Disk, if folder { FOLDER_LABEL } else { DISK_LABEL }.to_owned()));
+    }
+    if rows {
+        buttons.push((Choice::Upload, "Upload".to_owned()));
+    }
+    GuardLabels { title: format!("{asker} asks for {what}"), detail: String::new(), buttons }
+}
 
 /// The window the picker is a child of, for rfd's `set_parent`.
 #[cfg(windows)]
@@ -220,6 +236,7 @@ impl App {
     /// Draws tab `tab`'s front file ask in `pane` and answers what the user chose. `keys`: whether it owns the
     /// keyboard.
     pub(crate) fn build_file_ask(&mut self, ui: &mut egui::Ui, tab: NodeId, pane: egui::Rect, keys: bool) {
+        let now = frame_time::now(ui.ctx());
         let Some(front) = self.nodes.get(&tab).and_then(|n| n.as_tab()).and_then(|t| t.tab.asks.front()) else {
             return;
         };
@@ -229,133 +246,51 @@ impl App {
             AskUi::File(Some(state)) => state.clone(),
             _ => {
                 let rows = if folder { Vec::new() } else { self.file_candidates(tab, accept) };
-                let row = (!multiple && !rows.is_empty()).then_some(0);
-                FileUi { picked: vec![false; rows.len()], rows, row }
+                let labels = file_labels(&front.page, multiple, folder, !rows.is_empty(), !self.headless);
+                FileUi { guard: Guard::new(now), labels, picked: vec![false; rows.len()], rows }
             }
         };
-        let (host, _) = asker_host(None, &front.page);
-        let asker = if host.is_empty() { "This page".to_owned() } else { host_label(&host) };
-        let what = match (folder, multiple) {
-            (true, _) => "a folder",
-            (false, true) => "files",
-            (false, false) => "a file",
-        };
-        let title = format!("{asker} asks for {what}");
-        let disk = (!self.headless).then_some(if folder { FOLDER_LABEL } else { DISK_LABEL });
         let area_id = format!("page_ask_{tab}_Host({id})");
-        let act = draw(ui, &area_id, pane, &title, &mut state, multiple, disk, keys);
+        let rows_height = (pane.height() - 220.0).max(60.0);
+        let FileUi { guard, labels, rows, picked } = &mut state;
+        let choice = guarded_dialog(ui, &area_id, pane, guard, labels, keys, |ui| {
+            let mut first = None;
+            egui::ScrollArea::vertical().max_height(rows_height).auto_shrink(true).show(ui, |ui| {
+                for (i, row) in rows.iter().enumerate() {
+                    let response = ui.selectable_label(picked[i], &row.label);
+                    first.get_or_insert(response.id);
+                    if response.clicked() {
+                        match multiple {
+                            true => picked[i] = !picked[i],
+                            false => picked.iter_mut().enumerate().for_each(|(j, p)| *p = i == j),
+                        }
+                    }
+                }
+            });
+            first
+        });
+        let sources: Vec<FileSource> = (0..rows.len()).filter(|&i| picked[i]).map(|i| rows[i].source.clone()).collect();
         let Some(front) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.asks.front_mut())
         else {
             return;
         };
-        if let Some(Act::Toggle(i)) = act {
-            state.picked[i] = !state.picked[i];
-        }
-        front.ui = AskUi::File(Some(state.clone()));
-        let source = |i: usize| state.rows[i].source.clone();
+        front.ui = AskUi::File(Some(state));
         let dir = ask_files_dir();
-        match act {
-            Some(Act::Pick(i)) => self.answer_file_ask(tab, &[source(i)], &dir),
-            Some(Act::Upload) => {
-                let rows: Vec<FileSource> = (0..state.rows.len()).filter(|&i| state.picked[i]).map(source).collect();
-                self.answer_file_ask(tab, &rows, &dir);
-            }
-            Some(Act::Disk) => {
+        match choice {
+            // Nothing picked: nothing to give, and the ask stays up.
+            Some(Choice::Upload) if sources.is_empty() => {}
+            Some(Choice::Upload) => self.answer_file_ask(tab, &sources, &dir),
+            Some(Choice::Disk) => {
                 // A cancelled picker leaves the ask up.
                 let paths = self.pick_from_disk(multiple, folder);
                 if !paths.is_empty() {
                     self.answer_page_ask(tab, Answer::Files(paths));
                 }
             }
-            Some(Act::Cancel) => self.answer_page_ask(tab, Answer::Cancel),
-            Some(Act::Toggle(_)) | None => {}
+            Some(_) => self.answer_page_ask(tab, Answer::Cancel),
+            None => {}
         }
     }
-}
-
-/// Draws the dialog as a modal centred in `pane` and returns what the user did this frame. `disk` is the label of the
-/// picker's row, `None` where there is none (headless). With `keys`: Up and Down move the highlighted row, Enter takes
-/// it (picks it, or toggles it in a multiple ask) when no button has focus, and Escape cancels.
-#[allow(clippy::too_many_arguments, reason = "one dialog's whole input, drawn in one place")]
-fn draw(
-    ui: &mut egui::Ui,
-    area_id: &str,
-    pane: egui::Rect,
-    title: &str,
-    state: &mut FileUi,
-    multiple: bool,
-    disk: Option<&str>,
-    keys: bool,
-) -> Option<Act> {
-    let ctx = ui.ctx().clone();
-    let area = egui::Area::new(egui::Id::new(area_id))
-        .order(egui::Order::Foreground)
-        .constrain_to(pane)
-        .fixed_pos(pane.center())
-        .pivot(egui::Align2::CENTER_CENTER);
-    let width = (pane.width() - crate::popups::DIALOG_MARGIN).clamp(0.0, crate::popups::DIALOG_WIDTH);
-    let rows_height = (pane.height() - 220.0).max(60.0);
-    let mut act = None;
-    area.show(&ctx, |ui| {
-        crate::theme::dialog_frame(ui).show(ui, |ui| {
-            let inner = (width - 30.0).max(40.0);
-            ui.set_max_width(inner);
-            ui.set_min_width(240.0_f32.min(inner));
-            ui.label(crate::theme::heading_text(ui.visuals(), title.to_owned()));
-            ui.add_space(8.0);
-            egui::ScrollArea::vertical().max_height(rows_height).auto_shrink(true).show(ui, |ui| {
-                for (i, row) in state.rows.iter().enumerate() {
-                    let on = if multiple { state.picked[i] } else { state.row == Some(i) };
-                    if ui.selectable_label(on, &row.label).clicked() {
-                        act = Some(if multiple { Act::Toggle(i) } else { Act::Pick(i) });
-                    }
-                }
-            });
-            if let Some(label) = disk {
-                ui.add_space(4.0);
-                if ui.button(label).clicked() {
-                    act = Some(Act::Disk);
-                }
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if multiple {
-                    let any = state.picked.iter().any(|&p| p);
-                    let upload = ui.add_enabled_ui(any, |ui| crate::theme::primary_button(ui, "Upload")).inner;
-                    if upload.clicked() {
-                        act = Some(Act::Upload);
-                    }
-                }
-                if ui.button("Cancel").clicked() {
-                    act = Some(Act::Cancel);
-                }
-            });
-        });
-    });
-    if ctx.will_discard() {
-        return None;
-    }
-    if act.is_none() && keys {
-        let none = egui::Modifiers::NONE;
-        let unfocused = ctx.memory(|m| m.focused()).is_none();
-        let (down, up, enter, escape) = ctx.input_mut(|i| {
-            let step = i.count_and_consume_key(none, egui::Key::ArrowDown) as isize
-                - i.count_and_consume_key(none, egui::Key::ArrowUp) as isize;
-            let enter = unfocused && i.consume_key(none, egui::Key::Enter);
-            (step.max(0), (-step).max(0), enter, i.consume_key(none, egui::Key::Escape))
-        });
-        let last = state.rows.len().saturating_sub(1);
-        if !state.rows.is_empty() && (down != 0 || up != 0) {
-            let at = state.row.unwrap_or(0) as isize + down - up;
-            state.row = Some(at.clamp(0, last as isize) as usize);
-        }
-        act = match (escape, enter, state.row) {
-            (true, _, _) => Some(Act::Cancel),
-            (_, true, Some(i)) => Some(if multiple { Act::Toggle(i) } else { Act::Pick(i) }),
-            _ => None,
-        };
-    }
-    act
 }
 
 #[cfg(test)]

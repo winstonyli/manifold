@@ -34,20 +34,6 @@ fn rect_json(r: egui::Rect) -> Value {
 }
 
 /// `[x, y]`.
-/// `page_ask_state` for a file ask: `{tab, kind: "file", multiple, folder, items, picked}`, the rows' labels and the
-/// picked ones' (empty before the first frame).
-fn file_ask_state(tab: NodeId, ui: Option<&crate::page_asks::file::FileUi>, multiple: bool, folder: bool) -> Value {
-    let rows = ui.map_or(&[][..], |ui| &ui.rows);
-    let items: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    let picked: Vec<&str> = ui
-        .iter()
-        .flat_map(|ui| ui.rows.iter().zip(&ui.picked))
-        .filter(|(_, p)| **p)
-        .map(|(r, _)| r.label.as_str())
-        .collect();
-    json!({"tab": tab, "kind": "file", "multiple": multiple, "folder": folder, "items": items, "picked": picked})
-}
-
 fn point_json(p: egui::Pos2) -> Value {
     json!([p.x, p.y])
 }
@@ -133,8 +119,8 @@ impl App {
     /// (the label of the button under the pointer or focus for 500 ms, else null)}`, a permission ask as `{tab, kind:
     /// "permission", title, items (its button labels), armed, rested, remember}` and a sign-in ask as `{tab, kind:
     /// "signin", title, armed, rested}`, never what is typed, and a file ask as `{tab, kind: "file", multiple, folder,
-    /// items (the row labels), picked (the labels of the picked rows)}`. Its buttons, fields and rows are in `controls`
-    /// by name.
+    /// armed, rested, items (the row labels), picked (the labels of the picked rows)}`. Its buttons, fields and
+    /// rows are in `controls` by name.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());
@@ -144,7 +130,7 @@ impl App {
             (AskUi::Permission(ui), _) => self.permission_ask_state(id, ui.as_ref()),
             (AskUi::SignIn(ui), _) => self.signin_ask_state(id, ui.as_ref()),
             (AskUi::File(ui), Ask::File { multiple, folder, .. }) => {
-                file_ask_state(id, ui.as_ref(), *multiple, *folder)
+                self.file_ask_state(id, ui.as_ref(), *multiple, *folder)
             }
             (AskUi::List(row), Ask::Select { items, .. }) => {
                 let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
@@ -189,6 +175,30 @@ impl App {
         json!({
             "tab": tab, "kind": "permission", "title": ui.labels.title, "items": items, "armed": armed,
             "rested": rested, "remember": ui.remember,
+        })
+    }
+
+    /// `page_ask_state` for a file ask: `{tab, kind: "file", multiple, folder, items, picked, armed, rested}`, the
+    /// rows' labels, the picked ones' and the guard's two clocks (empty and unarmed before the first frame).
+    fn file_ask_state(
+        &self,
+        tab: NodeId,
+        ui: Option<&crate::page_asks::file::FileUi>,
+        multiple: bool,
+        folder: bool,
+    ) -> Value {
+        let rows = ui.map_or(&[][..], |ui| &ui.rows);
+        let items: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        let picked: Vec<&str> = ui
+            .iter()
+            .flat_map(|ui| ui.rows.iter().zip(&ui.picked))
+            .filter(|(_, p)| **p)
+            .map(|(r, _)| r.label.as_str())
+            .collect();
+        let (armed, rested) = ui.map_or((false, None), |ui| self.guard_clocks(&ui.guard, &ui.labels));
+        json!({
+            "tab": tab, "kind": "file", "multiple": multiple, "folder": folder, "items": items, "picked": picked,
+            "armed": armed, "rested": rested,
         })
     }
 

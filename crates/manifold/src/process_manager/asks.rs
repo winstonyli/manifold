@@ -82,10 +82,8 @@ pub(crate) enum Choice {
     /// Send the typed credentials.
     SignIn,
     /// Give the page the files picked in the dialog's rows.
-    #[allow(dead_code, reason = "drawn by the file ask in the next commit")]
     Upload,
     /// Open the app's own file picker: the page gets what the user picks there, nothing from this press.
-    #[allow(dead_code, reason = "drawn by the file ask in the next commit")]
     Disk,
     Cancel,
 }
