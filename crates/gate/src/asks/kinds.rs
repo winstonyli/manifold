@@ -65,13 +65,16 @@ on('display',()=>navigator.mediaDevices.getDisplayMedia({video:true}).then(s=>m(
 
 /// `getUserMedia({video:true})`, once more when the first call aborts: on CEF the first call fails `AbortError: Failed
 /// due to shutdown` after Allow, on the real camera too (`PARKED.md`, "CEF: a page's first `getUserMedia` fails after
-/// Allow").
+/// Allow"). The outcome's beacon carries the first call's error (`gum ok, first call: ...`): a separate retry beacon is
+/// its own request and can arrive after the outcome's.
 const CAPTURE_BODY: &str = r#"<div id=gum class=b style="top:10px">gum</div>
 <div id=stop class=b style="top:50px">stop</div>
 <script>
-const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.S=s;m('gum','ok')},
-  e=>{if(retry&&e.name==='AbortError'){m('gum','retry '+err(e)+' after '+Math.round(performance.now()-T)+' ms');gum(false)}else m('gum','err '+err(e))});
-let T=0;on('gum',()=>{T=performance.now();gum(true)});
+let T=0,F='';
+const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.S=s;m('gum','ok'+F)},
+  e=>{if(retry&&e.name==='AbortError'){F=', first call: '+err(e)+' after '+Math.round(performance.now()-T)+' ms';gum(false)}
+    else m('gum','err '+err(e)+F)});
+on('gum',()=>{T=performance.now();gum(true)});
 on('stop',()=>{for(const t of window.S?window.S.getTracks():[])t.stop();m('stop','stopped')});
 </script>"#;
 

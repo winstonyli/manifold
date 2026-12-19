@@ -126,9 +126,12 @@ impl Run<'_> {
             title(&s) == "localhost wants to use your camera",
         );
         press(inst, "Allow")?;
-        check(&format!("asks {v} capture: Allow gives the page a stream"), kinds.wait_line("gum ok @localhost", 30));
-        let retries: Vec<_> = kinds.lines().into_iter().filter(|l| l.starts_with("gum retry")).collect();
-        println!("    asks {v} capture: first-call retries: {retries:?}");
+        let got = kinds.wait_count("gum ", 1, 30);
+        let outcome = kinds.lines().into_iter().find(|l| l.starts_with("gum ")).unwrap_or_default();
+        check(
+            &format!("asks {v} capture: Allow gives the page a stream (got {outcome:?})"),
+            got && outcome.starts_with("gum ok"),
+        );
         let s = inst.export_until("capture-on", &video)?;
         check(
             &format!(
