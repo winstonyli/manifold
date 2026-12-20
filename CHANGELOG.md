@@ -2,6 +2,34 @@
 
 One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries the same text. Releases before v0.4.0 have no entry: see `git log --first-parent --decorate`.
 
+## 0.14.0 - 2026-12-20
+
+*View protocol 20 -> 22: a 0.13 host does not start with this build (the app names which side to rebuild), and the hosts in the release match; session store format unchanged (journal 4).*
+
+### Changed
+
+- **Breaking:** View protocol 20 -> 22: file, permission and sign-in asks with their answers, a tab's capture state and a Refused toast (21); `Revoke`, which takes back a forgotten or blocked camera or microphone grant from a live CEF host (22) ([14f69e5d](https://github.com/winstonyli/manifold/commit/14f69e5d), [56dc3f29](https://github.com/winstonyli/manifold/commit/56dc3f29)).
+- Judge, answer and remember every page ask (passkeys included) by the page that is showing, not the address bar, so a page still running after a typed url is answered as itself ([c07511ac](https://github.com/winstonyli/manifold/commit/c07511ac)).
+
+### Added
+
+- Ask in the tab's card when a WebView2 or CEF page wants files, a permission (camera, microphone, location, notifications or clipboard read) or an HTTP sign-in, on the guarded dialog the passkey asks use, which ignores input for its first 500 ms; a page that goes away, leaves its origin or is navigated by the app ends its ask ([86a6d63a](https://github.com/winstonyli/manifold/commit/86a6d63a), [51089538](https://github.com/winstonyli/manifold/commit/51089538), [87c2baa2](https://github.com/winstonyli/manifold/commit/87c2baa2), [f4abe8f5](https://github.com/winstonyli/manifold/commit/f4abe8f5), [802dffd1](https://github.com/winstonyli/manifold/commit/802dffd1), [55f90719](https://github.com/winstonyli/manifold/commit/55f90719), [1e606841](https://github.com/winstonyli/manifold/commit/1e606841)).
+- Answer a file ask from the level's file and note cards or from the system picker: a row selects and Upload answers, and dropping a file card on the asking tab answers it too ([b1be76ba](https://github.com/winstonyli/manifold/commit/b1be76ba), [3ae7a42f](https://github.com/winstonyli/manifold/commit/3ae7a42f), [b54b269e](https://github.com/winstonyli/manifold/commit/b54b269e)).
+- Remember an Allow or Block on the jar, keyed by the top page's origin (in memory only for an ephemeral jar), carried with the jar's cookies, and listed and forgotten from the jar menu's Site Permissions; forgetting a camera or microphone grant ends a live capture ([87c2baa2](https://github.com/winstonyli/manifold/commit/87c2baa2), [50ed8e37](https://github.com/winstonyli/manifold/commit/50ed8e37), [04562cce](https://github.com/winstonyli/manifold/commit/04562cce), [3a15c6fa](https://github.com/winstonyli/manifold/commit/3a15c6fa)).
+- Show a badge on a tab's card while its page captures the camera or microphone ([3ae7a42f](https://github.com/winstonyli/manifold/commit/3ae7a42f)).
+- Refuse screen sharing, and on CEF folder picks, with a toast saying so ([86a6d63a](https://github.com/winstonyli/manifold/commit/86a6d63a), [51089538](https://github.com/winstonyli/manifold/commit/51089538)).
+
+### Fixed
+
+- Stop CEF cancelling a page's first camera or microphone capture right after Allow, and continue a grant whose engine reply has not come after 2 s ([56dc3f29](https://github.com/winstonyli/manifold/commit/56dc3f29), [26980b58](https://github.com/winstonyli/manifold/commit/26980b58), [1e30e591](https://github.com/winstonyli/manifold/commit/1e30e591)).
+- Put dragged cards back where the drag began after a Give drop ([47f517da](https://github.com/winstonyli/manifold/commit/47f517da)).
+- Stop Back or Forward with no history ending a page's asks on WebView2, WebKit and Servo ([c3fd83e9](https://github.com/winstonyli/manifold/commit/c3fd83e9)).
+
+### Internal
+
+- Delete note text written for file asks once it is a day old, at startup and on each note answer ([e4d5f6f3](https://github.com/winstonyli/manifold/commit/e4d5f6f3)).
+- Run the gate's `asks` stage on WebView2 and CEF with one page per kind, a fake camera on both engines and a check that a capture's stream starts ([f6c92855](https://github.com/winstonyli/manifold/commit/f6c92855), [49d29349](https://github.com/winstonyli/manifold/commit/49d29349), [56dc3f29](https://github.com/winstonyli/manifold/commit/56dc3f29)).
+
 ## 0.13.0 - 2026-12-17
 
 *View protocol 16 -> 20: a 0.12 host does not start with this build (the app names which side to rebuild), and the hosts in the release match; session store format unchanged (journal 4).*
