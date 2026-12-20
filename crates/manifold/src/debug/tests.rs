@@ -213,6 +213,7 @@ fn every_verb_has_a_parsing_sample() {
         "JSONRELAYOUT",
         "JSONSEARCH abc",
         "TRIGGERFIRSTLAUNCHDEMO",
+        "FORGETGRANT Microphone",
         "HELP",
     ];
     let verb = |line: &str| line.split_whitespace().next().unwrap().to_ascii_uppercase();
