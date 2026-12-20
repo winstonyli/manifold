@@ -470,7 +470,7 @@ fn ask_files_sweep_removes_old_entries_by_age() {
     make("rewritten", "new.md", 0);
     let stray = std::fs::File::create(dir.join("stray.md")).unwrap();
     stray.set_modified(age(5)).unwrap();
-    let removed = profiles::sweep_ask_files_in(&dir, Duration::from_secs(24 * 3600));
+    let removed = profiles::sweep_ask_files_in(&dir, profiles::ASK_FILES_MAX_AGE);
     let mut left: Vec<_> =
         std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();

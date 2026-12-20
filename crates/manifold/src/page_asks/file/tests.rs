@@ -123,6 +123,21 @@ fn note_answer_writes_a_temp_file() {
 }
 
 #[test]
+fn a_note_answer_sweeps_day_old_temp_files() {
+    let (mut app, tab, mut peer, dir) = set_up("file-note-sweep");
+    let stale = dir.join("stale");
+    std::fs::create_dir_all(&stale).unwrap();
+    let f = std::fs::File::create(stale.join("a.md")).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600)).unwrap();
+    let note = add_note(&mut app, "x");
+    raise(&mut app, tab, 1, file_ask(&[], false, false));
+    app.answer_file_ask(tab, &[FileSource::Text { node: note, name: "n".into(), ext: "md" }], &dir);
+    assert_eq!(answers(&mut peer).len(), 1);
+    assert!(!stale.exists(), "a day-old temp folder is swept when a note row is written");
+    assert!(dir.join(note.to_string()).join("n.md").exists());
+}
+
+#[test]
 fn a_failed_write_cancels() {
     let (mut app, tab, mut peer, dir) = set_up("file-write-fails");
     let note = add_note(&mut app, "x");

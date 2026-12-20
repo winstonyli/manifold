@@ -257,9 +257,13 @@ pub(crate) fn sweep_ask_files_in(dir: &Path, max_age: Duration) -> usize {
     entries.flatten().map(|e| e.path()).filter(|p| newest(p) < old && gone(p)).count()
 }
 
-/// Startup sweep of the temp files file asks wrote (`page_asks::file::ask_files_dir`): a day old and untouched since.
+/// How long a file ask's temp file stays after its last write: a day, since a page may upload long after the pick.
+pub(crate) const ASK_FILES_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// Startup sweep of the temp files file asks wrote (`page_asks::file::ask_files_dir`): `ASK_FILES_MAX_AGE` old and
+/// untouched since. A note answer sweeps too (`App::answer_file_ask`), so a long session doesn't pile them up.
 pub fn sweep_ask_files() {
-    let removed = sweep_ask_files_in(&crate::page_asks::file::ask_files_dir(), Duration::from_secs(24 * 3600));
+    let removed = sweep_ask_files_in(&crate::page_asks::file::ask_files_dir(), ASK_FILES_MAX_AGE);
     if removed > 0 {
         eprintln!("removed {removed} old file-ask temp file(s)");
     }

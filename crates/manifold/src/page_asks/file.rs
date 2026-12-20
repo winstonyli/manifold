@@ -50,8 +50,8 @@ pub(crate) struct FileUi {
     pub(crate) picked: Vec<bool>,
 }
 
-/// Where temp files for `Text` rows go: one folder per card in this one, swept at startup
-/// (`process_manager::sweep_ask_files`).
+/// Where temp files for `Text` rows go: one folder per card in this one, swept at startup and on
+/// each note answer (`process_manager::sweep_ask_files`, `App::answer_file_ask`).
 pub(crate) fn ask_files_dir() -> PathBuf {
     std::env::temp_dir().join("manifold-ask-files")
 }
@@ -196,9 +196,13 @@ impl App {
         }
     }
 
-    /// Answers tab `tab`'s front file ask with `rows`, writing each `Text` row under `dir` first. A write that fails,
-    /// or no rows, answers `Cancel`.
+    /// Answers tab `tab`'s front file ask with `rows`, writing each `Text` row under `dir` first (after sweeping
+    /// `dir`'s day-old files, as startup does). A write that fails, or no rows, answers `Cancel`.
     pub(crate) fn answer_file_ask(&mut self, tab: NodeId, rows: &[FileSource], dir: &Path) {
+        if rows.iter().any(|row| matches!(row, FileSource::Text { .. })) {
+            use crate::process_manager::profiles::{sweep_ask_files_in, ASK_FILES_MAX_AGE};
+            sweep_ask_files_in(dir, ASK_FILES_MAX_AGE);
+        }
         let path_of = |row: &FileSource| match row {
             FileSource::Path(path) => Some(path.clone()),
             FileSource::Text { node, name, ext } => {
