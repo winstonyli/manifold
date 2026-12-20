@@ -332,7 +332,7 @@ fn main() {
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
-    let asks = or_exit(&mut control, "install its page asks", ask::register(&webview));
+    let (asks, media) = or_exit(&mut control, "install its page asks", ask::register(&webview));
     // Before any document: with the empty authenticator in place, a page's native WebAuthn call that skipped the
     // wrapper cannot open a Windows Security dialog.
     if !jar_cdp::block(&webview) {
@@ -658,6 +658,7 @@ fn main() {
         }
 
         // The table's borrow ends before the sends: a send blocks, and an engine callback may come back to the table.
+        ask::release_due(&asks, &media, std::time::Instant::now());
         let queued = asks.borrow_mut().outbox();
         for m in queued {
             let _ = control.send(&m);
@@ -728,9 +729,10 @@ fn main() {
 
         let device_check = last_device_check + DEVICE_CHECK_INTERVAL;
         let flush = pointer.send_due(&comp_controller, std::time::Instant::now());
-        // A pull's storage deadline is a wake of its own: the answer goes without storage once it passes.
+        // A pull's storage deadline is a wake of its own: the answer goes without storage once it passes. So is a lone
+        // camera or microphone request's hold: it asks alone once it passes.
         let pull = pending_cookies.borrow().wake();
-        let due = [flush, pull].into_iter().flatten().fold(device_check, std::cmp::Ord::min);
+        let due = [flush, pull, media.borrow().wake()].into_iter().flatten().fold(device_check, std::cmp::Ord::min);
         wake.wait(due);
     }
 }

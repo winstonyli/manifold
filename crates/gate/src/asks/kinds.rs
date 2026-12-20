@@ -66,10 +66,12 @@ on('display',()=>navigator.mediaDevices.getDisplayMedia({video:true}).then(s=>m(
 /// `getUserMedia({video:true})`, once more when the first call aborts, so a return of CEF's first-call cancel (fixed by
 /// `manifold-view-cef` `media_grant`, devlog "CEF's first getUserMedia cancel") shows in the outcome: its beacon
 /// carries the first call's error (`gum ok, first call: ...`), since a separate retry beacon is its own request and can
-/// arrive after the outcome's. `mic` takes the microphone and beacons when its track ends (a revoke).
+/// arrive after the outcome's. `mic` takes the microphone and beacons when its track ends (a revoke). `both` asks for
+/// the camera and the microphone in one call.
 const CAPTURE_BODY: &str = r#"<div id=gum class=b style="top:10px">gum</div>
 <div id=stop class=b style="top:50px">stop</div>
 <div id=mic class=b style="top:90px">mic</div>
+<div id=both class=b style="top:130px">both</div>
 <script>
 let T=0,F='';
 const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.S=s;m('gum','ok'+F)},
@@ -79,6 +81,7 @@ on('gum',()=>{T=performance.now();gum(true)});
 on('stop',()=>{for(const t of window.S?window.S.getTracks():[])t.stop();m('stop','stopped')});
 on('mic',()=>navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{window.A=s;
   s.getAudioTracks()[0].onended=()=>m('mic','ended');m('mic','ok')},e=>m('mic','err '+err(e))));
+on('both',()=>navigator.mediaDevices.getUserMedia({video:true,audio:true}).then(s=>m('both','ok'),e=>m('both','err '+err(e))));
 </script>"#;
 
 /// The 401 body: its script beacons, so the page shows it was displayed (the app stores no text for an error page).

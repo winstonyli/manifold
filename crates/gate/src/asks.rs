@@ -58,6 +58,10 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 /// - `revoke-ends-capture`: forgetting a remembered microphone grant ends the page's live capture. CEF only: its host
 ///   sets its engine copy back to ask (`media_grant::revoke`) and Chromium stops the stream. WebView2 keeps no copy, so
 ///   a forgotten grant only makes the next request ask.
+/// - `media-pair`: one `getUserMedia` for the camera and the microphone asks once for both. WebView2 only: its engine
+///   raises the two as separate requests, which its host files as one ask (`permission::MediaHold`); CEF sends one
+///   request already, and its fake camera is gone after the first capture (the crash above), so a second camera call
+///   there fails `NotFoundError` before asking (run `2026-12-20-q3-asks-cef-diag`).
 /// - `part-b`: the file, permission, capture and sign-in instances run at all (the engines with the app's asks of phase
 ///   3: WebView2 and CEF).
 /// - `signin-page-runs`: the page under a sign-in ask still runs, so its own move away can come while the ask is up
@@ -76,6 +80,7 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("capture-badge", [false, false, false, false]),
     ("part-b", [true, true, false, false]),
     ("revoke-ends-capture", [false, true, false, false]),
+    ("media-pair", [true, false, false, false]),
     ("signin-page-runs", [false, true, false, false]),
 ];
 

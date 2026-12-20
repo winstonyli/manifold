@@ -19,6 +19,8 @@ const FIRST: (f64, f64) = (70.0, 10.0);
 const SECOND_TOP: f64 = 50.0;
 /// The third button's top (`/capture`'s `mic`).
 const THIRD_TOP: f64 = 90.0;
+/// The fourth button's top (`/capture`'s `both`).
+const FOURTH_TOP: f64 = 130.0;
 
 impl Run<'_> {
     /// Notifications ask and remember, a reload asks nothing, and a screen share is refused.
@@ -114,6 +116,7 @@ impl Run<'_> {
 
     /// `getUserMedia({video:true})` on the fake camera: Allow gives the page a stream on its first call; where
     /// `EXPECT`'s `capture-badge` holds, the card's capture state follows the stream, and stopping the track clears it.
+    /// Then, where `EXPECT`'s `media-pair` holds, one call for the camera and the microphone asks once for both.
     pub(super) fn capture(&self) -> io::Result<()> {
         let (v, kinds) = (self.view, Kinds::start()?);
         let mut inst = self.open("capture", &kinds, "/capture", true)?;
@@ -171,6 +174,22 @@ impl Run<'_> {
                 &format!("asks {v} capture: forgetting the grant ends the live microphone"),
                 kinds.wait_line("mic ended @localhost", 20),
             );
+        }
+        if super::expects("media-pair", v) {
+            // The camera is remembered and the microphone is not, so one call for both asks once for both: WebView2
+            // raises them as two requests, which its host files as one ask.
+            click(inst, page_at(FIRST.0, FOURTH_TOP))?;
+            let s = shown(inst, "capture-both-ask", "permission")?;
+            check(
+                &format!(
+                    "asks {v} capture: one getUserMedia for both asks once for both (got {:?}; page said {:?})",
+                    s.page_ask(),
+                    kinds.lines().into_iter().filter(|l| l.starts_with("both ")).collect::<Vec<_>>()
+                ),
+                title(&s) == "localhost wants to use your camera and use your microphone",
+            );
+            press(inst, "Allow")?;
+            check(&format!("asks {v} capture: Allow gives the page both"), kinds.wait_line("both ok @localhost", 30));
         }
         super::quit(inst, &format!("asks {v} capture"));
         Ok(())

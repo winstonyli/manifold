@@ -17,6 +17,8 @@
 
 mod file;
 mod permission;
+
+pub use permission::{release_due, Media};
 mod signin;
 
 use std::cell::{Cell, RefCell};
@@ -30,9 +32,8 @@ use manifold_view_protocol::{
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral, ICoreWebView2Frame,
-    ICoreWebView2Frame2, ICoreWebView2Frame7, ICoreWebView2PermissionRequestedEventArgs,
-    ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14, ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    ICoreWebView2Frame2, ICoreWebView2Frame7, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14,
+    ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
@@ -67,8 +68,8 @@ pub enum Handle {
     File {
         node: i64,
     },
-    /// A permission request held under a deferral.
-    Permission(ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral),
+    /// Permission requests held under their deferrals: one, or a camera and microphone pair (`permission::MediaHold`).
+    Permission(Vec<permission::Request>),
     /// A basic-authentication challenge held under a deferral.
     SignIn(ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral),
 }
@@ -113,8 +114,9 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
 /// Registers the dialog handler, the select and passkey scripts and their messages, the page-navigation and crash
 /// withdrawals and the certificate-error cancel on `webview`. Before the first navigation: the scripts are installed
 /// for the documents created from then on. An install that fails is an `Err` (the host ends), since a page left without
-/// the passkey wrapper could reach the engine's own WebAuthn.
-pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
+/// the passkey wrapper could reach the engine's own WebAuthn. Returns the table and the camera and microphone hold,
+/// which the host loop releases (`release_due`) and wakes for (`MediaHold::wake`).
+pub fn register(webview: &ICoreWebView2) -> Result<(Asks, Media), webview2_com::Error> {
     let asks = Asks::default();
     let table = asks.clone();
     let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_sender, args| {
@@ -242,9 +244,9 @@ pub fn register(webview: &ICoreWebView2) -> Result<Asks, webview2_com::Error> {
         }
     }
     file::register(webview, &asks)?;
-    permission::register(webview, &asks)?;
+    let media = permission::register(webview, &asks)?;
     signin::register(webview, &asks)?;
-    Ok(asks)
+    Ok((asks, media))
 }
 
 /// Runs `script` in the top document, ignoring its result.
@@ -364,7 +366,7 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
             run_script(webview, &passkey_answer_script(token, reply, &origin));
         }
         Some((Handle::File { node }, answer)) => file::complete(webview, node, answer),
-        Some((Handle::Permission(args, deferral), answer)) => permission::complete(args, deferral, answer),
+        Some((Handle::Permission(requests), answer)) => permission::complete(requests, answer),
         Some((Handle::SignIn(args, deferral), answer)) => signin::complete(args, deferral, answer),
         Some((Handle::Select { frame, token }, answer)) => {
             let pick = if let Answer::Pick(i) = answer { Some(i) } else { None };
@@ -417,7 +419,7 @@ pub fn withdraw_all_then(webview: &ICoreWebView2, asks: &Asks, navigate: impl Fn
             Handle::Select { .. } => {}
             // The page is going: a chooser is left alone, a permission denied and a sign-in cancelled.
             Handle::File { .. } => {}
-            Handle::Permission(args, deferral) => permission::complete(args, deferral, answer),
+            Handle::Permission(requests) => permission::complete(requests, answer),
             Handle::SignIn(args, deferral) => sign_ins.push((args, deferral, answer)),
         }
     }
