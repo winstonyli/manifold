@@ -861,6 +861,18 @@ pub(super) const VERBS: &[Verb] = &[
             }
         })
     }),
+    row("FORGETGRANT kind", "Forget the focused tab's jar's grant of `kind` (Camera, Microphone, ...) for the tab's origin, as a Site Permissions row does", |rest| {
+        let kind: manifold_view_protocol::PermissionKind = serde_json::from_value(rest.into()).ok()?;
+        job(move |app, _| {
+            let tab = app.focused_view_tab();
+            let jar = tab.and_then(|t| app.tab_jar_id(t));
+            let origin = tab.and_then(|t| crate::url_parts::UrlParts::parse(&app.committed_url(t)).origin());
+            match (jar, origin) {
+                (Some(jar), Some(origin)) => app.forget_grant(jar, &origin, kind),
+                _ => eprintln!("FORGETGRANT: no focused tab with a jar and an origin; ignored"),
+            }
+        })
+    }),
     row("SWITCHJARNOW", "The focused tab moves to its new jar now, if it is waiting to switch", |_| {
         job(|app, _| {
             if let Some(tab) = app.focused {

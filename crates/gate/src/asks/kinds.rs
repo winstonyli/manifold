@@ -63,12 +63,13 @@ on('notif',()=>Notification.requestPermission().then(r=>m('notif',r),e=>m('notif
 on('display',()=>navigator.mediaDevices.getDisplayMedia({video:true}).then(s=>m('display','ok'),e=>m('display','err '+e.name)));
 </script>"#;
 
-/// `getUserMedia({video:true})`, once more when the first call aborts: on CEF the first call fails `AbortError: Failed
-/// due to shutdown` after Allow, on the real camera too (`PARKED.md`, "CEF: a page's first `getUserMedia` fails after
-/// Allow"). The outcome's beacon carries the first call's error (`gum ok, first call: ...`): a separate retry beacon is
-/// its own request and can arrive after the outcome's.
+/// `getUserMedia({video:true})`, once more when the first call aborts, so a return of CEF's first-call cancel (fixed by
+/// `manifold-view-cef` `media_grant`, devlog "CEF's first getUserMedia cancel") shows in the outcome: its beacon
+/// carries the first call's error (`gum ok, first call: ...`), since a separate retry beacon is its own request and can
+/// arrive after the outcome's. `mic` takes the microphone and beacons when its track ends (a revoke).
 const CAPTURE_BODY: &str = r#"<div id=gum class=b style="top:10px">gum</div>
 <div id=stop class=b style="top:50px">stop</div>
+<div id=mic class=b style="top:90px">mic</div>
 <script>
 let T=0,F='';
 const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.S=s;m('gum','ok'+F)},
@@ -76,6 +77,8 @@ const gum=(retry)=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{wi
     else m('gum','err '+err(e)+F)});
 on('gum',()=>{T=performance.now();gum(true)});
 on('stop',()=>{for(const t of window.S?window.S.getTracks():[])t.stop();m('stop','stopped')});
+on('mic',()=>navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{window.A=s;
+  s.getAudioTracks()[0].onended=()=>m('mic','ended');m('mic','ok')},e=>m('mic','err '+err(e))));
 </script>"#;
 
 /// The 401 body: its script beacons, so the page shows it was displayed (the app stores no text for an error page).

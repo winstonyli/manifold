@@ -55,6 +55,9 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   WebView2 has no camera signal, and CEF's video capture service crashes about 90 ms after the fake camera starts,
 ///   so the badge is truthfully off (`PARKED.md`, "CEF video capture service crashes"); set CEF's column to `true` to
 ///   run the `capture` instance's badge checks. Its stream check runs wherever `part-b` does.
+/// - `revoke-ends-capture`: forgetting a remembered microphone grant ends the page's live capture. CEF only: its host
+///   sets its engine copy back to ask (`media_grant::revoke`) and Chromium stops the stream. WebView2 keeps no copy, so
+///   a forgotten grant only makes the next request ask.
 /// - `part-b`: the file, permission, capture and sign-in instances run at all (the engines with the app's asks of phase
 ///   3: WebView2 and CEF).
 /// - `signin-page-runs`: the page under a sign-in ask still runs, so its own move away can come while the ask is up
@@ -72,6 +75,7 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("folder-asks", [true, false, false, false]),
     ("capture-badge", [false, false, false, false]),
     ("part-b", [true, true, false, false]),
+    ("revoke-ends-capture", [false, true, false, false]),
     ("signin-page-runs", [false, true, false, false]),
 ];
 

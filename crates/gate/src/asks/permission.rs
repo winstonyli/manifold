@@ -3,7 +3,8 @@
 //! remember answers `granted`, a reload's request is answered from the grant with no ask, and `getDisplayMedia` is
 //! refused with the toast. `permission-nav`: an ask left up, a move to the other site, and its request asks afresh.
 //! `capture` (`EXPECT`'s `capture-badge`, CEF's fake camera): `getUserMedia` asks, Allow sets the card's
-//! `capture.video` and `track.stop()` clears it.
+//! `capture.video` and `track.stop()` clears it; where `revoke-ends-capture` holds, a remembered microphone grant is
+//! forgotten (`FORGETGRANT`, as Site Permissions does) while the page captures, and the capture ends.
 
 use std::io;
 
@@ -16,6 +17,8 @@ use super::{cleared, click, shown, Run};
 const FIRST: (f64, f64) = (70.0, 10.0);
 /// The second button's top.
 const SECOND_TOP: f64 = 50.0;
+/// The third button's top (`/capture`'s `mic`).
+const THIRD_TOP: f64 = 90.0;
 
 impl Run<'_> {
     /// Notifications ask and remember, a reload asks nothing, and a screen share is refused.
@@ -150,6 +153,24 @@ impl Run<'_> {
         if badge {
             let s = inst.export_until("capture-off", |s| !video(s))?;
             check(&format!("asks {v} capture: and the card's camera badge clears"), !video(&s));
+        }
+        if super::expects("revoke-ends-capture", v) {
+            click(inst, page_at(FIRST.0, THIRD_TOP))?;
+            let s = shown(inst, "capture-mic-ask", "permission")?;
+            check(
+                &format!("asks {v} capture: getUserMedia asks for the microphone (got {:?})", s.page_ask()),
+                title(&s) == "localhost wants to use your microphone",
+            );
+            press(inst, "Allow")?;
+            check(
+                &format!("asks {v} capture: Allow gives the page a microphone"),
+                kinds.wait_line("mic ok @localhost", 30),
+            );
+            inst.send("FORGETGRANT Microphone")?;
+            check(
+                &format!("asks {v} capture: forgetting the grant ends the live microphone"),
+                kinds.wait_line("mic ended @localhost", 20),
+            );
         }
         super::quit(inst, &format!("asks {v} capture"));
         Ok(())
