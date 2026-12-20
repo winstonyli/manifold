@@ -494,10 +494,23 @@ impl Site {
     }
 }
 
+/// The view kinds this process's stage reads, once `views` has been called.
+static VIEWS_READ: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 /// The view kinds to run: `VIEWS` (space separated), else `ENGINE`, default `webview2`.
 pub(crate) fn views() -> Vec<String> {
-    let chosen = std::env::var("VIEWS").or_else(|_| std::env::var("ENGINE")).unwrap_or_else(|_| "webview2".into());
-    chosen.split_whitespace().map(str::to_owned).collect()
+    VIEWS_READ
+        .get_or_init(|| {
+            let chosen =
+                std::env::var("VIEWS").or_else(|_| std::env::var("ENGINE")).unwrap_or_else(|_| "webview2".into());
+            chosen.split_whitespace().map(str::to_owned).collect()
+        })
+        .clone()
+}
+
+/// The view kinds `views` returned, if the stage asked: its closing line names them.
+pub(crate) fn views_read() -> Option<&'static [String]> {
+    VIEWS_READ.get().map(Vec::as_slice)
 }
 
 /// The one engine a single-engine stage drives: the first of `views()`.

@@ -340,7 +340,8 @@ mod windows_main {
     /// The one frame of every stage that takes a work dir. Finds `manifold.exe` (when `needs_exe`) and makes the work
     /// dir, runs `body`, prints an error it returns, prints the registered logs if anything failed, keeps the dir after
     /// a failure (or with `KEEP` set) and deletes it otherwise, and ends with `{name}: ok`, `{name}: skipped …` or
-    /// `{name}: failed (kept {dir})`, the line `gate all` reports.
+    /// `{name}: failed (kept {dir})` (`{name} on {engines}` once the stage read `probes::views`), the line `gate all`
+    /// reports.
     pub(crate) fn run_stage(
         name: &str,
         parent: Option<PathBuf>,
@@ -379,7 +380,7 @@ mod windows_main {
         if !keep_dir(failed, std::env::var_os("KEEP").is_some()) {
             remove_dir_with_retries(&ctx.work);
         }
-        println!("{}", closing_line(name, failed, skips() > skipped_before, &ctx.work));
+        println!("{}", closing_line(name, crate::probes::views_read(), failed, skips() > skipped_before, &ctx.work));
         exit_code()
     }
 
@@ -408,8 +409,13 @@ mod windows_main {
         format!("ERROR: {name} stopped early: {}", no_verdict_words(&e.to_string()))
     }
 
-    /// A stage's last line: a failure wins over a skip (`check::skip`), and either one is not `ok`.
-    fn closing_line(name: &str, failed: bool, skipped: bool, work: &Path) -> String {
+    /// A stage's last line: a failure wins over a skip (`check::skip`), and either one is not `ok`. A stage that read
+    /// its engines (`probes::views`) names them, so a line (and a run's headline) says which engines it covered.
+    fn closing_line(name: &str, engines: Option<&[String]>, failed: bool, skipped: bool, work: &Path) -> String {
+        let name = match engines {
+            Some(engines) => format!("{name} on {}", engines.join(" ")),
+            None => name.to_owned(),
+        };
         if failed {
             format!("{name}: failed (kept {})", work.display())
         } else if skipped {
@@ -453,16 +459,22 @@ mod windows_main {
             let e = std::io::Error::other("export s1 never appeared");
             assert_eq!(early_stop_line("link", &e), "ERROR: link stopped early: export s1 never appeared");
             let work = Path::new(r"C:\t\gate-runs\link-7");
-            assert_eq!(closing_line("link", false, false, work), "link: ok");
-            assert_eq!(closing_line("link", false, true, work), "link: skipped (a case could not run)");
-            assert_eq!(closing_line("link", true, true, work), r"link: failed (kept C:\t\gate-runs\link-7)");
+            assert_eq!(closing_line("link", None, false, false, work), "link: ok");
+            assert_eq!(closing_line("link", None, false, true, work), "link: skipped (a case could not run)");
+            assert_eq!(closing_line("link", None, true, true, work), r"link: failed (kept C:\t\gate-runs\link-7)");
+            let both = ["webview2".to_owned(), "cef".to_owned()];
+            assert_eq!(closing_line("asks", Some(&both), false, false, work), "asks on webview2 cef: ok");
+            assert_eq!(
+                closing_line("asks", Some(&both[1..]), true, false, work),
+                r"asks on cef: failed (kept C:\t\gate-runs\link-7)"
+            );
             let quoting = std::io::Error::other("host said FAIL: no PASS");
             assert_eq!(early_stop_line("x", &quoting), "ERROR: x stopped early: host said F-AIL: no P-ASS");
-            let skipped = closing_line("x", false, true, work);
+            let skipped = closing_line("x", None, false, true, work);
             for line in [
                 early_stop_line("x", &e),
                 early_stop_line("x", &quoting),
-                closing_line("x", true, false, work),
+                closing_line("x", None, true, false, work),
                 skipped,
             ] {
                 assert!(!line.contains("PASS") && !line.contains("FAIL"), "{line}");
