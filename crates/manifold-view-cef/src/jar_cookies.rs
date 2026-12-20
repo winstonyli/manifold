@@ -510,9 +510,10 @@ fn call_message(seq: u32, call: &ReadCall) -> (i32, String) {
 /// turn that reads it.
 pub type SharedBlocker = Rc<Cell<Blocker>>;
 
-// `StorageObserver`: a browser's DevTools observer. It applies the blocker's replies (ids in `BLOCK_IDS`) to the
-// shared blocker state, and hands every other method result to the browser's `StorageSlot`, which keeps only the
-// replies to its current pull's storage read (`pull_id`), and sends the read's next call from inside the reply.
+// `StorageObserver`: a browser's DevTools observer. It hands the media grant's override replies to `media_grant`,
+// applies the blocker's replies (ids in `BLOCK_IDS`) to the shared blocker state, and hands every other method result
+// to the browser's `StorageSlot`, which keeps only the replies to its current pull's storage read (`pull_id`), and
+// sends the read's next call from inside the reply.
 wrap_dev_tools_message_observer! {
     pub struct StorageObserver {
         storage: SharedStorage,
@@ -527,6 +528,9 @@ wrap_dev_tools_message_observer! {
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
         ) {
+            if crate::media_grant::replied(message_id, success != 0) {
+                return;
+            }
             if BLOCK_IDS.contains(&message_id) {
                 self.blocker.set(block_reply(self.blocker.get(), message_id, success != 0));
                 return;

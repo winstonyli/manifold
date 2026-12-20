@@ -81,7 +81,14 @@ fn file_dialog(
 
 /// Takes a media request. A screen share is cancelled and refused; a request naming neither camera nor microphone is
 /// cancelled unasked; any other is held with its mask, which a yes grants whole.
-fn media_request(asks: &Asks, origin: String, top: String, mask: u32, callback: MediaAccessCallback) {
+fn media_request(
+    asks: &Asks,
+    origin: String,
+    top: String,
+    host: Option<BrowserHost>,
+    mask: u32,
+    callback: MediaAccessCallback,
+) {
     let (kinds, screen) = media_kinds(mask);
     if screen {
         callback.cancel();
@@ -89,7 +96,7 @@ fn media_request(asks: &Asks, origin: String, top: String, mask: u32, callback: 
     } else if kinds.is_empty() {
         callback.cancel();
     } else {
-        asks.borrow_mut().ask(CefAsk::Media { callback, mask, top }, Ask::Permission { origin, kinds });
+        asks.borrow_mut().ask(CefAsk::Media { callback, mask, top, host }, Ask::Permission { origin, kinds });
     }
 }
 
@@ -177,10 +184,12 @@ wrap_permission_handler! {
                 let origin = text(requesting_origin);
                 // The tab's top page, whose origin keys the app's grant and the engine copy (`media_grant`).
                 let top = browser
+                    .as_ref()
                     .and_then(|b| b.main_frame())
                     .map(|f| CefString::from(&f.url()).to_string())
                     .unwrap_or_else(|| origin.clone());
-                media_request(&self.handler.asks, origin, top, requested_permissions, callback.clone());
+                let host = browser.and_then(|b| b.host());
+                media_request(&self.handler.asks, origin, top, host, requested_permissions, callback.clone());
             }
             1
         }

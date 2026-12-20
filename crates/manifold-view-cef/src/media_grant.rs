@@ -1,65 +1,154 @@
-//! The engine's copy of a camera or microphone grant (spec 2026-12-04 page asks, l1 "engine copy"). The app's grant
-//! reaches Chromium only through `MediaAccessCallback::cont`, which leaves Chromium's own permission model at ask.
-//! When a capture starts, Chromium subscribes it to the camera or microphone permission, and the first fill of the
-//! Windows system-permission cache, or any later change such as the Windows privacy switch, makes it re-read the
-//! page's status and cancel the capture unless it reads granted (`MSM::PermissionChangedCallback`; devlog
-//! "CEF's first getUserMedia cancel"). So an allowed request first writes allow for the tab's top origin, the key the
-//! app's grant uses and the one Chromium's permission delegation reads for a frame. The copy has no authority: CEF
-//! calls the host's handler for every request whatever the setting. It lasts while the process runs: a `Revoke`
-//! drops it (`forget`), and each process start clears every camera and microphone setting (`clear_all`), so one
-//! written before a crash or a quit never outlives the run.
-//!
-//! All three run on the browser process's UI thread, the host loop's.
+//! The engine's copy of an allowed camera or microphone, so Chromium does not cancel a starting capture whose
+//! permission it reads as ask (why: devlog "CEF's first getUserMedia cancel"; the design: spec 2026-12-04 page asks,
+//! l1 "Engine copy"). The copy is a DevTools permission override for the tab's top origin, set before the request is
+//! continued and set back to ask by a `Revoke`. It lives in the browser process's memory, so it ends with the host and
+//! nothing is written to the profile. It has no authority: CEF asks the host for every request whatever it says. All of
+//! it runs on the browser process's UI thread, the host loop's.
+
+use std::cell::{Cell, RefCell};
 
 use cef::*;
 use manifold_view_protocol::PermissionKind;
 
 use crate::ask_handlers::media_kinds;
 
-/// The content setting of a kind that has one: only the camera and the microphone are copied.
-fn setting_type(kind: PermissionKind) -> Option<ContentSettingTypes> {
+/// The first DevTools message id of an override, far above the passkey blocker's and the storage reads' ids
+/// (`jar_cookies::pull_id`), which would need 2^28 pulls to reach it.
+const ID_BASE: i32 = 1 << 30;
+
+/// A grant whose overrides are out: the request is continued when the reply to `last`, its final message, arrives.
+struct Waiting {
+    last: i32,
+    callback: MediaAccessCallback,
+    mask: u32,
+}
+
+thread_local! {
+    /// The next override id, unique across the process's DevTools sessions so one list serves every browser.
+    static NEXT: Cell<i32> = const { Cell::new(ID_BASE) };
+    static WAITING: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The Permissions API name of a kind that has an override: only the camera and the microphone are copied.
+fn permission_name(kind: PermissionKind) -> Option<&'static str> {
     match kind {
-        PermissionKind::Camera => Some(ContentSettingTypes::MEDIASTREAM_CAMERA),
-        PermissionKind::Microphone => Some(ContentSettingTypes::MEDIASTREAM_MIC),
+        PermissionKind::Camera => Some("camera"),
+        PermissionKind::Microphone => Some("microphone"),
         _ => None,
     }
 }
 
-/// The profile preference holding every site's exceptions for a content setting type (Chromium's
-/// `WebsiteSettingsInfo::pref_name`).
-const EXCEPTION_PREFS: [&str; 2] =
-    ["profile.content_settings.exceptions.media_stream_camera", "profile.content_settings.exceptions.media_stream_mic"];
+/// The `Browser.setPermission` message setting `name` to `setting` for `origin`, under id `id`.
+fn set_permission(id: i32, name: &str, setting: &str, origin: &str) -> String {
+    let origin = serde_json::Value::from(origin);
+    format!(
+        r#"{{"id":{id},"method":"Browser.setPermission","params":{{"permission":{{"name":"{name}"}},"setting":"{setting}","origin":{origin}}}}}"#
+    )
+}
 
-/// Writes allow for `top_url`'s origin for each kind media `mask` names, before the request is continued.
-pub fn allow(top_url: &str, mask: u32) {
-    let Some(context) = request_context_get_global_context() else { return };
-    let url: CefString = top_url.into();
-    for kind in media_kinds(mask).0 {
-        if let Some(t) = setting_type(kind) {
-            context.set_content_setting(Some(&url), Some(&url), t, ContentSettingValues::ALLOW);
-        }
+/// `url`'s origin as DevTools takes it (`http://127.0.0.1:8080`, no trailing slash); `None` for an opaque one.
+fn origin_of(url: &str) -> Option<String> {
+    let origin = url::Url::parse(url).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
+/// The messages setting `setting` for each of `kinds` on `url`'s origin, each with a fresh id; none for an opaque
+/// origin or no kind with an override.
+fn messages(url: &str, kinds: &[PermissionKind], setting: &str) -> Vec<(i32, String)> {
+    let Some(origin) = origin_of(url) else { return Vec::new() };
+    kinds
+        .iter()
+        .filter_map(|&k| permission_name(k))
+        .map(|name| {
+            let id = NEXT.with(|n| n.replace(n.get().wrapping_add(1).max(ID_BASE)));
+            (id, set_permission(id, name, setting, &origin))
+        })
+        .collect()
+}
+
+/// Grants media `mask` to a request of the tab whose top page is `top`: the overrides go out first and the request is
+/// continued at the reply to the last (`replied`). The wait is recorded before anything is sent, since CEF may answer
+/// inside `send_dev_tools_message` (it did for `Browser.setPermission`, run `2026-12-19-k1-override-probe`). With no
+/// message to send, or the last refused, the request is continued at once, at the risk of the abort the copy prevents.
+pub fn grant(host: Option<&BrowserHost>, top: &str, mask: u32, callback: MediaAccessCallback) {
+    let (Some(host), messages) = (host, messages(top, &media_kinds(mask).0, "granted")) else {
+        return callback.cont(mask);
+    };
+    let Some(&(last, _)) = messages.last() else { return callback.cont(mask) };
+    WAITING.with(|w| w.borrow_mut().push(Waiting { last, callback, mask }));
+    let mut sent = false;
+    for (_, message) in &messages {
+        sent = host.send_dev_tools_message(Some(message.as_bytes())) != 0;
+    }
+    if !sent {
+        finish(last);
     }
 }
 
-/// Drops the copy for `kinds` on `origin`. A setting that is not allow is left untouched, so a revoke of what was
-/// never copied raises no permission change.
-pub fn forget(origin: &str, kinds: &[PermissionKind]) {
-    let Some(context) = request_context_get_global_context() else { return };
-    let url: CefString = origin.into();
-    for t in kinds.iter().filter_map(|&k| setting_type(k)) {
-        if context.content_setting(Some(&url), Some(&url), t) == ContentSettingValues::ALLOW {
-            context.set_content_setting(Some(&url), Some(&url), t, ContentSettingValues::DEFAULT);
-        }
+/// Sets `kinds` on `origin` back to ask (a `Revoke`); its replies are not waited on.
+pub fn revoke(host: &BrowserHost, origin: &str, kinds: &[PermissionKind]) {
+    for (_, message) in messages(origin, kinds, "prompt") {
+        host.send_dev_tools_message(Some(message.as_bytes()));
     }
 }
 
-/// Restores every site's camera and microphone settings to the default, once the process's context exists.
-pub fn clear_all() {
-    let Some(context) = request_context_get_global_context() else { return };
-    for name in EXCEPTION_PREFS {
-        let mut error = CefString::default();
-        if context.set_preference(Some(&name.into()), None, Some(&mut error)) != 1 {
-            eprintln!("media grant: could not clear {name}: {error}");
-        }
+/// The DevTools reply to message `id`; `true` when it is an override's (`ID_BASE` and up), so the caller passes it to
+/// nothing else. A grant waiting on it is continued whether the call succeeded or not: the user said yes.
+pub fn replied(id: i32, success: bool) -> bool {
+    if id < ID_BASE {
+        return false;
+    }
+    if !success {
+        eprintln!("media grant: DevTools override {id} failed");
+    }
+    finish(id);
+    true
+}
+
+/// Continues the grant waiting on message `id`, if one is.
+fn finish(id: i32) {
+    let done = WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        w.iter().position(|g| g.last == id).map(|i| w.swap_remove(i))
+    });
+    if let Some(Waiting { callback, mask, .. }) = done {
+        callback.cont(mask);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_message_names_the_permission_and_quotes_the_origin() {
+        let m: serde_json::Value = serde_json::from_str(&set_permission(7, "camera", "granted", "https://a.test"))
+            .expect("the message is JSON");
+        assert_eq!(m["id"], 7);
+        assert_eq!(m["method"], "Browser.setPermission");
+        assert_eq!(m["params"]["permission"]["name"], "camera");
+        assert_eq!(m["params"]["setting"], "granted");
+        assert_eq!(m["params"]["origin"], "https://a.test");
+    }
+
+    #[test]
+    fn an_origin_keeps_ip_hosts_and_ports_and_drops_the_path() {
+        assert_eq!(origin_of("http://127.0.0.1:8080/capture?x").as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(origin_of("https://[::1]/").as_deref(), Some("https://[::1]"));
+        assert_eq!(origin_of("https://a.test:443/x").as_deref(), Some("https://a.test"));
+        assert_eq!(origin_of("data:text/html,x"), None);
+    }
+
+    #[test]
+    fn only_capture_kinds_have_an_override() {
+        assert_eq!(permission_name(PermissionKind::Camera), Some("camera"));
+        assert_eq!(permission_name(PermissionKind::Microphone), Some("microphone"));
+        assert_eq!(permission_name(PermissionKind::Geolocation), None);
+    }
+
+    #[test]
+    fn only_ids_from_the_base_are_overrides() {
+        assert!(!replied(ID_BASE - 1, true));
+        assert!(replied(ID_BASE, true));
     }
 }

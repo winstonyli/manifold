@@ -4567,6 +4567,7 @@ dependencies = [
  "manifold-pages",
  "manifold-view-protocol",
  "serde_json",
+ "url",
 ]
 
 [[package]]

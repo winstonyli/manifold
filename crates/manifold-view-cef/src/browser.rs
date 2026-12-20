@@ -685,7 +685,11 @@ impl Browser {
                 }
             }
             HostToView::Answer { id, answer } => ask::answer(&self.h.asks, id, answer),
-            HostToView::Revoke { origin, kinds } => crate::media_grant::forget(&origin, &kinds),
+            HostToView::Revoke { origin, kinds } => {
+                if let Some(host) = browser.host() {
+                    crate::media_grant::revoke(&host, &origin, &kinds);
+                }
+            }
             HostToView::ForegroundToApp => {}
             HostToView::RestoreScroll { x, y } => {
                 if let Some(frame) = browser.main_frame() {

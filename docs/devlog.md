@@ -288,6 +288,25 @@ The Settings popup's Sessions section also has "Export..."/"Import..." for a por
 
 Each engine-host writes its own log to `%TEMP%\manifold-<tab_id>.log`. `MANIFOLD_CEF_VERBOSE=1` turns Chromium's verbose log back on for the CEF host.
 
+**CEF's first getUserMedia cancel** (2026-12-19, fixed by `manifold-view-cef/src/media_grant.rs`). The call that raised a camera ask rejected with `AbortError: Failed due to shutdown` right after the app's Allow, about once per host process; the page's retry got a stream. The stack under cdb (run `2026-12-19-cef-gum-stack2`, named frames in its raw folder's `cdb\stacks-named.txt`; Chromium 152.0.7977.83 source): a starting capture's `MSM::SubscribeToPermissionControllerOnUIThread` subscribes to the camera permission; `PermissionManager::OnPermissionStatusChangeSubscriptionAdded` reads the status, and `PermissionContextBase::MaybeUpdateCachedHasDevicePermission` finds the Windows system permission changed from its last read (`SystemMediaPermissionCache` reports `kNotDetermined` until its first fill), so it notifies every observer; `MSM::PermissionChangedCallback` re-reads the page's status, gets ask (the app's grant enters Chromium only through `MediaAccessCallback::cont`) and cancels anything but granted. Warming the permission from the page did not help (run `2026-12-19-cef-gum-warm`); writing allow for the origin before `cont` did (run `2026-12-19-cef-gum-allow-setting`). The fix sets that allow as a DevTools override, `Browser.setPermission` granted for the top origin, and continues the request at its reply; a `Revoke` sets it back to ask, which also ends a live capture (`gate asks` `capture`, `revoke-ends-capture`). The override lives in the browser process's memory, so it ends with the host. A first fix wrote a content setting into the profile instead, but clearing it at start failed: `set_preference` on `profile.content_settings.exceptions.media_stream_camera` returns 0 with an empty error, on the global and the browser's context alike, though `can_set_preference` says 1 (2026-12-19, cause unknown). The override needs no clear (spec l1, "Engine copy").
+
+**Getting a Chromium stack from the CEF host** (the recipe behind the entry above). Symbols: `cef_binary_<version>_windows64_release_symbols.tar.bz2` from cef-builds.spotifycdn.com (152.0.6: 892 MB, 5.5 GB unpacked, kept at `%LOCALAPPDATA%\cef-symbols\<version>` while needed); cdb comes with WinDbg (`winget install Microsoft.WinDbg`, `cdbX64.exe`). Loading libcef's symbols live takes 76-85 s, longer than the app's 10 s host connect (`LOCAL_CONNECT_TIMEOUT`), so the first attempt (run `2026-12-19-cef-gum-stack`) got no stacks. Instead:
+1. Find each function's offset (RVA) offline: `cdbX64 -z <absolute path to target\debug\cef-runtime\libcef.dll> -y <symdir> -c "!sym quiet; .reload /f libcef.dll; x libcef!content::MediaStreamManager::*Permission*; q"`; subtract libcef's image base, `0x180000000`.
+2. Throwaway edits: raise `LOCAL_CONNECT_TIMEOUT` to 60 s, and make the browser process wait for a debugger before any CEF call, right after `is_browser_process` in `crates/manifold-view-cef/src/main.rs`:
+   ```rust
+   if is_browser_process && std::env::var_os("PROBE_CEF_DBG").is_some() {
+       #[link(name = "kernel32")]
+       unsafe extern "system" { fn IsDebuggerPresent() -> i32; }
+       std::fs::write(std::env::temp_dir().join(format!("cefdbg-{}.wait", std::process::id())), b"").ok();
+       let t = std::time::Instant::now();
+       while unsafe { IsDebuggerPresent() } == 0 && t.elapsed().as_secs() < 120 {
+           std::thread::sleep(std::time::Duration::from_millis(50));
+       }
+   }
+   ```
+3. A watcher loop (git bash, exits at a deadline) takes each `%TEMP%\cefdbg-<pid>.wait`, deletes it and runs `cdbX64 -p <pid> -pd -y <symdir> -logo <log> -cf <cmds>`, with breakpoints by offset in `<cmds>`, so no symbols load in the live process: `bu libcef+0x707ea70 ".echotime; .echo HIT PermissionChangedCallback; kn 30; g"` (the run's `cdb\cefdbg.cmds` has the set used, for 152.0.6).
+4. Run the gate stage with `PROBE_CEF_DBG=1`; afterwards name the logged return addresses offline with `ln libcef+0x<offset>` lines in a `-z` session like step 1.
+
 **Image view**: clicking an image card maximizes it into Item view (the same animated expand/shrink a tab card uses; Escape or the "Graph" button returns). The toolbar is the shared Item toolbar frame -- "Graph" at the left, the Help/Settings chip at the right -- with the image's own content between: its filename and pixel size, a zoom chip (−, percentage, +, Fit; the same chip the Graph toolbar uses), and Open Containing Folder / Copy Path. The image opens at Fit (contained, never above 100%); the mouse wheel zooms about the cursor (10%–1600%), dragging pans (never past the image's edges), and `Ctrl+=`/`Ctrl+-`/`Ctrl+0` zoom it. A maximized image is restored on relaunch (at Fit). Tab-only shortcuts (Ctrl+W, F5, …) keep acting on the last focused tab, as they do from Graph view.
 
 
