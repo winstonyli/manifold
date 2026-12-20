@@ -481,9 +481,19 @@ impl Run<'_> {
     }
 }
 
+/// An error naming the first of `views` with no `EXPECT` column, so the stage stops before any instance runs.
+fn known_views(views: &[String]) -> io::Result<()> {
+    match views.iter().find(|v| !ENGINES.contains(&v.as_str())) {
+        Some(v) => Err(io::Error::other(format!("VIEWS has {v}, which has no EXPECT column ({})", ENGINES.join(" ")))),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
     let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
-    for view in views() {
+    let views = views();
+    known_views(&views)?;
+    for view in views {
         let _t = Section::start(&format!("asks-{view}"));
         let run = Run { exe, work, view: &view };
         guarded(&format!("{view} asks dialogs"), || run.dialogs());
@@ -534,5 +544,12 @@ mod tests {
                     && (CHROME_HEIGHT + f64::from(top)..CHROME_HEIGHT + f64::from(top) + 30.0).contains(&y)
             );
         }
+    }
+
+    #[test]
+    fn an_engine_without_a_column_is_named_before_anything_runs() {
+        assert!(known_views(&["webview2".to_owned(), "cef".to_owned()]).is_ok());
+        let e = known_views(&["cef".to_owned(), "bogus".to_owned()]).expect_err("bogus has no column");
+        assert_eq!(e.to_string(), "VIEWS has bogus, which has no EXPECT column (webview2 cef servo webkit)");
     }
 }
