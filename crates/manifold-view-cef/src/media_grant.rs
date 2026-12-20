@@ -6,6 +6,7 @@
 //! it runs on the browser process's UI thread, the host loop's.
 
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use cef::*;
 use manifold_view_protocol::PermissionKind;
@@ -16,10 +17,16 @@ use crate::ask_handlers::media_kinds;
 /// (`jar_cookies::pull_id`), which would need 2^28 pulls to reach it.
 const ID_BASE: i32 = 1 << 30;
 
-/// A grant whose overrides are out: the request is continued when the reply to `last`, its final message, arrives.
-struct Waiting {
+/// How long a grant waits for its overrides' reply before the request is continued without it. CEF has answered inside
+/// the send so far; this only keeps a dropped reply from leaving the page's request pending for good.
+const REPLY_DEADLINE: Duration = Duration::from_secs(2);
+
+/// A grant whose overrides are out: the request is continued when the reply to `last`, its final message, arrives, or
+/// at `due`. Generic over the callback only so the tests can hold one.
+struct Waiting<C = MediaAccessCallback> {
     last: i32,
-    callback: MediaAccessCallback,
+    due: Instant,
+    callback: C,
     mask: u32,
 }
 
@@ -67,15 +74,17 @@ fn messages(url: &str, kinds: &[PermissionKind], setting: &str) -> Vec<(i32, Str
 }
 
 /// Grants media `mask` to a request of the tab whose top page is `top`: the overrides go out first and the request is
-/// continued at the reply to the last (`replied`). The wait is recorded before anything is sent, since CEF may answer
-/// inside `send_dev_tools_message` (it did for `Browser.setPermission`, run `2026-12-19-k1-override-probe`). With no
-/// message to send, or the last refused, the request is continued at once, at the risk of the abort the copy prevents.
+/// continued at the reply to the last (`replied`), or without it after `REPLY_DEADLINE` (`expire`). The wait is
+/// recorded before anything is sent, since CEF may answer inside `send_dev_tools_message` (it did for
+/// `Browser.setPermission`, run `2026-12-19-k1-override-probe`). With no message to send, or the last refused, the
+/// request is continued at once, at the risk of the abort the copy prevents.
 pub fn grant(host: Option<&BrowserHost>, top: &str, mask: u32, callback: MediaAccessCallback) {
     let (Some(host), messages) = (host, messages(top, &media_kinds(mask).0, "granted")) else {
         return callback.cont(mask);
     };
     let Some(&(last, _)) = messages.last() else { return callback.cont(mask) };
-    WAITING.with(|w| w.borrow_mut().push(Waiting { last, callback, mask }));
+    let due = Instant::now() + REPLY_DEADLINE;
+    WAITING.with(|w| w.borrow_mut().push(Waiting { last, due, callback, mask }));
     let mut sent = false;
     for (_, message) in &messages {
         sent = host.send_dev_tools_message(Some(message.as_bytes())) != 0;
@@ -116,6 +125,24 @@ fn finish(id: i32) {
     }
 }
 
+/// Continues every grant whose reply is past `REPLY_DEADLINE` at `now`, and returns when the next one falls due, for
+/// the host loop's wait. A reply arriving later finds nothing to continue.
+pub fn expire(now: Instant) -> Option<Instant> {
+    let due = WAITING.with(|w| take_due(&mut w.borrow_mut(), now));
+    for Waiting { last, callback, mask, .. } in due {
+        eprintln!("media grant: no reply to DevTools override {last} within {REPLY_DEADLINE:?}; continuing");
+        callback.cont(mask);
+    }
+    WAITING.with(|w| w.borrow().iter().map(|g| g.due).min())
+}
+
+/// Removes and returns the grants due by `now`.
+fn take_due<C>(waiting: &mut Vec<Waiting<C>>, now: Instant) -> Vec<Waiting<C>> {
+    let (due, kept) = std::mem::take(waiting).into_iter().partition(|g| g.due <= now);
+    *waiting = kept;
+    due
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +171,17 @@ mod tests {
         assert_eq!(permission_name(PermissionKind::Camera), Some("camera"));
         assert_eq!(permission_name(PermissionKind::Microphone), Some("microphone"));
         assert_eq!(permission_name(PermissionKind::Geolocation), None);
+    }
+
+    #[test]
+    fn a_grant_past_its_deadline_is_taken_and_one_before_it_stays() {
+        let t0 = Instant::now();
+        let at = |last, due| Waiting { last, due, callback: (), mask: 0 };
+        let mut waiting = vec![at(1, t0), at(2, t0 + REPLY_DEADLINE)];
+        let due: Vec<i32> = take_due(&mut waiting, t0).iter().map(|g| g.last).collect();
+        assert_eq!(due, [1]);
+        assert_eq!(waiting.iter().map(|g| g.last).collect::<Vec<_>>(), [2]);
+        assert!(take_due(&mut waiting, t0 + REPLY_DEADLINE - Duration::from_millis(1)).is_empty());
     }
 
     #[test]

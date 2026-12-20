@@ -199,6 +199,9 @@ fn main() {
         if jar_cookies::has_pending() {
             next = next.min(now + SEED_POLL_INTERVAL);
         }
+        if let Some(due) = media_grant::expire(now) {
+            next = next.min(due);
+        }
         for browser in &mut browsers {
             browser.drain();
             next = next.min(browser.tick(now, &control_seed).next);
