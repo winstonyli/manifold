@@ -95,15 +95,6 @@ fn a_swap_carries_local_and_session_under_replace() {
 }
 
 #[test]
-fn a_joiner_or_merge_gets_session_only() {
-    let key = ProfileKey { jar: node(9), gen: 0 };
-    let carry = || Some(StorageCarry { key, body: body("v1") });
-    let seeded = seed_storage(carry(), key, false).expect("session still rides");
-    assert!(seeded.local.is_none() && seeded.indexed.is_none() && seeded.session == body("v1").session);
-    assert!(seed_storage(carry(), key, true) == Some(body("v1")));
-}
-
-#[test]
 fn a_sleep_carries_session_only() {
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
@@ -126,22 +117,22 @@ fn a_different_jar_or_generation_drops_the_carry() {
     let other = add_jar(&mut app, "Work");
     let before = key_of(&app, jar);
     let carry = || Some(StorageCarry { key: before, body: body("v1") });
-    assert!(seed_storage(carry(), before, true).is_some(), "the same key carries");
+    assert!(seed_storage(carry(), before).is_some(), "the same key carries");
     // A jar switch and Switch Jar Now both land the tab on another jar.
-    assert!(seed_storage(carry(), key_of(&app, other), true).is_none(), "jar switch");
+    assert!(seed_storage(carry(), key_of(&app, other)).is_none(), "jar switch");
     app.clear_site_data(jar);
     let cleared = key_of(&app, jar);
-    assert!(seed_storage(carry(), cleared, true).is_none(), "Clear Site Data");
+    assert!(seed_storage(carry(), cleared).is_none(), "Clear Site Data");
     app.set_jar_ephemeral(jar, true);
     let ephemeral = key_of(&app, jar);
     assert!(
         ephemeral != cleared
-            && seed_storage(Some(StorageCarry { key: cleared, body: body("v1") }), ephemeral, true).is_none(),
+            && seed_storage(Some(StorageCarry { key: cleared, body: body("v1") }), ephemeral).is_none(),
         "turned ephemeral"
     );
     let old = ProfileKey { jar, gen: ephemeral.gen - 1 };
     assert!(
-        seed_storage(Some(StorageCarry { key: old, body: body("v1") }), ephemeral, true).is_none(),
+        seed_storage(Some(StorageCarry { key: old, body: body("v1") }), ephemeral).is_none(),
         "an older generation's reply"
     );
 }
@@ -448,11 +439,13 @@ fn a_crash_after_the_swap_reply_still_hands_the_stash_on() {
     assert_eq!(offline_toasts(&app), [want]);
 }
 
-/// A landing that joins a folder another host already runs on keeps the folder's own IndexedDB, so the toast names
-/// every carried database.
+/// A landing that joins a folder another host already runs on still writes the whole carry: it was read from the engine
+/// the user just left, so it is newer than the folder's copy (q2: a signed-in Discord, its token in `local`, swapped
+/// CEF -> WebView2 beside other WebView2 tabs used to land signed out). Only the databases the carry left behind are
+/// named.
 #[test]
-fn a_joining_landing_names_every_database() {
-    use crate::process_manager::site_data::{Claim, SiteData};
+fn a_joining_landing_writes_the_whole_carry() {
+    use crate::process_manager::site_data::{Claim, Seed, SiteData};
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
     let _peer = live_on(&mut app, jar);
@@ -462,10 +455,16 @@ fn a_joining_landing_names_every_database() {
     let site = SiteData::for_test(crate::store::testutil::temp_dir("join-landing"));
     let Claim::Seat(_first) = site.claim(ViewKind::Cef, key, false) else { panic!("a first seat") };
     let Claim::Seat(joiner) = site.claim(ViewKind::Cef, key, false) else { panic!("a joiner seat") };
-    let (mut tab, _host) = crate::process_manager::ViewTab::fake(spawn.kind);
+    assert_eq!(joiner.lease.seed, Seed::Join);
+    let (mut tab, mut host) = crate::process_manager::ViewTab::fake(spawn.kind);
     tab.lease = Some(joiner.lease);
     app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Ok(tab), jar: key });
-    let want = body("v1").left_toast(view_label(ViewKind::Webview2), false).expect("databases stayed");
-    assert!(want.ends_with(": d, big"), "{want}");
+    let seeded = host.sent().into_iter().find_map(|m| match m {
+        HostToView::Seed(json) => serde_json::from_str::<SeedBody<serde_json::Value>>(&json).ok()?.storage,
+        _ => None,
+    });
+    assert!(seeded == Some(body("v1")), "local and indexed land with session");
+    let want = body("v1").left_toast(view_label(ViewKind::Webview2), true).expect("one database stayed");
+    assert!(want.ends_with(": big"), "{want}");
     assert_eq!(offline_toasts(&app), [want]);
 }

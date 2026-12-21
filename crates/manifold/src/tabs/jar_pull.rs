@@ -70,18 +70,12 @@ pub(crate) fn stash(
 }
 
 /// The storage a landing host on `landing` is seeded with: the carry's, only if it came from a host of the same jar and
-/// generation (a jar switch, Switch Jar Now, Clear Site Data and turning a jar ephemeral all change the key), with
-/// `local` and `indexed` only under `replace` (a folder that may hold newer data keeps its own).
-pub(crate) fn seed_storage(
-    carry: Option<StorageCarry>,
-    landing: crate::jar::ProfileKey,
-    replace: bool,
-) -> Option<StorageBody> {
-    let mut body = carry.filter(|carry| carry.key == landing)?.body;
-    if !replace {
-        body.drop_kept();
-    }
-    Some(body)
+/// generation (a jar switch, Switch Jar Now, Clear Site Data and turning a jar ephemeral all change the key). Whatever
+/// the folder's seed, it lands whole: a swap's carry was read from the engine the user just left, so it is newer than
+/// the landing folder's copy even when other tabs share that folder (q2: a Discord sign-in was lost to a shared
+/// WebView2 folder), and a sleep's carry holds no `local` or `indexed` (`stash`).
+pub(crate) fn seed_storage(carry: Option<StorageCarry>, landing: crate::jar::ProfileKey) -> Option<StorageBody> {
+    carry.filter(|carry| carry.key == landing).map(|carry| carry.body)
 }
 
 /// The longest a jar a pull changed waits for its pull round to end before it is saved anyway (`flush_dirty_jars`).
@@ -335,7 +329,7 @@ impl App {
     /// Its baseline is what it was sent, so a cookie the folder lacks is no delete in the first pull.
     ///
     /// A swap from engine `from` names the databases that stayed there (`StorageBody::left_toast`): every carried one
-    /// when this landing does not write them (a shared folder, an engine without jars). A carry for another jar or
+    /// when this landing does not write them (an engine without jars). A carry for another jar or
     /// generation names none: its data was not meant for this one.
     pub(crate) fn seed_landed_host(
         &mut self,
@@ -351,14 +345,14 @@ impl App {
         let seed = tab.lease.as_ref().map_or(Seed::Replace, |lease| lease.seed);
         let replace = seed == Seed::Replace;
         let own = storage.as_ref().filter(|carry| key == Some(carry.key));
-        let written = replace && tab.kind.has(crate::caps::Tag::Jars);
+        let written = tab.kind.has(crate::caps::Tag::Jars);
         if let Some(toast) = from.zip(own).and_then(|(from, carry)| carry.body.left_toast(view_label(from), written)) {
             self.queue_toast(toast);
         }
         let jar = key.and_then(|key| self.cookies.jars.get(&key.jar)).map_or(&[][..], |jar| jar.cookies.as_slice());
         let cookies = if seed != Seed::Join || matches!(purpose, SpawnPurpose::Respawn) { jar } else { &[] };
         let seeded = if tab.kind.has(crate::caps::Tag::Jars) {
-            let storage = key.and_then(|key| seed_storage(storage, key, replace));
+            let storage = key.and_then(|key| seed_storage(storage, key));
             eprintln!(
                 "jar: seed {seed:?} cookies={} storage={}",
                 cookies.len(),
