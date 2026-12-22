@@ -140,14 +140,25 @@ fn toast_names(names: &[String]) -> String {
     }
 }
 
-/// The line a host logs for each `Pulled` it sends, the same for every engine: the cookie count, the storage's size
-/// and origin (`StorageBody::sized`), and how long the pull took. Never a value.
-pub fn pull_log_line(cookies: usize, storage: Option<(&str, usize)>, took: std::time::Duration) -> String {
+/// What a pull's log line says of a pull that asked for no storage read.
+pub const NO_READ: &str = "no read was asked";
+
+/// The line a host logs for each `Pulled` it sends: the cookie count, and `gave_up` when that count is the
+/// empty-store answer of a cookie read that never called back (CEF's `EMPTY_PULL_TIMEOUT`); the storage's size and
+/// origin (`StorageBody::sized`), or why there is none (`StorageRead::why_empty`, `NO_READ`); and how long the pull
+/// took. Never a value.
+pub fn pull_log_line(
+    cookies: usize,
+    gave_up: bool,
+    storage: Result<(&str, usize), &str>,
+    took: std::time::Duration,
+) -> String {
+    let given_up = if gave_up { " (no cookie callback came; an empty store)" } else { "" };
     let storage = match storage {
-        Some((origin, bytes)) => format!("storage {bytes} bytes from {origin}"),
-        None => "no storage".to_owned(),
+        Ok((origin, bytes)) => format!("storage {bytes} bytes from {origin}"),
+        Err(why) => format!("no storage ({why})"),
     };
-    format!("jar: reported {cookies} cookies, {storage}, pull took {took:?}")
+    format!("jar: reported {cookies} cookies{given_up}, {storage}, pull took {took:?}")
 }
 
 /// The page-side read: one function expression, spliced as `(<js>)()` into a `Runtime.evaluate`.
@@ -261,6 +272,17 @@ impl StorageRead {
     /// Every step answered, or one failed.
     pub fn finished(&self) -> bool {
         self.finished
+    }
+
+    /// Why the read has no body yet, for the pull's log line: the call it still waits on, or that it ended without
+    /// one. A read whose answer went out on time has a body, so this names a wait that ran out or a read that failed.
+    pub fn why_empty(&self) -> String {
+        if self.finished {
+            return "it ended without a body: a failed call, or a page with no storage origin".to_owned();
+        }
+        let call =
+            ["frame tree", "isolated world", "storage evaluate", "IndexedDB evaluate"][usize::from(self.step.min(3))];
+        format!("no reply to its {call} call in time")
     }
 
     /// The web storage (and, for a deep read, the IndexedDB or an `unread` dump), once the evaluate's reply parsed;

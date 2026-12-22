@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use cef::*;
 use manifold_view_protocol::host_env::EMPTY_PULL_TIMEOUT;
 use manifold_view_protocol::{
-    block_reply, Blocker, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, BLOCKER, BLOCK_IDS, PULL_ID_BASE,
+    block_reply, Blocker, PulledBody, ReadCall, SeedBody, StorageBody, StorageRead, BLOCKER, BLOCK_IDS, NO_READ,
+    PULL_ID_BASE,
 };
 use serde_json::{json, Value};
 
@@ -424,13 +425,15 @@ pub struct Answered {
     pub cookies: usize,
     /// The storage's origin and payload size (`StorageBody::sized`), `None` when the answer carries no storage.
     pub storage: Option<(String, usize)>,
+    /// The empty-store answer of a cookie read that never called back (`no_callback_answer`), which the log names.
+    pub gave_up: bool,
 }
 
 /// The answer for `cookies`, with the top frame's `storage` when the read made it in time.
 fn answered(cookies: Vec<Value>, storage: Option<StorageBody>) -> Answered {
     let (n, sized) = (cookies.len(), storage.as_ref().map(|s| (s.origin.clone(), s.payload_bytes())));
     let json = serde_json::to_string(&PulledBody { cookies, storage }).unwrap_or_default();
-    Answered { json, cookies: n, storage: sized }
+    Answered { json, cookies: n, storage: sized, gave_up: false }
 }
 
 /// Where a `Pull` stands (`JarPull::poll`).
@@ -488,6 +491,15 @@ impl StorageSlot {
     /// Whether pull `seq`'s read is over: every step answered, or one failed.
     fn finished_for(&self, seq: u32) -> bool {
         self.want == Some(seq) && self.read.as_ref().is_some_and(StorageRead::finished)
+    }
+
+    /// Why pull `seq`'s read has no body (`StorageRead::why_empty`), or that a later pull's read replaced it.
+    fn why_empty_for(&self, seq: u32) -> String {
+        match &self.read {
+            Some(read) if self.want == Some(seq) => read.why_empty(),
+            Some(_) => "a later pull's read replaced it".to_owned(),
+            None => NO_READ.to_owned(),
+        }
     }
 
     /// Pull `seq`'s storage, as far as it has arrived (`StorageRead::body`).
@@ -610,6 +622,14 @@ impl JarPull {
         slot.borrow().body_for(*seq)
     }
 
+    /// Why this pull's answer has no storage, for its log line (`pull_log_line`).
+    pub fn why_no_storage(&self) -> String {
+        match &self.storage {
+            Some((slot, seq)) => slot.borrow().why_empty_for(*seq),
+            None => NO_READ.to_owned(),
+        }
+    }
+
     /// Whether a storage read was asked for and its reply for this pull is not in.
     fn storage_outstanding(&self) -> bool {
         self.storage.as_ref().is_some_and(|(slot, seq)| !slot.borrow().finished_for(*seq))
@@ -659,7 +679,7 @@ fn given_up(failed: bool, seen_any: bool, elapsed: Duration) -> bool {
 fn no_callback_answer(given_up: bool, may_hold_cookies: bool, storage: Option<StorageBody>) -> PullState {
     match (given_up, may_hold_cookies) {
         (false, _) => PullState::Pending,
-        (true, false) => PullState::Answer(answered(Vec::new(), storage)),
+        (true, false) => PullState::Answer(Answered { gave_up: true, ..answered(Vec::new(), storage) }),
         (true, true) => PullState::Silent,
     }
 }

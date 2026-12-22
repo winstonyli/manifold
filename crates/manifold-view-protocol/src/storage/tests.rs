@@ -162,13 +162,29 @@ fn a_pull_log_line_names_the_storage_origin_and_size_but_no_value() {
         session: StorageArea::of(&[]),
         indexed: None,
     };
-    let line = pull_log_line(3, Some(storage.sized()), std::time::Duration::from_millis(42));
+    let line = pull_log_line(3, false, Ok(storage.sized()), std::time::Duration::from_millis(42));
     assert_eq!(line, "jar: reported 3 cookies, storage 32 bytes from https://a.test, pull took 42ms");
     assert!(!line.contains("secret"));
     assert_eq!(
-        pull_log_line(0, None, std::time::Duration::from_millis(5)),
-        "jar: reported 0 cookies, no storage, pull took 5ms"
+        pull_log_line(0, true, Err(NO_READ), std::time::Duration::from_secs(2)),
+        "jar: reported 0 cookies (no cookie callback came; an empty store), no storage (no read was asked), pull took 2s"
     );
+}
+
+/// x1: a pull without storage says why, so a read that ran out of time reads apart from one that found nothing.
+#[test]
+fn a_read_without_a_body_says_where_it_stopped() {
+    let (mut read, _) = StorageRead::start(false);
+    assert_eq!(read.why_empty(), "no reply to its frame tree call in time");
+    read.offer(Some(FRAME));
+    read.offer(Some(WORLD));
+    assert_eq!(read.why_empty(), "no reply to its storage evaluate call in time");
+    read.offer(Some(r#"{"result":{"type":"object","value":null}}"#));
+    assert!(read.finished());
+    assert_eq!(read.why_empty(), "it ended without a body: a failed call, or a page with no storage origin");
+    let (mut failed, _) = StorageRead::start(true);
+    failed.offer(None);
+    assert_eq!(failed.why_empty(), "it ended without a body: a failed call, or a page with no storage origin");
 }
 
 const FRAME: &str = r#"{"frameTree":{"frame":{"id":"F1"}}}"#;

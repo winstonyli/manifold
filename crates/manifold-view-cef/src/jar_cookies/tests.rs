@@ -98,8 +98,8 @@ fn a_pull_without_a_complete_read_answers_empty_only_for_a_host_that_never_had_c
     assert_eq!(no_callback_answer(false, true, None), PullState::Pending);
     assert_eq!(
         no_callback_answer(true, false, None),
-        PullState::Answer(answered(Vec::new(), None)),
-        "a genuinely empty store"
+        PullState::Answer(Answered { gave_up: true, ..answered(Vec::new(), None) }),
+        "a genuinely empty store, logged as the give-up it is"
     );
     assert_eq!(no_callback_answer(true, true, None), PullState::Silent, "seeded: slow or failed, never empty");
 }
@@ -320,6 +320,7 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     assert_eq!(pull.wake(before), Some(t0 + STORAGE_READ_WAIT), "the loop wakes for the deadline");
     let (body, a) = answer_of(pull.poll(false, t0 + STORAGE_READ_WAIT));
     assert_eq!((body.cookies.len(), body.storage.is_none(), a.storage), (2, true, None));
+    assert_eq!(pull.why_no_storage(), "no reply to its frame tree call in time", "x1: the log says the read ran out");
     // The same pull with its storage in before the deadline answers at once, with it.
     let pull = pull_at(t0, true, 2, &slot, Some(2));
     site_answers(&slot, 2);
@@ -330,6 +331,11 @@ fn a_pull_answers_without_storage_after_the_deadline() {
     let pull = pull_at(t0, true, 0, &slot, Some(3));
     slot.borrow_mut().offer(pull_id(3, 0), None);
     assert!(answer_of(pull.poll(true, t0)).0.storage.is_none());
+    assert!(pull.why_no_storage().starts_with("it ended without a body"), "x1: the log says the read failed");
+    // A pull that asked for no read says so, and one whose read a later pull replaced says that.
+    assert_eq!(pull_at(t0, true, 0, &slot, None).why_no_storage(), NO_READ);
+    let _later = pull_at(t0, true, 0, &slot, Some(4));
+    assert_eq!(pull.why_no_storage(), "a later pull's read replaced it");
 }
 
 #[test]

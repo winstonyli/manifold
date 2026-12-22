@@ -851,19 +851,21 @@ impl Browser {
 
     /// Starts nothing: answers the running pull once it has an answer.
     fn send_pull(&mut self, may_hold_cookies: bool, now: Instant) {
-        match self.pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies, now), p.took(now))) {
-            Some((last, jar_cookies::PullState::Answer(answer), took)) => {
-                let storage = answer.storage.as_ref().map(|(origin, bytes)| (origin.as_str(), *bytes));
-                eprintln!("{}", manifold_view_protocol::pull_log_line(answer.cookies, storage, took));
+        let polled = self.pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies, now), p.took(now), p));
+        match polled.map(|(last, state, took, p)| (last, state, took, p.why_no_storage())) {
+            Some((last, jar_cookies::PullState::Answer(answer), took, why)) => {
+                let storage =
+                    answer.storage.as_ref().map(|(origin, bytes)| (origin.as_str(), *bytes)).ok_or(why.as_str());
+                eprintln!("{}", manifold_view_protocol::pull_log_line(answer.cookies, answer.gave_up, storage, took));
                 self.may_hold_cookies |= answer.cookies > 0;
                 let _ = self.control.send(&ViewToHost::Pulled { last, json: answer.json });
                 self.pull = None;
             }
-            Some((_, jar_cookies::PullState::Silent, _)) => {
+            Some((_, jar_cookies::PullState::Silent, ..)) => {
                 eprintln!("jar: no complete cookie read; not answering");
                 self.pull = None;
             }
-            Some((_, jar_cookies::PullState::Pending, _)) | None => {}
+            Some((_, jar_cookies::PullState::Pending, ..)) | None => {}
         }
     }
 

@@ -295,7 +295,9 @@ impl PullReplies {
             let PullEntry { last, started, cookies, read, .. } = entry;
             let (cookies, storage) = (cookies.unwrap_or_default(), read.body());
             let took = now.saturating_duration_since(started);
-            eprintln!("{}", pull_log_line(cookies.len(), storage.as_ref().map(StorageBody::sized), took));
+            let why = read.why_empty();
+            let logged = storage.as_ref().map(StorageBody::sized).ok_or(why.as_str());
+            eprintln!("{}", pull_log_line(cookies.len(), false, logged, took));
             if let Ok(json) = serde_json::to_string(&PulledBody { cookies, storage }) {
                 sent.push(ViewToHost::Pulled { last, json });
             }
