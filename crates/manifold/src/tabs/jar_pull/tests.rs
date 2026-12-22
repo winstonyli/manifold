@@ -468,3 +468,42 @@ fn a_joining_landing_writes_the_whole_carry() {
     assert!(want.ends_with(": big"), "{want}");
     assert_eq!(offline_toasts(&app), [want]);
 }
+
+/// y1: a swap that starts behind a periodic (shallow) pull takes its reply, then asks again deep, so its carry has
+/// IndexedDB, and holds the old host for that answer: whether the shallow reply came before or after the snapshot,
+/// and whether its read ran out (no storage) or not.
+#[test]
+fn a_swap_behind_a_shallow_pull_asks_again_deep() {
+    for (snapshot_first, first) in [(false, Some(shallow("v1"))), (true, None)] {
+        let mut app = App::default();
+        let jar = default_jar_id(&mut app);
+        let mut peer = live_on(&mut app, jar);
+        app.pull_cookies(ID, false);
+        app.start_swap_to(ID, ViewKind::Cef);
+        assert_eq!(pulls_sent(&mut peer), [false], "the swap stacks no pull on the pending one");
+        if snapshot_first {
+            app.handle_view_message(ID, ViewToHost::StateSnapshot);
+        }
+        app.handle_view_message(ID, pulled(first));
+        assert_eq!(pulls_sent(&mut peer), [true], "its reply fell short: the swap asks deep");
+        if !snapshot_first {
+            app.handle_view_message(ID, ViewToHost::StateSnapshot);
+        }
+        assert!(app.test_spawns.is_empty(), "the old host waits for the deep answer");
+        app.handle_view_message(ID, pulled(Some(body("v2"))));
+        assert!(land(&mut app) == Some(body("v2")), "snapshot first {snapshot_first}");
+    }
+}
+
+/// y1: a swap whose own pull went out deep asks nothing more.
+#[test]
+fn a_swap_with_its_own_deep_pull_asks_once() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let mut peer = live_on(&mut app, jar);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, pulled(None));
+    app.handle_view_message(ID, ViewToHost::StateSnapshot);
+    assert_eq!(pulls_sent(&mut peer), [true], "one deep pull, not repeated when it found no storage");
+    assert!(land(&mut app).is_none());
+}

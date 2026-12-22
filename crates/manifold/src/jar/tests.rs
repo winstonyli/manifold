@@ -488,7 +488,7 @@ fn cookie_state_forget_drops_one_tabs_entries_and_returns_its_hold() {
     let mut state = CookieState::default();
     for (id, kind) in [(node(1), crate::ViewKind::Webview2), (node(2), crate::ViewKind::Cef)] {
         state.cookie_holds.insert(id, (now, crate::tabs::Held::Snapshot(kind)));
-        state.jar_pulls.insert(id, now);
+        state.jar_pulls.insert(id, crate::tabs::PullOut { at: now, deep: false });
         state.jar_silent.insert(id, 1);
     }
     state.jar_dirty.insert(d(), now);

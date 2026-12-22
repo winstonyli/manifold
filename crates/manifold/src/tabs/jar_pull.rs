@@ -55,8 +55,8 @@ impl std::fmt::Debug for StorageCarry {
 
 /// What a pull a swap or sleep waits on leaves to carry: its storage, without `local` and `indexed` for a sleep
 /// (`sleeping`: a sleep is pending and no swap is in flight). A reply with no storage leaves nothing. A periodic pull
-/// already pending when a swap starts is not stacked (`App::pull_cookies`), so its reply, taken at most
-/// `JAR_PULL_TIMEOUT` before the swap, supplies the carry.
+/// already pending when a swap starts is not stacked (`App::pull_cookies`); its reply is stashed, then the swap asks
+/// again deep and that reply replaces it (`App::on_pulled`, y1).
 pub(crate) fn stash(
     host_key: crate::jar::ProfileKey,
     body: Option<StorageBody>,
@@ -85,13 +85,22 @@ pub(crate) const JAR_FLUSH_AFTER: std::time::Duration = std::time::Duration::fro
 /// so it is no longer asked and nothing waits on it.
 const MAX_SILENT_PULLS: u8 = 3;
 
-/// Records a new `Pull` to `id` and returns whether to send it: not while one is pending, and not once the host
-/// has stayed silent `MAX_SILENT_PULLS` times in a row (`silent` counts the unanswered ones; a reply resets it).
+/// A `Pull` in flight: when it was sent, and whether it was `deep` (a swap's, which also reads IndexedDB).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PullOut {
+    pub at: std::time::Instant,
+    pub deep: bool,
+}
+
+/// Records a new `Pull` to `id` (`deep` or not) and returns whether to send it: not while one is pending, and not
+/// once the host has stayed silent `MAX_SILENT_PULLS` times in a row (`silent` counts the unanswered ones; a reply
+/// resets it).
 pub(crate) fn start_pull(
-    pulls: &mut HashMap<NodeId, std::time::Instant>,
+    pulls: &mut HashMap<NodeId, PullOut>,
     silent: &mut HashMap<NodeId, u8>,
     id: NodeId,
     now: std::time::Instant,
+    deep: bool,
 ) -> bool {
     if silent.get(&id).is_some_and(|n| *n >= MAX_SILENT_PULLS) || pull_pending(pulls, id, now) {
         return false;
@@ -105,13 +114,13 @@ pub(crate) fn start_pull(
             return false;
         }
     }
-    pulls.insert(id, now);
+    pulls.insert(id, PullOut { at: now, deep });
     true
 }
 
 /// Whether `id` has a `Pull` sent less than `JAR_PULL_TIMEOUT` ago and not yet answered.
-pub(crate) fn pull_pending(pulls: &HashMap<NodeId, std::time::Instant>, id: NodeId, now: std::time::Instant) -> bool {
-    pulls.get(&id).is_some_and(|sent| now.saturating_duration_since(*sent) < JAR_PULL_TIMEOUT)
+pub(crate) fn pull_pending(pulls: &HashMap<NodeId, PullOut>, id: NodeId, now: std::time::Instant) -> bool {
+    pulls.get(&id).is_some_and(|sent| now.saturating_duration_since(sent.at) < JAR_PULL_TIMEOUT)
 }
 
 /// A host's `Pulled` body, parsed once. `None` when it does not parse (logged against `who`, the tab or jar it came
@@ -207,7 +216,13 @@ impl App {
     pub(crate) fn pull_cookies(&mut self, id: NodeId, deep: bool) {
         let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if node.tab.kind.has(crate::caps::Tag::Jars)
-            && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
+            && start_pull(
+                &mut self.cookies.jar_pulls,
+                &mut self.cookies.jar_silent,
+                id,
+                std::time::Instant::now(),
+                deep,
+            )
         {
             node.tab.send(&HostToView::Pull { last: false, deep });
         }
@@ -239,13 +254,25 @@ impl App {
 
     /// A `Pulled` reply from tab `id`'s host: its cookies go to the jar, and its storage is stashed when a swap or
     /// sleep waits on it, before the hold is released (whose `finish_swap` or `finish_sleep` hands the stash on,
-    /// D4).
+    /// D4). A swap answered by a pull that was not deep (a periodic one already pending when it started, which
+    /// `pull_cookies` does not stack on) asks again deep and keeps holding the old host, so its carry has IndexedDB,
+    /// and storage too when that pull's read ran out (y1).
     pub(crate) fn on_pulled(&mut self, id: NodeId, json: &str) {
-        self.cookies.jar_pulls.remove(&id);
+        let answered = self.cookies.jar_pulls.remove(&id);
         self.cookies.jar_silent.remove(&id);
         if let Some(body) = parse_pulled(format_args!("tab {id}"), json) {
             self.stash_pulled(id, body.storage);
             self.apply_pulled_cookies(id, body.cookies);
+        }
+        if self.swap_in_flight(id).is_some() && answered.is_some_and(|pull| !pull.deep) {
+            self.pull_cookies(id, true);
+            let now = std::time::Instant::now();
+            if pull_pending(&self.cookies.jar_pulls, id, now) {
+                if let Some((until, _)) = self.cookies.cookie_holds.get_mut(&id) {
+                    *until = now + COOKIE_HOLD;
+                }
+                return;
+            }
         }
         self.release_cookie_hold(id);
     }
@@ -363,7 +390,13 @@ impl App {
                 serde_json::to_string(&body).unwrap_or_else(|_| r#"{"replace":false,"cookies":[]}"#.to_owned()),
             ));
             if !replace
-                && start_pull(&mut self.cookies.jar_pulls, &mut self.cookies.jar_silent, id, std::time::Instant::now())
+                && start_pull(
+                    &mut self.cookies.jar_pulls,
+                    &mut self.cookies.jar_silent,
+                    id,
+                    std::time::Instant::now(),
+                    false,
+                )
             {
                 tab.send(&HostToView::Pull { last: false, deep: false });
             }

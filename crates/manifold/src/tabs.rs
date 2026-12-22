@@ -15,7 +15,7 @@ mod spawn_result;
 mod visibility;
 #[cfg(test)]
 pub(crate) use jar_pull::{pull_pending, start_pull, JAR_FLUSH_AFTER, JAR_PULL_TIMEOUT};
-pub(crate) use jar_pull::{Held, StorageCarry};
+pub(crate) use jar_pull::{Held, PullOut, StorageCarry};
 pub(crate) use page_text::PageTextTracker;
 
 /// Tab spawn and respawn bookkeeping (`App::spawns`): spawns in flight and what waits on them, the per-tab state

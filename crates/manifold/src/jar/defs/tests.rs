@@ -543,7 +543,7 @@ fn a_pending_sleep_or_hold_blocks_switch_jar_now() {
     );
     assert!(app.host_change_pending(t));
     app.scoped.pending_sleeps.clear();
-    app.cookies.jar_pulls.insert(t, std::time::Instant::now());
+    app.cookies.jar_pulls.insert(t, crate::tabs::PullOut { at: std::time::Instant::now(), deep: false });
     let held = crate::tabs::Held::Snapshot(crate::process_manager::ViewKind::Cef);
     assert!(app.hold_for_cookies(t, held).is_none());
     assert!(app.host_change_pending(t), "a swap or switch parked waiting for its cookies");

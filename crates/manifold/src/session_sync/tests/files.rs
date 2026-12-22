@@ -478,7 +478,7 @@ fn teardown_forgets_the_old_tabs_per_id_state() {
     app.scoped.saved_scroll.insert(t, crate::tabs::sleep::state::SavedScroll::new(0.0, 1.0));
     app.spawns.tab_crashes.insert(t, vec![now]);
     app.spawns.skip_convert.insert(t, true);
-    app.cookies.jar_pulls.insert(t, now);
+    app.cookies.jar_pulls.insert(t, crate::tabs::PullOut { at: now, deep: false });
     app.teardown_running_session();
     assert!(app.nodes.is_empty());
     assert!(app.scoped.saved_scroll.is_empty(), "saved_scroll");

@@ -20,7 +20,7 @@ fn forget_id_clears_every_id_keyed_table() {
     let state =
         manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None };
     app.cookies.cookie_holds.insert(t, (now, tabs::Held::PageState(state)));
-    app.cookies.jar_pulls.insert(t, now);
+    app.cookies.jar_pulls.insert(t, crate::tabs::PullOut { at: now, deep: false });
     app.cookies.jar_silent.insert(t, 1);
     app.scoped.saved_scroll.insert(t, tabs::sleep::state::SavedScroll::new(0.0, 1.0));
     app.scoped.saved_scroll.insert(u, tabs::sleep::state::SavedScroll::new(0.0, 1.0));
@@ -399,7 +399,7 @@ fn a_dirty_jar_is_saved_when_its_pull_round_ends() {
     let mut app = App { jars_dir_override: Some(dir.clone()), ..App::default() };
     on_default(&mut app, node(1));
     let t0 = Instant::now();
-    app.cookies.jar_pulls.insert(node(2), t0); // b's pull is still out
+    app.cookies.jar_pulls.insert(node(2), crate::tabs::PullOut { at: t0, deep: false }); // b's pull is still out
     assert!(app.apply_pulled_cookies(node(1), jar::test_cookies(SID)));
     // Deadlines from the jar's own dirty mark, not from `t0`: a loaded machine can take any time between the two.
     let dirty = *app.cookies.jar_dirty.values().next().expect("the pull marked the jar dirty");
@@ -414,7 +414,7 @@ fn a_dirty_jar_is_saved_when_its_pull_round_ends() {
     assert!(app.apply_pulled_cookies(node(1), vec![]));
     let dirty = *app.cookies.jar_dirty.values().next().expect("the pull marked the jar dirty");
     let timed_out = dirty.checked_sub(tabs::JAR_PULL_TIMEOUT).expect("the clock reaches back 10 s");
-    app.cookies.jar_pulls.insert(node(2), timed_out);
+    app.cookies.jar_pulls.insert(node(2), crate::tabs::PullOut { at: timed_out, deep: false });
     app.flush_dirty_jars(Some(dirty + Duration::from_millis(500)));
     assert!(app.cookies.jar_pulls.contains_key(&node(2)), "a timed-out pull keeps its entry");
     assert_eq!(jar_saves(&app), 2, "but it is not pending: the round is over");
@@ -599,7 +599,7 @@ fn a_cleared_jar_is_not_refilled_by_its_old_tabs_pulls() {
 fn a_pending_pull_blocks_another_until_it_times_out() {
     use std::time::{Duration, Instant};
     let now = Instant::now();
-    let pulls: HashMap<NodeId, Instant> = [(node(3), now)].into();
+    let pulls: HashMap<NodeId, tabs::PullOut> = [(node(3), tabs::PullOut { at: now, deep: false })].into();
     assert!(tabs::pull_pending(&pulls, node(3), now + Duration::from_secs(1)));
     assert!(!tabs::pull_pending(&pulls, node(3), now + Duration::from_secs(11)), "a silent host is asked again");
     assert!(!tabs::pull_pending(&pulls, node(8), now));
@@ -621,7 +621,7 @@ fn swap_answer() -> tabs::Held {
 #[test]
 fn a_second_hold_cancels_the_first_so_the_latest_request_wins() {
     let mut app = App::default();
-    app.cookies.jar_pulls.insert(node(3), std::time::Instant::now());
+    app.cookies.jar_pulls.insert(node(3), crate::tabs::PullOut { at: std::time::Instant::now(), deep: false });
     // Sleep, then swap: only the swap stays parked, and the sleep's pending entry is gone (no timeout sleep).
     app.scoped.pending_sleeps.insert(
         node(3),
@@ -640,7 +640,7 @@ fn a_second_hold_cancels_the_first_so_the_latest_request_wins() {
 #[test]
 fn a_respawn_drops_a_held_answer_meant_for_the_old_host() {
     let mut app = App::default();
-    app.cookies.jar_pulls.insert(node(3), std::time::Instant::now());
+    app.cookies.jar_pulls.insert(node(3), crate::tabs::PullOut { at: std::time::Instant::now(), deep: false });
     app.scoped.pending_sleeps.insert(
         node(3),
         tabs::sleep::state::PendingSleep { why: tabs::sleep::state::SleepWhy::Manual, sent: std::time::Instant::now() },
@@ -660,7 +660,7 @@ fn closing_a_tab_clears_its_cookie_bookkeeping() {
     use crate::store::model::Kind;
     let mut app = App::default();
     let tab = add(&mut app, Kind::Tab, sleeping_tab("https://x.test/", "A"));
-    app.cookies.jar_pulls.insert(tab, std::time::Instant::now());
+    app.cookies.jar_pulls.insert(tab, crate::tabs::PullOut { at: std::time::Instant::now(), deep: false });
     app.cookies.jar_silent.insert(tab, 2);
     app.cookies
         .cookie_holds
@@ -678,15 +678,18 @@ fn a_host_that_never_answers_is_given_up_on_after_three_pulls() {
     use std::time::{Duration, Instant};
     let (mut pulls, mut silent) = (HashMap::new(), HashMap::new());
     let t0 = Instant::now();
-    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0));
-    assert!(!tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(1)), "pending");
-    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(30)), "second ask");
-    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(60)), "third ask");
-    assert!(!tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(90)), "three silences: stop");
+    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0, false));
+    assert!(!tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(1), false), "pending");
+    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(30), false), "second ask");
+    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(60), false), "third ask");
+    assert!(
+        !tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(90), false),
+        "three silences: stop"
+    );
     assert!(!pulls.contains_key(&node(3)), "so no hold waits on it");
-    assert!(!tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(300)));
+    assert!(!tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(300), false));
     silent.clear(); // a reply (or a respawn) resets it
-    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(400)));
+    assert!(tabs::start_pull(&mut pulls, &mut silent, node(3), t0 + Duration::from_secs(400), false));
 }
 
 #[test]
@@ -695,7 +698,7 @@ fn a_sleep_answer_is_held_for_a_pending_pull_and_released_by_it() {
     let state =
         || manifold_view_protocol::PageState { scroll_x: 0.0, scroll_y: 0.0, dirty_form: false, leave_guard: None };
     assert!(app.hold_for_cookies(node(3), tabs::Held::PageState(state())).is_some(), "no pull pending: act now");
-    app.cookies.jar_pulls.insert(node(3), std::time::Instant::now());
+    app.cookies.jar_pulls.insert(node(3), crate::tabs::PullOut { at: std::time::Instant::now(), deep: false });
     assert!(app.hold_for_cookies(node(3), tabs::Held::PageState(state())).is_none());
     assert!(app.cookies.cookie_holds.contains_key(&node(3)));
     app.release_cookie_hold(node(3));
