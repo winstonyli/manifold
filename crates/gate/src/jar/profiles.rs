@@ -401,13 +401,17 @@ impl Probe {
     /// every tag and both store kinds, and the ~900 KB `near` rides each way (one landing per engine's apply path),
     /// while the over-budget `big` and the `CryptoKey` `k` stay behind, a record
     /// deleted on WebView2 stays deleted on CEF, whose folder holds a stale `d` (the carry replaces it) and keeps its
-    /// own `big` and `k`, and the site's own `?v=5` upgrade then works on the carried database.
+    /// own `big` and `k`, and the site's own `?v=5` upgrade then works on the carried database; (7) with a second tab
+    /// of the jar (NEWTAB, put on WebView2 whatever the default engine) holding the WebView2 folder, a CEF ->
+    /// WebView2 landing joins it (`jar: seed Join`) and still carries the local key with the session one (s1: such
+    /// a landing used to drop `local`, which signed out a Discord swapped beside another WebView2 tab).
     pub(super) fn swapls(&self) -> io::Result<()> {
         self.rm_jars();
         let _ = fs::remove_dir_all(self.profile.join("site-data").join("cef"));
         let port = self.base.rsplit(':').next().unwrap_or_default();
         let (jar, jar2) = (self.base.as_str(), format!("http://jar2.localhost:{port}"));
         let mut got = Vec::new();
+        let mut joined = false;
         self.run("swapls", "webview2", "/login", |inst, _| {
             let id = inst.export_state("swapls-tab")?.focused_id().to_owned();
             let swap = |kind: &str| [format!("SWAPTO {id} {kind}"), "WAITTABS".into()];
@@ -445,6 +449,20 @@ impl Probe {
             self.visit_ss(inst, jar, "/idb", "i")?;
             got.push(swap_read(inst, "cef", "i")?);
             got.push(self.visit_ss(inst, jar, "/idb?v=5", "i")?);
+            // (7) A second tab of the jar holds the WebView2 folder, so the tab's landing there joins it.
+            self.step(inst, &["NEWTAB", "WAITTABS"], "/whoami?b")?;
+            let state = inst.export_state("swapls-sibling")?;
+            let sibling = state.tabs().into_iter().find(|t| *t != id).expect("NEWTAB's tab");
+            let sibling_swap = swap("webview2").map(|c| c.replace(&id, &sibling));
+            inst.send(&sibling_swap[0])?;
+            inst.send(&sibling_swap[1])?;
+            self.visit_ss(inst, jar, "/ss?j=7&k=7", "j")?;
+            self.visit_ss(inst, jar, "/ss?j&k", "j")?;
+            let log = inst.log.clone();
+            let joins = || fs::read_to_string(&log).unwrap_or_default().matches("jar: seed Join").count();
+            let before = joins();
+            got.push(swap_read(inst, "webview2", "j")?);
+            joined = joins() > before;
             Ok(())
         })?;
         let s = |v: &str| v.to_owned();
@@ -471,7 +489,9 @@ impl Probe {
                 (s("none"), format!("{R}_near1_big1_k1"), true),
             ),
             ("the site upgraded its database on CEF after the carry", (s("none"), format!("{R}_near1_big1_k1"), true)),
+            ("a CEF -> WebView2 landing beside another WebView2 tab of the jar carried both keys", (s("7"), s("7"), true)),
         ];
+        check("that landing joined the other tab's WebView2 folder", joined);
         check_eq("every step reported", want.len(), got.len());
         for ((label, want), got) in want.into_iter().zip(got) {
             check_is(label, want, got);
