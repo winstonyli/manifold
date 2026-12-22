@@ -116,7 +116,7 @@ impl Run<'_> {
 
     /// `getUserMedia({video:true})` on the fake camera: Allow gives the page a stream on its first call; where
     /// `EXPECT`'s `capture-badge` holds, the card's capture state follows the stream, and stopping the track clears it.
-    /// Then, where `EXPECT`'s `media-pair` holds, one call for the camera and the microphone asks once for both.
+    /// Then one call for the camera and the microphone asks once for both.
     pub(super) fn capture(&self) -> io::Result<()> {
         let (v, kinds) = (self.view, Kinds::start()?);
         let mut inst = self.open("capture", &kinds, "/capture", true)?;
@@ -175,22 +175,25 @@ impl Run<'_> {
                 kinds.wait_line("mic ended @localhost", 20),
             );
         }
-        if super::expects("media-pair", v) {
-            // The camera is remembered and the microphone is not, so one call for both asks once for both: WebView2
-            // raises them as two requests, which its host files as one ask.
-            click(inst, page_at(FIRST.0, FOURTH_TOP))?;
-            let s = shown(inst, "capture-both-ask", "permission")?;
-            check(
-                &format!(
-                    "asks {v} capture: one getUserMedia for both asks once for both (got {:?}; page said {:?})",
-                    s.page_ask(),
-                    kinds.lines().into_iter().filter(|l| l.starts_with("both ")).collect::<Vec<_>>()
-                ),
-                title(&s) == "localhost wants to use your camera and use your microphone",
-            );
-            press(inst, "Allow")?;
-            check(&format!("asks {v} capture: Allow gives the page both"), kinds.wait_line("both ok @localhost", 30));
-        }
+        // The camera is remembered and the microphone is not, so one call for both asks once for both: CEF sends one
+        // request, WebView2 raises them as two requests, which its host files as one ask.
+        click(inst, page_at(FIRST.0, FOURTH_TOP))?;
+        let s = shown(inst, "capture-both-ask", "permission")?;
+        check(
+            &format!(
+                "asks {v} capture: one getUserMedia for both asks once for both (got {:?}; page said {:?})",
+                s.page_ask(),
+                kinds.lines().into_iter().filter(|l| l.starts_with("both ")).collect::<Vec<_>>()
+            ),
+            title(&s) == "localhost wants to use your camera and use your microphone",
+        );
+        press(inst, "Allow")?;
+        let got = kinds.wait_count("both ", 1, 30);
+        let outcome = kinds.lines().into_iter().find(|l| l.starts_with("both ")).unwrap_or_default();
+        check(
+            &format!("asks {v} capture: Allow gives the page both (got {outcome:?})"),
+            got && outcome == "both ok @localhost",
+        );
         super::quit(inst, &format!("asks {v} capture"));
         Ok(())
     }

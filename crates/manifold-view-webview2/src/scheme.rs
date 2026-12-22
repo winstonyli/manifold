@@ -45,12 +45,10 @@ pub fn environment_options(mode: &crate::Mode) -> windows::core::Result<ICoreWeb
         options.set_scheme_registrations(vec![Some(scheme_registration)]);
         let mut args = Vec::new();
         if *mode == crate::Mode::Persistent {
-            args.push("--disk-cache-size=67108864");
+            args.push("--disk-cache-size=67108864".to_owned());
         }
         // Fake camera and microphone, for tests and the gate: set by the app, not by a user.
-        if std::env::var_os(manifold_view_protocol::host_env::ENV_FAKE_MEDIA).is_some_and(|v| v == "1") {
-            args.push("--use-fake-device-for-media-stream");
-        }
+        args.extend(manifold_view_protocol::host_env::fake_media_switches().iter().map(|(k, v)| format!("--{k}={v}")));
         if !args.is_empty() {
             options.set_additional_browser_arguments(args.join(" "));
         }

@@ -42,8 +42,19 @@ pub const ENV_WEBVIEW2_PROFILE: &str = "VIEW_WEBVIEW2_PROFILE";
 /// WebView2: the user-data folder this manifold's WebView2 hosts share, and no other manifold's.
 pub const ENV_WEBVIEW2_USER_DATA: &str = "VIEW_WEBVIEW2_USER_DATA";
 /// CEF and WebView2: set to `1` by tests and the gate, so the host gives pages fake camera and microphone devices
-/// (`use-fake-device-for-media-stream`).
+/// (`fake_media_switches`).
 pub const ENV_FAKE_MEDIA: &str = "VIEW_FAKE_MEDIA";
+/// The Chromium switches (name and value, no leading dashes) a CEF or WebView2 host starts its engine with for
+/// `ENV_FAKE_MEDIA`; none when it is not set. The second keeps the fake camera's frames in shared memory: written to a
+/// D3D11 texture they crash Chromium's video capture service inside AMD's driver (devlog "The fake camera crashes in
+/// AMD's driver").
+pub fn fake_media_switches() -> &'static [(&'static str, &'static str)] {
+    if std::env::var_os(ENV_FAKE_MEDIA).is_some_and(|v| v == "1") {
+        &[("use-fake-device-for-media-stream", ""), ("disable-features", "MediaFoundationD3D11VideoCapture")]
+    } else {
+        &[]
+    }
+}
 /// WebKit: the first URL, as hex, shell-safe on the WSL command line.
 pub const ENV_WEBKIT_INITIAL_URL_HEX: &str = "VIEW_INITIAL_URL_HEX";
 /// WebKit: the port of manifold's TCP listener.

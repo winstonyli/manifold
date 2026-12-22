@@ -51,17 +51,11 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   tab's host is named.
 /// - `folder-asks`: a folder input raises a folder ask. False on CEF, whose host refuses it with the `Picker` toast
 ///   (spec r1); the other hosts are not run on the new rows.
-/// - `capture-badge`: the camera's `getUserMedia` on a fake device sets the card's `capture` state. False everywhere:
-///   WebView2 has no camera signal, and CEF's video capture service crashes about 90 ms after the fake camera starts,
-///   so the badge is truthfully off (`PARKED.md`, "CEF video capture service crashes"); set CEF's column to `true` to
-///   run the `capture` instance's badge checks. Its stream check runs wherever `part-b` does.
+/// - `capture-badge`: the camera's `getUserMedia` on a fake device sets the card's `capture` state. False on WebView2,
+///   which has no camera signal. The `capture` instance's stream checks run wherever `part-b` does.
 /// - `revoke-ends-capture`: forgetting a remembered microphone grant ends the page's live capture. CEF only: its host
 ///   sets its engine copy back to ask (`media_grant::revoke`) and Chromium stops the stream. WebView2 keeps no copy, so
 ///   a forgotten grant only makes the next request ask.
-/// - `media-pair`: one `getUserMedia` for the camera and the microphone asks once for both. WebView2 only: its engine
-///   raises the two as separate requests, which its host files as one ask (`permission::MediaHold`); CEF sends one
-///   request already, and its fake camera is gone after the first capture (the crash above), so a second camera call
-///   there fails `NotFoundError` before asking (run `2026-12-20-q3-asks-cef-diag`).
 /// - `part-b`: the file, permission, capture and sign-in instances run at all (the engines with the app's asks of phase
 ///   3: WebView2 and CEF).
 /// - `signin-page-runs`: the page under a sign-in ask still runs, so its own move away can come while the ask is up
@@ -77,10 +71,9 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("page-script", [true, true, false, false]),
     ("frame-title", [true, true, false, false]),
     ("folder-asks", [true, false, false, false]),
-    ("capture-badge", [false, false, false, false]),
+    ("capture-badge", [false, true, false, false]),
     ("part-b", [true, true, false, false]),
     ("revoke-ends-capture", [false, true, false, false]),
-    ("media-pair", [true, false, false, false]),
     ("signin-page-runs", [false, true, false, false]),
 ];
 
@@ -541,7 +534,9 @@ mod tests {
         }
         assert!(expects("activation", "webview2") && !expects("activation", "cef"));
         assert!(expects("part-b", "webview2") && expects("part-b", "cef") && !expects("part-b", "servo"));
-        assert!(!expects("part-b", "webkit") && !expects("folder-asks", "cef") && !expects("capture-badge", "cef"));
+        assert!(
+            !expects("part-b", "webkit") && !expects("folder-asks", "cef") && !expects("capture-badge", "webview2")
+        );
         for (id, top) in ASKS_BUTTONS {
             let (x, y) = button(id);
             assert!(
