@@ -2,6 +2,7 @@
 //! the download server (was the inline python `serve.py`) and the fake proxy (was scripts/fake_proxy.py); and
 //! `Offline`, which keeps every `Instance`'s app off the internet.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -123,6 +124,16 @@ fn range_start(head: &str) -> Option<usize> {
 
 /// The download server listens here: the download views show its url, so two runs' shots match only on the same port.
 const DOWNLOADS_PORT: u16 = 47_311;
+
+/// Waits until no other run's download views use `DOWNLOADS_PORT`, and keeps it from them until the file is dropped
+/// (`shots-aa`'s two passes run at once). The OS drops a dead process's lock.
+pub fn lock_port() -> io::Result<File> {
+    // Not truncated: another run may hold the lock on it.
+    let path = std::env::temp_dir().join("gate-downloads-port.lock");
+    let file = File::options().create(true).write(true).truncate(false).open(path)?;
+    file.lock()?;
+    Ok(file)
+}
 
 /// `/resume`'s size, and where its first transfer breaks.
 const RESUME_LEN: usize = 1_000_000;

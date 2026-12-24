@@ -22,6 +22,8 @@ use serde_json::Value;
 use crate::check::{check, Section};
 use crate::instance::{seed_settings, Instance, QUIT_TIMEOUT};
 use crate::link::bad;
+use crate::overlap;
+use crate::shots::parse_size;
 use crate::state::{State, GROUP, NOTE, TAB};
 use crate::windows_main::Ctx;
 
@@ -362,34 +364,43 @@ fn run_group(inst: &mut Instance, (width, height): (u32, u32), scenarios: &[&'st
     Ok(())
 }
 
-fn run(exe: &Path, work: &Path) -> io::Result<()> {
-    let mut group = 0;
-    for size in SIZES {
-        // The Settings page replaces the canvas, so its popups share an instance apart from the canvas ones.
-        let on = |f: fn(&Open) -> bool| SCENARIOS.iter().filter(move |sc| f(&sc.open)).collect::<Vec<&Scenario>>();
-        let batches = [on(|o| !matches!(o, Open::Settings(_))), on(|o| matches!(o, Open::Settings(_)))];
-        for batch in batches {
-            group += 1;
-            let _timing = Section::start(&format!("group{group}-{}x{}", size.0, size.1));
-            let profile = work.join(format!("profile{group}"));
-            seed_settings(&profile, "webview2", "")?;
-            let mut inst = Instance::launch(exe, &profile, work, &format!("layout{group}.log"))?;
-            println!(
-                "launched pid {} for {size:?}: {}",
-                inst.pid(),
-                batch.iter().map(|sc| sc.name).collect::<Vec<_>>().join(", ")
-            );
-            let result = run_group(&mut inst, size, &batch);
-            let status = inst.quit(QUIT_TIMEOUT)?;
-            check(&format!("layout {size:?}: the app exits with 0 after QUIT"), status.success());
-            result?;
-        }
+/// Every scenario at one window size.
+fn run(exe: &Path, work: &Path, size: (u32, u32)) -> io::Result<()> {
+    // The Settings page replaces the canvas, so its popups share an instance apart from the canvas ones.
+    let on = |f: fn(&Open) -> bool| SCENARIOS.iter().filter(move |sc| f(&sc.open)).collect::<Vec<&Scenario>>();
+    let batches =
+        [("canvas", on(|o| !matches!(o, Open::Settings(_)))), ("settings", on(|o| matches!(o, Open::Settings(_))))];
+    for (page, batch) in batches {
+        let _timing = Section::start(&format!("{}x{}-{page}", size.0, size.1));
+        let profile = work.join(format!("profile-{page}"));
+        seed_settings(&profile, "webview2", "")?;
+        let mut inst = Instance::launch(exe, &profile, work, &format!("layout-{page}.log"))?;
+        println!(
+            "launched pid {} for {size:?}: {}",
+            inst.pid(),
+            batch.iter().map(|sc| sc.name).collect::<Vec<_>>().join(", ")
+        );
+        let result = run_group(&mut inst, size, &batch);
+        let status = inst.quit(QUIT_TIMEOUT)?;
+        check(&format!("layout {size:?}: the app exits with 0 after QUIT"), status.success());
+        result?;
     }
     Ok(())
 }
 
+/// The size a part runs (`"800 600"`); without it the stage runs every one of `SIZES`, a part each, at the same time.
+const SIZE_ENV: &str = "LAYOUT_SIZE";
+
 pub(crate) fn layout(ctx: &mut Ctx) -> io::Result<()> {
-    ctx.marks.mark("setup");
-    ctx.marks.mark("layout");
-    run(&ctx.exe, &ctx.work)
+    if let Ok(text) = std::env::var(SIZE_ENV) {
+        let size = parse_size(&text).ok_or_else(|| bad(format!("{SIZE_ENV} is \"W H\", not {text:?}")))?;
+        return run(&ctx.exe, &ctx.work, size);
+    }
+    let mut parts = Vec::new();
+    for (w, h) in SIZES {
+        let mut part = overlap::part("layout", &ctx.work)?;
+        part.env(SIZE_ENV, format!("{w} {h}"));
+        parts.push((format!("{w}x{h}"), part));
+    }
+    overlap::run(&ctx.work, parts)
 }

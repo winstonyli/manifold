@@ -58,6 +58,8 @@ mod native;
 mod native_win;
 mod nonce;
 #[cfg(windows)]
+mod overlap;
+#[cfg(windows)]
 mod package;
 mod page_text;
 #[cfg(windows)]
@@ -198,7 +200,7 @@ mod windows_main {
         Stage::work("download", crate::download::download),
         Stage::work("chrome-shots", crate::shots::chrome_shots),
         Stage::work("chrome-shots-sizes", crate::shots::chrome_shots_sizes),
-        Stage::work("shots-aa", crate::shots::shots_aa),
+        Stage::work("shots-aa", crate::shots::aa::shots_aa),
         Stage::args("shots-diff", "A B", crate::shots_img::shots_diff),
         Stage::work("click-count", crate::click_count::click_count),
         Stage::work("iframe-typing", crate::iframe_typing::iframe_typing),

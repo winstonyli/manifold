@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 
 use super::Shots;
-use crate::shots_net::{resume_body, Downloads, SLOW_SENT};
+use crate::shots_net::{lock_port, resume_body, Downloads, SLOW_SENT};
 use crate::state::{State, TAB};
 
 impl Shots {
@@ -14,6 +14,8 @@ impl Shots {
     /// breaks; the live tab navigates to it, so the engine starts the download (the card keeps the URL as its source
     /// line). Before json-zoom, which must run last.
     pub(super) fn download_views(&mut self) -> io::Result<()> {
+        // Held to the end: a server `download-failed` kills must stay gone, not be answered by another run's.
+        let _port = lock_port()?;
         let folder = self.downloads.clone();
         // A rerun in the same work folder starts from an empty one, so every name below is exact.
         if folder.exists() {

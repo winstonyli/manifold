@@ -79,7 +79,7 @@ fn knob(name: &str, default: u32) -> u32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-fn parse_size(text: &str) -> Option<(u32, u32)> {
+pub(crate) fn parse_size(text: &str) -> Option<(u32, u32)> {
     let mut it = text.split_whitespace().map(str::parse::<u32>);
     match (it.next(), it.next(), it.next()) {
         (Some(Ok(w)), Some(Ok(h)), None) => Some((w, h)),
@@ -116,31 +116,6 @@ pub(crate) fn chrome_shots(ctx: &mut Ctx) -> io::Result<()> {
     let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
     let cfg = config(std::env::var_os("OUT").map_or_else(|| default_out(exe, "shots"), PathBuf::from))?;
     run(exe, work, cfg);
-    Ok(())
-}
-
-/// `gate shots-aa`: `chrome-shots` twice, into `OUT/a` and `OUT/b` (default `target/shots-aa`, emptied first), then
-/// `shots-diff` of the two. Fails unless every shot matches pixel for pixel: a shot that depends on more than the
-/// commit (a settle's path, a clock, a port) shows up here before it confuses a comparison across commits.
-pub(crate) fn shots_aa(ctx: &mut Ctx) -> io::Result<()> {
-    let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
-    let out = std::env::var_os("OUT").map_or_else(|| default_out(exe, "shots-aa"), PathBuf::from);
-    for leaf in ["a", "b"] {
-        let cfg = config(out.join(leaf))?;
-        println!("== {leaf} -> {}", cfg.out.display());
-        let _ = fs::remove_dir_all(&cfg.out);
-        run(exe, &work.join(leaf), cfg);
-    }
-    match crate::shots_img::diff_trees(&out.join("a"), &out.join("b")) {
-        Ok((lines, same)) => {
-            lines.iter().for_each(|l| println!("{l}"));
-            check("the two runs' shots match pixel for pixel", same);
-        }
-        Err(e) => {
-            println!("FAIL: shots-diff: {e}");
-            note_failure();
-        }
-    }
     Ok(())
 }
 
@@ -206,6 +181,7 @@ macro_rules! send {
     ($s:expr, $($c:expr),+ $(,)?) => { $s.send_all(&[$($c.to_string()),+]) };
 }
 
+pub(crate) mod aa;
 mod aim;
 mod downloads;
 mod engine_states;
