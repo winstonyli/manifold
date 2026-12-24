@@ -261,6 +261,7 @@ const STEPS: &[Step] = &[
     },
     Step { stage: "loads", env: &[("VIEWS", "webview2")], ..step("loads", Mode::Light) },
     Step { stage: "bad-url", env: &[("VIEWS", "webview2")], ..step("bad-url", Mode::Light) },
+    Step { stage: "bad-url", env: &[("VIEWS", "cef")], engine: Some("cef"), ..step("bad-url-cef", Mode::Light) },
     Step { stage: "loads", env: &[("VIEWS", "servo")], engine: Some("servo"), ..step("loads-servo", Mode::Ui) },
     step("layout", Mode::Ui),
     step("frame", Mode::Ui),
