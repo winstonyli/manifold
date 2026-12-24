@@ -109,8 +109,13 @@ fn interval_from_millihertz(mhz: Option<u32>) -> std::time::Duration {
     })
 }
 
-/// Without activity for this long the loop slows down (see `about_to_wait`).
+/// Without activity for this long a warmed-up loop slows down (see `is_idle`).
 const IDLE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The frames a new window draws at the full rate before it may idle. A thread of AMD's driver holds a core from launch
+/// until about this many are drawn, which took 23-25 s at `IDLE_FRAME` and takes 8-10 s this way (2026-12-24,
+/// `docs/devlog.md` "A new window warms up before it idles").
+pub(super) const WARM_UP_FRAMES: u64 = 300;
 
 /// An idle loop's frame interval.
 pub(crate) const IDLE_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
@@ -183,10 +188,13 @@ impl App {
         }
     }
 
-    /// Whether the loop can run at `IDLE_FRAME`: a real window, nothing
+    /// Whether the loop can run at `IDLE_FRAME`: a real window, its `WARM_UP_FRAMES` drawn, nothing
     /// happened for `IDLE_AFTER`, and no view transition is under way.
     pub(super) fn is_idle(&self) -> bool {
-        !self.headless && self.transition.is_none() && self.pacing.last_activity.elapsed() >= IDLE_AFTER
+        !self.headless
+            && self.transition.is_none()
+            && self.pacing.last_activity.elapsed() >= IDLE_AFTER
+            && self.egui_ctx.cumulative_frame_nr() >= WARM_UP_FRAMES
     }
 
     /// Whether a present blocks (`Fifo`), so the loop needs no cap of its own; true before the GPU exists.
@@ -221,7 +229,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -260,12 +268,27 @@ mod tests {
         assert!(is_activity(&UserEvent::Debug(DebugJob::quit())));
     }
 
-    #[test]
-    fn a_quiet_second_is_idle_and_a_burst_of_view_frames_is_not() {
-        let mut app = App {
+    /// An app quiet for longer than `IDLE_AFTER` that has drawn `frames` frames.
+    pub(in crate::event_loop) fn quiet_app(frames: u64) -> App {
+        let app = App {
             pacing: FramePacing { last_activity: std::time::Instant::now() - IDLE_AFTER * 2, ..Default::default() },
             ..App::default()
         };
+        for _ in 0..frames {
+            app.egui_ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        }
+        app
+    }
+
+    #[test]
+    fn a_new_window_idles_only_once_warmed_up() {
+        assert!(!quiet_app(WARM_UP_FRAMES - 1).is_idle());
+        assert!(quiet_app(WARM_UP_FRAMES).is_idle());
+    }
+
+    #[test]
+    fn a_quiet_second_is_idle_and_a_burst_of_view_frames_is_not() {
+        let mut app = quiet_app(WARM_UP_FRAMES);
         assert!(app.is_idle());
         app.note_view_frames(BUSY_FRAMES - 1);
         assert!(app.is_idle(), "an idle page's few frames don't count");
@@ -285,10 +308,7 @@ mod tests {
 
     #[test]
     fn input_ends_idle_and_headless_is_never_idle() {
-        let mut app = App {
-            pacing: FramePacing { last_activity: std::time::Instant::now() - IDLE_AFTER * 2, ..Default::default() },
-            ..App::default()
-        };
+        let mut app = quiet_app(WARM_UP_FRAMES);
         app.mark_active();
         assert!(!app.is_idle());
         app.pacing.last_activity = std::time::Instant::now() - IDLE_AFTER * 2;

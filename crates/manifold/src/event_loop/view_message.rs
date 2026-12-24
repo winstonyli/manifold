@@ -481,17 +481,11 @@ mod tests {
 
     #[test]
     fn an_app_key_wakes_an_idle_loop_like_real_input() {
-        use super::super::pacing::FramePacing;
+        use super::super::pacing::{tests::quiet_app, WARM_UP_FRAMES};
         use manifold_view_protocol::{modifiers::CONTROL, KeyCode};
         let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let mut app = App {
-            pacing: FramePacing {
-                last_activity: std::time::Instant::now() - std::time::Duration::from_secs(2),
-                next_idle_frame: later,
-                ..Default::default()
-            },
-            ..App::default()
-        };
+        let mut app = quiet_app(WARM_UP_FRAMES);
+        app.pacing.next_idle_frame = later;
         assert!(app.is_idle());
         app.handle_view_message(
             N,

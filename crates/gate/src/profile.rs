@@ -120,7 +120,7 @@ fn graph_script(state: &Path, seconds: f64, paced: bool, notes: usize) -> String
     s.push_str(&"NEWNOTE\n".repeat(notes));
     let _ = writeln!(s, "WAITIDLE\nGRAPHZOOM 25\nWAITIDLE\nEXPORTSTATE {}", state.display());
     if paced {
-        // Let the startup burn pass before the first phase (see `idle_script`); on DX12 it lasts about 16 s.
+        // Let the startup burn pass before the first phase (see `idle_script`); it lasts about 10 s.
         s.push_str("SLEEP 20\n");
     }
     let frames = (seconds * 60.0 / 5.0) as usize;
@@ -164,7 +164,7 @@ fn graph_script(state: &Path, seconds: f64, paced: bool, notes: usize) -> String
 
 /// The command file of `graph-idle`: `notes` notes at 25% zoom, then nothing for `seconds`. The run's `idle` phase
 /// shows how often the loop redraws and how much CPU it spends when nothing happens. The 15 s before the mark let the
-/// startup burn pass (about a core for the first 10-12 s, measured 2026-10-21; `PARKED.md`).
+/// startup burn pass (about a core for the first 8-10 s, measured 2026-12-24; `PARKED.md`).
 fn idle_script(state: &Path, seconds: f64, notes: usize) -> String {
     let mut s = String::from(
         "WAITIDLE

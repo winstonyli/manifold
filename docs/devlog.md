@@ -706,3 +706,14 @@ Encoding a screenshot took about 0.5 s unoptimized (`read_back_screenshot` was 2
 **`chrome-shots-sizes` runs its sizes at the same time (2026-12-23, pick e3)**, through `overlap` like `layout`: 22 s for three sizes. 400x300 failed, as it did before; fixed the next day (below).
 
 **The 400x300 shots work (2026-12-24, pick f2).** The shots framed the graph by clicking the toolbar's Fit button, which a 400 px window scrolls out of view. They now send `FITVIEW`, a new headless command that runs the same `App::fit_view` as the button (`smoke` still clicks the button itself). The new-node menu shot had a second fault that no check caught: it right-clicked at a fixed (700, 150), outside the window, so it was the same picture as `graph.png`. `menu_at_empty` now asks `State::empty_point` (moved from `gate layout`) for a free spot, and fails if no menu opens.
+
+**A new window warms up before it idles (2026-12-24, pick f3).** AMD's driver thread spins until about 300 frames are drawn, and an idle window draws 10 a second. `is_idle` is now false until `WARM_UP_FRAMES` (300) are drawn. Release build, real windows on a private desktop, untouched for 30 s (the first base run 60 s), CPU seconds for the whole process and when the thread went quiet:
+
+| Frames before idling | CPU s | Quiet after |
+|---|---|---|
+| 0 (before) | 20.4, 17.3 | 23 s, 25 s |
+| 200 | 8.6 | 12 s |
+| 300 | 7.2, 6.3 | 8 s, 10 s |
+| 400 | 7.5, 7.2 | 8 s, 12 s |
+
+Times are the 2 s sample at which the thread had stopped. The machine was loaded by other work (99% when checked after the runs), Defender off, RX 9060 XT on DX12. The page view did not load in these runs (the release WebView2 host was out of date), so they measure the window alone. Two debug runs of the final code, page included, took 10.4 and 10.2 s over 24 s, against 21.5 s before.
