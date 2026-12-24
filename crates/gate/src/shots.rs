@@ -33,9 +33,9 @@
 //! manifest compiled into the exe; a debug build reads one from `MANIFOLD_HOST_PINS_FILE`, so the block writes a
 //! fixture manifest with a made-up CEF host (`fake_cef_host`) and needs no real download.
 //!
-//! `gate chrome-shots-sizes` runs it at each of `SIZES` (`"400 300,800 600,1920 1080"`) into `OUT/<W>x<H>/`, with
-//! `VIEWS` defaulting to the ones that need no click on a fixed coordinate. `gate layout` checks the popups' bounds
-//! by number; this is for looking.
+//! `gate chrome-shots-sizes` runs it at each of `SIZES` (`"400 300,800 600,1920 1080"`) at the same time
+//! (`crate::overlap`), into `OUT/<W>x<H>/`, with `VIEWS` defaulting to the ones that need no click on a fixed
+//! coordinate. `gate layout` checks the popups' bounds by number; this is for looking.
 //!
 //! `gate shots-diff A B` compares two runs' trees by decoded pixels (PNG bytes differ even where pixels match). Files
 //! whose path shows in a shot live in a folder named by their contents (`content_dir`), not the pid-named work dir. A/A
@@ -54,6 +54,7 @@ use serde_json::{json, Value};
 
 use crate::check::{check, note_failure, Section};
 use crate::instance::{seed_settings, Instance};
+use crate::overlap;
 use crate::probes::{import_session, quit};
 use crate::shots_img::{hover_report, write_sheet};
 use crate::state::{
@@ -120,27 +121,19 @@ pub(crate) fn chrome_shots(ctx: &mut Ctx) -> io::Result<()> {
 }
 
 pub(crate) fn chrome_shots_sizes(ctx: &mut Ctx) -> io::Result<()> {
-    let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
+    let work = ctx.work.as_path();
     let sizes = std::env::var("SIZES").unwrap_or_else(|_| "400 300,800 600,1920 1080".into());
     let views = std::env::var("VIEWS").unwrap_or_else(|_| SIZES_VIEWS.into());
-    let out = std::env::var_os("OUT").map_or_else(|| default_out(exe, "shots-sizes"), PathBuf::from);
-    for text in sizes.split(',') {
-        let Some(size) = parse_size(text) else {
-            println!("FAIL: SIZES entry {text:?} is not \"W H\"");
-            note_failure();
-            continue;
-        };
-        let leaf = format!("{}x{}", size.0, size.1);
-        println!("== {} {} -> {}", size.0, size.1, out.join(&leaf).display());
-        let cfg = Config {
-            size,
-            views: views.split_whitespace().map(str::to_owned).collect(),
-            out: out.join(&leaf),
-            crop_px: knob("CROP_PX", 110),
-        };
-        run(exe, &work.join(&leaf), cfg);
+    let out = std::env::var_os("OUT").map_or_else(|| default_out(&ctx.exe, "shots-sizes"), PathBuf::from);
+    let mut parts = Vec::new();
+    for size in sizes.split(',') {
+        // A size that isn't "W H" fails its own part (`config`).
+        let leaf = size.split_whitespace().collect::<Vec<_>>().join("x");
+        let mut c = overlap::part("chrome-shots", work)?;
+        c.env("SIZE", size).env("VIEWS", &views).env("OUT", out.join(&leaf));
+        parts.push((leaf, c));
     }
-    Ok(())
+    overlap::run(work, parts)
 }
 
 /// One run: a failure is printed and counted, not returned.

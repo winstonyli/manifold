@@ -1,6 +1,7 @@
-//! Parts of one stage run at the same time, each as a `gate` process of its own: `shots-aa`'s two passes and `layout`'s
-//! window sizes, which mostly wait for the app. A process and not a thread, so each part keeps its own failure count,
-//! work dir and output: a part's output goes to a file and is printed whole once it ends, never mixed with another's.
+//! Parts of one stage run at the same time, each as a `gate` process of its own: `shots-aa`'s two passes and the window
+//! sizes of `layout` and `chrome-shots-sizes`, which mostly wait for the app. A process and not a thread, so each part
+//! keeps its own failure count, work dir and output: a part's output goes to a file and is printed whole once it ends,
+//! never mixed with another's.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
