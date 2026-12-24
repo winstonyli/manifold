@@ -291,3 +291,14 @@ mod page_text {
         assert_eq!(text_queries(&mut peer), 0);
     }
 }
+
+/// A stored url no engine can load (an import's, an old build's) spawns its tab on about:blank.
+#[test]
+fn a_tab_with_a_url_that_does_not_parse_spawns_on_about_blank() {
+    let mut app = App::default();
+    let pos = egui::Vec2::ZERO;
+    for (n, url, want) in [(1, "not a url", "about:blank"), (2, "", "about:blank"), (3, "https://a/", "https://a/")] {
+        app.spawn_tab_async(TabSpawn::new(node(n), url.into(), ViewKind::Cef, pos, SpawnPurpose::Restore, 1.0));
+        assert_eq!(app.test_spawns.last().unwrap().0.url, want);
+    }
+}

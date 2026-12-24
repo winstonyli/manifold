@@ -11,7 +11,12 @@ fn forked() -> Rig {
     rig.app.scoped.nav_history.insert(
         tab,
         NavHistory::with_tree(
-            &[("/a", None, Some(3)), ("/b", Some(0), Some(2)), ("/c", Some(1), None), ("/d", Some(0), None)],
+            &[
+                ("https://t/a", None, Some(3)),
+                ("https://t/b", Some(0), Some(2)),
+                ("https://t/c", Some(1), None),
+                ("https://t/d", Some(0), None),
+            ],
             3,
         ),
     );
@@ -238,7 +243,7 @@ fn dragging_a_page_onto_empty_canvas_opens_it_as_a_card_there() {
     let to = from + egui::vec2(0.0, 300.0);
     rig.drag(from, to);
     let (spawn, _) = rig.app.test_spawns.last().expect("a tab was spawned");
-    assert_eq!(spawn.url, "/b");
+    assert_eq!(spawn.url, "https://t/b");
     assert_eq!(spawn.parent, Some(tab), "opened from the tab whose trail it came from");
     let world = rig.app.graph_screen_point_to_world(to);
     assert!((spawn.pos - world).length() < 1.0, "placed at the release point");
@@ -253,7 +258,7 @@ fn dropping_a_page_on_a_card_opens_it_the_same_way() {
     let to = rig.app.graph_world_rect_to_screen(rig.app.card_rect(tab).unwrap()).center();
     rig.drag(from, to);
     let (spawn, _) = rig.app.test_spawns.last().expect("a tab was spawned");
-    assert_eq!(spawn.url, "/c");
+    assert_eq!(spawn.url, "https://t/c");
     assert_eq!(spawn.parent, Some(tab), "the card dropped on is not the opener");
 }
 
@@ -312,7 +317,7 @@ fn right_clicking_a_page_opens_the_same_menu_as_the_popup_rows_and_open_as_card_
     rig.click(menu.center());
     assert!(rig.app.menus.trail_menu.is_none(), "choosing closes it");
     let (spawn, _) = rig.app.test_spawns.last().expect("Open as card spawned a tab");
-    assert_eq!(spawn.url, "/c");
+    assert_eq!(spawn.url, "https://t/c");
     assert_eq!(spawn.parent, Some(tab));
 }
 

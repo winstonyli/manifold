@@ -1236,6 +1236,9 @@ fn a_remote_url_navigates_a_live_tab_unless_a_local_url_is_pending() {
         |sent: &[HostToView], to: &str| sent.iter().any(|m| matches!(m, HostToView::Navigate { url, .. } if url == to));
     assert!(navigated(&sent(&mut peer), "https://b/"), "the live tab is sent there");
     assert_eq!(app.nodes[&tab].as_tab().unwrap().url, "https://b/");
+    remote_set(&mut other, tab, field::URL, FieldValue::Str("not a url".into()));
+    assert!(app.save_session());
+    assert!(navigated(&sent(&mut peer), "about:blank"), "a url no engine can load blanks the tab");
     app.edit_url(tab, "https://local/");
     remote_set(&mut other, tab, field::URL, FieldValue::Str("https://c/".into()));
     assert!(app.save_session());

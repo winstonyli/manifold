@@ -1,6 +1,17 @@
 //! The one URL splitter: the origin, host initial, short label and query items of an address all read the same parts,
 //! so port, case and userinfo mean the same thing everywhere. Hand-rolled and deliberately loose, like
-//! `suggestions::looks_like_url`: no URL-syntax validation, no URL-parsing crate for the little this needs.
+//! `suggestions::looks_like_url`: no URL-syntax validation. `openable` alone asks the `url` crate, whose parser follows
+//! the engines' rules.
+
+/// `url`, or `about:blank` when no engine can load it: a tab's stored url can be anything (an old build's, an import's,
+/// another replica's). Asked wherever a stored url goes to an engine, so no host has to check.
+pub(crate) fn openable(url: String) -> String {
+    if url::Url::parse(&url).is_ok() {
+        url
+    } else {
+        "about:blank".into()
+    }
+}
 
 /// An address cut at its `://`, authority, `?` and `#`. Borrows from the string it parsed.
 #[derive(Debug, PartialEq)]
@@ -93,6 +104,17 @@ mod tests {
 
     fn origin(url: &str) -> Option<String> {
         UrlParts::parse(url).origin()
+    }
+
+    #[test]
+    fn openable_keeps_a_url_that_parses_and_blanks_the_rest() {
+        for url in ["https://a.test/x y", "about:blank", "manifold://welcome", "file:///C:/a.html", "data:text/html,x"]
+        {
+            assert_eq!(openable(url.into()), url);
+        }
+        for url in ["", "not a url", "example.com/x", "/just/a/path", "https://"] {
+            assert_eq!(openable(url.into()), "about:blank", "{url:?}");
+        }
     }
 
     #[test]

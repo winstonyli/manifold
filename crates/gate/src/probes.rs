@@ -6,7 +6,7 @@
 //! - `wheel` (was hscroll-probe.sh): a wheel notch scrolls a page 100 CSS px, as in Edge, right and back, then down,
 //!   and the sign of each axis is the right way round; a touchpad's pixel scroll moves the page back up
 //! - `key` (was key-probe.sh): the keys `KEYPAGE` sends arrive at the page with the code/key/keyCode `key_codes!` says
-//! - `bad-url` (was bad-url-probe.sh): a view host given an initial URL it cannot open shows about:blank, no panic
+//! - `bad-url` (was bad-url-probe.sh): a tab stored with a url that does not parse opens about:blank, no panic
 //! - `failed-spawn` (was failed-spawn-probe.sh): a spawn the OS refuses leaves one failed tab card, kept by New and
 //!   Retry
 //!
@@ -839,7 +839,8 @@ fn tab_state(s: &State) -> (usize, bool, String) {
 pub(crate) fn bad_url(ctx: &mut Ctx) -> io::Result<()> {
     let (exe, work) = (ctx.exe.as_path(), ctx.work.as_path());
     for view in views() {
-        // garbage: a stored url that is not one; missing: none (the host gets VIEW_INITIAL_URL="").
+        // garbage: a stored url that is not one; missing: none. The app sends
+        // about:blank for both (`url_parts::openable`).
         for (name, url) in [("garbage", Some("not a url")), ("missing", None)] {
             let _t = Section::start(&format!("bad-url-{view}-{name}"));
             let label = format!("{view} {name}");
@@ -880,10 +881,6 @@ pub(crate) fn bad_url(ctx: &mut Ctx) -> io::Result<()> {
                 paths.iter().for_each(|p| register_log(p));
                 let logs: Vec<String> = paths.iter().filter_map(|p| fs::read_to_string(p).ok()).collect();
                 check(&format!("{label}: the host wrote a log"), !logs.is_empty());
-                check(
-                    &format!("{label}: the host fell back to about:blank"),
-                    logs.iter().any(|l| l.contains("opening about:blank")),
-                );
                 check_eq(
                     &format!("{label}: the host did not panic"),
                     0,

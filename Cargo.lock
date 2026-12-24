@@ -4544,6 +4544,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-segmentation",
  "ureq",
+ "url",
  "wgpu",
  "windows",
  "windows-future",

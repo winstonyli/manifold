@@ -95,7 +95,8 @@ fn main() {
     // Filled by the `QueryPageText` script callback, drained and sent each tick.
     let pending_page_text: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
-    // As the WebView2 host: an initial URL that doesn't parse opens about:blank instead of panicking.
+    // The app sends only urls that parse (its `url_parts::openable`); Servo wants a `Url`, so a refusal still needs an
+    // answer here.
     let start = Url::parse(&initial_url).unwrap_or_else(|err| {
         eprintln!("initial url {initial_url:?} doesn't parse ({err}); opening about:blank");
         Url::parse("about:blank").expect("about:blank parses")

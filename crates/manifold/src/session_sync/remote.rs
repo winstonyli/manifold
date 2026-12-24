@@ -131,7 +131,7 @@ impl App {
         let mut store_load = false;
         match &mut node.runtime {
             Runtime::Tab(tab) => {
-                let url = str_of(fields, field::URL);
+                let url = crate::url_parts::openable(str_of(fields, field::URL));
                 if changed(field::URL) && tab.url != url {
                     tab.url = url.clone();
                     tab.tab.send(&HostToView::Navigate { url, referrer: None });

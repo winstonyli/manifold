@@ -370,21 +370,12 @@ fn main() {
     }
     let mut first_message = startup.first_message.take();
 
-    // A tab's stored URL can be anything (an old build's, an import's): one WebView2 rejects opens about:blank,
-    // where the user can type another, instead of panicking the host into the crash-respawn loop.
     // The url last sent, which a Reload before any document commits loads (the `Reload` arm below).
     let mut requested = initial_url.clone();
     unsafe {
+        // The app sends only urls that parse (its `url_parts::openable`), so a refusal here is not expected.
         if let Err(err) = webview.Navigate(&HSTRING::from(&initial_url)) {
-            eprintln!("initial navigate to {initial_url:?} failed ({err}); opening about:blank");
-            requested = "about:blank".into();
-            carry.disarm();
-            let _ = webview.Navigate(&HSTRING::from(&requested));
-            // Reported here: the engine already sits on an uncommitted about:blank, so this load fires no
-            // `SourceChanged`, and `NavigationCompleted` reports a url only after a commit (`nav_state.rs`).
-            let mut s = nav_state.borrow_mut();
-            s.url = requested.clone();
-            s.dirty = true;
+            eprintln!("initial navigate to {initial_url:?} failed ({err})");
         }
     }
 

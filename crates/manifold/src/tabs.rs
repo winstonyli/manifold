@@ -389,6 +389,7 @@ impl App {
     /// main/event-loop thread. `handle_tab_spawn_result` applies the `Ok`/`Err`
     /// outcome once the result arrives.
     pub(crate) fn spawn_tab_async(&mut self, spawn: TabSpawn) {
+        let spawn = TabSpawn { url: crate::url_parts::openable(spawn.url), ..spawn };
         self.spawns.tab_spawns_in_flight += 1;
         // Only a swap (`finish_swap`, or a restart mid-swap) and a sleeping tab's wake hand the stash on, onto
         // `spawn.storage`; any other spawn (a crash restart, a failed card's Retry) drops what an abandoned
