@@ -33,6 +33,7 @@ const CASES: &[&str] = &[
     "back-back",
     "double-slow",
     "spa-back",
+    "spa-click",
     "deep-back",
     "back-page",
     "back-swap",
@@ -472,6 +473,21 @@ fn run_case(ctx: &Ctx, name: &str, view: &str) -> io::Result<()> {
             let end = c.state("end")?;
             check(&c.label("a Back to a pushed entry leaves the page's fetch running"), fetched);
             check(&c.label("the tab ends on /spa"), end.focused_url() == c.at("/spa"));
+            c.finish(&["history in place"]);
+        }
+        "spa-click" => {
+            // As a site's own link does it: the page pushes its entry in a click.
+            let mut c = Case::start(ctx, name, view, "/spa-click")?;
+            c.then()?;
+            c.send("CLICK 300 200")?;
+            c.until("pushed", |s| s.focused_url().ends_with("/spa2"))?;
+            c.send("GOBACK")?;
+            c.then()?;
+            let end = c.state("end")?;
+            check(
+                &c.label("a Back from an entry pushed in a click ends on the page"),
+                end.focused_url() == c.at("/spa-click"),
+            );
             c.finish(&["history in place"]);
         }
         "back-page" => {

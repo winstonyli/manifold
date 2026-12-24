@@ -289,8 +289,8 @@ addEventListener('mousemove', () => fetch('/m?c=next&t=move'));</script>";
 /// `/text` a fixed page for the page-text probe (and a still page for `hostrate`), `/animate` a page that changes every
 /// frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real content types; `/cursor` (with
 /// `/cursor-next` and the beacon `/m`) the `cursor` stage's cell grid, `/slow`, `/color`, `/hop`, `/go`, `/swap` (with
-/// `/armed`, `/swapped`), `/spa` (with `/fetched`) and `/deep` are the `loads` stage's. Everything the page reports
-/// lands in `lines`.
+/// `/armed`, `/swapped`), `/spa` (with `/fetched`), `/spa-click` and `/deep` are the `loads` stage's. Everything the
+/// page reports lands in `lines`.
 pub(crate) struct Site {
     server: http::Server,
     lines: Arc<Mutex<Vec<String>>>,
@@ -431,11 +431,16 @@ impl Site {
                 }
                 "/swapped" => response("204 No Content", &[], "text/plain", b""),
                 // A page that, a second after load (a pushState during the load reads as a redirect), pushes an
-                // entry and then fetches `/slow`, reporting the reply at `/fetched`.
+                // entry and then fetches `/slow`, reporting the reply at `/fetched`. `/spa-click` pushes it in a click.
                 "/spa" => {
                     let page = "<!doctype html><body>spa<script>onload = () => setTimeout(() => { \
                                 history.pushState({}, '', '/spa2'); \
                                 fetch('/slow').then(() => fetch('/fetched')); }, 1000);</script>";
+                    response("200 OK", &[], "text/html", page.as_bytes())
+                }
+                "/spa-click" => {
+                    let page =
+                        "<!doctype html><body>spa<script>onclick = () => history.pushState({}, '', '/spa2');</script>";
                     response("200 OK", &[], "text/html", page.as_bytes())
                 }
                 "/fetched" => response("204 No Content", &[], "text/plain", b""),
