@@ -717,3 +717,5 @@ Encoding a screenshot took about 0.5 s unoptimized (`read_back_screenshot` was 2
 | 400 | 7.5, 7.2 | 8 s, 12 s |
 
 Times are the 2 s sample at which the thread had stopped. The machine was loaded by other work (99% when checked after the runs), Defender off, RX 9060 XT on DX12. The page view did not load in these runs (the release WebView2 host was out of date), so they measure the window alone. Two debug runs of the final code, page included, took 10.4 and 10.2 s over 24 s, against 21.5 s before.
+
+**A narrow window's tab and image toolbars scroll (2026-12-24, pick g2).** The trailing buttons are laid out from the row's right end, and the row was only as wide as its visible area, so at 400 px they were drawn over the leading ones; `toolbar_panel`'s scroll area never saw an overflow. `render_item_toolbar` now gives the row at least the width its content measured last frame, less the slack of its one stretching widget (the address bar down to 160 px, an image's name down to 80). Focusing the address bar scrolls it into view.

@@ -90,6 +90,10 @@ impl App {
             let chars = self.bar_mut(host).text.chars().count();
             crate::theme::focus_selecting_all(ui.ctx(), &response, chars);
         }
+        if response.gained_focus() {
+            // A narrow window's toolbar scrolls, and may have cut the field off.
+            response.scroll_to_me(None);
+        }
         // Egui's own focus, not `response.has_focus()`: that is also false while the OS window is unfocused, yet the
         // field keeps its edit, so switching windows mid-edit would close the dropdown and resync the typed text
         // away. A click into the page goes through egui and does move focus.

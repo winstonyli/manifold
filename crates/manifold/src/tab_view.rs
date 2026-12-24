@@ -22,6 +22,9 @@ pub(crate) fn render_return_to_graph(ui: &mut egui::Ui) -> bool {
         .clicked()
 }
 
+/// The address bar's least width, with room for its icon, keycaps and some of the url: a row with less scrolls.
+const MIN_ADDRESS_WIDTH: f32 = 160.0;
+
 /// Everything the Tab toolbar's own content (see `render_tab_toolbar_
 /// content`) needs to report back to `build_tab_view_ui`, which applies these
 /// exactly where the equivalent bare `let mut` locals were applied
@@ -48,6 +51,8 @@ pub(crate) struct ItemToolbarActions {
     /// The Back chip's branch marker, when drawn: the branch list anchors to it.
     pub(crate) back_branches_rect: Option<egui::Rect>,
     pub(crate) forward_branches_rect: Option<egui::Rect>,
+    /// How much narrower the row's one stretching widget (Tab's address bar, Image's name) could have been drawn.
+    pub(crate) slack: f32,
 }
 
 /// What `render_item_toolbar` (the Item toolbar's shared frame) hands back:
@@ -69,11 +74,19 @@ impl App {
     /// widgets and `trailing_ui` for trailing ones; a kind that needs the
     /// space in between (Tab's address bar) measures `trailing_ui` to size
     /// it. The frame finally advances the row past the trailing cluster.
+    ///
+    /// The trailing cluster starts from the row's right end, so the row must be at least as wide as its content or the
+    /// two halves overlap: it takes the least width the last frame measured, and `toolbar_panel` scrolls the excess.
+    /// So a row that just grew is right a frame or two later.
     pub(crate) fn render_item_toolbar(&mut self, node_id: NodeId, ui: &mut egui::Ui) -> ItemToolbarFrame {
         let mut back_to_graph = false;
         let mut shortcuts_help_button_rect = None;
         let mut actions = ItemToolbarActions::default();
         toolbar_panel("toolbar", ui, |ui| {
+            let least_width_id = egui::Id::new(("item_toolbar_least_width", self.card_kind(node_id).map(|k| k.ty)));
+            let least_width = ui.data(|d| d.get_temp::<f32>(least_width_id)).unwrap_or(0.0);
+            // Before the row below, which `toolbar_chip` must still see as empty.
+            ui.set_min_width(least_width);
             // Top-aligned, not `horizontal_centered`: `egui::ComboBox` paints ~4.5pt lower than a `Button` or
             // `TextEdit` of the same reported height (its nested `ui.horizontal` misestimates its size),
             // and every item here is the same height, so aligning tops avoids the mismatch without a pixel
@@ -93,6 +106,12 @@ impl App {
                 );
                 shortcuts_help_button_rect = Some(self.render_universal_chip(&mut trailing_ui));
                 actions = self.render_item_toolbar_content(node_id, ui, &mut trailing_ui);
+                let leading_width = ui.cursor().left() - ui.min_rect().left() - actions.slack;
+                let measured = leading_width + trailing_ui.min_rect().width();
+                if (measured - least_width).abs() > 0.5 {
+                    ui.data_mut(|d| d.insert_temp(least_width_id, measured));
+                    ui.ctx().request_repaint();
+                }
                 ui.advance_cursor_after_rect(trailing_ui.min_rect());
                 back_to_graph |= actions.back_to_graph;
             });
@@ -304,8 +323,9 @@ impl App {
         // after the leading nav/identity cluster above),
         // sized to stop exactly where the trailing cluster's
         // real measured width begins.
-        let text_width =
-            (ui.available_rect_before_wrap().width() - trailing_width - ui.spacing().item_spacing.x).max(40.0);
+        let text_width = (ui.available_rect_before_wrap().width() - trailing_width - ui.spacing().item_spacing.x)
+            .max(MIN_ADDRESS_WIDTH);
+        actions.slack = text_width - MIN_ADDRESS_WIDTH;
         let response = self.omni_ui(ui, Host::Item, text_width);
         let node = self.nodes[&focused_id].as_tab().unwrap();
         let (url, loading, kind) = (node.url.clone(), node.loading, node.tab.kind);
@@ -369,6 +389,8 @@ impl App {
                     close_split_requested,
                     // Folded into `back_to_graph` by `render_item_toolbar`.
                     back_to_graph: _,
+                    // Used by `render_item_toolbar`.
+                    slack: _,
                     tab_actions_button_rect,
                     split_view_button_rect,
                     back_branches_rect,
@@ -585,5 +607,73 @@ mod tests {
         app.note_tab_loading(id, false, t0);
         app.sync_tab_visibility(false, t0 + Duration::from_secs(3));
         assert!(!app.pane_waits_for_frame(id), "settled with nothing to show");
+    }
+
+    /// A row too narrow for its buttons scrolls, like Graph view's; it does not draw them over each other.
+    #[test]
+    fn a_narrow_item_toolbar_keeps_its_controls_apart() {
+        use crate::node::{ImagePayload, Runtime};
+        let mut app = App::default();
+        let (tab, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        let path = "C:/a long enough picture name to be cut short.png".to_string();
+        let picture = Runtime::Image(ImagePayload { path, width: 640, height: 480, error: None });
+        let image = crate::session_sync::tests::add(&mut app, crate::store::model::Kind::Image, picture);
+        app.focused = Some(tab);
+        app.view_mode = crate::ViewMode::Item;
+        let ctx = app.egui_ctx.clone();
+        for viewed_image in [None, Some(image)] {
+            app.viewed_image = viewed_image;
+            for width in [800.0, 400.0, 250.0, 800.0] {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0));
+                let mut draw = || {
+                    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                    ctx.run_ui(input, |ui| app.build_ui(ui)).textures_delta.clear();
+                    let mut row: Vec<egui::Rect> = crate::identity::widget_rects(&ctx)
+                        .iter()
+                        .filter(|w| w.layer_id == egui::LayerId::background() && w.sense.senses_click())
+                        .map(|w| w.rect)
+                        .filter(|r| r.top() < 10.0 && r.height() > 20.0)
+                        .collect();
+                    row.sort_by(|a, b| a.left().total_cmp(&b.left()));
+                    row
+                };
+                let [_, _, row] = [draw(), draw(), draw()];
+                assert_eq!(row, draw(), "{width} wide: the row settles");
+                let what = format!("image {viewed_image:?}, {width} wide: {row:?}");
+                assert!(row.len() >= 7, "{what}");
+                assert!(row.windows(2).all(|w| w[0].right() <= w[1].left()), "{what}");
+                assert_eq!(row[row.len() - 1].right() < width, width == 800.0, "only a narrow row overflows, {what}");
+            }
+        }
+    }
+
+    /// Ctrl+L on a row that scrolls brings the whole address bar into view, not only the text cursor.
+    #[test]
+    fn focusing_the_address_bar_scrolls_it_into_view() {
+        let mut app = App::default();
+        let (tab, _peer) = live_tab(&mut app, ViewKind::Cef, "https://a/");
+        app.focused = Some(tab);
+        app.view_mode = crate::ViewMode::Item;
+        let ctx = app.egui_ctx.clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, frames: usize| {
+            for _ in 0..frames {
+                time += 0.1;
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), ..Default::default() };
+                ctx.run_ui(input, |ui| app.build_ui(ui)).textures_delta.clear();
+            }
+        };
+        draw(&mut app, 3);
+        app.focus_address_bar_shortcut();
+        draw(&mut app, 20);
+        let field =
+            ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).expect("the address bar has focus");
+        assert!(
+            field.rect.width() - field.interact_rect.width() < 1.0,
+            "{:?} shows {:?}",
+            field.rect,
+            field.interact_rect
+        );
     }
 }

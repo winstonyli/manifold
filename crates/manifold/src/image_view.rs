@@ -20,6 +20,9 @@ pub(crate) const IMAGE_WHEEL_ZOOM_RATE: f32 = 0.002;
 /// picks its own max width.
 pub(crate) const IMAGE_ZOOM_CHIP_RESERVED_WIDTH: f32 = 171.0;
 
+/// The least width the image's name is cut to: a row with less scrolls.
+const MIN_NAME_WIDTH: f32 = 80.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ImageZoom {
     /// Contain within the body, never above 100% (`image_fit_scale`).
@@ -170,8 +173,8 @@ impl App {
         let trailing_width = trailing_ui.min_rect().width();
         let identity = format!("{} · {}×{}", download_filename(&path), image.x as u32, image.y as u32);
         let label_max_width =
-            (ui.available_width() - trailing_width - IMAGE_ZOOM_CHIP_RESERVED_WIDTH).clamp(80.0, 360.0);
-        ui.allocate_ui_with_layout(
+            (ui.available_width() - trailing_width - IMAGE_ZOOM_CHIP_RESERVED_WIDTH).clamp(MIN_NAME_WIDTH, 360.0);
+        let label = ui.allocate_ui_with_layout(
             egui::vec2(label_max_width, ui.available_height()),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| ui.add(egui::Label::new(identity).truncate()).on_hover_text(&path),
@@ -194,7 +197,8 @@ impl App {
         if clicked.1 {
             ui.ctx().copy_text(path);
         }
-        ItemToolbarActions::default()
+        let slack = (label.response.rect.width() - MIN_NAME_WIDTH).max(0.0);
+        ItemToolbarActions { slack, ..Default::default() }
     }
 
     /// Zoom-chip click or its keyboard equivalent, applied to the Image
