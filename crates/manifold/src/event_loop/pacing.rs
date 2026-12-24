@@ -28,7 +28,7 @@ impl From<egui_winit::accesskit_winit::Event> for UserEvent {
 /// The event loop's frame pacing (`App::pacing`): minimize, idle detection and the wait between idle frames.
 pub(crate) struct FramePacing {
     /// Whether the last `about_to_wait` found the window minimized: the
-    /// loop then ticks at `MINIMIZED_TICK` instead of redrawing, and on the
+    /// loop then ticks at `BOOKKEEPING_TICK` instead of redrawing, and on the
     /// way back resumes redrawing.
     pub(crate) was_minimized: bool,
     /// The last input, engine message burst or egui repaint request: after
@@ -126,12 +126,20 @@ const BUSY_FRAMES: u32 = 6;
 /// How often every WebView2 and CEF tab is asked for its cookies (`App::jar_pull_all`).
 pub(super) const JAR_PULL_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How often a minimized window's loop wakes (see `about_to_wait`).
-pub(super) const MINIMIZED_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+/// How often a minimized or headless window's loop wakes with nothing to draw (see `about_to_wait`).
+pub(super) const BOOKKEEPING_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
 impl App {
     pub(super) fn mark_active(&mut self) {
         self.pacing.last_activity = std::time::Instant::now();
+    }
+
+    /// Asks for a frame now and keeps the loop turning until it comes.
+    pub(super) fn redraw_and_poll(&self) -> ControlFlow {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        ControlFlow::Poll
     }
 
     /// Input reached the app by a route other than its own window (a host's `AppKey`): leaves idle and draws the

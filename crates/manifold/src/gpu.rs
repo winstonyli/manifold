@@ -381,10 +381,9 @@ impl GpuState {
             height: size.height.max(1),
             // Named explicitly, not `surface_caps.present_modes[0]`: wgpu doesn't
             // guarantee that ordering puts the mode we want first. Only `Fifo`
-            // blocks in present, so the winit loop (`ControlFlow::Poll`, a
-            // continuous redraw -- see `App`'s own doc comment) throttles itself
-            // for any other mode (`FramePacing::frame_interval`); without that
-            // it would present uncapped.
+            // blocks in present, so an active window's loop (`about_to_wait`)
+            // throttles itself for any other mode (`FramePacing::frame_interval`);
+            // without that it would present uncapped.
             present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],

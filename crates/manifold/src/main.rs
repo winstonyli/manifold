@@ -172,8 +172,7 @@ struct App {
     /// The OS window title `update_window_title` last actually set --
     /// compared against each frame's freshly computed title so `Window::
     /// set_title` (a real OS call) is only made on an actual change, not
-    /// once a frame regardless (this app's winit loop runs `ControlFlow::
-    /// Poll`, redrawing continuously).
+    /// once a frame regardless.
     last_window_title: String,
     /// The theme `sync_host_settings` last saw (`None` before the first frame): a later change reloads the tabs
     /// showing a `manifold://` page.
@@ -620,7 +619,6 @@ fn main() {
     std::thread::spawn(process_manager::sweep_view_logs);
 
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("create event loop");
-    event_loop.set_control_flow(ControlFlow::Poll);
 
     let mut app = App {
         headless,

@@ -184,22 +184,23 @@ impl ApplicationHandler<UserEvent> for App {
         self.window = None;
     }
 
-    /// A minimized window shows nothing, so instead of redrawing every
-    /// frame (`ControlFlow::Poll`) the loop sleeps and ticks every
-    /// `MINIMIZED_TICK`: just the bookkeeping that doesn't need a frame
-    /// (engine messages, store, idle sleep), no egui pass and no present.
-    /// Polling a minimized window costs about 16% of a core.
+    /// Paces the loop: every state says how long it waits (`ControlFlow`), so none is left polling by default.
+    ///
+    /// A minimized window shows nothing, so instead of redrawing every frame the loop sleeps and ticks every
+    /// `BOOKKEEPING_TICK`: just the work that doesn't need a frame (engine messages, store, idle sleep), no egui pass
+    /// and no present. Polling a minimized window costs about 16% of a core.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let minimized = self.is_minimized();
-        if minimized {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now() + MINIMIZED_TICK));
+        let flow = if minimized {
             self.minimized_tick();
+            ControlFlow::WaitUntil(std::time::Instant::now() + BOOKKEEPING_TICK)
+        } else if self.headless {
+            // It draws only when a command, an engine or the OS asks, and each of those wakes the loop. Polling here
+            // held a core for as long as a script slept.
+            ControlFlow::WaitUntil(std::time::Instant::now() + BOOKKEEPING_TICK)
         } else if self.pacing.was_minimized {
             // The next frame's `sync_tab_visibility` shows the tabs on screen again.
-            event_loop.set_control_flow(ControlFlow::Poll);
-            if let Some(window) = &self.window {
-                window.request_redraw();
-            }
+            self.redraw_and_poll()
         } else if self.is_idle() {
             // Nothing changed for a while: draw at `IDLE_FRAME` (or sooner when egui asks) instead of
             // every vsync (a frame costs ~4 ms of CPU in the present wait
@@ -211,19 +212,15 @@ impl ApplicationHandler<UserEvent> for App {
                     window.request_redraw();
                 }
             }
-            event_loop.set_control_flow(ControlFlow::WaitUntil(self.pacing.next_idle_frame));
-        } else if !self.headless {
+            ControlFlow::WaitUntil(self.pacing.next_idle_frame)
+        } else {
             let due = if self.present_blocks() { None } else { Some(self.pacing.last_present + self.frame_interval()) };
             match due.filter(|d| std::time::Instant::now() < *d) {
-                Some(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
-                None => {
-                    event_loop.set_control_flow(ControlFlow::Poll);
-                    if let Some(window) = &self.window {
-                        window.request_redraw();
-                    }
-                }
+                Some(due) => ControlFlow::WaitUntil(due),
+                None => self.redraw_and_poll(),
             }
-        }
+        };
+        event_loop.set_control_flow(flow);
         self.pacing.was_minimized = minimized;
         self.release_expired_cookie_holds();
         if self.cookies.jar_last_pull.is_none_or(|t| t.elapsed() >= JAR_PULL_EVERY) {
@@ -239,11 +236,11 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.seat_sweep();
         // A pull round's changed jars, once its replies are in or `JAR_FLUSH_AFTER` has passed. The loop wakes at
-        // least every `IDLE_FRAME` or `MINIMIZED_TICK` (100 ms), so a due jar is written about 100 ms later at most
+        // least every `IDLE_FRAME` or `BOOKKEEPING_TICK` (100 ms), so a due jar is written about 100 ms later at most
         // while the loop turns (a modal file dialog or a long frame holds it).
         self.flush_dirty_jars(Some(std::time::Instant::now()));
         // A window drag's geometry, once it has been quiet for `SETTINGS_SAVE_DELAY`. The loop wakes at least
-        // every idle frame or `MINIMIZED_TICK`, so it lands within about a second.
+        // every idle frame or `BOOKKEEPING_TICK`, so it lands within about a second.
         self.flush_settings_if_due(std::time::Instant::now());
     }
 
