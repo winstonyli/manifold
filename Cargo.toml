@@ -151,3 +151,12 @@ debug = "line-tables-only"
 # useful for our own code while cutting the PDB bloat at its actual source.
 [profile.dev.package."*"]
 debug = false
+
+# Every headless screenshot is a PNG, and encoding one took about 0.5 s unoptimized: a fifth of a screenshot
+# stage's CPU (profile 2026-12-23-d3-prof-base). Only these two: optimizing every dependency was measured and
+# decided against (PARKED.md, "Gate-speed holds").
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
