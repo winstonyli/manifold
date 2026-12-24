@@ -542,7 +542,8 @@ impl Shots {
         send!(self, format!("ADDFILE {} 200 640", seed.join("pic.png").display()))?;
         send!(self, format!("ADDFILE {} 640 700", seed.join("data.json").display()), "WAITIDLE")?;
         // Each added file pulls the camera to it; the views aim at every card.
-        self.click_named(crate::state::FIT_VIEW)?;
+        send!(self, "FITVIEW")?;
+        self.settle()?;
 
         self.view("graph", |s| s.shot("graph"))?;
         self.graph_menus()?;
@@ -596,7 +597,7 @@ impl Shots {
             let tab = s.card_id(TAB)?;
             send!(s, format!("ADDDOWNLOAD {}", seed.join("data.json").display()), format!("SLEEPNODE {tab}"))?;
             s.await_state("sleeping tab", |st| st.all_cards().iter().any(|c| State::card_is(c, TAB, Some(false))))?;
-            s.inst.click_control(crate::state::FIT_VIEW)?;
+            send!(s, "FITVIEW", "WAITIDLE")?;
             s.shot("cards-f")?;
             // Awake again: the views after this one open a live tab.
             s.open_tab(&tab)?;
@@ -703,11 +704,6 @@ impl Shots {
             self.tabs_fail = false;
         }
         Ok(())
-    }
-
-    /// Right-click on empty canvas.
-    fn menu_at_empty(&mut self) -> io::Result<()> {
-        send!(self, "MOUSEMOVE 700 150", "MOUSEDOWN 700 150 right", "MOUSEUP 700 150 right", "WAITIDLE")
     }
 
     fn graph_menus(&mut self) -> io::Result<()> {

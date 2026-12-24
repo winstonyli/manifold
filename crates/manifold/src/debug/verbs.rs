@@ -377,6 +377,9 @@ pub(super) const VERBS: &[Verb] = &[
     row("ZOOMIN", "Ctrl+=/Ctrl++ -- zoom in", |_| job(|app, _| app.zoom_in_shortcut())),
     row("ZOOMOUT", "Ctrl+- -- zoom out", |_| job(|app, _| app.zoom_out_shortcut())),
     row("ZOOMRESET", "Ctrl+0 -- reset zoom", |_| job(|app, _| app.zoom_reset_shortcut())),
+    row("FITVIEW", "Graph view: frame every card, as the toolbar's Fit does (a narrow window scrolls that button away)", |_| {
+        job(|app, _| app.fit_view())
+    }),
     row("GRAPHZOOM pct", "Graph view: set the camera zoom to pct percent (ZOOMIN/ZOOMOUT zoom the focused page there)", |rest| {
         let pct = parse_zoom_pct(rest)?;
         job(move |app, _| app.graph.pending_zoom = Some(pct / 100.0))

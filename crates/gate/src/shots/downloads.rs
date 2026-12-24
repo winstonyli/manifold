@@ -40,8 +40,7 @@ impl Shots {
                 )));
             }
             send!(self, "TOGGLEVIEW", "WAITIDLE")?;
-            self.inst.click_control(crate::state::FIT_VIEW)?;
-            send!(self, "WAITIDLE", "MOUSEMOVE 5 790", "WAITIDLE")?;
+            send!(self, "FITVIEW", "WAITIDLE", "MOUSEMOVE 5 790", "WAITIDLE")?;
             if self.has("download-progress") {
                 self.shot("download-progress")?;
             }
@@ -99,8 +98,7 @@ impl Shots {
             }
             // The card opens above the tab's, off the frame an earlier step's fit left.
             send!(self, "TOGGLEVIEW", "WAITIDLE")?;
-            self.inst.click_control(crate::state::FIT_VIEW)?;
-            send!(self, "WAITIDLE", "MOUSEMOVE 5 790")?;
+            send!(self, "FITVIEW", "WAITIDLE", "MOUSEMOVE 5 790")?;
             self.shot("download-real")?;
         }
         if self.has("download-resume") {
@@ -147,8 +145,7 @@ impl Shots {
                 )));
             }
             send!(self, "TOGGLEVIEW", "WAITIDLE")?;
-            self.inst.click_control(crate::state::FIT_VIEW)?;
-            send!(self, "WAITIDLE", "MOUSEMOVE 5 790")?;
+            send!(self, "FITVIEW", "WAITIDLE", "MOUSEMOVE 5 790")?;
             self.shot("download-resume")?;
         }
         Ok(())

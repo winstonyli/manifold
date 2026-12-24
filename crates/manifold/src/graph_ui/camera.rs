@@ -247,6 +247,12 @@ impl App {
         self.graph.detail = self.graph.detail.next(lod_visible_count);
     }
 
+    /// Frames every card of the level: the toolbar's Fit, headless `FITVIEW`.
+    pub(crate) fn fit_view(&mut self) {
+        self.camera.jump_to(self.fit_all_nodes_scene_rect());
+        self.interaction.pending_new_node = None;
+    }
+
     /// Applies a pending frame-restore and the toolbar's Fit request to the camera.
     pub(crate) fn apply_camera_requests(&mut self, reset_view: bool) {
         // See `GraphCamera::frame_restored`.
@@ -259,8 +265,7 @@ impl App {
             self.camera.jump_to(self.fit_all_nodes_scene_rect());
         }
         if reset_view {
-            self.camera.jump_to(self.fit_all_nodes_scene_rect());
-            self.interaction.pending_new_node = None;
+            self.fit_view();
         }
         self.frame_new_strip();
         // A card with no rect yet is waited for. One that has a rect is done with either way: an ease would override

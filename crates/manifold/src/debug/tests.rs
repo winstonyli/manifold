@@ -107,6 +107,7 @@ fn every_verb_has_a_parsing_sample() {
         "ZOOMIN",
         "ZOOMOUT",
         "ZOOMRESET",
+        "FITVIEW",
         "GRAPHZOOM 60",
         "MARK phase one",
         "OPENDEVTOOLS",

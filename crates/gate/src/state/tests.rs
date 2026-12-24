@@ -260,3 +260,15 @@ fn page_ask_reads_the_export() {
     assert_eq!(State(serde_json::json!({"page_ask": null})).page_ask(), None);
     assert_eq!(State(serde_json::json!({})).page_ask(), None);
 }
+
+#[test]
+fn empty_point_stays_in_a_small_window_and_off_the_cards() {
+    let at = |rects: serde_json::Value| {
+        let cards: Vec<_> =
+            rects.as_array().unwrap().iter().map(|r| serde_json::json!({"type": "note", "rect": r})).collect();
+        State(serde_json::json!({ "cards": cards })).empty_point(400.0, 300.0)
+    };
+    assert_eq!(at(serde_json::json!([])), Some((200.0, 255.0)));
+    assert_eq!(at(serde_json::json!([[150.0, 240.0, 250.0, 280.0]])), Some((120.0, 255.0)));
+    assert_eq!(at(serde_json::json!([[0.0, 0.0, 400.0, 300.0]])), None);
+}

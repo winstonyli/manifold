@@ -17,8 +17,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
-
 use crate::check::{check, Section};
 use crate::instance::{seed_settings, Instance, QUIT_TIMEOUT};
 use crate::link::bad;
@@ -96,14 +94,6 @@ static SCENARIOS: [Scenario; 11] = [
 /// A rect as `[left, top, right, bottom]`.
 type Rect = [f64; 4];
 
-fn rect_of(v: &Value) -> Option<Rect> {
-    State::rect_from(v)
-}
-
-fn overlaps(a: Rect, b: Rect) -> bool {
-    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
-}
-
 fn window(s: &State) -> io::Result<(f64, f64)> {
     let w = &s.0["window"];
     Ok((w[0].as_f64().ok_or_else(|| bad("no window in state".into()))?, w[1].as_f64().unwrap_or(0.0)))
@@ -115,7 +105,7 @@ fn popups(s: &State) -> HashMap<String, Rect> {
         .as_array()
         .map(|list| {
             list.iter()
-                .filter_map(|p| Some((p["id"].as_str()?.to_owned(), rect_of(&p["rect"])?)))
+                .filter_map(|p| Some((p["id"].as_str()?.to_owned(), State::rect_from(&p["rect"])?)))
                 .filter(|(id, _)| !HINTS.iter().any(|hint| id.contains(hint)))
                 .collect()
         })
@@ -150,21 +140,6 @@ fn settle(inst: &mut Instance) -> io::Result<()> {
     inst.send("MOUSEMOVE 2 2")
 }
 
-/// A point on the canvas under no card, clear of the toolbar.
-fn empty_point(s: &State, w: f64, h: f64) -> Option<(f64, f64)> {
-    let cards: Vec<Rect> = s.all_cards().iter().filter_map(|c| rect_of(&c["rect"])).collect();
-    for fy in [0.85, 0.75, 0.65, 0.55] {
-        for fx in [0.5, 0.3, 0.7, 0.15, 0.85] {
-            let (x, y) = (w * fx, h * fy);
-            let probe = [x - 12.0, y - 12.0, x + 12.0, y + 12.0];
-            if y > 80.0 && !cards.iter().any(|c| overlaps(*c, probe)) {
-                return Some((x, y));
-            }
-        }
-    }
-    None
-}
-
 fn right_click(inst: &mut Instance, x: f64, y: f64) -> io::Result<()> {
     inst.send(&format!("MOUSEDOWN {x:.0} {y:.0} right"))?;
     inst.send(&format!("MOUSEUP {x:.0} {y:.0} right"))
@@ -184,7 +159,7 @@ fn open(
         Open::Command(cmd) => inst.send(cmd).map(|()| None),
         Open::Settings(name) => inst.send(&format!("TOGGLEPOPUP {name}")).map(|()| None),
         Open::CanvasMenu => {
-            let (x, y) = empty_point(s, w, h).ok_or_else(|| bad("no empty canvas point".into()))?;
+            let (x, y) = s.empty_point(w, h).ok_or_else(|| bad("no empty canvas point".into()))?;
             right_click(inst, x, y).map(|()| None)
         }
         Open::CardMenu(ty, page) => {
@@ -318,8 +293,8 @@ fn run_group(inst: &mut Instance, (width, height): (u32, u32), scenarios: &[&'st
             .all_cards()
             .iter()
             .filter(|c| c["id"].as_str().is_some_and(|id| others.iter().any(|o| o == id)))
-            .filter_map(|c| rect_of(&c["rect"]))
-            .any(|r| overlaps(r, shot.region));
+            .filter_map(|c| State::rect_from(&c["rect"]))
+            .any(|r| State::overlaps(r, shot.region));
         check(&format!("{label}: the other cards are out of the way"), !still_there);
         let known = popups(&parked_state);
         open(inst, sc, &parked_state, w, h, shot.anchor.as_deref())?;

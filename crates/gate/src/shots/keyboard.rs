@@ -89,15 +89,19 @@ impl Shots {
                 send!(s, "NEWNOTE")?;
             }
             s.settle()?;
+            // The last note opens in its editor; a click elsewhere ends the edit (Escape would show the key hints).
+            let (x, y) = s.empty_canvas()?;
+            s.click(x, y)?;
+            send!(s, "MOUSEMOVE 5 790")?;
             let notes = super::session::new_ids(&before, &s.session()?);
             // Unselected after, so the shot shows the pins, not the selection's box; the fit frames all 77 cards.
             send!(s, format!("SELECTCARDS {}", notes.join(" ")), "WAITIDLE", "TOGGLEPIN", "SELECTCARDS", "WAITIDLE")?;
-            s.inst.click_control(crate::state::FIT_VIEW)?;
+            send!(s, "FITVIEW", "WAITIDLE")?;
             s.settle()?;
             s.shot("graph-pinned-dense")?;
             // The notes would reach every view after this one; they go before the fit, so it frames the seeded cards.
             s.restore(&before)?;
-            s.inst.click_control(crate::state::FIT_VIEW)?;
+            send!(s, "FITVIEW", "WAITIDLE")?;
             s.reset()
         })?;
         // Shift+Tab walks back out of the cards through the canvas, a stop with no name, to the bar's last control; Tab

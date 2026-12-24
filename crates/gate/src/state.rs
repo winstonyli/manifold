@@ -124,6 +124,14 @@ impl State {
         self.all_cards().iter().filter(|c| c["type"] != JAR && !Self::is_virtual(c)).collect()
     }
 
+    /// A point on the canvas of a `w` by `h` window under no card, clear of the toolbar.
+    pub fn empty_point(&self, w: f64, h: f64) -> Option<(f64, f64)> {
+        let cards: Vec<[f64; 4]> = self.all_cards().iter().filter_map(|c| Self::rect_from(&c["rect"])).collect();
+        [0.85, 0.75, 0.65, 0.55].iter().flat_map(|fy| [0.5, 0.3, 0.7, 0.15, 0.85].map(|fx| (w * fx, h * fy))).find(
+            |&(x, y)| y > 80.0 && !cards.iter().any(|r| Self::overlaps(*r, [x - 12.0, y - 12.0, x + 12.0, y + 12.0])),
+        )
+    }
+
     /// Any card by id, jar cards included.
     pub fn card(&self, id: &str) -> Option<&Value> {
         self.all_cards().iter().find(|c| c["id"] == id)
@@ -202,6 +210,10 @@ impl State {
     pub fn rect_from(v: &Value) -> Option<[f64; 4]> {
         let a = v.as_array()?;
         Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?])
+    }
+
+    pub fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
+        a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
     }
 
     fn floats<const N: usize>(card: &Value, key: &str) -> Option<[f64; N]> {

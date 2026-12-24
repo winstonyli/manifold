@@ -41,6 +41,22 @@ impl Shots {
         })
     }
 
+    /// A point on empty canvas, wherever this window has some.
+    pub(super) fn empty_canvas(&mut self) -> io::Result<(i64, i64)> {
+        let at = self.state()?.empty_point(f64::from(self.size.0), f64::from(self.size.1));
+        at.map(|(x, y)| (x as i64, y as i64)).ok_or_else(|| io::Error::other("no empty canvas in the window"))
+    }
+
+    /// Right-click on empty canvas; fails if no menu opened.
+    pub(super) fn menu_at_empty(&mut self) -> io::Result<()> {
+        let (x, y) = self.empty_canvas()?;
+        self.menu_at(x, y)?;
+        if self.menu_open()? {
+            return Ok(());
+        }
+        Err(io::Error::other(format!("a right-click on empty canvas at {x} {y} opened no menu")))
+    }
+
     /// The id of the first top-level card of type `ty` (import gives the seeded nodes fresh ids).
     pub(super) fn card_id(&mut self, ty: &str) -> io::Result<String> {
         let s = self.state()?;
