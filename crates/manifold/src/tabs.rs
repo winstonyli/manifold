@@ -580,12 +580,11 @@ impl App {
         id
     }
 
-    /// Drops the focused tab's find bar, context menu, split and full-size texture -- what switching the
+    /// Drops the focused tab's find bar, split and full-size texture -- what switching the
     /// maximized node away from it needs, whether to another tab (`focus_tab`) or an Image (`focus_item`).
     /// `focused` itself is left alone; it stops rendering on the next `sync_tab_visibility`.
     pub(crate) fn hide_focused_tab(&mut self) {
         self.close_find_bar();
-        self.menus.context_menu.open = None;
         self.close_split();
         if let Some(old_id) = self.focused {
             if let Some(gpu) = &mut self.gpu {
@@ -687,7 +686,6 @@ impl App {
     /// finishes (`finish_transition_if_done`). For an Image, the texture is
     /// already there either way, so there's nothing equivalent to suspend.
     pub(crate) fn leave_to_graph(&mut self) {
-        self.menus.context_menu.open = None;
         match self.viewed_image.or(self.focused) {
             Some(id) => {
                 self.transition = Some(Transition {

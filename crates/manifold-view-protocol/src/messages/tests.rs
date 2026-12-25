@@ -461,9 +461,9 @@ mod wire_shape_tests {
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
     const RECORDED_FOR_VERSION: u32 = 23;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x2b19_5cd8_071e_4a77;
+    const RECORDED_FINGERPRINT: u64 = 0x20c3_e24f_ed36_291d;
     const HOST_TO_VIEW_VARIANTS: usize = 27;
-    const VIEW_TO_HOST_VARIANTS: usize = 28;
+    const VIEW_TO_HOST_VARIANTS: usize = 27;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -514,25 +514,24 @@ mod wire_shape_tests {
             ViewToHost::OpenTabRequested { .. } => 6,
             ViewToHost::FindResult { .. } => 7,
             ViewToHost::AudioPlayingChanged { .. } => 8,
-            ViewToHost::ContextMenuLink { .. } => 9,
-            ViewToHost::DownloadStarted { .. } => 10,
-            ViewToHost::DownloadProgress { .. } => 11,
-            ViewToHost::DownloadCompleted { .. } => 12,
-            ViewToHost::DownloadFailed { .. } => 13,
-            ViewToHost::JsonBody { .. } => 14,
-            ViewToHost::RedirectableContent { .. } => 15,
-            ViewToHost::PageText { .. } => 16,
-            ViewToHost::Cursor { .. } => 17,
-            ViewToHost::Ask { .. } => 18,
-            ViewToHost::AskWithdrawn { .. } => 19,
-            ViewToHost::Window { .. } => 20,
-            ViewToHost::AppKey { .. } => 21,
-            ViewToHost::Seeded => 22,
-            ViewToHost::PasskeySignal(_) => 23,
-            ViewToHost::Capture { .. } => 24,
-            ViewToHost::Refused(_) => 25,
-            ViewToHost::Printed { .. } => 26,
-            ViewToHost::PrintRequested { .. } => 27,
+            ViewToHost::DownloadStarted { .. } => 9,
+            ViewToHost::DownloadProgress { .. } => 10,
+            ViewToHost::DownloadCompleted { .. } => 11,
+            ViewToHost::DownloadFailed { .. } => 12,
+            ViewToHost::JsonBody { .. } => 13,
+            ViewToHost::RedirectableContent { .. } => 14,
+            ViewToHost::PageText { .. } => 15,
+            ViewToHost::Cursor { .. } => 16,
+            ViewToHost::Ask { .. } => 17,
+            ViewToHost::AskWithdrawn { .. } => 18,
+            ViewToHost::Window { .. } => 19,
+            ViewToHost::AppKey { .. } => 20,
+            ViewToHost::Seeded => 21,
+            ViewToHost::PasskeySignal(_) => 22,
+            ViewToHost::Capture { .. } => 23,
+            ViewToHost::Refused(_) => 24,
+            ViewToHost::Printed { .. } => 25,
+            ViewToHost::PrintRequested { .. } => 26,
         }
     }
 
@@ -669,7 +668,6 @@ mod wire_shape_tests {
             ViewToHost::OpenTabRequested { url: "https://example.com".into(), user_gesture: true },
             ViewToHost::FindResult { count: 3, active_index: 1 },
             ViewToHost::AudioPlayingChanged { playing: true },
-            ViewToHost::ContextMenuLink { x: 5.0, y: 6.0, href: "https://example.com".into() },
             ViewToHost::DownloadStarted {
                 path: "a.bin".into(),
                 total_bytes: Some(1 << 40),

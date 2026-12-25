@@ -9,11 +9,10 @@ use std::io;
 
 use crate::check::check;
 use crate::instance::Instance;
-use crate::state::State;
+use crate::state::{State, CHROME_HEIGHT};
 
 use super::kinds::{click_named, items, page_at, Kinds};
 use super::{cleared, kind_of, quit, shown, Run};
-use crate::state::CHROME_HEIGHT;
 
 /// The tops of the pages' elements, and the text box's middle.
 const LINK_TOP: f64 = 10.0;

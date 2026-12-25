@@ -260,10 +260,6 @@ fn main() {
             let _ = control.send(&m);
         }
 
-        if let Some((x, y, href)) = delegate.context_menu_link.borrow_mut().take() {
-            let _ = control.send(&ViewToHost::ContextMenuLink { x, y, href });
-        }
-
         if let Some(body) = delegate.json_body.borrow_mut().take() {
             let _ = control.send(&ViewToHost::JsonBody { body });
         }

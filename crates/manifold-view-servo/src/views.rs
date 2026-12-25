@@ -86,13 +86,6 @@ impl LoadState {
 pub(crate) struct Delegate {
     pub(crate) frame_ready: RefCell<bool>,
     pub(crate) nav: RefCell<NavState>,
-    /// `(x, y, href)` for a right-click that landed on a link -- see
-    /// `manifold_view_protocol::ViewToHost::ContextMenuLink`'s doc comment. Servo
-    /// hands this over directly via `ContextMenuElementInformation::link_url`
-    /// on the `EmbedderControl::ContextMenu` it requests for every right-
-    /// click, unlike WebKit/WebView2's own `document.elementFromPoint`
-    /// JS-query workaround -- no script round-trip needed here.
-    pub(crate) context_menu_link: RefCell<Option<(f64, f64, String)>>,
     /// See `manifold_view_protocol::ViewToHost::JsonBody`'s own doc comment --
     /// filled in once per navigation by `notify_load_status_changed`'s own
     /// `WebView::evaluate_javascript` call. `Rc`-wrapped (unlike every
@@ -118,7 +111,6 @@ impl Delegate {
         Rc::new(Delegate {
             frame_ready: RefCell::new(false),
             nav: RefCell::new(NavState::new(url, false)),
-            context_menu_link: RefCell::new(None),
             json_body: Rc::new(RefCell::new(None)),
             redirect_content_type: Rc::new(RefCell::new(None)),
             load: RefCell::new(LoadState::default()),
@@ -311,19 +303,15 @@ impl WebViewDelegate for Delegate {
         *self.frame_ready.borrow_mut() = true;
     }
 
-    /// Fires for every native-ish control Servo wants shown. A right-click's context menu is only a data source:
-    /// its link goes to `context_menu_link` and dropping it dismisses it, so no native popup appears over the page.
-    /// `alert`/`confirm`/`prompt` and `<select>` lists become asks, left on `asks` for the loop; every other kind
-    /// (colour and file pickers, IME) is dropped, which answers it as dismissed.
+    /// Fires for every native-ish control Servo wants shown. A right-click's context menu, `alert`/`confirm`/`prompt`
+    /// and `<select>` lists become asks, left on `asks` for the loop; every other kind (colour and file pickers, IME)
+    /// is dropped, which answers it as dismissed.
     fn show_embedder_control(&self, _webview: WebView, embedder_control: EmbedderControl) {
         let id = embedder_control.id();
         match embedder_control {
             EmbedderControl::ContextMenu(menu) => {
-                if let Some(url) = menu.element_info().link_url.clone() {
-                    let position = menu.position();
-                    *self.context_menu_link.borrow_mut() =
-                        Some((position.min.x as f64, position.min.y as f64, url.to_string()));
-                }
+                let (handle, ask) = ask::menu_handle(menu);
+                self.asks.borrow_mut().push_back(Event::New(Box::new(handle), ask, Instant::now()));
             }
             EmbedderControl::SimpleDialog(dialog) => {
                 let ask = ask::dialog_ask(&dialog);

@@ -4566,6 +4566,7 @@ version = "0.14.0"
 name = "manifold-view-cef"
 version = "0.14.0"
 dependencies = [
+ "arboard",
  "cef",
  "manifold-pages",
  "manifold-view-protocol",

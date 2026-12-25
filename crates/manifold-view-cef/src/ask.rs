@@ -60,6 +60,8 @@ pub enum CefAsk {
     Prompt(PermissionPromptCallback),
     /// An HTTP auth challenge: credentials continue it, anything else cancels it.
     SignIn(AuthCallback),
+    /// A right-click menu: the engine's callback, cancelled by every answer (`menu.rs`).
+    Menu(crate::menu::Held),
     /// A link that belongs to another program, already cancelled in `on_before_browse` or `on_before_popup`: nothing
     /// is held, so no answer or withdrawal calls the engine.
     Launch,
@@ -310,7 +312,7 @@ fn withdraw(asks: &Asks, pred: impl Fn(&CefAsk) -> bool) {
 }
 
 /// Ends each withdrawn ask in the engine with its answer.
-fn end_taken(taken: Vec<(CefAsk, Answer)>) {
+pub(crate) fn end_taken(taken: Vec<(CefAsk, Answer)>) {
     for (handle, answer) in taken {
         match handle {
             CefAsk::Dialog(callback) => complete(callback, &answer),
@@ -321,6 +323,7 @@ fn end_taken(taken: Vec<(CefAsk, Answer)>) {
             CefAsk::Media { callback, mask, top, host } => end_media(callback, mask, &top, host.as_ref(), &answer),
             CefAsk::Prompt(callback) => end_prompt(callback, &answer),
             CefAsk::SignIn(callback) => end_signin(callback, &answer),
+            CefAsk::Menu(held) => held.complete(&answer),
             CefAsk::Launch => {}
         }
     }
@@ -369,6 +372,7 @@ pub fn answer(asks: &Asks, id: u32, answer: Answer) {
         }
         Some((CefAsk::Prompt(callback), answer)) => end_prompt(callback, &answer),
         Some((CefAsk::SignIn(callback), answer)) => end_signin(callback, &answer),
+        Some((CefAsk::Menu(held), answer)) => held.complete(&answer),
         Some((CefAsk::Launch, _)) => {}
         None => {}
     }

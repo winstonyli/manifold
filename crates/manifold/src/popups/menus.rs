@@ -3,19 +3,6 @@
 use super::*;
 use crate::store::model::NodeId;
 
-/// A minimal right-click context menu: just "Open in new tab" for a link,
-/// positioned where the click landed — see `manifold_view_protocol::ViewToHost::
-/// ContextMenuLink`'s doc comment for why this is the one action
-/// implemented rather than a full copy/paste/inspect menu. `x`/`y` are
-/// already in window (not content-area) point space — see where this is
-/// constructed in `drain_tab_events`.
-#[derive(Clone)]
-pub(crate) struct ContextMenuState {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-    pub(crate) href: String,
-}
-
 /// A popup driven by `open` (`Some` while showing) that fades out instead of vanishing the instant `open` goes back
 /// to `None`: the position and content it needs during the fade-out would otherwise disappear the same frame it
 /// "closes". `cache` remembers the last real value.
@@ -139,9 +126,6 @@ pub(crate) struct MenuPopups {
     /// The Back/Forward branch popup's camera and which popup it belongs to: recentred every time the popup opens
     /// (`popup_centres_cursor`), kept while it stays open.
     pub(crate) trail_canvas: Option<(AnchoredPopup, crate::graph_ui::GraphCamera)>,
-    /// The minimal right-click context menu, if currently showing — see
-    /// `ContextMenuState`'s own doc comment.
-    pub(crate) context_menu: Fading<ContextMenuState>,
     /// The `Ctrl+K` omnibar popup, if open; its state is `App::omni_popup` (see `App::build_omni_popup`).
     pub(crate) omni_popup: Fading<()>,
     /// Which popup anchored below a toolbar or Settings button is open, if

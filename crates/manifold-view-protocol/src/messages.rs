@@ -928,30 +928,6 @@ pub enum ViewToHost {
     /// common case without the `AudioHandler` risk. Servo's embedding API
     /// has no such property at all, passive or otherwise.
     AudioPlayingChanged { playing: bool },
-    /// A right-click landed on a link — `href` is its resolved absolute
-    /// target URL. `manifold` shows a minimal single-item "Open in new
-    /// tab" menu at `(x, y)` when this arrives; a right-click that didn't
-    /// land on a link sends nothing (no menu to show). All four engines
-    /// send this now, each via whichever mechanism fits how that engine
-    /// already reports/intercepts input, not one shared implementation:
-    /// WebView2/WebKit drive every other input event through a script-
-    /// execution API already (`ExecuteScript`/`run_javascript`), so this
-    /// reuses that directly — `document.elementFromPoint(x, y)`, walking up
-    /// to the nearest `<a href>` ancestor (see `input.rs` in each). CEF
-    /// drives input via real native mouse-event injection instead (a
-    /// completely different mechanism — see `manifold-view-cef/src/input.rs`)
-    /// but has its own native `ContextMenuHandler::on_before_context_menu`
-    /// API that hands over `link_url`/`xcoord`/`ycoord` directly, no script
-    /// round-trip needed (`context_menu_handler.rs`); `run_context_menu`
-    /// always returns "handled" so CEF never tries to show a real popup —
-    /// windowless/OSR mode has no window to anchor one to anyway. Servo
-    /// requests an `EmbedderControl::ContextMenu` for every right-click,
-    /// carrying a structured `ContextMenuElementInformation` (`link_url`
-    /// among other fields) directly; letting it drop without an explicit
-    /// `.select()`/`.dismiss()` still tells Servo "dismissed, no selection"
-    /// (its own `Drop` impl), the same "read the data, suppress the real
-    /// menu" outcome the other three engines reach by different means.
-    ContextMenuLink { x: f64, y: f64, href: String },
     /// A download started -- `path` is where the host saves it (this project
     /// never prompts for a save location). Every host names the file by one
     /// rule, `crate::downloads::destination`: the suggested name's last
@@ -997,8 +973,7 @@ pub enum ViewToHost {
     /// is a real DOM property every engine here already exposes to script,
     /// reflecting the actual HTTP response header, not a guess from the
     /// URL's own file extension. Sent by WebKit/WebView2/Servo via a script-
-    /// eval-with-a-result-callback API -- see `ContextMenuLink`'s own doc
-    /// comment for the same three-way split. CEF's `execute_java_script` has
+    /// eval-with-a-result-callback API. CEF's `execute_java_script` has
     /// no way to return a value at all, but CEF sends this too, by a
     /// different route: a `RenderProcessHandler` in the renderer subprocess
     /// runs the same two checks via `V8Context::eval` and hands the result

@@ -10,8 +10,7 @@ use manifold_view_protocol::{no_passkey_script, PASSKEY_SCRIPT, POST_CAP, PRINT_
 /// ViewToHost::JsonBody`'s own doc comment describes for the other three
 /// engines, but through `V8Context::eval` + a `ProcessMessage` reply rather
 /// than a script-eval-with-a-result-callback API -- `Frame::execute_java_script`
-/// (used for `ContextMenuLink` on other engines) has no way to return a
-/// value at all; a `ProcessMessage` round-trip is CEF's real mechanism for a
+/// has no way to return a value at all; a `ProcessMessage` round-trip is CEF's real mechanism for a
 /// renderer to hand a result back to the browser process. See
 /// `nav_handler.rs`'s `on_loading_state_change` for the request side, and
 /// `client.rs`'s `on_process_message_received` for where the reply below

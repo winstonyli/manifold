@@ -29,7 +29,6 @@ use crate::client::{
     new_shared_audio_playing, new_shared_page_state, new_shared_page_text, ClientBuilder, SharedAudioPlaying,
     SharedPageState, SharedPageText,
 };
-use crate::context_menu_handler::{new_shared_context_menu_link, SharedContextMenuLink};
 use crate::download_handler::{new_shared_download_path, SharedDownloadPath};
 use crate::find_handler::{new_shared_find_result, SharedFindResult};
 use crate::input;
@@ -41,7 +40,6 @@ use crate::nav_handler::{
 };
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
 use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT, STORAGE_CARRY};
-use crate::scale::to_surface;
 
 const DEFAULT_WIDTH: u32 = 1024;
 const DEFAULT_HEIGHT: u32 = 768;
@@ -283,7 +281,6 @@ struct Handles {
     printed: crate::print::Pending,
     download_path: SharedDownloadPath,
     closed: SharedClosed,
-    context_menu_link: SharedContextMenuLink,
     json_body: SharedJsonBody,
     redirect_content_type: SharedRedirectContentType,
     audio_playing: SharedAudioPlaying,
@@ -371,7 +368,6 @@ impl Browser {
             printed: Default::default(),
             download_path: new_shared_download_path(),
             closed: new_shared_closed(),
-            context_menu_link: new_shared_context_menu_link(),
             json_body: new_shared_json_body(),
             redirect_content_type: new_shared_redirect_content_type(),
             audio_playing: new_shared_audio_playing(),
@@ -493,7 +489,7 @@ impl Browser {
                 h.find_result.clone(),
                 h.download_path.clone(),
                 h.closed.clone(),
-                h.context_menu_link.clone(),
+                self.size.clone(),
                 h.asks.clone(),
                 h.json_body.clone(),
                 h.redirect_content_type.clone(),
@@ -927,11 +923,6 @@ impl Browser {
         }
         if let Some((count, active_index)) = h.find_result.borrow_mut().take() {
             let _ = control.send(&ViewToHost::FindResult { count, active_index });
-        }
-        if let Some((x, y, href)) = h.context_menu_link.borrow_mut().take() {
-            let scale = self.size.get().1;
-            let _ =
-                control.send(&ViewToHost::ContextMenuLink { x: to_surface(x, scale), y: to_surface(y, scale), href });
         }
         if let Some(body) = h.json_body.borrow_mut().take() {
             let _ = control.send(&ViewToHost::JsonBody { body });

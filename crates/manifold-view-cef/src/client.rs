@@ -19,16 +19,16 @@ use manifold_view_protocol::queue_print_request;
 
 use crate::ask::{passkey_posted, select_posted, Asks, SignInSender, SignIns};
 use crate::ask_handlers::{DialogHandlerBuilder, PermissionHandlerBuilder, ViewDialogHandler, ViewPermissionHandler};
-use crate::context_menu_handler::{ContextMenuHandlerBuilder, SharedContextMenuLink, ViewContextMenuHandler};
 use crate::download_handler::{DownloadHandlerBuilder, SharedDownloadPath, ViewDownloadHandler};
 use crate::find_handler::{FindHandlerBuilder, SharedFindResult, ViewFindHandler};
 use crate::jsdialog_handler::{JsdialogHandlerBuilder, ViewJsdialogHandler};
 use crate::life_span_handler::{LifeSpanHandlerBuilder, SharedClosed, SharedPendingOpenTab, ViewLifeSpanHandler};
+use crate::menu::{ContextMenuHandlerBuilder, ViewContextMenuHandler};
 use crate::nav_handler::{
     DisplayHandlerBuilder, FrameHandlerBuilder, LoadHandlerBuilder, RequestHandlerBuilder, SharedCapture, SharedCursor,
     SharedMuted, ViewDisplayHandler, ViewFrameHandler, ViewLoadHandler, ViewRequestHandler,
 };
-use crate::render_handler::{RenderHandlerBuilder, ViewRenderHandler};
+use crate::render_handler::{RenderHandlerBuilder, SharedSize, ViewRenderHandler};
 use crate::render_process_handler::{
     AUDIO_PLAYING_RESULT, JSON_BODY_RESULT, PAGE_STATE_RESULT, PAGE_TEXT_RESULT, REDIRECT_RESULT, SELECT_RESULT,
 };
@@ -206,7 +206,7 @@ impl ClientBuilder {
         find_result: SharedFindResult,
         download_path: SharedDownloadPath,
         closed: SharedClosed,
-        context_menu_link: SharedContextMenuLink,
+        size: SharedSize,
         asks: Asks,
         json_body: SharedJsonBody,
         redirect_content_type: SharedRedirectContentType,
@@ -226,7 +226,7 @@ impl ClientBuilder {
             LifeSpanHandlerBuilder::build(ViewLifeSpanHandler::new(pending_open_tab, closed)),
             FindHandlerBuilder::build(ViewFindHandler::new(find_result)),
             DownloadHandlerBuilder::build(ViewDownloadHandler::new(download_path)),
-            ContextMenuHandlerBuilder::build(ViewContextMenuHandler::new(context_menu_link)),
+            ContextMenuHandlerBuilder::build(ViewContextMenuHandler::new(asks.clone(), size)),
             JsdialogHandlerBuilder::build(ViewJsdialogHandler::new(asks.clone())),
             DialogHandlerBuilder::build(ViewDialogHandler::new(asks.clone())),
             PermissionHandlerBuilder::build(ViewPermissionHandler::new(asks.clone())),

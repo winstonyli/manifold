@@ -1,6 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
+use crate::ask::{self, Asks};
 use gtk::gdk;
 use gtk::prelude::*;
 use javascriptcore::ValueExt;
@@ -10,10 +8,6 @@ use manifold_view_protocol::{
 use webkit2gtk::{
     UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
 };
-
-/// `(x, y, href)` for a right-click that landed on a link — see
-/// `manifold_view_protocol::ViewToHost::ContextMenuLink`'s doc comment.
-pub type PendingContextMenu = Rc<RefCell<Option<(f64, f64, String)>>>;
 
 /// Round 2 on WebKit input (see project memory for round 1's revert): the
 /// prior attempt synthesized `GdkEventKey`/`Button`/`Motion` structs by hand
@@ -35,7 +29,7 @@ pub fn send_input(
     event: InputEvent,
     keyboard_device: Option<&gdk::Device>,
     pointer_device: Option<&gdk::Device>,
-    pending_context_menu: &PendingContextMenu,
+    asks: &Asks,
 ) {
     let Some(window) = webview.window() else {
         return;
@@ -45,10 +39,11 @@ pub fn send_input(
     // below (same as every other button) -- WebKitGTK's own real
     // `context-menu` signal fires from that and is suppressed elsewhere
     // (see `main.rs`) so no real popup window ever tries to show. This is
-    // a separate, script-driven query for the one thing this minimal
-    // feature actually needs: whether the click landed on a link.
+    // a separate, script-driven query for the one thing the page menu
+    // needs here: whether the click landed on a link (a menu `Ask` when
+    // it did, none otherwise; one that arrives after the page ended is dropped).
     if let InputEvent::MouseUp { x, y, button: MouseButton::Right, .. } = event {
-        let pending = pending_context_menu.clone();
+        let (asks, epoch) = (asks.clone(), asks.borrow().epoch());
         let zoom = webview.zoom_level().max(0.01);
         // InputEvent coordinates are surface pixels; elementFromPoint takes CSS pixels, which page zoom scales.
         webview.run_javascript(
@@ -60,7 +55,7 @@ pub fn send_input(
                 if let Ok(js_result) = result {
                     if let Some(value) = js_result.js_value() {
                         if value.is_string() {
-                            *pending.borrow_mut() = Some((x, y, value.to_str().to_string()));
+                            ask::link_menu_posted(&asks, epoch, (x, y), value.to_str().to_string());
                         }
                     }
                 }
@@ -129,7 +124,7 @@ pub fn send_input(
         // WebKitGTK delivers a move at the same point, so a re-entry is a plain move.
         InputEvent::ReenterMove { x, y, modifiers } => {
             let event = InputEvent::MouseMove { x, y, buttons: 0, modifiers };
-            send_input(webview, event, keyboard_device, pointer_device, pending_context_menu);
+            send_input(webview, event, keyboard_device, pointer_device, asks);
         }
         InputEvent::Scroll { x, y, delta, .. } => {
             let (delta_x, delta_y) = gdk_smooth_delta(delta);

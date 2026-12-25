@@ -13,7 +13,11 @@ use webkit2gtk::{OptionMenu, OptionMenuExt, ScriptDialog, ScriptDialogType, WebV
 /// What answers the engine for an ask.
 pub(crate) enum WebkitAsk {
     Dialog(ScriptDialog),
+    /// A `<select>`'s option menu (not the page menu).
     Menu(OptionMenu),
+    /// A right-click's page menu: nothing of the engine's is held (its own menu is suppressed and carries no
+    /// commands here), so no answer calls it.
+    PageMenu,
 }
 
 /// The host's pending asks, shared with the signal handlers.
@@ -43,6 +47,22 @@ pub(crate) fn surface_rect(x: i32, y: i32, w: i32, h: i32, scale: i32) -> Rect {
     Rect { x: f64::from(x) * s, y: f64::from(y) * s, w: f64::from(w) * s, h: f64::from(h) * s }
 }
 
+/// The page menu's ask: the click's surface point and the link under it, and no commands (the app's own rows only).
+pub(crate) fn link_menu_ask(at: (f64, f64), link: String) -> Ask {
+    Ask::Menu { at, link: Some(link), image: None, selection: String::new(), can: Vec::new() }
+}
+
+/// Raises the page menu of a link the query found, unless the page ended since `epoch` was read. A menu already held
+/// is replaced (one at a time); neither calls the engine.
+pub(crate) fn link_menu_posted(asks: &Asks, epoch: u64, at: (f64, f64), link: String) {
+    let mut table = asks.borrow_mut();
+    if table.epoch() != epoch {
+        return;
+    }
+    drop(table.withdraw_where(|h| matches!(h, WebkitAsk::PageMenu)));
+    table.ask_at(epoch, WebkitAsk::PageMenu, link_menu_ask(at, link));
+}
+
 /// Ends the engine's ask with `answer` (an answer the ask admits, from the table). No table borrow may be held.
 fn complete(handle: WebkitAsk, answer: Answer) {
     match handle {
@@ -64,6 +84,7 @@ fn complete(handle: WebkitAsk, answer: Answer) {
             }
             menu.close();
         }
+        WebkitAsk::PageMenu => {}
     }
 }
 
@@ -159,6 +180,31 @@ mod tests {
         assert_eq!(kind(ScriptDialogType::Prompt), Some(DialogKind::Prompt { default: "d".into() }));
         assert_eq!(kind(ScriptDialogType::BeforeUnloadConfirm), Some(DialogKind::Leave));
         assert_eq!(kind(ScriptDialogType::__Unknown(99)), None, "left to WebKit's default");
+    }
+
+    #[test]
+    fn a_link_menu_replaces_the_one_held_and_not_one_from_an_ended_page() {
+        let asks: Asks = Rc::default();
+        let epoch = asks.borrow().epoch();
+        link_menu_posted(&asks, epoch, (1.0, 2.0), "https://a.test/1".into());
+        link_menu_posted(&asks, epoch, (3.0, 4.0), "https://a.test/2".into());
+        let out = drain_outbox(&asks);
+        let kinds: Vec<_> = out
+            .iter()
+            .map(|m| match m {
+                ViewToHost::Ask { ask: Ask::Menu { at, link, can, .. }, .. } => format!("menu {at:?} {link:?} {can:?}"),
+                ViewToHost::AskWithdrawn { .. } => "withdrawn".to_owned(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds.len(), 3, "{kinds:?}");
+        assert_eq!(kinds[1], "withdrawn", "the first is withdrawn when the second comes");
+        assert_eq!(kinds[2], "menu (3.0, 4.0) Some(\"https://a.test/2\") []");
+
+        withdraw_all(&asks);
+        drain_outbox(&asks);
+        link_menu_posted(&asks, epoch, (5.0, 6.0), "https://a.test/3".into());
+        assert!(drain_outbox(&asks).is_empty(), "a query that outlived its page raises nothing");
     }
 
     #[test]

@@ -692,53 +692,6 @@ pub(crate) struct NodeMenuView {
 }
 
 impl App {
-    /// The minimal right-click context menu: one "Open in new tab" item at
-    /// `self.menus.context_menu.open`'s position, if a menu is currently showing.
-    /// Dismissed by clicking the item (and acting on it), a click anywhere
-    /// outside the menu's own rect, or Escape (see the Escape-priority
-    /// chain in `build_tab_view_ui`).
-    pub(crate) fn build_context_menu(&mut self, ui: &mut egui::Ui) {
-        let current = self.menus.context_menu.open.clone();
-        let Some((menu, fade)) = self.menus.context_menu.state(ui.ctx(), egui::Id::new("context_menu_fade")) else {
-            return;
-        };
-        let mut open_tab = false;
-        let mut close = false;
-
-        let area = egui::Area::new(egui::Id::new("context_menu"))
-            .fixed_pos(egui::pos2(menu.x, menu.y))
-            .interactable(current.is_some());
-        let area = menu_popup(ui.ctx(), area, fade, |ui| {
-            if ui.button("Open in new tab").clicked() {
-                open_tab = true;
-                close = true;
-            }
-        });
-
-        let clicked_outside = clicked_outside_popup(ui, area.rect, None);
-        if clicked_outside {
-            close = true;
-        }
-
-        if open_tab {
-            // The link came from the page: no `file:`/`javascript:` new tab (`page_tab_gate.rs`).
-            if !crate::page_tab_gate::page_tab_url_allowed(&menu.href) {
-                // The scheme only: the rest is page content (a `data:` or `javascript:` body).
-                self.queue_toast(match crate::page_tab_gate::scheme_for_log(&menu.href) {
-                    Some(scheme) => format!("Can't open a {scheme}: link in a new tab"),
-                    None => "Can't open this link in a new tab".to_string(),
-                });
-            } else if let Some(opener) = self.focused {
-                self.spawn_tab_from(opener, &menu.href, None);
-            } else {
-                self.spawn_new_tab(None, None, &menu.href);
-            }
-        }
-        if close {
-            self.menus.context_menu.open = None;
-        }
-    }
-
     /// The one right-click context menu for every node card. Fades via the
     /// shared `node_menu` (one fade Id for all kinds --
     /// per-kind Ids would go unpolled while another kind's menu is open,

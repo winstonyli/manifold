@@ -255,23 +255,6 @@ impl App {
                     self.workers.redirect_fetcher.request(FetchJob { target, node_id, url, kind });
                 }
             }
-            ViewToHost::ContextMenuLink { x, y, href } => {
-                let ppp = self.ppp() as f32;
-                // Content-area coordinates -> window point space.
-                // The engine echoes back the same physical-pixel
-                // surface coordinates the right-click was sent in
-                // (see `manifold_view_protocol::InputEvent`'s doc comment), so
-                // this is the one place that has to divide out the
-                // DPI scale: egui lays out in logical points. Then
-                // shifted down past the toolbar, since Tab view's
-                // content starts below it (see
-                // `CHROME_HEIGHT_POINTS`'s other call sites). Only
-                // meaningful for the tab currently on screen.
-                if self.focused == Some(tab_id) {
-                    self.menus.context_menu.open =
-                        Some(ContextMenuState { x: x as f32 / ppp, y: y as f32 / ppp + CHROME_HEIGHT_POINTS, href });
-                }
-            }
             ViewToHost::DownloadStarted { path, total_bytes, url } => {
                 self.insert_download_node(tab_id, path, total_bytes, url);
             }

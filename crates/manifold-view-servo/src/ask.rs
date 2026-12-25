@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use manifold_view_protocol::{Answer, Ask, AskTable, DialogKind, Rect, SelectItem};
 use servo::{
-    AllowOrDenyRequest, EmbedderControlId, SelectElement, SelectElementOption, SelectElementOptionOrOptgroup,
-    SimpleDialog,
+    AllowOrDenyRequest, ContextMenu, EmbedderControlId, SelectElement, SelectElementOption,
+    SelectElementOptionOrOptgroup, SimpleDialog,
 };
 
 /// What answers the engine for an ask. A control's id is kept for `hide_embedder_control`.
@@ -20,6 +20,9 @@ pub(crate) enum ServoAsk {
     Unload(AllowOrDenyRequest),
     /// The element, and the option id of each of the ask's items (`None` for a group label).
     Select(EmbedderControlId, SelectElement, Vec<Option<usize>>),
+    /// A right-click's menu: any answer dismisses it, since Servo's own items are never run (the ask's `can` is
+    /// empty).
+    Menu(EmbedderControlId, ContextMenu),
 }
 
 /// The host's pending asks.
@@ -85,6 +88,20 @@ pub(crate) fn select_ask(select: SelectElement) -> (ServoAsk, Ask) {
     (ServoAsk::Select(select.id(), select, ids), ask)
 }
 
+/// The page menu's ask: at the element's corner (`ContextMenu::position`, the surface's device pixels), the link under
+/// the click if any, and no commands: every row but the app's own needs an engine command Servo's menu does not give
+/// (no selection text either: Servo reports only a flag).
+pub(crate) fn menu_ask(at: (f64, f64), link: Option<String>) -> Ask {
+    Ask::Menu { at, link, image: None, selection: String::new(), can: Vec::new() }
+}
+
+/// The ask and handle for a right-click's menu.
+pub(crate) fn menu_handle(menu: ContextMenu) -> (ServoAsk, Ask) {
+    let p = menu.position();
+    let link = menu.element_info().link_url.as_ref().map(ToString::to_string);
+    (ServoAsk::Menu(menu.id(), menu), menu_ask((f64::from(p.min.x), f64::from(p.min.y)), link))
+}
+
 /// Ends the engine's ask with `answer` (an answer the ask admits, from the table).
 fn complete(handle: ServoAsk, answer: Answer) {
     match (handle, answer) {
@@ -104,6 +121,7 @@ fn complete(handle: ServoAsk, answer: Answer) {
         }
         // Unchanged: dropping submits the element's current selection.
         (ServoAsk::Select(_, select, _), _) => select.submit(),
+        (ServoAsk::Menu(_, menu), _) => menu.dismiss(),
     }
 }
 
@@ -150,12 +168,18 @@ pub(crate) fn drain(queue: &mut Queue, asks: &mut Asks, url_pending: bool) -> Op
                         eprintln!("[asks] a dialog waited {URL_WAIT:?} for its page's url and goes without it");
                     }
                 }
+                // One menu at a time: a new right-click replaces the one held.
+                if matches!(*handle, ServoAsk::Menu(..)) {
+                    for (held, answer) in asks.withdraw_where(|h| matches!(h, ServoAsk::Menu(..))) {
+                        complete(held, answer);
+                    }
+                }
                 asks.ask(*handle, ask);
             }
             Event::Navigating => withdraw_all(asks),
             Event::Hide(id) => {
                 for (handle, answer) in
-                    asks.withdraw_where(|h| matches!(h, ServoAsk::Dialog(c, _) | ServoAsk::Select(c, ..) if *c == id))
+                    asks.withdraw_where(|h| matches!(h, ServoAsk::Dialog(c, _) | ServoAsk::Select(c, ..) | ServoAsk::Menu(c, _) if *c == id))
                 {
                     complete(handle, answer);
                 }
@@ -177,5 +201,24 @@ pub(crate) fn default_all(queue: &mut Queue) {
         if let Event::New(handle, ask, _) = event {
             complete(*handle, ask.default_answer());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_is_the_point_and_the_link_with_no_commands() {
+        assert_eq!(
+            menu_ask((12.0, 34.0), Some("https://a.test/l".into())),
+            Ask::Menu {
+                at: (12.0, 34.0),
+                link: Some("https://a.test/l".into()),
+                image: None,
+                selection: String::new(),
+                can: Vec::new()
+            }
+        );
     }
 }

@@ -404,8 +404,6 @@ impl App {
             self.build_find_bar(ui);
         }
 
-        self.build_context_menu(ui);
-
         // The omnibar's dropdown is drawn by `omni_ui` in the toolbar above; Escape closes it here, in the layered
         // chain.
         let has_suggestions = self.omni.open;
@@ -415,22 +413,15 @@ impl App {
         let escape_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape))
             && self.menus.omni_popup.open.is_none()
             && !self.modal_open();
-        if back_to_graph
-            || (!has_suggestions && !self.find.open && self.menus.context_menu.open.is_none() && escape_pressed)
-        {
+        if back_to_graph || (!has_suggestions && !self.find.open && escape_pressed) {
             self.leave_to_graph();
             return;
         }
         if escape_pressed {
-            // Context menu, then find bar, take priority over the
-            // address-bar dropdown if more than one somehow ended up open
-            // at once (independent widgets — nothing stops a user from
-            // right-clicking while the find bar is also open) — closes one
-            // thing per Escape press, same layered-dismiss shape the
-            // dropdown-vs-Graph-view case above already has.
-            if self.menus.context_menu.open.is_some() {
-                self.menus.context_menu.open = None;
-            } else if self.find.open {
+            // The find bar takes priority over the address-bar dropdown if both somehow ended up open at once
+            // (independent widgets): one thing closes per Escape press, the same layered dismiss the
+            // dropdown-vs-Graph-view case above has.
+            if self.find.open {
                 self.close_find_bar();
             } else if has_suggestions {
                 self.omni.dismiss();

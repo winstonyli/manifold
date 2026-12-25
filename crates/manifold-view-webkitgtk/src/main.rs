@@ -313,20 +313,13 @@ fn main() {
     // Filled by the `QueryPageText` script callback, drained and sent each tick.
     let pending_page_text: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
-    // Minimal context menu: a right-click already dispatches a genuine
-    // native `ButtonRelease` (input.rs, unchanged), which makes WebKitGTK
-    // fire its own real `context-menu` signal -- suppressed here (`true` =
-    // "handled, don't show your own") unconditionally, same
-    // don't-risk-a-real-popup-window caution `HostToView::OpenDevTools`
-    // already has to (a real GTK popup here would be override-redirect,
-    // not a toplevel, so likely wouldn't hit that exact hang -- but this
-    // project has no way to verify that live in this sandboxed session,
-    // and suppressing it costs nothing since `input.rs`'s own
-    // script-driven href query below is what `manifold`'s minimal
-    // "Open in new tab" menu actually needs). See `input.rs`'s own
-    // `PendingContextMenu`.
+    // Page menu: a right-click already dispatches a genuine native `ButtonRelease` (input.rs, unchanged), which makes
+    // WebKitGTK fire its own real `context-menu` signal -- suppressed here (`true` = "handled, don't show your own")
+    // unconditionally, same don't-risk-a-real-popup-window caution `HostToView::OpenDevTools` already has to (a real
+    // GTK popup here would be override-redirect, not a toplevel, so likely wouldn't hit that exact hang -- but this
+    // project has no way to verify that live in this sandboxed session, and suppressing it costs nothing since
+    // `input.rs`'s own script-driven href query is what the app's link menu needs: `ask::link_menu_posted`).
     webview.connect_context_menu(|_, _, _, _| true);
-    let pending_context_menu: input::PendingContextMenu = Default::default();
 
     // Find-in-page: WebKitGTK's own `WebKitFindController`, one per
     // `WebView` (`find_controller()` never returns `None` in practice for a
@@ -478,13 +471,7 @@ fn main() {
                     offscreen.resize(w as i32, h as i32);
                 }
                 HostToView::Input(event) => {
-                    input::send_input(
-                        &webview,
-                        event,
-                        keyboard_device.as_ref(),
-                        pointer_device.as_ref(),
-                        &pending_context_menu,
-                    );
+                    input::send_input(&webview, event, keyboard_device.as_ref(), pointer_device.as_ref(), &asks);
                 }
                 HostToView::SetZoom { factor } => {
                     webview.set_zoom_level(factor);
@@ -631,10 +618,6 @@ fn main() {
 
         if let Some(cursor) = pending_cursor.borrow_mut().take() {
             let _ = to_host.send(&ViewToHost::Cursor { cursor });
-        }
-
-        if let Some((x, y, href)) = pending_context_menu.borrow_mut().take() {
-            let _ = to_host.send(&ViewToHost::ContextMenuLink { x, y, href });
         }
 
         let stalled = stall_watch.borrow_mut().expired(std::time::Instant::now());

@@ -16,7 +16,7 @@ impl App {
     /// with no conversion at all. Used instead for the two places that
     /// genuinely need logical points: saving window geometry
     /// (`Settings::window_width`) and placing egui UI at a coordinate an
-    /// engine reported back (`ViewToHost::ContextMenuLink`).
+    /// engine reported back (an ask's anchor: `Ask::Select`'s rect, `Ask::Menu`'s point).
     pub(crate) fn ppp(&self) -> f64 {
         self.debug.scale.unwrap_or_else(|| self.window_scale())
     }
