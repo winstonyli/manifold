@@ -440,7 +440,7 @@ impl App {
     /// completed) corrects any bad intermediate value the other
     /// sent. `window.inner_size()` (not the stale pre-change size)
     /// is used for the GPU surface for the same reason.
-    fn on_scale_factor_changed(&mut self) {
+    pub(crate) fn on_scale_factor_changed(&mut self) {
         if let Some(gpu) = &mut self.gpu {
             if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
                 gpu.resize(size.width, size.height);

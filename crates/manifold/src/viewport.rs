@@ -4,7 +4,8 @@ use super::*;
 use crate::store::model::NodeId;
 
 impl App {
-    /// winit's own DPI scale factor — physical pixels per logical point.
+    /// winit's own DPI scale factor, or the headless `SCALE` override: physical pixels per logical point. The one
+    /// reader of the window's scale (`the_window_scale_is_read_in_one_place`).
     ///
     /// **Not applied to outgoing `InputEvent::Mouse*`/`Scroll` coordinates.**
     /// Those are sent in the engine's own *physical-pixel surface* space,
@@ -17,6 +18,11 @@ impl App {
     /// (`Settings::window_width`) and placing egui UI at a coordinate an
     /// engine reported back (`ViewToHost::ContextMenuLink`).
     pub(crate) fn ppp(&self) -> f64 {
+        self.debug.scale.unwrap_or_else(|| self.window_scale())
+    }
+
+    /// The window's own scale, which egui-winit reads too (a headless `SCALE` sets egui's zoom against it).
+    pub(crate) fn window_scale(&self) -> f64 {
         self.window.as_ref().map_or(1.0, |w| w.scale_factor())
     }
 
@@ -98,7 +104,7 @@ impl App {
     }
 
     pub(crate) fn chrome_height_px(&self) -> u32 {
-        let ppp = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+        let ppp = self.ppp() as f32;
         (self.chrome_height_points() * ppp).round() as u32
     }
 
@@ -138,7 +144,7 @@ impl App {
     /// texture in `d3d11.dll`), and the next size with an area is sent when it comes.
     pub(crate) fn send_resize_to(&mut self, tab_id: NodeId) {
         let Some((width, height)) = self.content_size_px() else { return };
-        let dpi_scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+        let dpi_scale = self.ppp();
         if let Some(node) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             node.tab.send(&HostToView::Resize { width, height, dpi_scale });
         }
@@ -261,5 +267,20 @@ mod tests {
     fn the_default_window_size_is_stated_once() {
         let offenders = crate::src_scan::offenders(&["PhysicalSize::new(1024, 768)"], "viewport.rs");
         assert_eq!(offenders, Vec::<String>::new(), "read the window size with App::window_size_px()");
+    }
+
+    /// The window's scale is read in one place, `App::ppp` (which a headless `SCALE` overrides): the only other
+    /// readers are egui-winit's start-up value (`event_loop.rs`) and the Linux frame, which has only the window.
+    #[test]
+    fn the_window_scale_is_read_in_one_place() {
+        let mut readers: Vec<String> = crate::src_scan::prod_texts()
+            .into_iter()
+            .filter(|(_, text)| {
+                text.lines().any(|l| l.contains(".scale_factor()") && !l.trim_start().starts_with("//"))
+            })
+            .map(|(rel, _)| rel)
+            .collect();
+        readers.sort();
+        assert_eq!(readers, ["event_loop.rs", "viewport.rs", "window_frame.rs"], "read the scale with App::ppp()");
     }
 }

@@ -534,7 +534,7 @@ impl App {
 
     /// The split pane's engine label and the divider line between the panes.
     fn build_split_pane_label(&self, ui: &mut egui::Ui, split_id: NodeId) {
-        let ppp = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+        let ppp = self.ppp() as f32;
         let screen_size = self.window_size_px();
         let screen_max_y = screen_size.height as f32 / ppp;
         let divider_x = (screen_size.width as f32 / ppp) / 2.0;
@@ -574,7 +574,7 @@ impl App {
 
     /// A spinner over the primary pane until its first frame arrives.
     fn build_content_spinner(&self, ui: &mut egui::Ui) {
-        let ppp = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+        let ppp = self.ppp() as f32;
         let screen_size = self.window_size_px();
         let screen_width = screen_size.width as f32 / ppp;
         let screen_height = screen_size.height as f32 / ppp;

@@ -157,7 +157,7 @@ impl App {
             self.save_session();
         }
         self.drop_batch = 0;
-        let ppp = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+        let ppp = self.ppp() as f32;
         let content_panes_pts = self.content_panes_points(ppp);
         let px = |rect: &egui::Rect| (rect.min.x * ppp, rect.min.y * ppp, rect.width() * ppp, rect.height() * ppp);
         let content_panes_px: Vec<(gpu::PanePx, NodeId)> = content_panes_pts

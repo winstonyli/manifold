@@ -16,6 +16,7 @@ mod nav_handler;
 mod pages;
 mod render_handler;
 mod render_process_handler;
+mod scale;
 
 use std::sync::Arc;
 use std::time::Instant;

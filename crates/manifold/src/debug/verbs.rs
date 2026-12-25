@@ -216,6 +216,12 @@ pub(crate) fn parse_secs(s: &str) -> Option<std::time::Duration> {
     (secs.is_finite() && (0.0..=MAX_WAIT_SECS).contains(&secs)).then(|| std::time::Duration::from_secs_f64(secs))
 }
 
+/// `SCALE` n: finite and within `0.5..=4`, the range of real display scales.
+pub(crate) fn parse_scale(s: &str) -> Option<f64> {
+    let scale: f64 = s.trim().parse().ok()?;
+    (scale.is_finite() && (0.5..=4.0).contains(&scale)).then_some(scale)
+}
+
 fn parse_mouse_button(name: &str) -> MouseButton {
     match name.to_ascii_lowercase().as_str() {
         "right" => MouseButton::Right,
@@ -409,6 +415,17 @@ pub(super) const VERBS: &[Verb] = &[
             if let Some(window) = &app.window {
                 let _ = window.request_inner_size(PhysicalSize::new(width, height));
             }
+        })
+    }),
+    row("SCALE n", "Make the display scale n (0.5 to 4): the window, egui and the engines' pages", |rest| {
+        let scale = parse_scale(rest)?;
+        job(move |app, _| {
+            let window = app.window_scale();
+            app.debug.scale = Some(scale);
+            // egui-winit reads the window's scale itself, times the context's zoom factor.
+            app.egui_ctx.set_zoom_factor((scale / window) as f32);
+            app.on_scale_factor_changed();
+            app.ask_frame();
         })
     }),
     row("SURFACE outdated|lost", "Make the next frame see an outdated or lost window surface (the recovery paths)", |rest| {

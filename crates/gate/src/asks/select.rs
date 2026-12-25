@@ -51,7 +51,7 @@ fn items(s: &State) -> Vec<&str> {
 /// Whether the drawn list sits under the select at `at` (`[x, y, w, h]`, window points): its first row's control is at
 /// the element's left edge and about a row per item above it below the element's bottom. A group header may or may not
 /// be a named control, so the topmost item that is one gives its own offset.
-fn list_under(s: &State, at: [f64; 4]) -> Result<(), String> {
+pub(super) fn list_under(s: &State, at: [f64; 4]) -> Result<(), String> {
     let controls = s.controls();
     let named: Vec<(usize, &Control)> =
         ITEMS.iter().enumerate().filter_map(|(i, n)| controls.iter().find(|c| c.name == *n).map(|c| (i, c))).collect();

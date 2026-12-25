@@ -1,3 +1,4 @@
+use crate::scale::to_view;
 use cef::*;
 use manifold_view_protocol::wheel::WheelUnits;
 use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton};
@@ -67,29 +68,42 @@ fn utf16_units(codepoint: u32) -> Vec<u16> {
 /// dispatching directly instead of returning a value, since CEF's
 /// `BrowserHost` methods are fire-and-forget (`send_*_event`) rather than a
 /// single `notify_input_event` call.
-pub fn send_input(browser: &Browser, event: InputEvent, wheel: &mut WheelUnits) {
+/// Positions arrive in surface pixels and go to CEF in its view space, `scale` times smaller (`scale::to_view`).
+pub fn send_input(browser: &Browser, event: InputEvent, wheel: &mut WheelUnits, scale: f64) {
     let Some(host) = browser.host() else {
         return;
     };
     match event {
         InputEvent::MouseMove { x, y, buttons, modifiers } => {
             let flags = modifiers_to_event_flags(modifiers) | buttons_to_event_flags(buttons);
-            let mouse_event = MouseEvent { x: x as i32, y: y as i32, modifiers: flags };
+            let mouse_event = MouseEvent { x: to_view(x, scale), y: to_view(y, scale), modifiers: flags };
             host.send_mouse_move_event(Some(&mouse_event), 0);
         }
         InputEvent::MouseDown { x, y, button, modifiers, click_count } => {
-            let mouse_event = MouseEvent { x: x as i32, y: y as i32, modifiers: modifiers_to_event_flags(modifiers) };
+            let mouse_event = MouseEvent {
+                x: to_view(x, scale),
+                y: to_view(y, scale),
+                modifiers: modifiers_to_event_flags(modifiers),
+            };
             host.send_mouse_click_event(Some(&mouse_event), mouse_button_to_cef(button), 0, click_count as i32);
         }
         InputEvent::MouseUp { x, y, button, modifiers, click_count } => {
-            let mouse_event = MouseEvent { x: x as i32, y: y as i32, modifiers: modifiers_to_event_flags(modifiers) };
+            let mouse_event = MouseEvent {
+                x: to_view(x, scale),
+                y: to_view(y, scale),
+                modifiers: modifiers_to_event_flags(modifiers),
+            };
             host.send_mouse_click_event(Some(&mouse_event), mouse_button_to_cef(button), 1, click_count as i32);
         }
         // CEF reads its wheel deltas as wheel units, as WebView2 does (120 moved the page 100 CSS px), and its
-        // CSS px are the surface's (`device_scale_factor` 1.0). Its signs are `ScrollDelta`'s.
+        // CSS px are `scale` surface pixels (`device_scale_factor`). Its signs are `ScrollDelta`'s.
         InputEvent::Scroll { x, y, delta, modifiers } => {
-            let mouse_event = MouseEvent { x: x as i32, y: y as i32, modifiers: modifiers_to_event_flags(modifiers) };
-            let (units_x, units_y) = wheel.convert(delta, 1.0);
+            let mouse_event = MouseEvent {
+                x: to_view(x, scale),
+                y: to_view(y, scale),
+                modifiers: modifiers_to_event_flags(modifiers),
+            };
+            let (units_x, units_y) = wheel.convert(delta, scale);
             if (units_x, units_y) != (0, 0) {
                 host.send_mouse_wheel_event(Some(&mouse_event), units_x, units_y);
             }
@@ -99,7 +113,7 @@ pub fn send_input(browser: &Browser, event: InputEvent, wheel: &mut WheelUnits) 
         InputEvent::PointerCancel { .. } => host.send_capture_lost_event(),
         // CEF delivers a move at the same point, so a re-entry is a plain move.
         InputEvent::ReenterMove { x, y, modifiers } => {
-            send_input(browser, InputEvent::MouseMove { x, y, buttons: 0, modifiers }, wheel);
+            send_input(browser, InputEvent::MouseMove { x, y, buttons: 0, modifiers }, wheel, scale);
         }
         InputEvent::KeyDown { key, modifiers } => {
             // CEF distinguishes RAWKEYDOWN (what the OS message loop would

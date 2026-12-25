@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 use manifold_view_protocol::InputEvent;
 
 pub(crate) struct InputGate {
-    /// The size `view_rect` reports (`HostToView::Resize`'s fields as they arrive).
+    /// The surface size and scale `HostToView::Resize` gave (its fields as they arrive); the paint to wait for is at
+    /// `target`, which `scale::cropped` makes of CEF's.
     target: (u32, u32),
+    scale: f64,
     /// A paint at `target` has arrived since `target` last changed.
     open: bool,
     held: VecDeque<InputEvent>,
@@ -27,16 +29,17 @@ pub(crate) const PAINT_ASK_INTERVAL: Duration = Duration::from_millis(100);
 impl InputGate {
     /// Closed, at the size the browser starts with.
     pub(crate) fn new(width: u32, height: u32) -> Self {
-        Self { target: (width, height), open: false, held: VecDeque::new(), asked: None }
+        Self { target: (width, height), scale: 1.0, open: false, held: VecDeque::new(), asked: None }
     }
 
     /// A `HostToView::Resize`. A zero dimension changes nothing, as `view_rect` ignores it (`render_handler.rs`); the
-    /// current size changes nothing; a new size closes the gate until a paint at it.
-    pub(crate) fn resized(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 || (width, height) == self.target {
+    /// current size and scale change nothing; a new size or scale closes the gate until a paint at it.
+    pub(crate) fn resized(&mut self, width: u32, height: u32, scale: f64) {
+        if width == 0 || height == 0 || ((width, height) == self.target && scale == self.scale) {
             return;
         }
         self.target = (width, height);
+        self.scale = scale;
         self.open = false;
         self.asked = None;
     }
@@ -134,7 +137,7 @@ mod tests {
     #[test]
     fn a_resize_to_a_new_size_holds_until_a_paint_at_that_size() {
         let mut g = open_at_a();
-        g.resized(B.0, B.1);
+        g.resized(B.0, B.1, 1.0);
         g.push(mv(1.0));
         assert!(g.drain().is_empty());
         g.painted(A);
@@ -146,17 +149,30 @@ mod tests {
     #[test]
     fn a_resize_to_the_current_size_holds_nothing() {
         let mut g = open_at_a();
-        g.resized(A.0, A.1);
+        g.resized(A.0, A.1, 1.0);
         g.push(mv(1.0));
         assert_eq!(texts(g.drain()), texts(vec![mv(1.0)]));
     }
 
     #[test]
+    fn a_change_of_scale_alone_holds_until_a_paint() {
+        let mut g = open_at_a();
+        g.resized(A.0, A.1, 1.0);
+        g.push(mv(1.0));
+        assert_eq!(texts(g.drain()), texts(vec![mv(1.0)]), "the same scale holds nothing");
+        g.resized(A.0, A.1, 1.25);
+        g.push(mv(2.0));
+        assert!(g.drain().is_empty());
+        g.painted(A);
+        assert_eq!(texts(g.drain()), texts(vec![mv(2.0)]));
+    }
+
+    #[test]
     fn a_zero_dimension_resize_changes_nothing() {
         let mut g = open_at_a();
-        g.resized(0, 600);
-        g.resized(800, 0);
-        g.resized(0, 0);
+        g.resized(0, 600, 1.0);
+        g.resized(800, 0, 1.0);
+        g.resized(0, 0, 1.0);
         g.push(mv(1.0));
         assert_eq!(texts(g.drain()), texts(vec![mv(1.0)]));
     }
@@ -164,7 +180,7 @@ mod tests {
     #[test]
     fn a_stale_old_size_paint_after_a_resize_does_not_open_it() {
         let mut g = open_at_a();
-        g.resized(B.0, B.1);
+        g.resized(B.0, B.1, 1.0);
         g.push(mv(1.0));
         g.painted(A);
         assert!(g.drain().is_empty());
@@ -173,8 +189,8 @@ mod tests {
     #[test]
     fn a_bounce_back_resize_holds_until_a_paint_at_the_old_size_after_it() {
         let mut g = open_at_a();
-        g.resized(B.0, B.1);
-        g.resized(A.0, A.1);
+        g.resized(B.0, B.1, 1.0);
+        g.resized(A.0, A.1, 1.0);
         g.push(mv(1.0));
         assert!(g.drain().is_empty());
         g.painted(A);
@@ -187,7 +203,7 @@ mod tests {
         assert_eq!(g.waiting_for(), Some(A), "closed before the first paint");
         g.painted(A);
         assert_eq!(g.waiting_for(), None);
-        g.resized(B.0, B.1);
+        g.resized(B.0, B.1, 1.0);
         assert_eq!(g.waiting_for(), Some(B), "closed again by a new size");
     }
 
@@ -224,7 +240,7 @@ mod tests {
         let mut g = gate();
         g.push(mv(1.0));
         assert!(g.ask(t));
-        g.resized(B.0, B.1);
+        g.resized(B.0, B.1, 1.0);
         assert!(g.ask(t + Duration::from_millis(1)), "a new target is a new wait");
     }
 }

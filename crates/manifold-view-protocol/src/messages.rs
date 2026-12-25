@@ -217,11 +217,12 @@ impl ScrollDelta {
 ///
 /// That is the one space that needs no per-engine translation: each
 /// view-host renders a surface of precisely the pixel size `Resize` gave
-/// it (CEF pins `device_scale_factor` to 1.0, Servo/WebKit size their
+/// it (CEF takes `Resize.dpi_scale` as its `device_scale_factor`: it is told the size divided by it, crops its paint
+/// to the surface, and divides these positions by it at its own boundary; Servo/WebKit size their
 /// offscreen surface directly in those pixels), and `manifold` composites
 /// that surface 1:1 into its content quad, so a physical offset into the
 /// on-screen content is already the correct value to send. WebView2 is the
-/// one engine that keeps its own separate CSS space (it sets
+/// other engine, with CEF, that keeps its own separate CSS space (it sets
 /// `RasterizationScale` from `Resize.dpi_scale`, so the page's CSS
 /// viewport is the surface divided by that) — `SendMouseInput` takes the
 /// raw surface coordinate regardless, and the one remaining script-based

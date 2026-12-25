@@ -1,9 +1,11 @@
+use crate::scale::{cropped, view_size};
 use cef::{rc::Rc, *};
 use manifold_view_protocol::FrameSink;
 use std::cell::RefCell;
 
-/// The view size in pixels, shared between the handler and the main loop.
-pub type SharedSize = std::rc::Rc<RefCell<(f32, f32)>>;
+/// The surface size in pixels and the display scale (`HostToView::Resize`), shared between the handler and the main
+/// loop. CEF is told the size in CSS pixels (`scale::view_size`).
+pub type SharedSize = std::rc::Rc<std::cell::Cell<((u32, u32), f64)>>;
 /// The size of the latest paint `on_paint` delivered, taken by the main loop for `InputGate::painted`.
 pub type SharedPainted = std::rc::Rc<std::cell::Cell<Option<(u32, u32)>>>;
 /// The frame store `on_paint` offers into and the main loop takes from. Both run on the main thread (`on_paint` fires
@@ -35,7 +37,7 @@ pub struct ViewRenderHandler {
 
 impl ViewRenderHandler {
     pub fn new(initial_width: u32, initial_height: u32, sink: SharedFrameSink) -> (Self, SharedSize, SharedPainted) {
-        let size = std::rc::Rc::new(RefCell::new((initial_width as f32, initial_height as f32)));
+        let size = std::rc::Rc::new(std::cell::Cell::new(((initial_width, initial_height), 1.0)));
         let painted = SharedPainted::default();
         (Self { size: size.clone(), sink, painted: painted.clone() }, size, painted)
     }
@@ -49,8 +51,9 @@ wrap_render_handler! {
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
-                let (width, height) = *self.handler.size.borrow();
-                if width > 0.0 && height > 0.0 {
+                let (target, scale) = self.handler.size.get();
+                let (width, height) = view_size(target, scale);
+                if width > 0 && height > 0 {
                     rect.width = width as _;
                     rect.height = height as _;
                 }
@@ -63,7 +66,7 @@ wrap_render_handler! {
             screen_info: Option<&mut ScreenInfo>,
         ) -> ::std::os::raw::c_int {
             if let Some(screen_info) = screen_info {
-                screen_info.device_scale_factor = 1.0;
+                screen_info.device_scale_factor = self.handler.size.get().1 as _;
                 return true as _;
             }
             false as _
@@ -82,12 +85,15 @@ wrap_render_handler! {
             {
                 return;
             }
-            self.handler.painted.set(Some((width as u32, height as u32)));
+            // A paint rounded up past the surface is cropped to it: the same buffer and pitch, fewer columns and rows.
+            let (target, scale) = self.handler.size.get();
+            let (kept_width, kept_height) = cropped((width as u32, height as u32), target, scale);
+            self.handler.painted.set(Some((kept_width, kept_height)));
             let len = (width as usize) * (height as usize) * 4;
             // SAFETY: CEF hands `on_paint` a `width * height * 4` byte BGRA buffer, valid for the call.
             let bgra = unsafe { std::slice::from_raw_parts(buffer, len) };
-            let hint = dirty_rows(dirty_rects, height);
-            self.handler.sink.borrow_mut().offer_hinted(bgra, width as usize * 4, width as u32, height as u32, hint);
+            let hint = dirty_rows(dirty_rects, kept_height as i32);
+            self.handler.sink.borrow_mut().offer_hinted(bgra, width as usize * 4, kept_width, kept_height, hint);
         }
     }
 }

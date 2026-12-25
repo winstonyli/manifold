@@ -621,13 +621,24 @@ impl Browser {
                 ask::page_navigates(&self.h.asks, &self.h.signins);
                 browser.reload();
             }
-            HostToView::Resize { width: w, height: h, .. } => {
-                *self.size.borrow_mut() = (w as f32, h as f32);
-                self.gate.resized(w, h);
+            HostToView::Resize { width: w, height: h, dpi_scale } => {
+                let (_, stored) = self.size.get();
+                // A scale that is not a positive number keeps the stored one (it divides the size).
+                let scale = if dpi_scale.is_finite() && dpi_scale > 0.0 { dpi_scale } else { stored };
+                self.size.set(((w, h), scale));
+                self.gate.resized(w, h, scale);
                 if cfg!(debug_assertions) {
-                    eprintln!("input: resize to {w}x{h}, the input gate waits for {:?}", self.gate.waiting_for());
+                    eprintln!(
+                        "input: resize to {w}x{h} at {scale}, the input gate waits for {:?}",
+                        self.gate.waiting_for()
+                    );
                 }
                 if let Some(host) = browser.host() {
+                    // The scale first: `was_resized` asks `view_rect` and `screen_info` again, and CEF reads the new
+                    // scale only after being told it changed.
+                    if scale != stored {
+                        host.notify_screen_info_changed();
+                    }
                     host.was_resized();
                 }
                 // The sink resizes its store from the next painted frame's own dimensions: CEF may still
@@ -819,7 +830,7 @@ impl Browser {
             if let (true, InputEvent::MouseDown { x, y, .. }) = (cfg!(debug_assertions), &event) {
                 eprintln!("input: a press at ({x}, {y}) sent to CEF");
             }
-            input::send_input(&browser, event, &mut self.wheel);
+            input::send_input(&browser, event, &mut self.wheel, self.size.get().1);
         }
         ask::raise_signins(&self.h.asks, &self.h.signins);
         self.reports(&browser, now);

@@ -198,6 +198,8 @@ pub(crate) struct HeadlessDebug {
     /// (`App::ask_frame`, `App::draw_asked_frame`, plus what a `SLEEP` slept); `None` holds it, for a frame an engine
     /// or the OS caused.
     pub(crate) clock_step: Option<f64>,
+    /// The scale a headless `SCALE n` set, which `App::ppp` returns in place of the window's.
+    pub(crate) scale: Option<f64>,
     /// Set by a headless `SCREENSHOT` command; consumed on the next
     /// `RedrawRequested` and passed into `gpu::GpuState::render` (`render_frame`).
     pub(crate) pending_screenshot: Option<String>,

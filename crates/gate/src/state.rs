@@ -359,6 +359,11 @@ impl State {
         Some([size.first()?.as_f64()?, size.get(1)?.as_f64()?])
     }
 
+    /// The app's scale, `native.ppp` (egui points to window pixels), 1 when the export has none.
+    pub fn ppp(&self) -> f64 {
+        self.native()["ppp"].as_f64().unwrap_or(1.0)
+    }
+
     /// `focused`, the focused tab's id; `""` with no focused tab.
     pub fn focused_id(&self) -> &str {
         self.0["focused"].as_str().unwrap_or("")

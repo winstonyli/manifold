@@ -121,6 +121,7 @@ fn every_verb_has_a_parsing_sample() {
         "CLOSEFINDBAR",
         r"SCREENSHOT C:\x.png",
         "RESIZE 800 600",
+        "SCALE 1.25",
         "SURFACE lost",
         "QUIT",
         "QUICKSWITCHOPEN",
@@ -433,4 +434,12 @@ fn parses_addfile_with_an_optional_trailing_point() {
     assert_eq!(parse_add_file("C:\\a b\\c.png"), ("C:\\a b\\c.png".to_string(), None));
     assert_eq!(parse_add_file("C:\\a b\\c.png 10 20.5"), ("C:\\a b\\c.png".to_string(), Some((10.0, 20.5))));
     assert!(!parses("ADDFILE"));
+}
+
+#[test]
+fn scale_must_be_finite_and_in_range() {
+    for bad in ["SCALE 0", "SCALE NaN", "SCALE 5", "SCALE inf", "SCALE -1", "SCALE", "SCALE x"] {
+        assert!(!parses(bad), "{bad}");
+    }
+    assert!(parses("SCALE 0.5") && parses("SCALE 1.25") && parses("SCALE 4"));
 }
