@@ -9,6 +9,8 @@ use crate::caps::Click;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CardControl {
     Audio,
+    /// A PDF card: opens its file in the PDF program, for paper.
+    Print,
     Eject,
     Close,
 }
@@ -16,7 +18,7 @@ pub(crate) enum CardControl {
 impl CardControl {
     /// Revealed on hover, rather than always shown.
     pub(crate) fn hover_only(self) -> bool {
-        matches!(self, CardControl::Eject | CardControl::Close)
+        matches!(self, CardControl::Print | CardControl::Eject | CardControl::Close)
     }
 
     /// What clicking it does. Close is `Delete` (`App::close_node`) on every kind, a group included: the ✕, Del and
@@ -25,6 +27,7 @@ impl CardControl {
     pub(crate) fn action(self) -> NodeAction {
         match self {
             CardControl::Audio => NodeAction::ToggleMute,
+            CardControl::Print => NodeAction::PrintFile,
             CardControl::Eject => NodeAction::RemoveFromGroup,
             CardControl::Close => NodeAction::Delete,
         }
@@ -35,6 +38,7 @@ impl CardControl {
         match self {
             CardControl::Audio if view.muted => "Unmute",
             CardControl::Audio => "Mute",
+            CardControl::Print => "Print",
             CardControl::Eject => "Remove from group",
             CardControl::Close => match del_verb(view.kind) {
                 "close" => "Close",
@@ -48,6 +52,7 @@ impl CardControl {
     pub(crate) fn rect(self, card: egui::Rect, inv_zoom: f32) -> egui::Rect {
         let (anchor, size) = match self {
             CardControl::Audio => (card.right_top() + egui::vec2(-8.0, 8.0) * inv_zoom, 16.0),
+            CardControl::Print => (card.right_bottom(), 18.0),
             CardControl::Eject => (card.left_top(), 18.0),
             CardControl::Close => (card.right_top(), 18.0),
         };
@@ -79,7 +84,7 @@ pub(crate) fn click_action(kind: CardKind) -> Option<NodeAction> {
 
 /// The buttons `view`'s card shows, in registration order (see
 /// `CardControl`): a live tab's audio indicator while playing or muted, eject on
-/// a grouped one, and a closable card's ✕ last, so it wins over anything under it.
+/// a grouped one, Print on a PDF with a file, and a closable card's ✕ last, so it wins over anything under it.
 pub(crate) fn card_controls(view: &CardView) -> Vec<CardControl> {
     // A virtual kind has no node to colour, pin, eject or close.
     if !view.kind.caps().stored_controls {
@@ -93,6 +98,9 @@ pub(crate) fn card_controls(view: &CardView) -> Vec<CardControl> {
         if view.kind.loaded() && (view.audio_playing || view.muted) {
             controls.push(CardControl::Audio);
         }
+    }
+    if view.printable {
+        controls.push(CardControl::Print);
     }
     if view.in_group {
         controls.push(CardControl::Eject);
@@ -183,6 +191,19 @@ pub(crate) fn paint_card_control(
                     ui.painter().rect_filled(bar_rect, 1.0 * inv_zoom, palette(ui.visuals()).success);
                 }
             }
+        }
+        CardControl::Print => {
+            paint_control_square(
+                ui,
+                deferred_overlays,
+                rect,
+                response.hovered(),
+                accent(ui.visuals()),
+                egui_phosphor::light::PRINTER,
+                style,
+                inv_zoom,
+                detail,
+            );
         }
         CardControl::Eject => {
             paint_control_square(

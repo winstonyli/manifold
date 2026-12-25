@@ -59,6 +59,8 @@ windows = { workspace = true, features = [
     "Win32_Security_Cryptography",
     "Win32_UI_Shell",
     "Win32_System_Com",
+    # `ShellExecuteExW` and `SHELLEXECUTEINFOW` (`outside.rs`).
+    "Win32_System_Registry",
     # Windows Hello (`hello.rs`): `UserConsentVerifier` and its window interop (`IUserConsentVerifierInterop`, `RoInitialize`).
     "Security_Credentials_UI",
     "Win32_System_WinRT",

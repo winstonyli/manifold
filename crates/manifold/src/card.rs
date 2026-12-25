@@ -363,6 +363,8 @@ pub(crate) struct CardView {
     pub(crate) selected: bool,
     /// False for the Default jar, which has no Close.
     pub(crate) closable: bool,
+    /// A PDF whose file is known: it shows Print.
+    pub(crate) printable: bool,
 }
 
 /// A label as a card shows it: its name as displayed (`names::display_name`) and its colour.
@@ -737,6 +739,7 @@ impl App {
                     capture: Default::default(),
                     selected: self.interaction.selected.contains(&card),
                     closable: false,
+                    printable: false,
                 });
             }
             Origin::Json => return None,
@@ -765,6 +768,7 @@ impl App {
             capture: tab.map(|t| t.capture).unwrap_or_default(),
             selected: self.interaction.selected.contains(&card),
             closable: !self.is_default_jar(id),
+            printable: kind.ty == TYPE_PDF && self.node_file_path(id).is_some(),
         })
     }
 

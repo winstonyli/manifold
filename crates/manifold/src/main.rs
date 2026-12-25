@@ -48,6 +48,7 @@ mod node_menu;
 mod node_ops;
 mod node_store;
 mod omnibar;
+mod outside;
 mod page_asks;
 mod page_tab_gate;
 mod pdf;

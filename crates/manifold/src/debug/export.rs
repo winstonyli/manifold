@@ -14,6 +14,7 @@
 //! - `edges`: `screen` is the point halfway along the curve (t = 0.5); `near_from` and `near_to` are t = 0.2 and 0.8,
 //!   where a probe grabs a link's end.
 //! - `trail`: per tab, `NavHistory::export` plus the chips' enablement (`App::trail_state`).
+//! - `opened`: what `App::open_outside` recorded instead of opening (a test or `--headless` run), each `pdf:<path>`.
 //! - `native`: the focused tab's host window: `lifted`, its `hwnd` and `origin_px` (client pixels), the page scale
 //!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`), the app window's `app_hwnd` and `app_active` (the foreground
 //!   hook's value, `native_host/active.rs`: used by the lift, the keyboard hand-over and `raw_input.focused`), and
@@ -52,6 +53,7 @@ impl App {
             self.drawn_state(),
             json!({"labels": self.labels_json()}),
             json!({"right_panel": self.right_panel_state()}),
+            json!({"opened": self.debug.opened}),
         ];
         let mut state = Map::new();
         for section in sections {

@@ -15,7 +15,7 @@ const APP_FIELDS_MAX: usize = 60;
 /// Files over `PROD_LIMIT` today: path under `crates/` and the prod line count the file may not exceed.
 const PROD_ALLOWED: &[(&str, usize)] = &[
     ("gate/src/shots.rs", 1244),
-    ("manifold/src/card.rs", 1293),
+    ("manifold/src/card.rs", 1297),
     ("manifold/src/gpu.rs", 1541),
     ("manifold/src/store/journal.rs", 1492),
     ("gate/src/smoke.rs", 1258),
@@ -191,6 +191,22 @@ fn catch_unwind_lives_only_in_the_worker_pool() {
         }
     }
     assert_eq!(users, ["manifold/src/worker.rs"], "catch_unwind belongs to worker.rs alone");
+}
+
+/// Only `outside.rs` hands a file or link to another program: `ShellExecute` appears in no other production line.
+#[test]
+fn only_outside_rs_opens_programs() {
+    let mut users = Vec::new();
+    for (path, source) in sources() {
+        if !path.starts_with("manifold/src/") {
+            continue;
+        }
+        let production = source.lines().take(measure(&source).0);
+        if production.filter(|l| !l.trim_start().starts_with("//")).any(|l| l.contains("ShellExecute")) {
+            users.push(path);
+        }
+    }
+    assert_eq!(users, ["manifold/src/outside.rs"], "opening a program belongs to outside.rs alone");
 }
 
 /// The `thread::sleep(` calls in each host source, outside comments and inline tests. A host's loop waits on its engine

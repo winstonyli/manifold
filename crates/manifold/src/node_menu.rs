@@ -16,6 +16,8 @@ pub(crate) enum NodeAction {
     Open,
     CopyText,
     Reveal,
+    /// A PDF card's file, opened in its program for paper (`App::open_outside`).
+    PrintFile,
     CopyPath,
     /// A file Json card's document moves into the synced document (`App::detach_json`).
     DetachJson,
@@ -994,6 +996,11 @@ impl App {
                 }
             }
             NodeAction::Reveal => self.reveal_node(id),
+            NodeAction::PrintFile => {
+                if let Some(path) = self.node_file_path(id) {
+                    self.open_outside(crate::outside::Target::Pdf(path.into()));
+                }
+            }
             NodeAction::CopyPath => {
                 if let Some(path) = self.node_file_path(id) {
                     ctx.copy_text(path);

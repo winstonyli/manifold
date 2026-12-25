@@ -229,6 +229,9 @@ pub(crate) struct HeadlessDebug {
     /// The named controls the last frame drew (`identity::controls_in`), for `EXPORTSTATE`'s `controls`. Filled
     /// only while accesskit is on: always under `--headless` or `--debug-commands`.
     pub(crate) controls: Vec<crate::identity::DrawnControl>,
+    /// What `App::open_outside` recorded instead of opening it (a test or `--headless` run), for `EXPORTSTATE`'s
+    /// `opened`.
+    pub(crate) opened: Vec<String>,
 }
 
 impl App {

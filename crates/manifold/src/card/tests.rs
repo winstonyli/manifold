@@ -434,6 +434,7 @@ fn test_view(kind: CardKind) -> CardView {
         capture: Default::default(),
         selected: false,
         closable: true,
+        printable: false,
     }
 }
 
@@ -1021,4 +1022,16 @@ fn capture_badge_drawn_only_when_capturing() {
     // It is no control: nothing to click.
     let capturing = CardView { capture: Capture { video: true, audio: true }, ..test_view(loaded_tab()) };
     assert_eq!(card_controls(&capturing), vec![CardControl::Close]);
+}
+
+/// A PDF card whose file is known shows Print, before the controls that sit over it; one with no file shows none.
+#[test]
+fn a_pdf_card_with_a_file_has_a_print_button() {
+    use CardControl::*;
+    let pdf = |printable| CardView { printable, ..test_view(plain(TYPE_PDF)) };
+    assert_eq!(card_controls(&pdf(true)), vec![Print, Close]);
+    assert_eq!(card_controls(&CardView { in_group: true, ..pdf(true) }), vec![Print, Eject, Close]);
+    assert_eq!(card_controls(&pdf(false)), vec![Close]);
+    assert_eq!(Print.action(), NodeAction::PrintFile);
+    assert_eq!(Print.tip(&pdf(true)), "Print");
 }
