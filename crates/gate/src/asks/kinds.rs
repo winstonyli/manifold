@@ -9,6 +9,7 @@
 //! `signin` modules drive them.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use manifold_view_protocol::host_env::ENV_FAKE_MEDIA;
@@ -95,7 +96,10 @@ const LAUNCH_BODY: &str = r#"<a id=mail class=b href="mailto:gate@example.test" 
 /// The page menu's pages. `/menu`: a link at the top, a text box far enough right that a menu opened on the link does
 /// not cover it, which beacons its selection (`sel 0-9`) when a command selects its text; every right-click beacons
 /// the id it landed on. `/menu-cancel`: a box whose `contextmenu` is cancelled, above a link that is not. `/menu-go`:
-/// a link whose right-click sends the page to `/menu` 1.5 s later, while the engine still holds the menu.
+/// a link whose right-click starts the page polling `/menu-flag`, and it moves to `/menu` once that says `1` (the gate
+/// raises it after it has seen the menu, `Kinds::release`), so the engine holds the menu however slow the machine is.
+/// `/menu-at`: a blank page that beacons its `devicePixelRatio` (the display scale times the page zoom) at load and on
+/// each resize.
 const MENU_BODY: &str = r#"<a id=link class=b href="https://example.test/linked" style="top:10px">link</a>
 <input id=box value="gate text" style="top:50px;left:400px">
 <script>addEventListener('contextmenu',e=>m('ctx',e.target.id));
@@ -107,7 +111,9 @@ const MENU_CANCEL_BODY: &str = r#"<div id=cancelled class=b style="top:10px">can
 <script>addEventListener('contextmenu',e=>{m('ctx',e.target.id);if(e.target.id==='cancelled')e.preventDefault()});</script>"#;
 
 const MENU_GO_BODY: &str = r#"<a id=link class=b href="https://example.test/linked" style="top:10px">link</a>
-<script>addEventListener('contextmenu',()=>setTimeout(()=>{location.href='/menu'},1500));</script>"#;
+<script>addEventListener('contextmenu',()=>{const poll=()=>fetch('/menu-flag').then(r=>r.text()).then(t=>t==='1'?location.href='/menu':setTimeout(poll,100));poll()});</script>"#;
+
+const MENU_AT_BODY: &str = "<script>const r=()=>m('dpr',devicePixelRatio);addEventListener('resize',r);r()</script>";
 
 /// A page of its own `mailto:` link with a frame of another site (the IP, the page is on `localhost`) in it, whose page
 /// is `INNER_BODY`: the frame sends the whole page, or a new tab, to a `mailto:` link.
@@ -139,12 +145,16 @@ const AUTH_BODY: &str = "<script>m('authpage','loaded');</script>";
 pub(super) struct Kinds {
     server: http::Server,
     lines: Arc<Mutex<Vec<String>>>,
+    /// Raised by `release`: the `/menu-go` page may move on.
+    go: Arc<AtomicBool>,
 }
 
 impl Kinds {
     pub(super) fn start() -> io::Result<Kinds> {
         let lines = Arc::new(Mutex::new(Vec::new()));
         let log = lines.clone();
+        let go = Arc::new(AtomicBool::new(false));
+        let flag = go.clone();
         let server = http::Server::start_head(Arc::new(move |line: &str, head: &str| {
             let target = line.split(' ').nth(1).unwrap_or("");
             let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -164,6 +174,10 @@ impl Kinds {
                 "/menu" => page(MENU_BODY),
                 "/menu-cancel" => page(MENU_CANCEL_BODY),
                 "/menu-go" => page(MENU_GO_BODY),
+                "/menu-at" => page(MENU_AT_BODY),
+                "/menu-flag" => {
+                    response("200 OK", &[], "text/plain", if flag.load(Ordering::SeqCst) { b"1" } else { b"0" })
+                }
                 // A server sending the page on to a mail link.
                 "/redir" => response("302 Found", &[("Location", "mailto:redir@example.test")], "text/plain", b""),
                 "/launch-srcdoc" => page(SRCDOC_BODY),
@@ -204,7 +218,12 @@ impl Kinds {
                 _ => response("404 Not Found", &[], "text/plain", b""),
             }
         }))?;
-        Ok(Kinds { server, lines })
+        Ok(Kinds { server, lines, go })
+    }
+
+    /// Lets the `/menu-go` page move on.
+    pub(super) fn release(&self) {
+        self.go.store(true, Ordering::SeqCst);
     }
 
     /// The page at `path` on the `localhost` site.

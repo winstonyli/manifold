@@ -9,8 +9,17 @@
 //! `saveImageAs` and `saveLinkAs`, which open a real Save As window (probe row 2), so `SaveImage` and `SaveLink` are
 //! never in `can` here. The image's url is `SourceUri` (`HasSourceUri` reads 0 for an image).
 //!
-//! `Location` is in CSS pixels, the page's, where the ask's `at` is in surface pixels (probe row 4), so it is
-//! multiplied by the controller's `RasterizationScale` (`surface_point`).
+//! `Location` is in the display scale's DIPs, where the ask's `at` is in surface pixels (probe row 4), so it is
+//! multiplied by the controller's `RasterizationScale` (`surface_point`). The page zoom is not in it: measured at
+//! `SetZoomFactor` 1.5 and 0.8, and at scale 1.25 with zoom 1.5, a right-click at the surface point (400, 300)
+//! gave `at` (400, 300) each time (gate `asks` `menu-at`, which also reads the page's `devicePixelRatio` to show the
+//! zoom took hold; runs `2026-12-25-t8f1-red` and after), so `Location` times the scale is the clicked point whatever
+//! the zoom. A scale that cannot be read makes the event unreadable: no ask, finished with nothing chosen.
+//!
+//! `SetHandled(true)` failing would leave the engine's own menu to show beside the app's. A handler cannot end the host
+//! as startup's `or_exit` does (a crash after startup is respawned, and the next right-click would crash it again),
+//! so it does for the whole session what startup does for the setting: turns the default menus off again, logs it
+//! (no page text) and holds nothing. That event's own menu may still show; no later one does.
 //!
 //! The held event is finished exactly once on every path: the app's answer, a withdrawal (a navigation, a crash, the
 //! host closing: `withdraw_all_then`), a second menu replacing it (`on_request`), and a table dropped with it
@@ -116,10 +125,10 @@ fn read(
 ) -> Option<(Ask, Vec<(PageCommand, i32)>)> {
     let target = unsafe { args.ContextMenuTarget() }.ok()?;
     let items = command_items(&unsafe { args.MenuItems() }.ok()?);
-    let (mut location, mut kind, mut scale) = (POINT::default(), COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default(), 1.0);
+    let (mut location, mut kind, mut scale) = (POINT::default(), COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default(), 0.0);
     unsafe { args.Location(&mut location) }.ok()?;
     unsafe { target.Kind(&mut kind) }.ok()?;
-    let _ = unsafe { controller.RasterizationScale(&mut scale) };
+    unsafe { controller.RasterizationScale(&mut scale) }.ok().filter(|_| scale > 0.0)?;
     let some = |text: String| Some(text).filter(|t| !t.is_empty());
     let link = some(string(|p| unsafe { target.LinkUri(p) }));
     let image = some(string(|p| unsafe { target.SourceUri(p) }))
@@ -131,9 +140,22 @@ fn read(
 
 /// The engine's menu request: held for the app. A menu already held is replaced (one menu at a time), and a request
 /// that cannot be read finishes at once with nothing chosen.
-fn on_request(asks: &Asks, controller: &ICoreWebView2Controller3, args: ICoreWebView2ContextMenuRequestedEventArgs) {
-    // First, before anything that can fail: the engine's own menu never shows.
-    let _ = unsafe { args.SetHandled(true) };
+fn on_request(
+    asks: &Asks,
+    controller: &ICoreWebView2Controller3,
+    webview: Option<ICoreWebView2>,
+    args: ICoreWebView2ContextMenuRequestedEventArgs,
+) {
+    // First, before anything that can fail: the engine's own menu never shows. If it cannot be marked handled, hold
+    // nothing and keep the engine's menus off from now on (the module doc says why not `or_exit`).
+    if let Err(e) = unsafe { args.SetHandled(true) } {
+        eprintln!("page menu: SetHandled failed ({e}); the engine's own menus are turned off");
+        let off = webview.map(|w| unsafe { w.Settings().and_then(|s| s.SetAreDefaultContextMenusEnabled(false)) });
+        if !matches!(off, Some(Ok(()))) {
+            eprintln!("page menu: and they could not be turned off");
+        }
+        return;
+    }
     let Ok(deferral) = (unsafe { args.GetDeferral() }) else { return };
     // Held before it is read: every path out of here finishes it.
     let mut held = Held::new(args.clone(), deferral);
@@ -158,9 +180,9 @@ pub(super) fn register(
 ) -> Result<(), webview2_com::Error> {
     let webview11 = webview.cast::<ICoreWebView2_11>()?;
     let (table, controller) = (asks.clone(), controller.clone());
-    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_sender, args| {
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
         if let Some(args) = args {
-            on_request(&table, &controller, args);
+            on_request(&table, &controller, sender, args);
         }
         Ok(())
     }));

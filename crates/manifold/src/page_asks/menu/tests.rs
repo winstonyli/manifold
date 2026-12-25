@@ -407,6 +407,7 @@ fn the_menu_is_in_the_exported_state() {
     assert_eq!((ask["kind"].as_str(), &ask["tab"]), (Some("menu"), &serde_json::json!(a)));
     assert_eq!(ask["items"][1], "Open in New Tab");
     assert!(ask["row"].is_null());
+    assert_eq!(ask["at"], serde_json::json!([100.0, 100.0]), "the point the engine reported");
 }
 
 /// The seam is the stored value: a lookup in a test has no counter, so the test overwrites what the menu stored and
