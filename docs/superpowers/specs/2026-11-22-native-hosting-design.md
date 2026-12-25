@@ -68,7 +68,7 @@ between tabs; only the owner is skipped when headless.
 
 **Scale.** WebView2 takes its page scale from the monitor its window is on, so far the one nearest the parked position.
 Lifted onto another monitor, that would shift layout and input mapping under the fixed-pixel `Resize`. So the host sets
-`ShouldDetectMonitorScaleChanges(false)` and `RasterizationScale` from `Resize`'s `dpi_scale`, which it ignores today,
+`ShouldDetectMonitorScaleChanges(false)` and `RasterizationScale` from `Resize`'s `dpi_scale`, which it ignored before this,
 and answers `WM_DPICHANGED` without applying its rect. Both processes are per-monitor-v2 aware (host `main.rs:121`,
 winit's default), so positions and regions are
 physical pixels. No new message. This changes every WebView2 tab, lifted or not, on a mixed-DPI setup; a tab gets

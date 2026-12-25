@@ -98,8 +98,8 @@ pub enum Answer { Ok, Cancel, Text(String), Pick(u32) }
   alert, `Cancel` otherwise), and a `Pick` out of range or of a group header or disabled item as `Cancel`.
 - `Rect` is `{x, y, w, h}` in the surface pixels `InputEvent` uses, so the app maps it to points: over `ppp`,
   plus its pane's origin (`content_panes_points`), which also places the split pane. Each host converts its engine's space: the script's CSS
-  pixels times `devicePixelRatio` (Chromium folds page zoom into it; CEF's device scale is fixed at 1.0,
-  `render_handler.rs:66`), Servo's device pixels, WebKitGTK's widget pixels times the widget's scale factor (zoom is already in
+  pixels times `devicePixelRatio` (Chromium folds page zoom into it, and the display's scale on
+  WebView2 and, since the v0.15 work, on CEF), Servo's device pixels, WebKitGTK's widget pixels times the widget's scale factor (zoom is already in
   them: Risks P5).
 - The host cuts a message to 10,000 characters, a list to 10,000 items and each label to 1,000 (my call).
 - `HostToView::Answer` joins the messages `SendQueue::push` never refuses (`process_manager/view_io.rs`, beside

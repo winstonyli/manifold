@@ -97,7 +97,7 @@ Servo and WebKitGTK lose their link menu's message with the rest. Where they rep
 ## Checks
 
 - **Unit:** rows for each target; `admits` for `Do`; each step of the launch verdict; the turn's renewal and use, a held key included; an old jar file's permission still reads; `outside_scheme` on odd case and spacing; the crop at 1.25, 1.5 and 1.75 (800x562 is two rows over at 1.75); `.pdf` required for paper.
-- **`gate asks`, both engines:** pick Select All from the menu and read the page's selection (a gate run must not touch the user's clipboard); a cancelled `contextmenu` shows no menu; a second right-click replaces the first menu; a clicked `mailto:` is recorded as opened, one on load gets the box, one in a hidden tab gets neither; a refused scheme is never recorded; Ctrl+P yields a PDF card whose text holds the page's words.
+- **`gate asks`, both engines:** pick Select All from a text box's menu and read the box's selection (a gate run must not touch the user's clipboard); a cancelled `contextmenu` shows no menu; a second right-click replaces the first menu; a clicked `mailto:` is recorded as opened, one on load gets the box, one in a hidden tab gets neither; a refused scheme is never recorded; Ctrl+P yields a PDF card whose text holds the page's words.
 - **Scale, both engines:** at `SCALE 1.25`, `devicePixelRatio` reads 1.25, the menu opens at the click, a click lands on a small target and a select list opens under its element.
 - **By hand, on request (visible window):** the menu over a page shown as the engine's own window; a real mail program; paper from a PDF card.
 
