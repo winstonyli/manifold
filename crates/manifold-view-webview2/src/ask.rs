@@ -14,6 +14,9 @@
 //! `ICoreWebView2Frame2` one, registered from `FrameCreated` (and each frame's child-frame event, for nested ones). A
 //! `Select` entry holds the script's token and its frame (`None` for the top one); the answer runs
 //! `select_answer_script` in that frame. A frame's own navigation or destruction withdraws only its selects.
+//!
+//! `PRINT_SCRIPT` is installed beside it with the same bound post: a `window.print()` posts the line `print`, which
+//! both handlers queue as a `PrintRequested` (`frame` true from a child) into `print::Pending`, drained by `main.rs`.
 
 mod file;
 mod permission;
@@ -27,8 +30,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use manifold_view_protocol::{
-    no_passkey_script, passkey_answer_script, posting_origin, route_passkey, select_answer_script, select_message,
-    Answer, Ask, AskTable, DialogKind, PasskeyHandle, PASSKEY_SCRIPT, SELECT_SCRIPT,
+    no_passkey_script, passkey_answer_script, posting_origin, queue_print_request, route_passkey, select_answer_script,
+    select_message, Answer, Ask, AskTable, DialogKind, PasskeyHandle, PASSKEY_SCRIPT, PRINT_SCRIPT, SELECT_SCRIPT,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral, ICoreWebView2Frame,
@@ -116,7 +119,7 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
 /// for the documents created from then on. An install that fails is an `Err` (the host ends), since a page left without
 /// the passkey wrapper could reach the engine's own WebAuthn. Returns the table and the camera and microphone hold,
 /// which the host loop releases (`release_due`) and wakes for (`MediaHold::wake`).
-pub fn register(webview: &ICoreWebView2) -> Result<(Asks, Media), webview2_com::Error> {
+pub fn register(webview: &ICoreWebView2, prints: &crate::print::Pending) -> Result<(Asks, Media), webview2_com::Error> {
     let asks = Asks::default();
     let table = asks.clone();
     let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_sender, args| {
@@ -178,7 +181,7 @@ pub fn register(webview: &ICoreWebView2) -> Result<(Asks, Media), webview2_com::
     // the page's own `chrome.webview` post cannot forge one.
     let secret = new_secret()?;
     let lead: Rc<str> = format!("{secret} ").into();
-    let (table, post_webview, top_lead) = (asks.clone(), webview.clone(), lead.clone());
+    let (table, post_webview, top_lead, top_prints) = (asks.clone(), webview.clone(), lead.clone(), prints.clone());
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let mut text = PWSTR::null();
@@ -198,6 +201,7 @@ pub fn register(webview: &ICoreWebView2) -> Result<(Asks, Media), webview2_com::
                     run_script(&post_webview, &script);
                 }
             }
+            Some(line) if queue_print_request(&mut top_prints.borrow_mut(), line, false) => {}
             Some(line) => select_posted(&table, None, line),
             // A page posting directly, without the secret: dropped.
             None => {}
@@ -211,9 +215,10 @@ pub fn register(webview: &ICoreWebView2) -> Result<(Asks, Media), webview2_com::
         // is bound here, at install, with the secret its lines lead with: the page's later script cannot swap the post
         // or read the secret.
         let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-        let script = format!(
-            "({SELECT_SCRIPT})(((w, p, a, s) => m => a(p, w, [s + m]))(chrome.webview, chrome.webview.postMessage, Reflect.apply, \"{lead}\"))"
+        let post = format!(
+            "((w, p, a, s) => m => a(p, w, [s + m]))(chrome.webview, chrome.webview.postMessage, Reflect.apply, \"{lead}\")"
         );
+        let script = format!("({SELECT_SCRIPT})({post});({PRINT_SCRIPT})({post})");
         webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &added).expect("install the select script");
     }
     if !no_passkey_script() {
@@ -231,11 +236,11 @@ pub fn register(webview: &ICoreWebView2) -> Result<(Asks, Media), webview2_com::
         )?;
     }
     // Frames: each is registered as it is created, with the ids the host gives them.
-    let (table, ids) = (asks.clone(), Rc::new(Cell::new(1u32)));
+    let (table, ids, frame_prints) = (asks.clone(), Rc::new(Cell::new(1u32)), prints.clone());
     if let Ok(webview4) = webview.cast::<ICoreWebView2_4>() {
         let handler = FrameCreatedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(Ok(frame)) = args.map(|a| unsafe { a.Frame() }) {
-                watch_frame(&table, &ids, &lead, frame);
+                watch_frame(&table, &ids, &lead, &frame_prints, frame);
             }
             Ok(())
         }));
@@ -284,15 +289,21 @@ fn select_posted(asks: &Asks, frame: Option<FrameRef>, text: &str) {
 
 /// Registers `frame`'s select posts, its end (its own navigation or destruction withdraws its lists), and its own child
 /// frames. A frame the runtime cannot give `ICoreWebView2Frame2` (an old runtime) is skipped: its select shows nothing.
-fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, lead: &Rc<str>, frame: ICoreWebView2Frame) {
+fn watch_frame(
+    asks: &Asks,
+    ids: &Rc<Cell<u32>>,
+    lead: &Rc<str>,
+    prints: &crate::print::Pending,
+    frame: ICoreWebView2Frame,
+) {
     let id = ids.get();
     ids.set(id + 1);
     let mut token = Default::default();
     if let Ok(frame7) = frame.cast::<ICoreWebView2Frame7>() {
-        let (table, ids, lead) = (asks.clone(), ids.clone(), lead.clone());
+        let (table, ids, lead, prints) = (asks.clone(), ids.clone(), lead.clone(), prints.clone());
         let handler = FrameChildFrameCreatedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(Ok(child)) = args.map(|a| unsafe { a.Frame() }) {
-                watch_frame(&table, &ids, &lead, child);
+                watch_frame(&table, &ids, &lead, &prints, child);
             }
             Ok(())
         }));
@@ -317,16 +328,18 @@ fn watch_frame(asks: &Asks, ids: &Rc<Cell<u32>>, lead: &Rc<str>, frame: ICoreWeb
         navigating();
         Ok(())
     }));
-    let (table, lead) = (asks.clone(), lead.clone());
+    let (table, lead, prints) = (asks.clone(), lead.clone(), prints.clone());
     let on_post = FrameWebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
         let (Some(frame), Some(args)) = (sender.and_then(|f| f.cast::<ICoreWebView2Frame2>().ok()), args) else {
             return Ok(());
         };
         let mut text = PWSTR::null();
         if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
-            // Only the select script's lines, which lead with the secret; a frame's own post is dropped.
+            // Only the page scripts' lines, which lead with the secret; a frame's own post is dropped.
             if let Some(line) = take_pwstr(text).strip_prefix(&*lead) {
-                select_posted(&table, Some(FrameRef { id, frame }), line);
+                if !queue_print_request(&mut prints.borrow_mut(), line, true) {
+                    select_posted(&table, Some(FrameRef { id, frame }), line);
+                }
             }
         }
         Ok(())

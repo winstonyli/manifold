@@ -67,6 +67,7 @@ pub(crate) fn level_fixture(live_tabs: bool) -> Fixture {
                     muted: false,
                     zoom_factor: 1.0,
                     swap_target: None,
+                    turn: crate::turn::Turn::new(false),
                 };
                 (Kind::Tab, Runtime::Tab(Box::new(live)))
             }

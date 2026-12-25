@@ -102,6 +102,7 @@ impl App {
             NavAction::None => return,
         };
         if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
+            node.turn.renew_by_load();
             node.tab.send(&message);
         }
     }

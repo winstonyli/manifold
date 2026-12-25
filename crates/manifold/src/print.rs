@@ -39,6 +39,27 @@ impl App {
         self.print_into(tab, dir.as_deref(), Instant::now());
     }
 
+    /// The page of tab `tab` called `window.print()` (`ViewToHost::PrintRequested`). Only the tab in front acts: a
+    /// hidden page neither prints nor uses its turn. A frame only gets a toast, since the engines' PDF calls take no
+    /// frame; the top page prints if it has its turn, which the request uses.
+    pub(crate) fn print_requested(&mut self, tab: NodeId, frame: bool) {
+        let dir = crate::profile::content_dir();
+        self.print_requested_into(tab, frame, dir.as_deref(), Instant::now());
+    }
+
+    /// `print_requested` with the folder and the clock given.
+    fn print_requested_into(&mut self, tab: NodeId, frame: bool, dir: Option<&Path>, now: Instant) {
+        if !self.tab_in_front(tab) {
+            return;
+        }
+        if frame {
+            return self.queue_toast_once("Press Ctrl+P to print the whole page".to_owned());
+        }
+        if self.spend_turn(tab, now).is_some() {
+            self.print_into(tab, dir, now);
+        }
+    }
+
     /// `print_tab` with the folder and the clock given. A note, a sleeping tab or no folder gets "Nothing to print
     /// here", an engine without `Tag::Print` a toast naming it, and a tab already printing nothing at all.
     fn print_into(&mut self, tab: NodeId, dir: Option<&Path>, now: Instant) {

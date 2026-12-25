@@ -394,9 +394,9 @@ mod wire_shape_tests {
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
     const RECORDED_FOR_VERSION: u32 = 23;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x9f90_f090_037f_3623;
+    const RECORDED_FINGERPRINT: u64 = 0xb640_426b_4797_f63c;
     const HOST_TO_VIEW_VARIANTS: usize = 27;
-    const VIEW_TO_HOST_VARIANTS: usize = 27;
+    const VIEW_TO_HOST_VARIANTS: usize = 28;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -465,6 +465,7 @@ mod wire_shape_tests {
             ViewToHost::Capture { .. } => 24,
             ViewToHost::Refused(_) => 25,
             ViewToHost::Printed { .. } => 26,
+            ViewToHost::PrintRequested { .. } => 27,
         }
     }
 
@@ -633,6 +634,7 @@ mod wire_shape_tests {
             ViewToHost::Capture { video: true, audio: false },
             ViewToHost::Refused(Refusal::Picker),
             ViewToHost::Printed { path: "C:/c/1.pdf".into(), error: Some("e".into()) },
+            ViewToHost::PrintRequested { frame: true },
         ]
     }
 
@@ -769,6 +771,7 @@ mod wire_shape_tests {
             ask(Ask::SignIn { origin: "https://a.test".into(), realm: "r".into() }),
             ViewToHost::Refused(Refusal::ScreenShare),
             ViewToHost::Printed { path: String::new(), error: None },
+            ViewToHost::PrintRequested { frame: false },
             ViewToHost::Capture { video: false, audio: true },
         ]));
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).
@@ -941,6 +944,30 @@ o",
     fn an_answer_names_the_token_and_the_pick() {
         assert_eq!(select_answer_script(7, Some(3)), "window.__mfSelectAnswer&&window.__mfSelectAnswer(7,3);");
         assert_eq!(select_answer_script(7, None), "window.__mfSelectAnswer&&window.__mfSelectAnswer(7,-1);");
+    }
+
+    #[test]
+    fn the_print_script_replaces_print_with_a_post_and_only_that_line_is_a_request() {
+        assert!(PRINT_SCRIPT.contains("window.print") && PRINT_SCRIPT.contains("post(\"print\")"), "{PRINT_SCRIPT}");
+        assert!(matches!(print_request("print", false), Some(ViewToHost::PrintRequested { frame: false })));
+        assert!(matches!(print_request("print", true), Some(ViewToHost::PrintRequested { frame: true })));
+        for line in ["", "print ", "Print", "printer", "open 1 0 0 1 1 -1", "passkey"] {
+            assert!(print_request(line, false).is_none(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_of_print_calls_queues_one_request_for_each_kind_of_frame() {
+        let mut queue = Vec::new();
+        for _ in 0..5 {
+            assert!(queue_print_request(&mut queue, "print", false));
+        }
+        assert!(queue_print_request(&mut queue, "print", true));
+        assert!(!queue_print_request(&mut queue, "open 1", true));
+        assert!(matches!(
+            queue[..],
+            [ViewToHost::PrintRequested { frame: false }, ViewToHost::PrintRequested { frame: true }]
+        ));
     }
 
     #[test]

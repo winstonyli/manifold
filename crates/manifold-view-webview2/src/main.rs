@@ -334,7 +334,7 @@ fn main() {
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
-    let (asks, media) = or_exit(&mut control, "install its page asks", ask::register(&webview));
+    let (asks, media) = or_exit(&mut control, "install its page asks", ask::register(&webview, &pending_prints));
     // Before any document: with the empty authenticator in place, a page's native WebAuthn call that skipped the
     // wrapper cannot open a Windows Security dialog.
     if !jar_cdp::block(&webview) {

@@ -1,7 +1,7 @@
 mod carry;
 
 use cef::{rc::Rc, *};
-use manifold_view_protocol::{no_passkey_script, PASSKEY_SCRIPT, POST_CAP, SELECT_SCRIPT};
+use manifold_view_protocol::{no_passkey_script, PASSKEY_SCRIPT, POST_CAP, PRINT_SCRIPT, SELECT_SCRIPT};
 
 /// Runs inside the renderer subprocess -- this same exe, re-launched by CEF
 /// itself with `--type=renderer` (see `main.rs`'s `execute_process` call,
@@ -257,11 +257,11 @@ wrap_v8_handler! {
     }
 }
 
-/// Binds the native post function as a global and evaluates both scripts with it, `SELECT_SCRIPT` and (unless
-/// `no_passkey_script()`) `PASSKEY_SCRIPT`. The one expression takes the function into a closure, so the page can
-/// neither call nor replace the post; each script's `post` is a wrapper that calls the captured function directly (no
-/// `Function.prototype.call` lookup a page could hook). Afterwards, whether the eval worked or not, Rust deletes the
-/// global before the page's script can run: CEF has no secret, and a surviving global would let a page post lines
+/// Binds the native post function as a global and evaluates the scripts with it: `SELECT_SCRIPT`, `PRINT_SCRIPT` and
+/// (unless `no_passkey_script()`) `PASSKEY_SCRIPT`. The one expression takes the function into a closure, so the page
+/// can neither call nor replace the post; each script's `post` is a wrapper that calls the captured function directly
+/// (no `Function.prototype.call` lookup a page could hook). Afterwards, whether the eval worked or not, Rust deletes
+/// the global before the page's script can run: CEF has no secret, and a surviving global would let a page post lines
 /// itself. The passkey wrapper gets an empty secret (its lines carry no prefix).
 fn install_select_script(frame: &Frame, context: &V8Context) {
     let mut handler = PostHandler::new(frame.clone());
@@ -279,7 +279,7 @@ fn install_select_script(frame: &Frame, context: &V8Context) {
         // without wrapping. Touching the `Window` interface object builds them now, the same objects the page sees
         // later.
         let script = format!(
-            "Window;(function(p){{({SELECT_SCRIPT})(function(m){{p(m)}});{passkey}}})(window.{POST_GLOBAL});{}",
+            "Window;(function(p){{({SELECT_SCRIPT})(function(m){{p(m)}});({PRINT_SCRIPT})(function(m){{p(m)}});{passkey}}})(window.{POST_GLOBAL});{}",
             // A secure context without `PublicKeyCredential` here means the touch no longer builds it (a Blink
             // change): the wrapper is off, so say so. An insecure context never has it.
             if no_passkey_script() {

@@ -1248,6 +1248,21 @@ fn a_remote_url_navigates_a_live_tab_unless_a_local_url_is_pending() {
     assert_eq!(stored(&app, tab, field::URL), FieldValue::Str("https://local/".into()));
 }
 
+/// A navigation another replica made is no act of this instance's user: it leaves the page's turn as it was.
+#[test]
+fn a_synced_navigation_does_not_renew() {
+    let path = temp_dir("url-remote-turn").join("session.mnf");
+    let mut app = app_on(&path, 1);
+    let (tab, _peer) = live_tab(&mut app, ViewKind::Servo, "https://a/");
+    assert!(app.save_session());
+    let mut other = Journal::open(&path, ActorId(2)).unwrap();
+    remote_set(&mut other, tab, field::URL, FieldValue::Str("https://b/".into()));
+    assert!(app.save_session());
+    assert_eq!(app.nodes[&tab].as_tab().unwrap().url, "https://b/", "it did navigate");
+    let live = app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap();
+    assert_eq!(live.turn.spend("https://b/", std::time::Instant::now()), None);
+}
+
 /// Url: another replica's url, parked while the tab wakes (`remote_in_flight`), still navigates
 /// it when it lands, though a commit in between (here an unrelated Delete) saw that url in the document: the mirror
 /// keeps the url the tab had until the landing applies the parked change against it.

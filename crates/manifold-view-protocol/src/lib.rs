@@ -26,12 +26,13 @@ pub use frame_buffer::{frame_path, remove_unused_frame_files, sweep_stale_frames
 pub use frame_sink::{copy_changed_rows, FrameSink};
 pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
-    buttons, clean_page_text, modifiers, page_state_script, page_text_reply, restore_scroll_script,
-    select_answer_script, select_message, Answer, Ask, AskPolicy, DialogKind, DownloadFailure, FailureKind,
-    HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, Paper, PermissionKind,
-    PulledBody, Rect, Refusal, ScrollDelta, Secret, SeedBody, SelectItem, ViewToHost, DRAG_GUARD_SCRIPT,
-    PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
+    buttons, clean_page_text, modifiers, page_state_script, page_text_reply, print_request, queue_print_request,
+    restore_scroll_script, select_answer_script, select_message, Answer, Ask, AskPolicy, DialogKind, DownloadFailure,
+    FailureKind, HostSettings, HostToView, InputEvent, KeyCode, MouseButton, PageKindReply, PageState, Paper,
+    PermissionKind, PulledBody, Rect, Refusal, ScrollDelta, Secret, SeedBody, SelectItem, ViewToHost,
+    DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, PRINT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS,
 };
+pub use nav_label::GESTURE_WINDOW;
 pub use page_cursor::PageCursor;
 pub use passkey::{
     b64u, block_fatal, block_reply, no_passkey_script, passkey_answer_script, passkey_post, posting_origin,
@@ -72,7 +73,7 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 20: `Pull { last, deep }` (a deep pull also reads IndexedDB); `StorageBody` carries an optional `indexed`.
 /// 21: `Ask::File`, `Permission` and `SignIn`; `Answer::Files` and `SignIn`; `ViewToHost::Capture` and `Refused`.
 /// 22: `HostToView::Revoke`.
-/// 23: `HostToView::Print` and `ViewToHost::Printed` (the page as a PDF card).
+/// 23: `HostToView::Print`, `ViewToHost::Printed` (the page as a PDF card) and `ViewToHost::PrintRequested`.
 pub const PROTOCOL_VERSION: u32 = 23;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and

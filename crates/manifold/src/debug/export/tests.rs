@@ -85,6 +85,7 @@ fn export_state_names_the_focused_tabs_cursor_or_null() {
         muted: false,
         zoom_factor: 1.0,
         swap_target: None,
+        turn: crate::turn::Turn::new(false),
     }));
     app.test_node(node(1), Kind::Tab, live);
     assert!(app.export_state()["page_cursor"].is_null(), "no focused tab");
@@ -115,6 +116,7 @@ fn export_state_names_cards_by_type_loaded_and_json_card() {
         muted: false,
         zoom_factor: 1.0,
         swap_target: None,
+        turn: crate::turn::Turn::new(false),
     }));
     let asleep = Runtime::Unloaded(UnloadedTabPayload {
         url: "https://s/".into(),

@@ -509,18 +509,27 @@ impl App {
                 {
                     return;
                 }
+                // A key the page already holds is a repeat; one with no code cannot be told, so it is never fresh.
+                let fresh = code.is_some_and(|c| !self.page_input.keys_down.contains(&c));
                 let Some(node) = self.focused_tab_mut() else { return };
+                let mut sent = false;
                 if let Some(key) = translate_key_code(key) {
                     node.tab.send(&HostToView::Input(InputEvent::KeyDown { key, modifiers }));
+                    sent = true;
                 }
                 // The produced text (after layout/shift/dead-key processing) is separate from the physical key
                 // above: a page's text field wants this, a shortcut wants the key. winit reports `text` on the
                 // press only.
                 for ch in text.unwrap_or_default().chars() {
                     node.tab.send(&HostToView::Input(InputEvent::Char { codepoint: ch as u32 }));
+                    sent = true;
                 }
                 if let Some(code) = code {
                     self.page_input.keys_down.insert(code);
+                }
+                // A fresh press the page got renews its turn (`turn.rs`); a held key's repeats do not.
+                if let Some(id) = self.focused.filter(|_| fresh && sent) {
+                    self.renew_turn_by_input(id);
                 }
             }
             ElementState::Released => {

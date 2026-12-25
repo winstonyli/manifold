@@ -191,6 +191,13 @@ fn on_focused_tab(app: &mut App, run: impl FnOnce(&mut crate::node::TabPayload))
     }
 }
 
+/// A headless key sent straight to the page (`TYPE`, `KEYPAGE`) is a fresh key press, as `page_key`'s is.
+fn renew_focused_turn(app: &mut App) {
+    if let Some(id) = app.focused {
+        app.renew_turn_by_input(id);
+    }
+}
+
 /// `QUIT`, and the exit the reader sends at end of input.
 pub(super) fn quit(app: &mut App, event_loop: &ActiveEventLoop) {
     // Exiting right now could drop a pending Enter/Escape/arrow command, or a just-requested Screenshot that hasn't
@@ -350,6 +357,7 @@ pub(super) const VERBS: &[Verb] = &[
                 node.tab.send(&HostToView::Input(InputEvent::Char { codepoint: ch as u32 }));
             }
         });
+        renew_focused_turn(app);
     })),
     row("KEYPAGE key", "Send a KeyDown+KeyUp of `key` to the focused tab's own page", |rest| {
         let key = parse_key_code(rest.split_whitespace().next()?)?;
@@ -359,6 +367,7 @@ pub(super) const VERBS: &[Verb] = &[
                 node.tab.send(&HostToView::Input(InputEvent::KeyDown { key, modifiers }));
                 node.tab.send(&HostToView::Input(InputEvent::KeyUp { key, modifiers }));
             });
+            renew_focused_turn(app);
         })
     }),
     row("INSTALLVIEW kind", "Start downloading and installing the view's host files (and CEF's runtime)", |rest| {

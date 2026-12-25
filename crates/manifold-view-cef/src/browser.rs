@@ -277,7 +277,7 @@ struct Handles {
     cursor: SharedCursor,
     pending_open_tab: SharedPendingOpenTab,
     find_result: SharedFindResult,
-    /// The answers to `Print` (`print.rs`), sent by the next loop turn.
+    /// The answers to `Print` (`print.rs`) and the page's `PrintRequested`s, sent by the next loop turn.
     printed: crate::print::Pending,
     download_path: SharedDownloadPath,
     closed: SharedClosed,
@@ -498,6 +498,7 @@ impl Browser {
                 h.audio_playing.clone(),
                 h.page_state.clone(),
                 h.page_text.clone(),
+                h.printed.clone(),
                 h.signin_sender.clone(),
                 h.signins.clone(),
                 h.capture.clone(),

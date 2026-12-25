@@ -215,3 +215,88 @@ fn paper_follows_the_region() {
         assert_eq!(paper_for_region(region), Paper::A4, "{region}");
     }
 }
+
+use crate::turn::NO_TURN;
+
+/// Gives tab `tab` its turn, as a tab opened here has.
+fn give_turn(app: &mut App, tab: NodeId) {
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().turn = crate::turn::Turn::new(true);
+}
+
+/// Whether tab `tab` still has its turn (spending it).
+fn had_turn(app: &mut App, tab: NodeId) -> bool {
+    let page = app.committed_url(tab);
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().turn.spend(&page, Instant::now()).is_some()
+}
+
+#[test]
+fn a_page_prints_once_per_turn() {
+    let (mut app, dir, tab, mut peer) = setup("print-turn", ViewKind::Cef);
+    give_turn(&mut app, tab);
+    app.print_requested_into(tab, false, Some(&dir), Instant::now());
+    let path = requests(&mut peer).remove(0).0;
+    write_pdf(&path);
+    app.printed(tab, &path, None, Some(&dir));
+    app.toasts.save_toast_queue.clear();
+    // A page that prints in a loop: the turn is spent, nothing is asked, and the toast shows once.
+    for _ in 0..3 {
+        app.print_requested_into(tab, false, Some(&dir), Instant::now());
+    }
+    assert!(requests(&mut peer).is_empty(), "no second print without the user");
+    assert_eq!(toasts(&app), [NO_TURN]);
+    // The user's next press gives it another.
+    app.nodes
+        .get_mut(&tab)
+        .and_then(|n| n.as_tab_mut())
+        .unwrap()
+        .turn
+        .renew_by_input("https://a.test/", Instant::now());
+    app.print_requested_into(tab, false, Some(&dir), Instant::now());
+    assert_eq!(requests(&mut peer).len(), 1);
+}
+
+#[test]
+fn a_page_in_the_background_does_not_print() {
+    let (mut app, dir, tab, mut peer) = setup("print-background", ViewKind::Cef);
+    give_turn(&mut app, tab);
+    let (front, _front_peer) = live_tab(&mut app, ViewKind::Cef, "https://b.test/");
+    app.focused = Some(front);
+    app.print_requested_into(tab, false, Some(&dir), Instant::now());
+    app.print_requested_into(tab, true, Some(&dir), Instant::now());
+    assert!(requests(&mut peer).is_empty());
+    assert!(toasts(&app).is_empty(), "{:?}", toasts(&app));
+    assert!(!pending(&app, tab));
+    assert!(had_turn(&mut app, tab), "its turn is kept");
+}
+
+#[test]
+fn a_frames_print_only_toasts() {
+    let (mut app, dir, tab, mut peer) = setup("print-frame", ViewKind::Cef);
+    give_turn(&mut app, tab);
+    app.print_requested_into(tab, true, Some(&dir), Instant::now());
+    // The same arriving from the host, which needs no folder to say it.
+    app.handle_view_message(tab, manifold_view_protocol::ViewToHost::PrintRequested { frame: true });
+    assert_eq!(toasts(&app), ["Press Ctrl+P to print the whole page"], "once");
+    assert!(requests(&mut peer).is_empty());
+    assert!(had_turn(&mut app, tab), "a frame does not use the turn");
+}
+
+#[test]
+fn the_users_print_leaves_the_turn() {
+    let (mut app, dir, tab, mut peer) = setup("print-users", ViewKind::Cef);
+    give_turn(&mut app, tab);
+    app.print_into(tab, Some(&dir), Instant::now());
+    assert_eq!(requests(&mut peer).len(), 1);
+    assert!(had_turn(&mut app, tab));
+}
+
+#[test]
+fn a_pages_own_print_from_the_host_reaches_the_print() {
+    // The host's message is the funnel's input: with no content folder under test it ends at "Nothing to print".
+    let (mut app, _dir, tab, mut peer) = setup("print-host", ViewKind::Cef);
+    give_turn(&mut app, tab);
+    app.handle_view_message(tab, manifold_view_protocol::ViewToHost::PrintRequested { frame: false });
+    assert_eq!(toasts(&app), ["Nothing to print here"]);
+    assert!(requests(&mut peer).is_empty());
+    assert!(!had_turn(&mut app, tab), "the request used the turn");
+}

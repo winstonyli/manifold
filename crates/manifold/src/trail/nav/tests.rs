@@ -886,3 +886,26 @@ fn enter_on_a_focused_page_picks_it_and_shift_f10_opens_its_menu() {
     popup_run(&mut app, tab, vec![key(egui::Key::Enter)]);
     assert_eq!(app.menus.open_popup, None, "Enter picked the page and closed the popup");
 }
+
+/// Back, forward and a plain move are the user's loads: each renews the page's turn, and a move that goes nowhere
+/// does not.
+#[test]
+fn a_history_move_renews_the_turn() {
+    use crate::trail::history::NavAction;
+    let (mut app, tab, _peer) = tab_with_a_sibling("trail-move-turn");
+    let spent = |app: &mut App| {
+        let page = app.committed_url(tab);
+        app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().turn.spend(&page, Instant::now())
+    };
+    assert_eq!(spent(&mut app), None);
+    for (what, action) in [
+        ("back", NavAction::GoBack),
+        ("forward", NavAction::GoForward),
+        ("a plain move", NavAction::Navigate("https://x/".into())),
+    ] {
+        app.send_nav_action(tab, action);
+        assert_eq!(spent(&mut app), Some(false), "{what}");
+    }
+    app.send_nav_action(tab, NavAction::None);
+    assert_eq!(spent(&mut app), None, "a move that goes nowhere");
+}

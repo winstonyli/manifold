@@ -216,6 +216,7 @@ impl App {
         // `NavigationStateChanged`).
         if let Some(node) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
             node.url = url.clone();
+            node.turn.renew_by_load();
             node.tab.send(&HostToView::Navigate { url: url.clone(), referrer: None });
             // Until the engine labels the navigation, a report can still
             // carry the old url (CEF reported loading before the new address,

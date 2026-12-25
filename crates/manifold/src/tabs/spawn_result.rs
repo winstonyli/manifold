@@ -97,6 +97,7 @@ impl App {
                             muted,
                             zoom_factor,
                             swap_target: None,
+                            turn: crate::turn::Turn::new(!purpose.lands_existing()),
                         })),
                     },
                 );

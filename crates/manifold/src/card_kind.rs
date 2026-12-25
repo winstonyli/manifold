@@ -157,6 +157,7 @@ mod tests {
             muted: false,
             zoom_factor: 1.0,
             swap_target: None,
+            turn: crate::turn::Turn::new(false),
         }));
         let sleeping = Runtime::Unloaded(UnloadedTabPayload {
             url: "https://s/".into(),

@@ -208,6 +208,7 @@ impl App {
             ViewToHost::Printed { path, error } => {
                 self.printed(tab_id, &path, error, crate::profile::content_dir().as_deref());
             }
+            ViewToHost::PrintRequested { frame } => self.print_requested(tab_id, frame),
             ViewToHost::Refused(refusal) => self.queue_toast_once(
                 match refusal {
                     manifold_view_protocol::Refusal::Picker => {
@@ -332,6 +333,7 @@ mod tests {
             muted: false,
             zoom_factor: 1.0,
             swap_target: None,
+            turn: crate::turn::Turn::new(false),
         };
         app.test_node(N, crate::store::model::Kind::Tab, crate::node::Runtime::Tab(Box::new(payload)));
         let cursor_of = |app: &App| app.nodes.get(&N).and_then(|n| n.as_tab()).map(|t| t.tab.cursor);
@@ -467,6 +469,7 @@ mod tests {
             muted: false,
             zoom_factor: 1.0,
             swap_target: None,
+            turn: crate::turn::Turn::new(false),
         };
         app.test_node(N, crate::store::model::Kind::Tab, crate::node::Runtime::Tab(Box::new(payload)));
         let hwnd_of = |app: &App| app.nodes.get(&N).and_then(|n| n.as_tab()).and_then(|t| t.tab.hwnd);

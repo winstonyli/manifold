@@ -190,6 +190,7 @@ mod tests {
             muted: false,
             zoom_factor: 1.0,
             swap_target: None,
+            turn: crate::turn::Turn::new(false),
         };
         app.test_node(node(1), crate::store::model::Kind::Tab, Runtime::Tab(Box::new(payload)));
         for i in 0..VIEW_MESSAGES_PER_DRAIN + 10 {

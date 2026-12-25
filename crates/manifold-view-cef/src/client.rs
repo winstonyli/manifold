@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use cef::{rc::Rc as CefRc, *};
 use manifold_view_protocol::nav_state::{SharedJsonBody, SharedNavState, SharedRedirectContentType};
+use manifold_view_protocol::queue_print_request;
 
 use crate::ask::{passkey_posted, select_posted, Asks, SignInSender, SignIns};
 use crate::ask_handlers::{DialogHandlerBuilder, PermissionHandlerBuilder, ViewDialogHandler, ViewPermissionHandler};
@@ -80,6 +81,7 @@ wrap_client! {
         audio_playing: SharedAudioPlaying,
         page_state: SharedPageState,
         page_text: SharedPageText,
+        printed: crate::print::Pending,
     }
 
     impl Client {
@@ -135,7 +137,7 @@ wrap_client! {
                             let stamped = CefString::from(&args.string(1)).to_string();
                             passkey_posted(&self.asks, frame, &stamped, &top, &line);
                         }
-                    } else {
+                    } else if !queue_print_request(&mut self.printed.borrow_mut(), &line, frame.is_main() == 0) {
                         select_posted(&self.asks, frame.clone(), &line);
                     }
                 }
@@ -211,6 +213,7 @@ impl ClientBuilder {
         audio_playing: SharedAudioPlaying,
         page_state: SharedPageState,
         page_text: SharedPageText,
+        printed: crate::print::Pending,
         signin_sender: SignInSender,
         signins: SignIns,
         capture: SharedCapture,
@@ -234,6 +237,7 @@ impl ClientBuilder {
             audio_playing,
             page_state,
             page_text,
+            printed,
         )
     }
 }

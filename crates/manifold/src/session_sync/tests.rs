@@ -398,6 +398,7 @@ pub(crate) fn insert_live_tab(app: &mut App, id: NodeId, tab: crate::process_man
         muted: false,
         zoom_factor: 1.0,
         swap_target: None,
+        turn: crate::turn::Turn::new(false),
     }));
     app.insert_placeholder_node(id, egui::Vec2::ZERO, Kind::Tab, payload);
 }

@@ -76,6 +76,7 @@ mod text;
 mod theme;
 mod trail;
 mod tree_layout;
+mod turn;
 mod undo;
 mod url_parts;
 mod view_info;

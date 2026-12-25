@@ -204,10 +204,14 @@ impl App {
         self.send_input(id, InputEvent::Scroll { x, y: y - self.chrome_height_px() as f64, delta, modifiers });
     }
 
-    /// Queues `event` for tab `id`'s engine, if it has a live view.
-    fn send_input(&self, id: NodeId, event: InputEvent) {
+    /// Queues `event` for tab `id`'s engine, if it has a live view. A press renews the page's turn.
+    fn send_input(&mut self, id: NodeId, event: InputEvent) {
+        let press = matches!(event, InputEvent::MouseDown { .. });
         if let Some(node) = self.nodes.get(&id).and_then(|n| n.as_tab()) {
             node.tab.send(&HostToView::Input(event));
+            if press {
+                self.renew_turn_by_input(id);
+            }
         }
     }
 }

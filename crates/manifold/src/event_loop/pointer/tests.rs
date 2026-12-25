@@ -358,6 +358,7 @@ fn payload(tab: ViewTab) -> crate::node::TabPayload {
         muted: false,
         zoom_factor: 1.0,
         swap_target: None,
+        turn: crate::turn::Turn::new(false),
     }
 }
 
@@ -818,6 +819,46 @@ fn losing_focus_releases_held_keys_to_the_page() {
     assert!(app.page_input.keys_down.is_empty());
     let sent = got(&mut pa);
     assert!(sent.len() == 2 && sent[1].starts_with("ku "), "{sent:?}");
+}
+
+/// Spends tab `id`'s turn as a `print()` of its page would now.
+fn spent(app: &mut App, id: NodeId) -> Option<bool> {
+    let page = app.committed_url(id);
+    app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().turn.spend(&page, Instant::now())
+}
+
+#[test]
+fn a_press_and_a_fresh_key_renew_but_a_held_keys_repeats_do_not() {
+    use winit::keyboard::KeyCode::KeyA;
+    let (mut app, a, _pa) = rig();
+    assert_eq!(spent(&mut app, a), None, "a restored tab starts without a turn");
+    down(&mut app, Win::Left);
+    assert_eq!(spent(&mut app, a), Some(true), "a press renews it, asked for");
+    key(&mut app, KeyA, Pressed, true, "a");
+    assert_eq!(spent(&mut app, a), Some(true), "a fresh key renews it");
+    key(&mut app, KeyA, Pressed, true, "a");
+    key(&mut app, KeyA, Pressed, true, "a");
+    assert_eq!(spent(&mut app, a), None, "the repeats of a held key do not");
+    key(&mut app, KeyA, Released, true, "");
+    key(&mut app, KeyA, Pressed, true, "a");
+    assert_eq!(spent(&mut app, a), Some(true), "pressed again, it is fresh");
+}
+
+#[test]
+fn a_release_or_a_scroll_does_not_renew() {
+    use winit::keyboard::KeyCode::KeyA;
+    let (mut app, a, _pa) = rig();
+    down(&mut app, Win::Left);
+    assert_eq!(spent(&mut app, a), Some(true));
+    up(&mut app, Win::Left);
+    app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+    app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
+    key(&mut app, KeyA, Released, true, "");
+    assert_eq!(spent(&mut app, a), None);
+    // A key no page gets (the app's chord) renews nothing either.
+    app.page_input.key_modifiers = manifold_view_protocol::modifiers::CONTROL;
+    key(&mut app, winit::keyboard::KeyCode::KeyW, Pressed, true, "w");
+    assert_eq!(spent(&mut app, a), None);
 }
 
 mod sync;

@@ -387,6 +387,8 @@ pub(crate) struct TabPayload {
     /// back. Per-tab (not a flat `App` field) so a swap on one tab can't
     /// block or interfere with a concurrent swap/crash on another.
     pub(crate) swap_target: Option<ViewKind>,
+    /// What the page may do outside itself, once for each time the user acts on this tab (`turn.rs`).
+    pub(crate) turn: crate::turn::Turn,
 }
 
 /// A download's own data -- was `DownloadNode`'s non-shared fields (`path`,
@@ -650,6 +652,7 @@ second"
                 muted: false,
                 zoom_factor: 1.0,
                 swap_target: None,
+                turn: crate::turn::Turn::new(false),
             })),
         );
         let sleeping = place(

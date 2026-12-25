@@ -365,6 +365,7 @@ impl App {
     pub(crate) fn reload_focused_tab_shortcut(&mut self) {
         let Some(id) = self.focused else { return };
         if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
+            node.turn.renew_by_load();
             node.tab.send(&HostToView::Reload);
         }
     }

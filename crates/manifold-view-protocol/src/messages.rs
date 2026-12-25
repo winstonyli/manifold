@@ -494,6 +494,29 @@ pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preven
 /// so the host keeps the frame with each ask, and answers by running `select_answer_script` in that frame.
 pub const SELECT_SCRIPT: &str = include_str!("select_script.js");
 
+/// The page script that replaces `window.print` with a post of the line `print` (`print_request` reads it). A function
+/// expression, installed beside `SELECT_SCRIPT` in every frame with the same bound `post`, so a page that posts
+/// `print` itself, past the host's secret, is dropped as a select line is.
+pub const PRINT_SCRIPT: &str = include_str!("print_script.js");
+
+/// What a line posted by `PRINT_SCRIPT` says, from the top page or (`frame`) a child frame: `None` for any other line.
+/// A host routes this before `select_message`, which drops a line it does not know.
+pub fn print_request(line: &str, frame: bool) -> Option<ViewToHost> {
+    (line == "print").then_some(ViewToHost::PrintRequested { frame })
+}
+
+/// Queues the `PrintRequested` `line` makes onto a host's outgoing `queue`, if it is one; whether it was. At most one
+/// of each `frame` kind waits, so a page calling `print()` in a loop queues nothing more between two turns of the
+/// host's loop.
+pub fn queue_print_request(queue: &mut Vec<ViewToHost>, line: &str, frame: bool) -> bool {
+    let Some(request) = print_request(line, frame) else { return false };
+    let waiting = queue.iter().any(|m| matches!(m, ViewToHost::PrintRequested { frame: f } if *f == frame));
+    if !waiting {
+        queue.push(request);
+    }
+    true
+}
+
 /// The largest edge or offset of a select's rect `select_message` keeps, in physical pixels: the surface cap
 /// (`crates/manifold/src/gpu.rs`, `frame_is_valid`). A page can post any number, so one outside `0..=RECT_MAX` is
 /// clamped.
@@ -984,6 +1007,10 @@ pub enum ViewToHost {
     Refused(Refusal),
     /// The one answer to `HostToView::Print`: `path` is the request's, and `error` is why no file was written.
     Printed { path: String, error: Option<String> },
+    /// The page called `window.print()` (`PRINT_SCRIPT`); `frame` is true when a child frame did. The app prints the
+    /// whole page if the top page's tab is in front and has its turn, and only toasts for a frame, since the engines'
+    /// PDF calls take no frame.
+    PrintRequested { frame: bool },
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each
