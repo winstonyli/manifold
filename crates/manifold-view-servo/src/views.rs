@@ -303,15 +303,17 @@ impl WebViewDelegate for Delegate {
         *self.frame_ready.borrow_mut() = true;
     }
 
-    /// Fires for every native-ish control Servo wants shown. A right-click's context menu, `alert`/`confirm`/`prompt`
-    /// and `<select>` lists become asks, left on `asks` for the loop; every other kind (colour and file pickers, IME)
-    /// is dropped, which answers it as dismissed.
+    /// Fires for every native-ish control Servo wants shown. A right-click's context menu (on a link only),
+    /// `alert`/`confirm`/`prompt` and `<select>` lists become asks, left on `asks` for the loop; every other kind
+    /// (colour and file pickers, IME) is dropped, which answers it as dismissed.
     fn show_embedder_control(&self, _webview: WebView, embedder_control: EmbedderControl) {
         let id = embedder_control.id();
         match embedder_control {
             EmbedderControl::ContextMenu(menu) => {
-                let (handle, ask) = ask::menu_handle(menu);
-                self.asks.borrow_mut().push_back(Event::New(Box::new(handle), ask, Instant::now()));
+                // Only a link raises a menu; any other click drops the control, which dismisses it.
+                if let Some((handle, ask)) = ask::menu_handle(menu) {
+                    self.asks.borrow_mut().push_back(Event::New(Box::new(handle), ask, Instant::now()));
+                }
             }
             EmbedderControl::SimpleDialog(dialog) => {
                 let ask = ask::dialog_ask(&dialog);

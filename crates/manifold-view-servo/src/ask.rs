@@ -88,18 +88,19 @@ pub(crate) fn select_ask(select: SelectElement) -> (ServoAsk, Ask) {
     (ServoAsk::Select(select.id(), select, ids), ask)
 }
 
-/// The page menu's ask: at the element's corner (`ContextMenu::position`, the surface's device pixels), the link under
-/// the click if any, and no commands: every row but the app's own needs an engine command Servo's menu does not give
-/// (no selection text either: Servo reports only a flag).
-pub(crate) fn menu_ask(at: (f64, f64), link: Option<String>) -> Ask {
-    Ask::Menu { at, link, image: None, selection: String::new(), can: Vec::new() }
+/// The page menu's ask, only for a click on a link: at the element's corner (`ContextMenu::position`, the surface's
+/// device pixels), the link, and no commands: every row but the app's own needs an engine command Servo's menu does
+/// not give (no selection text either: Servo reports only a flag). Anywhere else, `None`: no menu.
+pub(crate) fn menu_ask(at: (f64, f64), link: Option<String>) -> Option<Ask> {
+    link.map(|link| Ask::Menu { at, link: Some(link), image: None, selection: String::new(), can: Vec::new() })
 }
 
-/// The ask and handle for a right-click's menu.
-pub(crate) fn menu_handle(menu: ContextMenu) -> (ServoAsk, Ask) {
+/// The ask and handle for a right-click's menu; a menu with no link is dismissed (dropped) and raises nothing.
+pub(crate) fn menu_handle(menu: ContextMenu) -> Option<(ServoAsk, Ask)> {
     let p = menu.position();
     let link = menu.element_info().link_url.as_ref().map(ToString::to_string);
-    (ServoAsk::Menu(menu.id(), menu), menu_ask((f64::from(p.min.x), f64::from(p.min.y)), link))
+    let ask = menu_ask((f64::from(p.min.x), f64::from(p.min.y)), link)?;
+    Some((ServoAsk::Menu(menu.id(), menu), ask))
 }
 
 /// Ends the engine's ask with `answer` (an answer the ask admits, from the table).
@@ -212,13 +213,18 @@ mod tests {
     fn a_menu_is_the_point_and_the_link_with_no_commands() {
         assert_eq!(
             menu_ask((12.0, 34.0), Some("https://a.test/l".into())),
-            Ask::Menu {
+            Some(Ask::Menu {
                 at: (12.0, 34.0),
                 link: Some("https://a.test/l".into()),
                 image: None,
                 selection: String::new(),
                 can: Vec::new()
-            }
+            })
         );
+    }
+
+    #[test]
+    fn a_click_off_a_link_raises_no_menu() {
+        assert_eq!(menu_ask((12.0, 34.0), None), None);
     }
 }

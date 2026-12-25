@@ -3,7 +3,8 @@
 //! `kinds`' `/menu` pages: a right-click on a link shows the link rows; a second one on the text box replaces that menu
 //! with the text rows, and "Select All" makes the page report the box's selection (so a run never touches the
 //! clipboard: no row here picks Copy, Cut or a copy-address row); a page that cancels `contextmenu` shows no menu while
-//! one that does not still does; a navigation with a menu open clears it, and the next right-click works.
+//! one that does not still does; a navigation with a menu open clears it, and the next right-click works. `menu-img`
+//! right-clicks an image the gate serves and lists its rows (Save Image on CEF only), picking none.
 
 use std::io;
 
@@ -36,7 +37,35 @@ impl Run<'_> {
         self.menu_rows()?;
         self.menu_cancelled()?;
         self.menu_at()?;
+        self.menu_image()?;
         self.menu_navigation()
+    }
+
+    /// A right-click on an image the gate's server sends lists the image rows; nothing is picked (Copy Image writes
+    /// the clipboard and Save Image a file), and Escape closes it. Save Image is the engine's command on CEF only:
+    /// WebView2's opens a Save As window of its own, so it is not offered there (`webview2`'s `ask/menu.rs`).
+    fn menu_image(&self) -> io::Result<()> {
+        let (v, kinds) = (self.view, Kinds::start()?);
+        let mut inst = self.open("menu-img", &kinds, "/menu-img", false)?;
+        let inst = &mut inst;
+        check(&format!("asks {v} menu-img: the page draws"), kinds.wait_count("ready", 1, 30));
+        inst.send("WAITIDLE")?;
+
+        right_click(inst, page_at(70.0, LINK_TOP))?;
+        let s = shown(inst, "menu-img-shown", "menu")?;
+        let rows = items(&s);
+        for want in ["Open Image in New Tab", "Copy Image", "Copy Image Address"] {
+            check(&format!("asks {v} menu-img: the image rows list {want} (got {rows:?})"), has(&s, want));
+        }
+        let save = v == "cef";
+        check(
+            &format!("asks {v} menu-img: Save Image is listed only on cef (got {rows:?})"),
+            has(&s, "Save Image") == save,
+        );
+        inst.send("ESCAPE")?;
+        cleared(inst, "menu-img-gone")?;
+        quit(inst, &format!("asks {v} menu-img"));
+        Ok(())
     }
 
     /// A link, then the text box over it, then Select All.

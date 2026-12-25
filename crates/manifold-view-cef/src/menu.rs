@@ -12,7 +12,7 @@
 //! from a user's pick of Copy Image.
 //!
 //! The held callback is finished exactly once on every path: the app's answer, a withdrawal (a navigation, a crash,
-//! the browser closing: `ask.rs`' `end_taken`), a second menu replacing it (`menu_posted`) and a table dropped with it
+//! the browser closing: `ask.rs`' `end_taken`), a second menu replacing it (`raise`) and a table dropped with it
 //! (`Hold`'s `Drop`). Each cancels the callback; only an `Answer::Do` of a held command does anything more.
 //!
 //! `at` is CEF's `xcoord` and `ycoord`, the click in view (CSS) pixels, times the display scale: surface pixels
@@ -300,6 +300,29 @@ mod tests {
         for url in ["file:///C:/secret", "data:text/plain,x", "javascript:alert(1)", "mailto:a@b.test", "nonsense"] {
             assert_eq!(commands(0, Some(url), Some(url), true), [], "{url}");
         }
+    }
+
+    /// A `Held` over no frame and no host whose finish counts its calls.
+    fn held(can: &[PageCommand]) -> (Held, std::rc::Rc<std::cell::Cell<u32>>) {
+        let finished = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = finished.clone();
+        let finish: Box<dyn FnMut(Option<i32>)> = Box::new(move |_| count.set(count.get() + 1));
+        let held =
+            Held { hold: Hold::new(finish), frame: None, host: None, link: None, image: None, can: can.to_vec() };
+        (held, finished)
+    }
+
+    #[test]
+    fn a_held_menu_is_finished_once_on_every_path() {
+        let can = [PageCommand::Paste];
+        for answer in [Answer::Cancel, Answer::Do(PageCommand::Paste), Answer::Do(PageCommand::Cut), Answer::Ok] {
+            let (menu, finished) = held(&can);
+            menu.complete(&answer);
+            assert_eq!(finished.get(), 1, "{answer:?}");
+        }
+        let (menu, finished) = held(&can);
+        drop(menu);
+        assert_eq!(finished.get(), 1, "a drop");
     }
 
     #[test]
