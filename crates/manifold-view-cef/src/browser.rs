@@ -594,6 +594,10 @@ impl Browser {
 
     /// Acts on one message once the browser exists (before that `receive` holds them).
     pub(crate) fn handle(&mut self, msg: HostToView) {
+        // Answered even with no browser: a `Print` always gets its one `Printed`.
+        if let HostToView::Print { path, paper } = msg {
+            return crate::print::start(self.browser.as_ref(), path, paper, &self.h.printed);
+        }
         let Some(browser) = self.browser.clone() else { return };
         match msg {
             // Until the blocker is ready nothing loads: the newest start is kept for `blocked`.
@@ -700,7 +704,8 @@ impl Browser {
                 }
             }
             HostToView::Answer { id, answer } => ask::answer(&self.h.asks, id, answer),
-            HostToView::Print { path, paper } => crate::print::start(&browser, path, paper, &self.h.printed),
+            // Answered above, before the browser check.
+            HostToView::Print { .. } => {}
             HostToView::Revoke { origin, kinds } => {
                 if let Some(host) = browser.host() {
                     crate::media_grant::revoke(&host, &origin, &kinds);
@@ -789,6 +794,7 @@ impl Browser {
         }
         let may_hold = self.may_hold_cookies || control.may_hold_cookies();
         self.send_pull(may_hold, now);
+        self.send_printed();
         let Some(browser) = self.browser.clone() else {
             // Waiting: until the seed gives up, looking again soon while its calls complete (inside the pump, which
             // does not wake the loop by itself); a gone browser needs no turn.
@@ -865,6 +871,15 @@ impl Browser {
             Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)), read_wait(deep))));
     }
 
+    /// Sends the answers to `Print` (`print.rs`), also those of a tab with no browser.
+    fn send_printed(&mut self) {
+        // The borrow ends before the sends, as a send blocks.
+        let printed = std::mem::take(&mut *self.h.printed.borrow_mut());
+        for m in printed {
+            let _ = self.control.send(&m);
+        }
+    }
+
     /// Starts nothing: answers the running pull once it has an answer.
     fn send_pull(&mut self, may_hold_cookies: bool, now: Instant) {
         let polled = self.pull.as_ref().map(|(last, p)| (*last, p.poll(may_hold_cookies, now), p.took(now), p));
@@ -897,11 +912,6 @@ impl Browser {
         }
         for (url, user_gesture) in h.pending_open_tab.borrow_mut().drain(..) {
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
-        }
-        // The borrow ends before the sends, as a send blocks.
-        let printed = std::mem::take(&mut *h.printed.borrow_mut());
-        for m in printed {
-            let _ = control.send(&m);
         }
         if let Some((count, active_index)) = h.find_result.borrow_mut().take() {
             let _ = control.send(&ViewToHost::FindResult { count, active_index });

@@ -35,8 +35,9 @@ wrap_pdf_print_callback! {
     }
 }
 
-/// Starts printing `browser` to `path`; the answer lands in `pending`.
-pub(crate) fn start(browser: &cef::Browser, path: String, paper: Paper, pending: &Pending) {
+/// Starts printing `browser` to `path`; the answer lands in `pending`. With no browser (never made, or creation
+/// failed) or no host the answer is an error, so every `Print` gets its one `Printed`.
+pub(crate) fn start(browser: Option<&cef::Browser>, path: String, paper: Paper, pending: &Pending) {
     let (width, height) = size_in_inches(paper);
     let settings = PdfPrintSettings {
         paper_width: width,
@@ -44,8 +45,8 @@ pub(crate) fn start(browser: &cef::Browser, path: String, paper: Paper, pending:
         display_header_footer: 0,
         ..PdfPrintSettings::default()
     };
-    let Some(host) = browser.host() else {
-        let error = Some("the browser has no host".to_owned());
+    let Some(host) = browser.and_then(|b| b.host()) else {
+        let error = Some("there is no browser to print".to_owned());
         pending.borrow_mut().push(ViewToHost::Printed { path, error });
         return;
     };

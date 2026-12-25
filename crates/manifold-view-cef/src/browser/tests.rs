@@ -201,3 +201,12 @@ fn a_last_pull_queued_with_a_shutdown_in_the_seed_wait_still_answers() {
     assert_eq!(life.exit(t0 + Duration::from_millis(200), 0), Some(Exit::Clean), "answered, browser dropped");
     assert_eq!(life.exit(t0 + SHUTDOWN_GRACE, 1), Some(Exit::Forced), "a pull that never answers cannot hold it");
 }
+
+#[test]
+fn a_print_without_a_browser_is_answered_once() {
+    let pending = crate::print::Pending::default();
+    crate::print::start(None, "C:/c/1.pdf".into(), manifold_view_protocol::Paper::A4, &pending);
+    let sent = pending.borrow();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(matches!(&sent[0], ViewToHost::Printed { path, error: Some(_) } if path == "C:/c/1.pdf"), "{:?}", sent[0]);
+}
