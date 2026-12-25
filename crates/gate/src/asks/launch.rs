@@ -19,6 +19,11 @@ use super::{cleared, click, kind_of, quit, shown, Run};
 const MAIL_TOP: f64 = 10.0;
 const BLANK_TOP: f64 = 50.0;
 const MSDT_TOP: f64 = 90.0;
+/// Where the frame of `/launch-outer` sits: its links' middle (`x`), and how far down it starts.
+const FRAME_X: f64 = 270.0;
+const FRAME_TOP: f64 = 10.0;
+const NONE_TOP: f64 = 130.0;
+const NO_PROGRAM_TOAST: &str = "No program is set up for nothing-handles-this: links";
 /// The toast for a link a page may never open.
 const REFUSED_TOAST: &str = "Links that start with ms-msdt: can't be opened";
 
@@ -112,6 +117,16 @@ impl Run<'_> {
             s.opened().len() == before && !s.opened().iter().any(|l| l.contains("ms-msdt")),
         );
 
+        // A scheme with no program: WebView2 raises only a navigation for it, so the host raises it at its completion.
+        let base = s.opened().len();
+        click(inst, page_at(70.0, NONE_TOP))?;
+        let s = inst.export_until("launch-none", |s| s.toast() == Some(NO_PROGRAM_TOAST))?;
+        check(
+            &format!("asks {v} launch: a scheme with no program toasts (got {:?})", s.toast()),
+            s.toast() == Some(NO_PROGRAM_TOAST),
+        );
+        check(&format!("asks {v} launch: and opens nothing (opened {:?})", s.opened()), s.opened().len() == base);
+
         // A mail link from a tab left in the background shows nothing, then or when the tab returns. (Before the next
         // row, whose Block is remembered for the page and would drop it all the same.)
         let before = s.opened().len();
@@ -169,6 +184,49 @@ impl Run<'_> {
         );
 
         quit(inst, &format!("asks {v} launch"));
+        self.launch_frames()
+    }
+
+    /// A frame of another site is not the page: the page's own link opens at once, and the frame's `target=_top` link,
+    /// its `top.location` and its `target=_blank` link each show the box, never open, and have no remember tick (an
+    /// Allow given to the page is not the frame's). A box is answered Block between them.
+    fn launch_frames(&self) -> io::Result<()> {
+        let (v, kinds) = (self.view, Kinds::start()?);
+        let mut inst = self.open("launch-frame", &kinds, "/launch-outer", false)?;
+        let inst = &mut inst;
+        check(&format!("asks {v} launch-frame: the page and its frame draw"), kinds.wait_count("ready", 2, 30));
+        inst.send("WAITIDLE")?;
+
+        click(inst, page_at(70.0, MAIL_TOP))?;
+        let s = grew(inst, "launch-frame-own", 0)?;
+        inst.send("WAITIDLE")?;
+        let s = if s.page_ask().is_none() { inst.export_state("launch-frame-own-settled")? } else { s };
+        check(
+            &format!(
+                "asks {v} launch-frame: the page's own link opens, no box (opened {:?}, ask {:?})",
+                s.opened(),
+                s.page_ask()
+            ),
+            s.opened().len() == 1 && s.page_ask().is_none(),
+        );
+        for (what, top) in
+            [("target=_top", MAIL_TOP), ("top.location", MSDT_TOP - 40.0), ("target=_blank", BLANK_TOP + 40.0)]
+        {
+            click(inst, page_at(FRAME_X, top + FRAME_TOP))?;
+            let s = shown(inst, "launch-frame-box", "launch")?;
+            let ask = s.page_ask().cloned().unwrap_or_default();
+            check(
+                &format!("asks {v} launch-frame: the frame's {what} link shows the box, no remember tick (got {ask})"),
+                title(&s).starts_with("An embedded page at 127.0.0.1") && ask["remember"].is_null(),
+            );
+            check(
+                &format!("asks {v} launch-frame: and opens nothing (opened {:?})", s.opened()),
+                s.opened().len() == 1,
+            );
+            press(inst, "Block")?;
+            cleared(inst, "launch-frame-blocked")?;
+        }
+        quit(inst, &format!("asks {v} launch-frame"));
         Ok(())
     }
 }

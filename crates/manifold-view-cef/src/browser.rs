@@ -913,12 +913,12 @@ impl Browser {
         if let Some(cursor) = h.cursor.take() {
             let _ = control.send(&ViewToHost::Cursor { cursor });
         }
-        for (url, user_gesture) in h.pending_open_tab.borrow_mut().drain(..) {
-            // An outside link opens no tab: it is raised as the launch ask a link in the page is (`None` over the cap,
-            // which is dropped). The popup was cancelled in `on_before_popup`, so the engine has started nothing.
+        for (url, user_gesture, opener) in h.pending_open_tab.borrow_mut().drain(..) {
+            // An outside link opens no tab: it is raised as the launch ask a link in the page is, from the frame that
+            // asked (`None` over the cap, which is dropped). The popup was cancelled in `on_before_popup`, so the
+            // engine has started nothing.
             if outside_scheme(&url).is_some() {
-                let origin = h.nav_state.borrow().url.clone();
-                if let Some(ask) = Ask::launch(&url, &origin) {
+                if let Some(ask) = Ask::launch(&url, &opener) {
                     h.asks.borrow_mut().ask(CefAsk::Launch, ask);
                 }
                 continue;

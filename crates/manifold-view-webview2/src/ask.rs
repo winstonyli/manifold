@@ -22,7 +22,7 @@ mod file;
 mod launch;
 mod permission;
 
-pub(crate) use launch::{outside_navigation, raise as raise_launch};
+pub(crate) use launch::{outside_navigation, raise as raise_launch, Outside};
 pub use permission::{release_due, Media};
 mod signin;
 
@@ -123,7 +123,11 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
 /// for the documents created from then on. An install that fails is an `Err` (the host ends), since a page left without
 /// the passkey wrapper could reach the engine's own WebAuthn. Returns the table and the camera and microphone hold,
 /// which the host loop releases (`release_due`) and wakes for (`MediaHold::wake`).
-pub fn register(webview: &ICoreWebView2, prints: &crate::print::Pending) -> Result<(Asks, Media), webview2_com::Error> {
+pub fn register(
+    webview: &ICoreWebView2,
+    prints: &crate::print::Pending,
+    outside: &Outside,
+) -> Result<(Asks, Media), webview2_com::Error> {
     let asks = Asks::default();
     let table = asks.clone();
     let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_sender, args| {
@@ -258,7 +262,7 @@ pub fn register(webview: &ICoreWebView2, prints: &crate::print::Pending) -> Resu
     file::register(webview, &asks)?;
     let media = permission::register(webview, &asks)?;
     signin::register(webview, &asks)?;
-    launch::register(webview, &asks)?;
+    launch::register(webview, &asks, outside)?;
     Ok((asks, media))
 }
 

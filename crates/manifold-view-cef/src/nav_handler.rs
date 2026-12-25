@@ -322,11 +322,15 @@ enum Step {
     Main,
 }
 
-/// Classifies a navigation to `url` by the frame at `frame_origin` (`main`: the top frame). The outside link comes
-/// first, before the frame check, so no program starts from a frame's navigation.
-fn step(url: &str, frame_origin: &str, main: bool) -> Step {
+/// Classifies a navigation to `url` (`main`: the top frame). The outside link comes first, before the frame check, so
+/// no program starts from a frame's navigation. `initiator` is who asked, as far as the engine says: the request's
+/// referrer, which is the initiating document's (probe `2026-12-25-t11-probe-cef-a`: the frame's for its `target=_top`
+/// link and its `top.location`, the page's for the page's own), and empty when the page's referrer policy withholds it.
+/// An empty one is kept: the app treats it as another origin (the box), and the frame being navigated (`frame.url()`)
+/// is not the asker.
+fn step(url: &str, initiator: &str, main: bool) -> Step {
     if outside_scheme(url).is_some() {
-        Step::Outside(Ask::launch(url, frame_origin))
+        Step::Outside(Ask::launch(url, initiator))
     } else if main {
         Step::Main
     } else {
@@ -368,10 +372,11 @@ wrap_request_handler! {
             user_gesture: ::std::os::raw::c_int,
             is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
-            let origin = frame.as_ref().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+            let (url, initiator) = request
+                .map(|r| (CefString::from(&r.url()).to_string(), CefString::from(&r.referrer_url()).to_string()))
+                .unwrap_or_default();
             let main = frame.is_some_and(|f| f.is_main() != 0);
-            match step(&url, &origin, main) {
+            match step(&url, &initiator, main) {
                 // Cancelled first: nothing after this can start the program. Not a page change, so the page's asks,
                 // passkeys and nav label stay as they are.
                 Step::Outside(ask) => {
@@ -446,6 +451,11 @@ mod tests {
     #[test]
     fn an_outside_link_is_classified_before_the_frame_check() {
         let page = "https://a.test/";
+        // Nothing names the asker: the ask says so, and never names the page or the frame instead.
+        assert_eq!(
+            step("mailto:x@a.test", "", false),
+            Step::Outside(Some(Ask::Launch { url: "mailto:x@a.test".into(), origin: String::new() }))
+        );
         let ask = |url: &str| Step::Outside(Ask::launch(url, page));
         for main in [true, false] {
             assert_eq!(step("mailto:x@a.test", page, main), ask("mailto:x@a.test"), "main {main}");

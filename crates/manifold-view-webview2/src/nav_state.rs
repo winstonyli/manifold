@@ -57,6 +57,7 @@ pub fn register_handlers(
     json_body: SharedJsonBody,
     redirect_content_type: SharedRedirectContentType,
     carry: crate::jar_cdp::Carry,
+    outside: crate::ask::Outside,
 ) -> Rc<Cell<bool>> {
     let mut token = Default::default();
     let committed = Rc::new(Cell::new(false));
@@ -99,7 +100,13 @@ pub fn register_handlers(
         let json_body = json_body.clone();
         let redirect_content_type = redirect_content_type.clone();
         let committed = committed.clone();
-        let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _args| {
+        let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            // The completion of a link to another program is not a page's: it must not end the loading of the page
+            // that is still loading (`ask/launch.rs`).
+            let mut id = 0u64;
+            if args.as_ref().is_some_and(|a| unsafe { a.NavigationId(&mut id) }.is_ok() && outside.is_outside(id)) {
+                return Ok(());
+            }
             let mut s = state.borrow_mut();
             s.loading = false;
             s.label.finished = true;

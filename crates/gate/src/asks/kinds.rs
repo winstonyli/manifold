@@ -84,11 +84,24 @@ on('mic',()=>navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{window.A
 on('both',()=>navigator.mediaDevices.getUserMedia({video:true,audio:true}).then(s=>m('both','ok'),e=>m('both','err '+err(e))));
 </script>"#;
 
-/// Three links, each a box on the page: a `mailto:`, the same in a new tab (`target=_blank`), and `ms-msdt:`, which no
-/// page may open.
+/// Four links, each a box on the page: a `mailto:`, the same in a new tab (`target=_blank`), `ms-msdt:`, which no page
+/// may open, and a scheme no program is set up for (the app's headless run says so of `nothing-handles-this`).
 const LAUNCH_BODY: &str = r#"<a id=mail class=b href="mailto:gate@example.test" style="top:10px">mail</a>
 <a id=blank class=b href="mailto:blank@example.test" target=_blank style="top:50px">blank</a>
-<a id=msdt class=b href="ms-msdt:gate" style="top:90px">msdt</a>"#;
+<a id=msdt class=b href="ms-msdt:gate" style="top:90px">msdt</a>
+<a id=none class=b href="nothing-handles-this://gate" style="top:130px">none</a>"#;
+
+/// A page of its own `mailto:` link with a frame of another site (the IP, the page is on `localhost`) in it, whose page
+/// is `INNER_BODY`: the frame sends the whole page, or a new tab, to a `mailto:` link.
+const OUTER_BODY: &str = r#"<a id=own class=b href="mailto:own@example.test" style="top:10px">own</a>
+<iframe id=f style="position:absolute;left:200px;top:10px;width:300px;height:200px;border:0"></iframe>
+<script>f.src=location.protocol+'//127.0.0.1:'+location.port+'/launch-inner'</script>"#;
+
+/// The frame's links: to `mailto:` with `target=_top`, from a script setting `top.location`, with `target=_blank`.
+const INNER_BODY: &str = r#"<a id=top class=b href="mailto:top@example.test" target=_top style="top:10px">top</a>
+<div id=js class=b style="top:50px">js</div>
+<a id=blank class=b href="mailto:blank@example.test" target=_blank style="top:90px">blank</a>
+<script>on('js',()=>{top.location='mailto:js@example.test'})</script>"#;
 
 /// A page that sends itself to a `mailto:` link as it loads, with no one having clicked it.
 const LAUNCH_LOAD_BODY: &str = "<script>m('launch','load');location.href='mailto:load@example.test'</script>";
@@ -126,6 +139,8 @@ impl Kinds {
                 "/capture" => page(CAPTURE_BODY),
                 "/plain" => page(""),
                 "/launch" => page(LAUNCH_BODY),
+                "/launch-outer" => page(OUTER_BODY),
+                "/launch-inner" => page(INNER_BODY),
                 "/launch-load" => page(LAUNCH_LOAD_BODY),
                 "/launch-later" => page(LAUNCH_LATER_BODY),
                 // Moves itself to `first` at once, then to `to` after `ms`: two navigations the page starts, the second

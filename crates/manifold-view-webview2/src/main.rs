@@ -325,16 +325,19 @@ fn main() {
     let pending_cookies: Rc<RefCell<jar_cdp::PullReplies>> = Rc::default();
     let pending_prints: print::Pending = Rc::default();
     let carry = jar_cdp::Carry::default();
+    let outside = ask::Outside::default();
     let committed = nav_state::register_handlers(
         &webview,
         nav_state.clone(),
         pending_json_body.clone(),
         pending_redirect_content_type.clone(),
         carry.clone(),
+        outside.clone(),
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
-    let (asks, media) = or_exit(&mut control, "install its page asks", ask::register(&webview, &pending_prints));
+    let (asks, media) =
+        or_exit(&mut control, "install its page asks", ask::register(&webview, &pending_prints, &outside));
     // Before any document: with the empty authenticator in place, a page's native WebAuthn call that skipped the
     // wrapper cannot open a Windows Security dialog.
     if !jar_cdp::block(&webview) {
@@ -638,11 +641,10 @@ fn main() {
         }
 
         let popups: Vec<_> = pending_popup.borrow_mut().drain(..).collect();
-        for (url, user_gesture) in popups {
-            // An outside link opens no tab: it is raised as a launch ask, as a click on it is (`ask/launch.rs`).
+        for (url, user_gesture, opener) in popups {
+            // An outside link opens no tab: it is raised as a launch ask from the frame that asked (`ask/launch.rs`).
             if manifold_view_protocol::outside_scheme(&url).is_some() {
-                let origin = nav_state.borrow().url.clone();
-                ask::raise_launch(&asks, &url, &origin);
+                ask::raise_launch(&asks, &url, &opener);
                 continue;
             }
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
