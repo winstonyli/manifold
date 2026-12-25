@@ -511,19 +511,19 @@ impl App {
     /// Graph view's "+ New Tab" action: a child of `parent` (or a new root
     /// if `parent` is `None`), spawned invisible — it stays in Graph view
     /// rather than auto-focusing, and
-    /// background tabs render nothing until focused anyway. Also used for
-    /// a page-triggered new tab (`ViewToHost::OpenTabRequested`), with
-    /// that request's URL instead of the configured home page.
+    /// background tabs render nothing until focused anyway. A tab a page
+    /// opens is `spawn_tab_from`.
     pub(crate) fn spawn_new_tab(&mut self, parent: Option<NodeId>, group: Option<NodeId>, url: &str) {
         let kind = self.settings.value.default_starting_view_kind;
         self.spawn_new_tab_with_kind(parent, group, url, kind, SpawnPurpose::New, None, None);
     }
 
-    /// A tab opened by tab `opener` (a page link or `window.open`): a child of it, in its group, with its jar.
+    /// A tab opened by tab `opener` (a page link or `window.open`): a child of it, in its group,
+    /// with its jar and its engine (the jar's sign-ins may be held only by that engine).
     pub(crate) fn spawn_tab_from(&mut self, opener: NodeId, url: &str, pos: Option<egui::Vec2>) -> NodeId {
         let parent = Some(opener);
         let group = self.group_of(parent);
-        let (kind, jar) = (self.settings.value.default_starting_view_kind, self.doc.mirror.jar(opener));
+        let (kind, jar) = (self.doc.mirror.view_kind(opener), self.doc.mirror.jar(opener));
         self.spawn_new_tab_with_kind(parent, group, url, kind, SpawnPurpose::New, jar, pos)
     }
 

@@ -5,7 +5,7 @@ use crate::session_sync::tests::default_jar_id;
 use crate::session_sync::tests::{add, add_jar, sleeping_tab};
 use crate::store::model::{field, FieldValue, Kind, NodeId};
 use crate::store::testutil::temp_dir;
-use crate::App;
+use crate::{App, ViewKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The Default jar's label.
@@ -170,8 +170,12 @@ fn a_new_tab_inherits_and_an_opened_tab_copies_its_openers_edge() {
     assert_eq!(spawn.jar, None, "a new tab has no edge of its own: it inherits");
     let opener = tab_in(&mut app, Some(g));
     app.set_jar_edge(opener, Some(home));
+    let engine =
+        if app.settings.value.default_starting_view_kind == ViewKind::Cef { ViewKind::Webview2 } else { ViewKind::Cef };
+    app.edit_view_kind(opener, engine);
     app.spawn_tab_from(opener, "https://opened/", None);
     let (spawn, _) = app.test_spawns.last().unwrap();
+    assert_eq!(spawn.kind, engine, "and its engine, not the default one: a jar's sign-ins live in the engine");
     assert_eq!(spawn.jar, Some(home), "a tab opened from another takes its opener's jar");
     assert_eq!(spawn.parent, Some(opener));
     assert_eq!(spawn.group, Some(g));
