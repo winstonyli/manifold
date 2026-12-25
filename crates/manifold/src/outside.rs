@@ -21,10 +21,11 @@ impl Target {
         }
     }
 
-    /// Whether the system will pick the right program for it.
+    /// Whether the system will pick the right program for it, and there is something to open: a file that is gone
+    /// would get Windows' own error box.
     fn openable(&self) -> bool {
         match self {
-            Target::Pdf(path) => path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")),
+            Target::Pdf(path) => path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) && path.is_file(),
         }
     }
 }
@@ -73,6 +74,8 @@ fn shell_open(path: &Path) -> Result<(), i32> {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            // No SEE_MASK_FLAG_NO_UI, by decision: with no PDF program set up, Windows' own "how do you want to open
+            // this" box is the useful answer.
             fMask: SEE_MASK_NOASYNC,
             lpFile: PCWSTR(file.as_ptr()),
             nShow: SHOW_NORMAL,
@@ -106,24 +109,47 @@ mod tests {
         app.toasts.save_toast_queue.iter().cloned().collect()
     }
 
+    /// A real file named `name`, in a fresh temp folder.
+    fn file(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"x").unwrap();
+        path
+    }
+
     #[test]
     fn opening_in_a_test_records_it() {
+        let dir = crate::store::testutil::temp_dir("outside-records");
+        let path = file(&dir, "a.pdf");
         let mut app = App::default();
-        app.open_outside(Target::Pdf(PathBuf::from("a.pdf")));
-        assert_eq!(app.debug.opened, ["pdf:a.pdf"]);
+        app.open_outside(Target::Pdf(path.clone()));
+        assert_eq!(app.debug.opened, [format!("pdf:{}", path.display())]);
         assert!(toasts(&app).is_empty());
     }
 
     #[test]
     fn only_a_pdf_path_is_opened_as_paper() {
+        let dir = crate::store::testutil::temp_dir("outside-paper");
         let mut app = App::default();
         for bad in ["x.exe", "x", "x.pdf.exe"] {
-            app.open_outside(Target::Pdf(PathBuf::from(bad)));
+            app.open_outside(Target::Pdf(file(&dir, bad)));
         }
         assert!(app.debug.opened.is_empty());
         // One toast for the three: the same cause shows once.
         assert_eq!(toasts(&app), ["Couldn't open this file"]);
-        app.open_outside(Target::Pdf(PathBuf::from("x.PDF")));
-        assert_eq!(app.debug.opened, ["pdf:x.PDF"]);
+        let upper = file(&dir, "x.PDF");
+        app.open_outside(Target::Pdf(upper.clone()));
+        assert_eq!(app.debug.opened, [format!("pdf:{}", upper.display())]);
+    }
+
+    #[test]
+    fn a_missing_pdf_is_not_opened() {
+        let dir = crate::store::testutil::temp_dir("outside-missing");
+        let mut app = App::default();
+        app.open_outside(Target::Pdf(dir.join("gone.pdf")));
+        // A folder named like a PDF is no file either.
+        std::fs::create_dir(dir.join("dir.pdf")).unwrap();
+        app.open_outside(Target::Pdf(dir.join("dir.pdf")));
+        assert!(app.debug.opened.is_empty());
+        assert_eq!(toasts(&app), ["Couldn't open this file"]);
     }
 }

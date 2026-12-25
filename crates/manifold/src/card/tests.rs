@@ -558,7 +558,7 @@ fn card_controls_list_each_cards_buttons_in_pointer_order() {
     assert_eq!(Audio.action(), NodeAction::ToggleMute);
     assert!(!Audio.hover_only());
     assert_eq!(Eject.action(), NodeAction::RemoveFromGroup);
-    assert!(Close.hover_only() && Eject.hover_only() && !Audio.hover_only());
+    assert!(Close.hover_only() && Eject.hover_only() && Print.hover_only() && !Audio.hover_only());
 }
 
 /// Pins each `CardControl`'s corner/offset anchor and size, at
@@ -582,6 +582,10 @@ fn card_control_rects_sit_on_their_corners() {
         assert_eq!(
             Close.rect(card, inv_zoom),
             egui::Rect::from_center_size(card.right_top(), egui::Vec2::splat(18.0) * inv_zoom)
+        );
+        assert_eq!(
+            Print.rect(card, inv_zoom),
+            egui::Rect::from_center_size(card.left_bottom(), egui::Vec2::splat(18.0) * inv_zoom)
         );
     }
 }

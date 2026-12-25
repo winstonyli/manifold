@@ -52,7 +52,7 @@ impl CardControl {
     pub(crate) fn rect(self, card: egui::Rect, inv_zoom: f32) -> egui::Rect {
         let (anchor, size) = match self {
             CardControl::Audio => (card.right_top() + egui::vec2(-8.0, 8.0) * inv_zoom, 16.0),
-            CardControl::Print => (card.right_bottom(), 18.0),
+            CardControl::Print => (card.left_bottom(), 18.0),
             CardControl::Eject => (card.left_top(), 18.0),
             CardControl::Close => (card.right_top(), 18.0),
         };
