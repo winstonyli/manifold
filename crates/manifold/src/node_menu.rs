@@ -81,7 +81,7 @@ pub(crate) enum NodeAction {
     /// A jar card's "Make Ephemeral" (`true`) / "Stop Ephemeral": asks first when a saved file exists.
     SetJarEphemeral(bool),
     /// A Site Permissions row's tap: forgets the jar's remembered answer for this origin and kind, and saves the jar.
-    ForgetGrant(String, manifold_view_protocol::PermissionKind),
+    ForgetGrant(String, crate::jar::GrantKind),
     /// "Link to…", "Opened from…": starts pick-target mode for this edge (`App::connecting`); the next click on a
     /// valid target draws it (`App::finish_connect`).
     Connect(&'static str),
@@ -152,7 +152,7 @@ pub(crate) struct JarMenu {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GrantRow {
     pub(crate) origin: String,
-    pub(crate) kind: manifold_view_protocol::PermissionKind,
+    pub(crate) kind: crate::jar::GrantKind,
     pub(crate) allow: bool,
 }
 
@@ -160,7 +160,7 @@ impl GrantRow {
     /// "<host> · <what it lets the page do> · Allowed|Blocked".
     pub(crate) fn label(&self) -> String {
         let host = self.origin.split_once("://").map_or(self.origin.as_str(), |(_, h)| h);
-        let what = crate::page_asks::permission::permission_phrase(self.kind);
+        let what = crate::page_asks::permission::grant_phrase(&self.kind);
         let answer = if self.allow { "Allowed" } else { "Blocked" };
         format!("{} \u{b7} {what} \u{b7} {answer}", crate::page_asks::passkey::host_label(host))
     }
@@ -351,7 +351,7 @@ pub(crate) fn draw_menu_item(ui: &mut egui::Ui, item: &NodeMenuItem, action: &mu
             for row in rows {
                 let response = menu_button(ui, row.label(), None).on_hover_text(format!("Forget {}", row.origin));
                 if response.clicked() {
-                    *action = Some(NodeAction::ForgetGrant(row.origin.clone(), row.kind));
+                    *action = Some(NodeAction::ForgetGrant(row.origin.clone(), row.kind.clone()));
                 }
             }
         }
@@ -874,7 +874,7 @@ impl App {
     /// Jar `id`'s remembered permissions, as the Site Permissions page lists them; none for a jar not loaded yet.
     fn grant_rows(&self, id: NodeId) -> Vec<GrantRow> {
         let grants = self.cookies.jars.get(&id).map(|j| j.grants.as_slice()).unwrap_or_default();
-        grants.iter().map(|g| GrantRow { origin: g.origin.clone(), kind: g.kind, allow: g.allow }).collect()
+        grants.iter().map(|g| GrantRow { origin: g.origin.clone(), kind: g.kind.clone(), allow: g.allow }).collect()
     }
 
     /// Shows `page` (or the items) in the open node menu. The Site Permissions page needs its jar's grants, so

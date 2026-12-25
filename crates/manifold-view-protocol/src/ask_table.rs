@@ -57,6 +57,8 @@ impl<H> AskTable<H> {
                 accept.iter_mut().for_each(|t| cut(t, LABEL_CAP));
             }
             Ask::Permission { origin, .. } => cut(origin, LABEL_CAP),
+            // `url` is never cut: `Ask::launch` has bounded it, and a cut one would name another link.
+            Ask::Launch { origin, .. } => cut(origin, LABEL_CAP),
             // A URL is never cut (a cut one names another page), so one over the cap is left out.
             Ask::Menu { link, image, selection, can, .. } => {
                 for url in [link, image] {
@@ -232,6 +234,16 @@ mod tests {
         let ViewToHost::Ask { ask: Ask::Menu { link, image, selection, .. }, .. } = &out[1] else { panic!() };
         assert_eq!((link.as_ref(), image.as_ref()), (None, Some(&at_cap)));
         assert_eq!(selection.chars().count(), 10_000, "the selection is cut like a message");
+    }
+
+    #[test]
+    fn a_launch_cuts_its_origin_and_never_its_url() {
+        let mut t = AskTable::default();
+        let url = format!("mailto:{}", "a".repeat(URL_CAP - 7));
+        t.ask((), Ask::Launch { url: url.clone(), origin: "é".repeat(LABEL_CAP + 5) });
+        let out = t.outbox();
+        let ViewToHost::Ask { ask: Ask::Launch { url: held, origin }, .. } = &out[0] else { panic!() };
+        assert_eq!((held, origin.chars().count()), (&url, LABEL_CAP));
     }
 
     #[test]

@@ -597,6 +597,11 @@ pub enum Ask {
     /// the engine can run now, each once. A URL longer than `URL_CAP` is left out (`None`), never cut. Admits
     /// `Answer::Do` of a command in `can`, and `Cancel`.
     Menu { at: (f64, f64), link: Option<String>, image: Option<String>, selection: String, can: Vec<PageCommand> },
+    /// A page's link that belongs to another program (`mailto:`, `zoommtg:`), which the host has already cancelled:
+    /// the host ignores the answer, since being an ask gives it the queue, caps, withdrawal and box. `origin` is the
+    /// asking frame's, as the engine gives it (page-controlled). `url` is never cut: made only by `Ask::launch`,
+    /// which leaves out one over `URL_CAP`. Admits `Ok` and `Cancel`.
+    Launch { url: String, origin: String },
 }
 
 /// Longest URL a `Ask::Menu` carries; one over it is left out, since a cut URL would name another page.
@@ -675,7 +680,7 @@ pub struct SelectItem {
 /// The answer to an `Ask` (`HostToView::Answer`): `Alert` takes `Ok`; `Confirm` `Ok`/`Cancel`; `Prompt`
 /// `Text`/`Cancel`; `Leave` `Ok` (leave) or `Cancel` (stay); `Select` `Pick`/`Cancel` (unchanged); `Passkey`
 /// `Passkey`/`Cancel`; `File` `Files`/`Cancel`; `Permission` `Ok`/`Cancel`; `SignIn` `SignIn`/`Cancel`; `Menu`
-/// `Do`/`Cancel`.
+/// `Do`/`Cancel`; `Launch` `Ok`/`Cancel`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     Ok,
@@ -715,10 +720,20 @@ impl Ask {
             Ask::Dialog { .. } => none,
             Ask::Select { .. } | Ask::Menu { .. } => AskPolicy { transient: true, ..none },
             Ask::Passkey(_) => AskPolicy { front_only: true, bound: true, ..none },
+            // Never queued for a tab the user cannot see, and gone once the tab leaves the origin that raised it.
+            Ask::Launch { .. } => AskPolicy { front_only: true, bound: true, ..none },
             // A file ask waits while hidden, and is drawn by the guard like the others: a keystroke or click meant for
             // the page must not choose what the page gets.
             Ask::File { .. } | Ask::Permission { .. } | Ask::SignIn { .. } => AskPolicy { bound: true, ..none },
         }
+    }
+
+    /// A launch ask for `url` from the frame at `origin`: `None` when `outside_scheme(url)` is `None` (a link a page
+    /// keeps, or no URL) or `url` is over `URL_CAP` characters, since a cut link would name another one. The only way
+    /// a host makes one.
+    pub fn launch(url: &str, origin: &str) -> Option<Ask> {
+        let outside = crate::outside_scheme(url).is_some() && url.chars().count() <= URL_CAP;
+        outside.then(|| Ask::Launch { url: url.to_owned(), origin: origin.to_owned() })
     }
 
     /// What the engine gets when nobody answers: `Ok` for an alert, `Cancel` for everything else.
@@ -735,6 +750,7 @@ impl Ask {
         match (self, answer) {
             (Ask::Dialog { kind: DialogKind::Alert, .. }, Answer::Ok) => true,
             (Ask::Dialog { kind: DialogKind::Confirm | DialogKind::Leave, .. }, Answer::Ok | Answer::Cancel) => true,
+            (Ask::Launch { .. }, Answer::Ok | Answer::Cancel) => true,
             (Ask::Dialog { kind: DialogKind::Prompt { .. }, .. }, Answer::Text(_) | Answer::Cancel) => true,
             (Ask::Select { .. }, Answer::Cancel) => true,
             (Ask::Passkey(_), Answer::Passkey(_) | Answer::Cancel) => true,

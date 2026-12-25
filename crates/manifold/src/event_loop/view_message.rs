@@ -174,7 +174,7 @@ impl App {
                     tab.tab.cursor = cursor;
                 }
             }
-            ViewToHost::Ask { id, ask } => self.ask_arrived(tab_id, id, ask),
+            ViewToHost::Ask { id, ask } => self.ask_arrived(tab_id, id, ask, std::time::Instant::now()),
             ViewToHost::AskWithdrawn { id } => {
                 if let Some(tab) = self.nodes.get_mut(&tab_id).and_then(|n| n.as_tab_mut()) {
                     tab.tab.withdraw_ask(id);

@@ -76,7 +76,7 @@ pub use transport::{LocalTransport, RemoteTransport};
 /// 21: `Ask::File`, `Permission` and `SignIn`; `Answer::Files` and `SignIn`; `ViewToHost::Capture` and `Refused`.
 /// 22: `HostToView::Revoke`.
 /// 23: `HostToView::Print`, `ViewToHost::Printed` (the page as a PDF card), `ViewToHost::PrintRequested`, and the page
-///     menu: `Ask::Menu`, `Answer::Do`, `PageCommand`.
+///     menu: `Ask::Menu`, `Answer::Do`, `PageCommand`, and outside links: `Ask::Launch`.
 pub const PROTOCOL_VERSION: u32 = 23;
 
 /// Starts the one line a view host writes to stderr (its per-tab log) when it cannot start at all and

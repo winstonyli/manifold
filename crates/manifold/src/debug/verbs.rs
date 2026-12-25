@@ -890,8 +890,8 @@ pub(super) const VERBS: &[Verb] = &[
             }
         })
     }),
-    row("FORGETGRANT kind", "Forget the focused tab's jar's grant of `kind` (Camera, Microphone, ...) for the tab's origin, as a Site Permissions row does", |rest| {
-        let kind: manifold_view_protocol::PermissionKind = serde_json::from_value(rest.into()).ok()?;
+    row("FORGETGRANT kind", "Forget the focused tab's jar's grant of `kind` (a permission: Camera, Microphone, ...; or a scheme: zoommtg) for the tab's origin, as a Site Permissions row does", |rest| {
+        let kind: crate::jar::GrantKind = serde_json::from_value(rest.into()).ok()?;
         job(move |app, _| {
             let tab = app.focused_view_tab();
             let jar = tab.and_then(|t| app.tab_jar_id(t));

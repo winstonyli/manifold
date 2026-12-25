@@ -850,3 +850,44 @@ fn put_grant_replaces_and_forget_removes() {
     assert_eq!(jar.grant_for("https://b.test", Camera), Some(false), "other origin kept");
     jar.forget_grant("https://a.test", Camera); // nothing to forget: no panic
 }
+
+/// The jar file as the code before `GrantKind` wrote it: a grant's `kind` was a bare permission name. A file that stops
+/// parsing is set aside whole, cookies included, so this must keep reading.
+#[test]
+fn an_old_jar_files_grants_still_read() {
+    use manifold_view_protocol::PermissionKind::Camera;
+    let dir = crate::store::testutil::temp_dir("jar-old-grants");
+    let old = r#"{"cookies":[],"grants":[{"origin":"https://a.test","kind":"Camera","allow":true}]}"#;
+    std::fs::write(Jar::path(&dir, d()), old).unwrap();
+    let jar = Jar::load(&dir, d());
+    assert!(!jar.is_locked());
+    assert_eq!(jar.grant_for("https://a.test", Camera), Some(true));
+    assert_eq!(jar.grants.len(), 1);
+    let aside =
+        std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("unreadable"));
+    assert!(!aside, "the file was not set aside");
+}
+
+#[test]
+fn a_launch_grant_round_trips_beside_a_permission() {
+    use manifold_view_protocol::PermissionKind::Camera;
+    let dir = crate::store::testutil::temp_dir("jar-launch-grant");
+    let mut jar = Jar::default();
+    jar.put_grant("https://a.test", Camera, true);
+    jar.put_grant("https://a.test", GrantKind::Launch("zoommtg".into()), false);
+    jar.put_grant("https://a.test", GrantKind::Launch("zoommtg".into()), true);
+    assert_eq!(jar.grants.len(), 2, "replaced, not doubled");
+    let json = serde_json::to_string(&jar).unwrap();
+    assert!(json.contains(r#""kind":"Camera""#) && json.contains(r#""kind":"zoommtg""#), "{json}");
+    jar.save(&dir, d()).unwrap();
+    let back = Jar::load(&dir, d());
+    assert_eq!(back.grants, jar.grants);
+    assert_eq!(back.grant_for("https://a.test", GrantKind::Launch("zoommtg".into())), Some(true));
+    assert_eq!(back.grant_for("https://a.test", GrantKind::Launch("mailto".into())), None, "per scheme");
+    // `FORGETGRANT` reads its word the same way: a permission's name or a scheme.
+    let word = |w: &str| serde_json::from_value::<GrantKind>(w.into()).unwrap();
+    assert_eq!((word("Camera"), word("zoommtg")), (GrantKind::Permission(Camera), GrantKind::Launch("zoommtg".into())));
+    let mut back = back;
+    back.forget_grant("https://a.test", GrantKind::Launch("zoommtg".into()));
+    assert_eq!(back.grants.len(), 1, "only the launch grant went");
+}

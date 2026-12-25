@@ -14,7 +14,8 @@
 //! - `edges`: `screen` is the point halfway along the curve (t = 0.5); `near_from` and `near_to` are t = 0.2 and 0.8,
 //!   where a probe grabs a link's end.
 //! - `trail`: per tab, `NavHistory::export` plus the chips' enablement (`App::trail_state`).
-//! - `opened`: what `App::open_outside` recorded instead of opening (a test or `--headless` run), each `pdf:<path>`.
+//! - `opened`: what `App::open_outside` recorded instead of opening (a test or `--headless` run), each `pdf:<path>` or
+//!   `link:<url>`.
 //! - `native`: the focused tab's host window: `lifted`, its `hwnd` and `origin_px` (client pixels), the page scale
 //!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`), the app window's `app_hwnd` and `app_active` (the foreground
 //!   hook's value, `native_host/active.rs`: used by the lift, the keyboard hand-over and `raw_input.focused`), and
@@ -119,7 +120,8 @@ impl App {
     /// a list as `{tab, kind: "select", items (the labels), row (the highlighted index, or null)}`, a passkey ask as
     /// `{tab, kind: "passkey", op, items (its choices' labels, never Cancel), armed (500 ms since it showed), rested
     /// (the label of the button under the pointer or focus for 500 ms, else null)}`, a permission ask as `{tab, kind:
-    /// "permission", title, items (its button labels), armed, rested, remember}` and a sign-in ask as `{tab, kind:
+    /// "permission", title, items (its button labels), armed, rested, remember}` (an outside link's box has the same
+    /// fields with `kind: "launch"`) and a sign-in ask as `{tab, kind:
     /// "signin", title, armed, rested}`, never what is typed, and a file ask as `{tab, kind: "file", multiple, folder,
     /// armed, rested, items (the row labels), picked (the labels of the picked rows)}`. Its buttons, fields and
     /// rows are in `controls` by name, and a menu as `{tab, kind: "menu", items (the labels, section headers
@@ -130,7 +132,8 @@ impl App {
         let Some(ask) = tab.and_then(|t| t.tab.asks.front()) else { return Value::Null };
         match (&ask.ui, &ask.ask) {
             (AskUi::Passkey(_), _) => self.guarded_ask_state(id, ask),
-            (AskUi::Permission(ui), _) => self.permission_ask_state(id, ui.as_ref()),
+            (AskUi::Permission(ui), _) => self.permission_ask_state(id, "permission", ui.as_ref()),
+            (AskUi::Launch(ui), _) => self.permission_ask_state(id, "launch", ui.shown.as_ref()),
             (AskUi::SignIn(ui), _) => self.signin_ask_state(id, ui.as_ref()),
             (AskUi::File(ui), Ask::File { multiple, folder, .. }) => {
                 self.file_ask_state(id, ui.as_ref(), *multiple, *folder)
@@ -170,16 +173,21 @@ impl App {
         (rested(guard.shown), label)
     }
 
-    /// `page_ask_state` for a permission ask: `{tab, kind: "permission", title, items (its button labels), armed,
-    /// rested, remember (null without a jar to keep it in, else the box's state)}`.
-    fn permission_ask_state(&self, tab: NodeId, ui: Option<&crate::process_manager::PermissionUi>) -> Value {
+    /// `page_ask_state` for a permission ask, or a launch ask (`kind` "launch"): `{tab, kind, title, items (its button
+    /// labels), armed, rested, remember (null without a jar to keep it in, else the box's state)}`.
+    fn permission_ask_state(
+        &self,
+        tab: NodeId,
+        kind: &str,
+        ui: Option<&crate::process_manager::PermissionUi>,
+    ) -> Value {
         let Some(ui) = ui else {
-            return json!({"tab": tab, "kind": "permission", "title": null, "items": [], "armed": false, "rested": null, "remember": null});
+            return json!({"tab": tab, "kind": kind, "title": null, "items": [], "armed": false, "rested": null, "remember": null});
         };
         let (armed, rested) = self.guard_clocks(&ui.guard, &ui.labels);
         let items: Vec<&str> = ui.labels.buttons.iter().map(|(_, l)| l.as_str()).collect();
         json!({
-            "tab": tab, "kind": "permission", "title": ui.labels.title, "items": items, "armed": armed,
+            "tab": tab, "kind": kind, "title": ui.labels.title, "items": items, "armed": armed,
             "rested": rested, "remember": ui.remember,
         })
     }

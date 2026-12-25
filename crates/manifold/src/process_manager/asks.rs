@@ -50,6 +50,8 @@ pub(crate) enum AskUi {
     File(Option<crate::page_asks::file::FileUi>),
     /// A menu's highlighted row and which rows show (`build_page_menu`).
     Menu(crate::page_asks::menu::MenuUi),
+    /// An outside link's program and box (`build_launch_ask`).
+    Launch(LaunchUi),
 }
 
 impl AskUi {
@@ -63,7 +65,18 @@ impl AskUi {
             Ask::SignIn { .. } => AskUi::SignIn(None),
             Ask::File { .. } => AskUi::File(None),
             Ask::Menu { .. } => AskUi::Menu(Default::default()),
+            Ask::Launch { .. } => AskUi::Launch(Default::default()),
             Ask::Dialog { .. } => AskUi::Plain,
+        }
+    }
+
+    /// Keeps the one program lookup an ask made when it arrived (`App::ask_program`): a system lookup per frame would
+    /// be slow, and a label must not change under the pointer. Only a menu and a launch box name a program.
+    pub(crate) fn keep_program(&mut self, program: Option<String>) {
+        match self {
+            AskUi::Menu(menu) => menu.program = program,
+            AskUi::Launch(launch) => launch.program = program,
+            _ => {}
         }
     }
 }
@@ -130,6 +143,14 @@ pub(crate) struct PermissionUi {
     pub(crate) guard: Guard,
     pub(crate) labels: GuardLabels,
     pub(crate) remember: Option<bool>,
+}
+
+/// A launch ask's state between frames: the program that opens its scheme (looked up once, `AskUi::keep_program`) and
+/// the box, created on its first frame with the same guard, words and remember tick as a permission's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct LaunchUi {
+    pub(crate) program: Option<String>,
+    pub(crate) shown: Option<PermissionUi>,
 }
 
 /// A sign-in ask's state between frames: the input guard, what it said and the two fields. It lives only as long as

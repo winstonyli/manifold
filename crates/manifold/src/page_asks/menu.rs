@@ -10,7 +10,7 @@ use crate::trail::history::Dir;
 use manifold_view_protocol::{outside_scheme, MouseButton, PageCommand, SelectItem};
 
 /// The longest label made from page text, program name or jar name, in characters.
-const LABEL_CHARS: usize = 60;
+pub(super) const LABEL_CHARS: usize = 60;
 /// How much of the selection the "Search for" row shows.
 const SEARCH_LABEL_CHARS: usize = 30;
 /// How much of the selection a search takes: a longer one is no query.
@@ -65,9 +65,8 @@ pub(crate) struct MenuUi {
     row: Option<u32>,
     /// The rows are the list of jars, not the menu.
     jars: bool,
-    /// The program that opens the link's scheme, looked up once when the menu arrives (`ask_arrived`): a system
-    /// lookup per frame would be slow, and the label must not change under the pointer.
-    pub(super) program: Option<String>,
+    /// The program that opens the link's scheme, looked up once when the menu arrives (`AskUi::keep_program`).
+    pub(crate) program: Option<String>,
 }
 
 impl MenuUi {
@@ -79,7 +78,7 @@ impl MenuUi {
 
 /// `text` on one line: every run of blanks and control characters is one space, trimmed, at most `max` characters.
 /// Page text, a program's name and a jar's name all pass here before they are a label.
-fn one_line(text: &str, max: usize) -> String {
+pub(super) fn one_line(text: &str, max: usize) -> String {
     let words = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty());
     words.collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>().trim_end().to_owned()
 }
@@ -171,12 +170,6 @@ fn items(rows: &[Row]) -> Vec<SelectItem> {
 }
 
 impl App {
-    /// The program for `ask`'s link, if it is a menu on an outside link: the one lookup a menu makes.
-    pub(crate) fn menu_program(&self, ask: &Ask) -> Option<String> {
-        let Ask::Menu { link: Some(link), .. } = ask else { return None };
-        outside_scheme(link).and_then(|scheme| self.outside_program(&scheme))
-    }
-
     fn menu_env(&self, id: NodeId, program: Option<String>) -> Env {
         let kind = self.nodes.get(&id).and_then(|n| n.as_tab()).map(|t| t.tab.kind);
         let has = |tag| kind.is_some_and(|k| k.has(tag));
@@ -307,13 +300,10 @@ impl App {
     /// Hands `url` to the program that owns its scheme, or says why not.
     fn launch_link(&mut self, url: &str) {
         let Some(scheme) = outside_scheme(url) else { return };
-        let shown: String = scheme.chars().take(32).collect();
-        if crate::page_asks::launch::refused_scheme(&scheme) {
-            self.queue_toast_once(format!("Links that start with {shown}: can't be opened"));
-        } else if self.outside_program(&scheme).is_none() {
-            self.queue_toast_once(format!("No program is set up for {shown}: links"));
-        } else {
-            self.open_outside(crate::outside::Target::Link(url.to_owned()));
+        let program = !crate::page_asks::launch::refused_scheme(&scheme) && self.outside_program(&scheme).is_some();
+        match crate::page_asks::launch::unopenable_toast(&scheme, program) {
+            Some(toast) => self.queue_toast_once(toast),
+            None => self.open_outside(crate::outside::Target::Link(url.to_owned())),
         }
     }
 }

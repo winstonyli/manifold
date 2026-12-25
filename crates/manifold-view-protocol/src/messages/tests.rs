@@ -291,6 +291,35 @@ mod ask_tests {
         assert_eq!(menu.policy(), AskPolicy { transient: true, ..none });
         let get = passkey(PasskeyOp::Get { allow: vec![] });
         assert_eq!(get.policy(), AskPolicy { front_only: true, bound: true, ..none });
+        let launch = Ask::Launch { url: "mailto:a@b.c".into(), origin: "https://a.test".into() };
+        assert_eq!(launch.policy(), AskPolicy { front_only: true, bound: true, ..none });
+    }
+
+    #[test]
+    fn a_launch_is_only_for_an_outside_url_within_the_cap() {
+        let of = |url: &str| Ask::launch(url, "https://a.test");
+        assert_eq!(
+            of("mailto:a@b.c"),
+            Some(Ask::Launch { url: "mailto:a@b.c".into(), origin: "https://a.test".into() })
+        );
+        assert!(of(" ZoomMtg://x").is_some(), "any case and spacing, as outside_scheme reads it");
+        for kept in ["https://a.test/", "javascript:1", "file:///c:/x", "manifold://welcome", "not a url", ""] {
+            assert_eq!(of(kept), None, "{kept}");
+        }
+        let at_cap = format!("mailto:{}", "a".repeat(URL_CAP - 7));
+        assert_eq!(at_cap.chars().count(), URL_CAP);
+        assert!(of(&at_cap).is_some(), "10,000 stays");
+        assert_eq!(of(&format!("{at_cap}a")), None, "10,001 is left out, never cut");
+        let launch = of("mailto:a@b.c").unwrap();
+        assert!(launch.admits(&Answer::Ok) && launch.admits(&Answer::Cancel));
+        for other in [Answer::Pick(0), Answer::Text("t".into()), Answer::Do(PageCommand::Copy)] {
+            assert!(!launch.admits(&other), "{other:?}");
+        }
+        assert_eq!(launch.default_answer(), Answer::Cancel);
+        match round_trip(&ViewToHost::Ask { id: 5, ask: launch.clone() }) {
+            ViewToHost::Ask { id: 5, ask: back } => assert_eq!(back, launch),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -432,7 +461,7 @@ mod wire_shape_tests {
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
     const RECORDED_FOR_VERSION: u32 = 23;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x2f82_4c7a_296b_5c1d;
+    const RECORDED_FINGERPRINT: u64 = 0x2b19_5cd8_071e_4a77;
     const HOST_TO_VIEW_VARIANTS: usize = 27;
     const VIEW_TO_HOST_VARIANTS: usize = 28;
     const INPUT_EVENT_VARIANTS: usize = 9;
@@ -828,6 +857,7 @@ mod wire_shape_tests {
                 can: vec![PageCommand::Copy, PageCommand::SaveLink],
             }),
             ask(Ask::Menu { at: (0.0, 0.0), link: None, image: None, selection: String::new(), can: vec![] }),
+            ask(Ask::Launch { url: "zoommtg://zoom.us/join?confno=1".into(), origin: "https://zoom.us".into() }),
             ViewToHost::Refused(Refusal::ScreenShare),
             ViewToHost::Printed { path: String::new(), error: None },
             ViewToHost::PrintRequested { frame: false },

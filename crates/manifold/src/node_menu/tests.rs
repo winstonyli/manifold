@@ -1038,8 +1038,24 @@ fn jar_menu_lists_grants_and_forget_removes() {
     app.apply_node_action(
         &egui::Context::default(),
         jar,
-        NodeAction::ForgetGrant("https://a.example".into(), PermissionKind::Camera),
+        NodeAction::ForgetGrant("https://a.example".into(), PermissionKind::Camera.into()),
     );
     assert_eq!(rows(&app), ["b.example \u{b7} know your location \u{b7} Blocked"]);
     assert_eq!(crate::jar::Jar::load(&dir, jar).grants.len(), 1, "the saved file has one grant");
+}
+
+/// A launch grant is a row of Site Permissions too ("open zoommtg: links"); forgetting it drops it and tells no host.
+#[test]
+fn jar_menu_lists_a_launch_grant_and_forgetting_it_tells_no_host() {
+    use crate::jar::GrantKind;
+    let (mut app, jar, _tab, mut peer) =
+        crate::session_sync::tests::passkey_app(&crate::store::testutil::temp_dir("jar-menu-launch"));
+    let grant = GrantKind::Launch("zoommtg".into());
+    app.cookies.jars.get_mut(&jar).unwrap().put_grant("https://a.example", grant.clone(), true);
+    let rows: Vec<String> = app.grant_rows(jar).iter().map(GrantRow::label).collect();
+    assert_eq!(rows, ["a.example \u{b7} open zoommtg: links \u{b7} Allowed"]);
+    peer.sent();
+    app.apply_node_action(&egui::Context::default(), jar, NodeAction::ForgetGrant("https://a.example".into(), grant));
+    assert!(app.grant_rows(jar).is_empty());
+    assert!(peer.sent().iter().all(|m| !matches!(m, manifold_view_protocol::HostToView::Revoke { .. })));
 }

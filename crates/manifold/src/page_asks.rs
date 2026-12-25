@@ -66,14 +66,16 @@ impl App {
 
     /// Tab `tab`'s host raised ask `id`: the one funnel every kind arrives through. A `front_only` kind is refused
     /// unseen (answered its default) when the tab is not in front; then the kind's own checks (`pre_answer`) may
-    /// end it too; otherwise it queues.
-    pub(crate) fn ask_arrived(&mut self, tab: NodeId, id: u32, ask: Ask) {
-        let answer = match ask.policy().front_only && !self.tab_in_front(tab) {
+    /// end it too; otherwise it queues. `now` is when the host's message arrived.
+    pub(crate) fn ask_arrived(&mut self, tab: NodeId, id: u32, ask: Ask, now: std::time::Instant) {
+        let unseen = ask.policy().front_only && !self.tab_in_front(tab);
+        // The one program lookup the ask makes: the verdict reads it now, the box or menu later.
+        let program = if unseen { None } else { self.ask_program(&ask) };
+        let answer = match unseen {
             true => Some(ask.default_answer()),
-            false => self.pre_answer(tab, &ask),
+            false => self.pre_answer(tab, &ask, program.is_some(), now),
         };
         let page = self.committed_url(tab);
-        let program = self.menu_program(&ask);
         let Some(t) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) else { return };
         match answer {
             Some(answer) => {
@@ -81,10 +83,8 @@ impl App {
             }
             None => {
                 t.tab.receive_ask(id, ask, &page);
-                // A menu keeps the one program lookup made for it.
-                let queued = t.tab.asks.iter_mut().find(|a| a.origin == AskOrigin::Host(id));
-                if let Some(PendingAsk { ui: AskUi::Menu(menu), .. }) = queued {
-                    menu.program = program;
+                if let Some(PendingAsk { ui, .. }) = t.tab.asks.iter_mut().find(|a| a.origin == AskOrigin::Host(id)) {
+                    ui.keep_program(program);
                 }
             }
         }
@@ -103,8 +103,15 @@ impl App {
     /// The answer that ends `ask` before it queues, per kind, `None` when it queues. A passkey ask is refused when the
     /// tab has no loaded jar, when the tab has moved on to another origin since the page posted, and for a create in
     /// an ephemeral jar (with a toast). A permission ask is answered from the jar's grants (`granted`) and cancelled
-    /// when it asks for nothing.
-    pub(crate) fn pre_answer(&mut self, tab: NodeId, ask: &Ask) -> Option<Answer> {
+    /// when it asks for nothing. A launch ask is judged by `judge_launch`; `has_program` is whether a program opens its
+    /// scheme (`ask_program`) and `now` the clock its turn is spent on (the drawing files read none).
+    pub(crate) fn pre_answer(
+        &mut self,
+        tab: NodeId,
+        ask: &Ask,
+        has_program: bool,
+        now: std::time::Instant,
+    ) -> Option<Answer> {
         match ask {
             Ask::Passkey(p) => {
                 let Some(jar) = self.tab_jar_id(tab).filter(|j| self.cookies.jars.contains_key(j)) else {
@@ -129,6 +136,7 @@ impl App {
                     (_, None) => None,
                 }
             }
+            Ask::Launch { url, origin } => self.judge_launch(tab, url, origin, has_program, now),
             Ask::Dialog { .. } | Ask::Select { .. } | Ask::File { .. } | Ask::SignIn { .. } | Ask::Menu { .. } => None,
         }
     }
@@ -184,6 +192,10 @@ impl App {
                 }
                 Some(AskUi::Menu(_)) => {
                     self.build_page_menu(ui, id, pane, i == 0);
+                    continue;
+                }
+                Some(AskUi::Launch(_)) => {
+                    self.build_launch_ask(ui, id, pane, i == 0);
                     continue;
                 }
                 _ => {}

@@ -74,11 +74,29 @@ impl std::fmt::Debug for Passkey {
     }
 }
 
+/// What a `Grant` lets a page do: use a device or an API of the engine's (`Permission`), or open links of one scheme in
+/// the program that owns it (`Launch`, a lowercase scheme as `outside_scheme` gives it). Serialized untagged, so a jar
+/// file written when a grant's `kind` was a bare `PermissionKind` still reads (a file that fails to parse is set aside
+/// whole, cookies included); `Permission` stays first. The two never collide: a scheme is lowercase and a
+/// `PermissionKind`'s name is not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum GrantKind {
+    Permission(PermissionKind),
+    Launch(String),
+}
+
+impl From<PermissionKind> for GrantKind {
+    fn from(kind: PermissionKind) -> Self {
+        GrantKind::Permission(kind)
+    }
+}
+
 /// A permission the user remembered for `origin` in this jar (`UrlParts::origin`): `allow` or refuse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
     pub origin: String,
-    pub kind: PermissionKind,
+    pub kind: GrantKind,
     pub allow: bool,
 }
 
@@ -499,18 +517,21 @@ impl Jar {
     }
 
     /// The remembered answer for `origin` and `kind`: `Some(true)` allowed, `Some(false)` refused, `None` unasked.
-    pub fn grant_for(&self, origin: &str, kind: PermissionKind) -> Option<bool> {
+    pub fn grant_for(&self, origin: &str, kind: impl Into<GrantKind>) -> Option<bool> {
+        let kind = kind.into();
         self.grants.iter().find(|g| g.origin == origin && g.kind == kind).map(|g| g.allow)
     }
 
     /// Remembers `allow` for `origin` and `kind`, replacing any earlier answer for that key.
-    pub fn put_grant(&mut self, origin: &str, kind: PermissionKind, allow: bool) {
-        self.forget_grant(origin, kind);
+    pub fn put_grant(&mut self, origin: &str, kind: impl Into<GrantKind>, allow: bool) {
+        let kind = kind.into();
+        self.forget_grant(origin, kind.clone());
         self.grants.push(Grant { origin: origin.to_owned(), kind, allow });
     }
 
     /// Drops the remembered answer for `origin` and `kind`, if any.
-    pub fn forget_grant(&mut self, origin: &str, kind: PermissionKind) {
+    pub fn forget_grant(&mut self, origin: &str, kind: impl Into<GrantKind>) {
+        let kind = kind.into();
         self.grants.retain(|g| !(g.origin == origin && g.kind == kind));
     }
 

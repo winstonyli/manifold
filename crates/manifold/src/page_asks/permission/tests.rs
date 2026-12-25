@@ -73,7 +73,7 @@ fn frame_ask_keys_grant_by_top_origin() {
     let ui = front_ui(&app, tab).expect("drawn");
     assert_eq!(ui.labels.title, "An embedded page at frame.test wants to use your camera");
     press_after_rest(&mut app, "Allow", 0.0);
-    assert_eq!(grants(&app, jar), [Grant { origin: "https://top.test".into(), kind: Camera, allow: true }]);
+    assert_eq!(grants(&app, jar), [Grant { origin: "https://top.test".into(), kind: Camera.into(), allow: true }]);
     assert_eq!(answers(&mut peer), [(1, Answer::Ok)]);
 }
 
@@ -118,7 +118,7 @@ fn an_ask_during_a_typed_navigation_belongs_to_the_committed_page() {
     settle(&mut app, 0.0);
     press_after_rest(&mut app, "Allow", 0.0);
     assert_eq!(answers(&mut peer), [(1, Answer::Ok)]);
-    let old = Grant { origin: "https://a.test".into(), kind: Camera, allow: true };
+    let old = Grant { origin: "https://a.test".into(), kind: Camera.into(), allow: true };
     assert_eq!(grants(&app, jar).len(), 2, "b.test's own grant, and the old page's");
     assert!(grants(&app, jar).contains(&old), "remembered under the page that asked");
     // The commit lands before the answer: nothing is remembered for either page.
@@ -150,7 +150,7 @@ fn block_and_escape() {
     raise(&mut app, tab, 1, ask("https://a.test", &[Camera]));
     press_after_rest(&mut app, "Block", 0.0);
     assert_eq!(answers(&mut peer), [(1, Answer::Cancel)]);
-    assert_eq!(grants(&app, jar), [Grant { origin: "https://a.test".into(), kind: Camera, allow: false }]);
+    assert_eq!(grants(&app, jar), [Grant { origin: "https://a.test".into(), kind: Camera.into(), allow: false }]);
 
     let (mut app, jar, tab, mut peer) = set_up("perm-escape");
     raise(&mut app, tab, 1, ask("https://a.test", &[Camera]));
@@ -319,8 +319,8 @@ fn forgetting_a_grant_tells_the_jars_hosts() {
 #[test]
 fn a_remembered_block_tells_the_jars_hosts() {
     let (mut app, _jar, tab, mut peer) = set_up("perm-block-revokes");
-    app.remember_grant(tab, "https://a.test/", &[Camera, Microphone], true);
+    app.remember_grant(tab, "https://a.test/", &[Camera.into(), Microphone.into()], true);
     assert!(revokes(&mut peer).is_empty());
-    app.remember_grant(tab, "https://a.test/", &[Camera, Microphone], false);
+    app.remember_grant(tab, "https://a.test/", &[Camera.into(), Microphone.into()], false);
     assert_eq!(revokes(&mut peer), [("https://a.test".to_owned(), vec![Camera, Microphone])]);
 }
