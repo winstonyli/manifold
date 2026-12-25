@@ -19,10 +19,8 @@
 //! channel, so a character and a following Backspace arrive in order.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Instant;
 
-use webview2_com::ExecuteScriptCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller3, COREWEBVIEW2_MOUSE_EVENT_KIND,
     COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
@@ -36,17 +34,13 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT,
 };
-use windows::core::{Interface, HSTRING};
+use windows::core::Interface;
 use windows::Win32::Foundation::POINT;
 
 use crate::flush::{Flush, Point};
 
 use manifold_view_protocol::wheel::WheelUnits;
 use manifold_view_protocol::{buttons, modifiers, InputEvent, KeyCode, MouseButton};
-
-/// `(x, y, href)` for a right-click that landed on a link — see
-/// `manifold_view_protocol::ViewToHost::ContextMenuLink`'s doc comment.
-pub type PendingContextMenu = Rc<RefCell<Option<(f64, f64, String)>>>;
 
 /// What the mouse path remembers between events.
 #[derive(Default)]
@@ -145,19 +139,6 @@ fn down_kind(button: MouseButton, click_count: u8) -> COREWEBVIEW2_MOUSE_EVENT_K
     }
 }
 
-/// `ExecuteScript`'s completion handler hands back the script's return
-/// value JSON-encoded, not as a plain string — this project's own script
-/// only ever returns a URL string or `null`, so a full JSON parser is
-/// unwarranted; stripping one matched pair of outer quotes (real hrefs
-/// don't contain literal `"` — browsers percent-encode those) is enough.
-fn parse_json_string_or_null(json: &str) -> Option<String> {
-    let trimmed = json.trim();
-    if trimmed == "null" {
-        return None;
-    }
-    trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string)
-}
-
 /// One LEAVE: the page forgets the pointer, and a press it holds ends with no click.
 fn send_leave(comp_controller: &ICoreWebView2CompositionController) {
     unsafe {
@@ -178,7 +159,6 @@ pub fn send_input(
     webview: &ICoreWebView2,
     comp_controller: &ICoreWebView2CompositionController,
     event: InputEvent,
-    pending_context_menu: &PendingContextMenu,
     pointer: &Pointer,
 ) {
     arm_flush(&mut pointer.flush.borrow_mut(), &event, Instant::now());
@@ -206,44 +186,12 @@ pub fn send_input(
                 );
             }
         }
-        // Right-click's href-detection JS is kept (it doesn't depend on how
-        // the click was delivered) but a real button-up is sent first.
-        InputEvent::MouseUp { x, y, button: MouseButton::Right, modifiers: mods, .. } => {
-            unsafe {
-                let _ = comp_controller.SendMouseInput(
-                    COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP,
-                    mouse_keys(0, mods),
-                    0,
-                    POINT { x: x as i32, y: y as i32 },
-                );
-            }
-            // `elementFromPoint` is the one consumer left here that works in
-            // CSS pixels, not the physical-surface pixels `InputEvent`
-            // carries (see its doc comment) -- WebView2 sizes the page's CSS
-            // viewport as bounds/`RasterizationScale`, and exposes exactly
-            // that divisor as `devicePixelRatio`, so the page converts its
-            // own coordinate rather than this process plumbing the scale
-            // through from `Resize`.
-            let script = format!(
-                "(function(){{var r=window.devicePixelRatio||1;var e=document.elementFromPoint({x}/r,{y}/r);var a=e&&e.closest('a[href]');return a?a.href:null;}})();"
-            );
-            let pending = pending_context_menu.clone();
-            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_error, result| {
-                let json = result.to_string();
-                if let Some(href) = parse_json_string_or_null(&json) {
-                    *pending.borrow_mut() = Some((x, y, href));
-                }
-                Ok(())
-            }));
-            unsafe {
-                let _ = webview.ExecuteScript(&HSTRING::from(script), &handler);
-            }
-        }
         InputEvent::MouseUp { x, y, button, modifiers: mods, .. } => {
             let kind = match button {
                 MouseButton::Left => COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
                 MouseButton::Middle => COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP,
-                MouseButton::Right => unreachable!("handled above"),
+                // The page's menu is the engine's `ContextMenuRequested`, raised by this release (`ask/menu.rs`).
+                MouseButton::Right => COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP,
             };
             unsafe {
                 let _ =
@@ -285,7 +233,7 @@ pub fn send_input(
             let beside = if x >= 1.0 { x - 1.0 } else { x + 1.0 };
             for x in [beside, x] {
                 let event = InputEvent::MouseMove { x, y, buttons: 0, modifiers };
-                send_input(webview, comp_controller, event, pending_context_menu, pointer);
+                send_input(webview, comp_controller, event, pointer);
             }
         }
         // See this module's own doc comment for why a CDP-injected key

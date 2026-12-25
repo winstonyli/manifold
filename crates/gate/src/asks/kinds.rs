@@ -92,6 +92,23 @@ const LAUNCH_BODY: &str = r#"<a id=mail class=b href="mailto:gate@example.test" 
 <a id=none class=b href="nothing-handles-this://gate" style="top:130px">none</a>
 <a id=redir class=b href="/redir" style="top:170px">redir</a>"#;
 
+/// The page menu's pages. `/menu`: a link at the top, a text box far enough right that a menu opened on the link does
+/// not cover it, which beacons its selection (`sel 0-9`) when a command selects its text; every right-click beacons
+/// the id it landed on. `/menu-cancel`: a box whose `contextmenu` is cancelled, above a link that is not. `/menu-go`:
+/// a link whose right-click sends the page to `/menu` 1.5 s later, while the engine still holds the menu.
+const MENU_BODY: &str = r#"<a id=link class=b href="https://example.test/linked" style="top:10px">link</a>
+<input id=box value="gate text" style="top:50px;left:400px">
+<script>addEventListener('contextmenu',e=>m('ctx',e.target.id));
+let last='';setInterval(()=>{const s=box.selectionStart+'-'+box.selectionEnd;
+  if(box.selectionStart!==box.selectionEnd&&s!==last){last=s;m('sel',s)}},100);</script>"#;
+
+const MENU_CANCEL_BODY: &str = r#"<div id=cancelled class=b style="top:10px">cancelled</div>
+<a id=link class=b href="https://example.test/linked" style="top:50px">link</a>
+<script>addEventListener('contextmenu',e=>{m('ctx',e.target.id);if(e.target.id==='cancelled')e.preventDefault()});</script>"#;
+
+const MENU_GO_BODY: &str = r#"<a id=link class=b href="https://example.test/linked" style="top:10px">link</a>
+<script>addEventListener('contextmenu',()=>setTimeout(()=>{location.href='/menu'},1500));</script>"#;
+
 /// A page of its own `mailto:` link with a frame of another site (the IP, the page is on `localhost`) in it, whose page
 /// is `INNER_BODY`: the frame sends the whole page, or a new tab, to a `mailto:` link.
 /// A sandboxed `srcdoc` frame (an opaque origin, as a mail reader shows an untrusted mail): its own, `target=_top` and
@@ -144,6 +161,9 @@ impl Kinds {
                 "/capture" => page(CAPTURE_BODY),
                 "/plain" => page(""),
                 "/launch" => page(LAUNCH_BODY),
+                "/menu" => page(MENU_BODY),
+                "/menu-cancel" => page(MENU_CANCEL_BODY),
+                "/menu-go" => page(MENU_GO_BODY),
                 // A server sending the page on to a mail link.
                 "/redir" => response("302 Found", &[("Location", "mailto:redir@example.test")], "text/plain", b""),
                 "/launch-srcdoc" => page(SRCDOC_BODY),

@@ -241,16 +241,12 @@ fn main() {
 
     resize_controller(&controller, &root_visual, DEFAULT_WIDTH, DEFAULT_HEIGHT);
 
-    // Suppresses Chromium's own native right-click context menu. With native
-    // `SendMouseInput` right-button events, WebView2's browser process pops up its
-    // "Back/Refresh/Save as/.../Inspect" menu as a real top-level `Chrome_WidgetWin_1`
-    // window. This host window is a real window (parked off-screen while its tab is
-    // not lifted, over the app while lifted), so that popup lands at real screen
-    // coordinates, outside the app's own UI and not part of the captured visual tree
-    // (the lifted page is the host's own window). `manifold` has its own link-context-menu
-    // UI built on this tab's JS-based `elementFromPoint` href-detection (`input.rs`'s
-    // `MouseUp` right-click arm; see `manifold_view_protocol::ViewToHost::ContextMenuLink`),
-    // so Chromium's menu would be a second, wrongly-positioned menu.
+    // Keeps Chromium's own right-click menu off until the page menu's handler is in place (`ask::register`, which
+    // turns it on again: each menu is then handled by the host, so none shows). With native `SendMouseInput`
+    // right-button events, WebView2's browser process pops up its "Back/Refresh/Save as/.../Inspect" menu as a real
+    // top-level `Chrome_WidgetWin_1` window. This host window is a real window (parked off-screen while its tab is not
+    // lifted, over the app while lifted), so that popup lands at real screen coordinates, outside the app's own UI and
+    // not part of the captured visual tree (the lifted page is the host's own window).
     //
     // Ends the host with a reason rather than `let _ =`'ing, same reasoning as
     // `SetRootVisualTarget` above: a one-time startup call whose silent
@@ -336,8 +332,12 @@ fn main() {
     );
     let pending_popup = popup::register(&webview, nav_state.clone());
     let pending_accel = accel::register(&controller);
-    let (asks, media) =
-        or_exit(&mut control, "install its page asks", ask::register(&webview, &pending_prints, &outside));
+    let scale_controller = or_exit(&mut control, "get its controller3", controller.cast::<ICoreWebView2Controller3>());
+    let (asks, media) = or_exit(
+        &mut control,
+        "install its page asks",
+        ask::register(&webview, &scale_controller, &pending_prints, &outside),
+    );
     // Before any document: with the empty authenticator in place, a page's native WebAuthn call that skipped the
     // wrapper cannot open a Windows Security dialog.
     if !jar_cdp::block(&webview) {
@@ -349,7 +349,6 @@ fn main() {
     let pending_audio_playing = audio::register(&webview).ok();
     let pending_cursor = cursor::register(&comp_controller).ok();
     log_process_failures(&webview);
-    let pending_context_menu: input::PendingContextMenu = Default::default();
     let pointer = input::Pointer::default();
     let (pending_download, stall_check) = match download::register(&webview) {
         Ok((pending, check)) => (Some(pending), Some(check)),
@@ -462,7 +461,7 @@ fn main() {
                     if matches!(event, InputEvent::MouseDown { .. } | InputEvent::KeyDown { .. }) {
                         nav_state.borrow_mut().label.last_input = Some(std::time::Instant::now());
                     }
-                    input::send_input(&webview, &comp_controller, event, &pending_context_menu, &pointer);
+                    input::send_input(&webview, &comp_controller, event, &pointer);
                 }
                 HostToView::SetZoom { factor } => unsafe {
                     // Linear, unlike CEF's log-scale zoom_level -- direct
@@ -689,10 +688,6 @@ fn main() {
             if let Some(cursor) = pending.borrow_mut().take() {
                 let _ = control.send(&ViewToHost::Cursor { cursor });
             }
-        }
-
-        if let Some((x, y, href)) = pending_context_menu.borrow_mut().take() {
-            let _ = control.send(&ViewToHost::ContextMenuLink { x, y, href });
         }
 
         if let Some(check) = &stall_check {

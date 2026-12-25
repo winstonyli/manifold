@@ -14,7 +14,8 @@
 //! page's pixel ratio, a click on a small target and a select list. Where `EXPECT`'s `print` is true, `print`
 //! (`asks/print.rs`) runs `PRINT` and reads the PDF card's file for the page's word. Where `EXPECT`'s `launch` is true,
 //! `launch` (`asks/launch.rs`) clicks, types and loads links to other programs and reads what the app recorded as
-//! opened.
+//! opened. Where `EXPECT`'s `menu` is true, `menu` (`asks/menu.rs`) right-clicks a link, a text box and a page that
+//! cancels `contextmenu`, and reads the menu the app draws and what the page sees of the command picked.
 //! The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>` picks the engine (WebKit also needs
 //! `SITE_HOST=<ip>`, README "Engine setup for the gate"). Build first: `cargo build -p manifold -p
 //! manifold-view-webview2` (plus the engine's host).
@@ -22,6 +23,7 @@
 mod file;
 mod kinds;
 mod launch;
+mod menu;
 mod permission;
 mod print;
 mod scale;
@@ -74,6 +76,8 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   call and toast).
 /// - `launch`: a page's link to another program is cancelled in the host and raised as an `Ask::Launch`
 ///   (`asks/launch.rs`): WebView2 and CEF. Servo and WebKitGTK have no such hook.
+/// - `menu`: a right-click on the page is held by the engine and raised as an `Ask::Menu` (`asks/menu.rs`): WebView2
+///   and CEF. Servo and WebKitGTK raise one for a link only, with no commands.
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
 ///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
 ///   engines.
@@ -91,6 +95,7 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("scale", [true, true, false, false]),
     ("print", [true, true, false, false]),
     ("launch", [true, true, false, false]),
+    ("menu", [true, true, false, false]),
 ];
 
 fn expects(row: &str, view: &str) -> bool {
@@ -524,6 +529,9 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         if expects("launch", &view) {
             guarded(&format!("{view} asks launch"), || run.launch());
         }
+        if expects("menu", &view) {
+            guarded(&format!("{view} asks menu"), || run.menu());
+        }
         guarded(&format!("{view} asks frame-nav"), || run.frame_nav());
         guarded(&format!("{view} asks switch"), || run.switch());
         guarded(&format!("{view} asks frame"), || run.frame());
@@ -563,6 +571,8 @@ mod tests {
         assert!(!expects("print", "webkit"));
         assert!(expects("launch", "webview2") && expects("launch", "cef") && !expects("launch", "servo"));
         assert!(!expects("launch", "webkit"));
+        assert!(expects("menu", "webview2") && expects("menu", "cef") && !expects("menu", "servo"));
+        assert!(!expects("menu", "webkit"));
         assert!(expects("part-b", "webview2") && expects("part-b", "cef") && !expects("part-b", "servo"));
         assert!(
             !expects("part-b", "webkit") && !expects("folder-asks", "cef") && !expects("capture-badge", "webview2")

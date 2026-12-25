@@ -4,9 +4,9 @@
 //! and keeps it with the event's args in the shared `AskTable` until the app answers (`answer`) or a navigation ends it
 //! (`withdraw_all`, from the app's own navigation commands, from
 //! `NavigationStarting` for the page's own and from a `ProcessFailed` exit that takes the page). The callback only
-//! fills the table; the loop sends what the table queued (`main.rs` drains `outbox`). File, permission and sign-in
-//! asks, and the refused screen share, live in `ask/file.rs`, `permission.rs` and `signin.rs`; every one is answered or
-//! held under a deferral here, so no engine dialog opens.
+//! fills the table; the loop sends what the table queued (`main.rs` drains `outbox`). File, permission, sign-in and
+//! page-menu asks, and the refused screen share, live in `ask/file.rs`, `permission.rs`, `signin.rs` and `menu.rs`;
+//! every one is answered or held under a deferral here, so no engine dialog opens.
 //!
 //! A single-choice `<select>` is the page script's (`SELECT_SCRIPT`, installed in every frame): it stops the engine's
 //! popup and each frame posts its own options straight to the host, so the embedding page never sees them (spec Risks
@@ -20,6 +20,7 @@
 
 mod file;
 mod launch;
+mod menu;
 mod permission;
 
 pub(crate) use launch::{outside_navigation, raise as raise_launch, Outside};
@@ -36,9 +37,10 @@ use manifold_view_protocol::{
     select_message, Answer, Ask, AskTable, DialogKind, PasskeyHandle, PASSKEY_SCRIPT, PRINT_SCRIPT, SELECT_SCRIPT,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral, ICoreWebView2Frame,
-    ICoreWebView2Frame2, ICoreWebView2Frame7, ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2_14,
-    ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    ICoreWebView2, ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Controller3, ICoreWebView2Deferral,
+    ICoreWebView2Frame, ICoreWebView2Frame2, ICoreWebView2Frame7, ICoreWebView2ScriptDialogOpeningEventArgs,
+    ICoreWebView2_14, ICoreWebView2_4, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
     COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_SCRIPT_DIALOG_KIND,
     COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
@@ -80,6 +82,8 @@ pub enum Handle {
     /// A link that belongs to another program, whose launch the host cancels (`launch.rs`): nothing of the engine's is
     /// held.
     Launch,
+    /// A page menu's event under its deferral (`menu.rs`).
+    Menu(menu::Held),
 }
 
 impl PasskeyHandle for Handle {
@@ -126,6 +130,7 @@ fn dialog_ask(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND, message: String, default: S
 /// which the host loop releases (`release_due`) and wakes for (`MediaHold::wake`).
 pub fn register(
     webview: &ICoreWebView2,
+    controller: &ICoreWebView2Controller3,
     prints: &crate::print::Pending,
     outside: &Outside,
 ) -> Result<(Asks, Media), webview2_com::Error> {
@@ -264,6 +269,7 @@ pub fn register(
     let media = permission::register(webview, &asks)?;
     signin::register(webview, &asks)?;
     launch::register(webview, &asks, outside)?;
+    menu::register(webview, controller, &asks)?;
     Ok((asks, media))
 }
 
@@ -401,6 +407,7 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
         Some((Handle::SignIn(args, deferral), answer)) => signin::complete(args, deferral, answer),
         // Cancelled before it was raised: the answer needs no engine call.
         Some((Handle::Launch, _)) => {}
+        Some((Handle::Menu(held), answer)) => held.complete(&answer),
         Some((Handle::Select { frame, token }, answer)) => {
             let pick = if let Answer::Pick(i) = answer { Some(i) } else { None };
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
@@ -455,6 +462,7 @@ pub fn withdraw_all_then(webview: &ICoreWebView2, asks: &Asks, navigate: impl Fn
             Handle::Permission(requests) => permission::complete(requests, answer),
             Handle::SignIn(args, deferral) => sign_ins.push((args, deferral, answer)),
             Handle::Launch => {}
+            Handle::Menu(held) => held.complete(&answer),
         }
     }
     navigate();

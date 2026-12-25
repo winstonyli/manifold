@@ -4,6 +4,7 @@ pub mod chords;
 pub mod downloads;
 pub mod frame_buffer;
 pub mod frame_sink;
+pub mod hold;
 pub mod host_env;
 #[cfg(windows)]
 pub mod job;
@@ -25,6 +26,7 @@ pub use channel::MessageChannel;
 pub use chords::{app_claims_chord, chord_key, AppChord, APP_CHORDS};
 pub use frame_buffer::{frame_path, remove_unused_frame_files, sweep_stale_frames_in, SharedFrameBuffer};
 pub use frame_sink::{copy_changed_rows, FrameSink};
+pub use hold::Hold;
 pub use host_env::{HostEnv, StartupMessages};
 pub use messages::{
     buttons, clean_page_text, modifiers, page_state_script, page_text_reply, print_request, queue_print_request,
