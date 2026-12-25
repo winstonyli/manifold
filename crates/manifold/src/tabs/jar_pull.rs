@@ -323,6 +323,23 @@ impl App {
         Some(carry)
     }
 
+    /// The carry of a swap that ends live tab `spawn.id`'s host: its stash (`take_carry_for`), with whatever the host
+    /// never reported (a page too busy to answer, a silent or crashed host) marked unread, so the landing says it
+    /// stayed behind (`StorageBody::left_toast`). `None` when there was nothing to read: an old engine without jars,
+    /// or a tab whose url is not http(s). An error page at an http(s) url, or a page barred from its storage, counts
+    /// as unread too: a reply without storage does not say why. Call it before the old node is dropped.
+    pub(crate) fn take_swap_carry(&mut self, spawn: &TabSpawn) -> Option<StorageCarry> {
+        let mut carry = self.take_carry_for(spawn).or_else(|| {
+            let tab = self.nodes.get(&spawn.id)?.as_tab()?;
+            let key = tab.tab.jar.as_ref().filter(|_| tab.tab.kind.has(crate::caps::Tag::Jars))?.key;
+            let origin = crate::url_parts::UrlParts::parse(&tab.url).origin()?;
+            let http = origin.starts_with("http://") || origin.starts_with("https://");
+            http.then(|| StorageCarry { key, body: StorageBody::unread(origin) })
+        })?;
+        carry.body.require_indexed();
+        Some(carry)
+    }
+
     /// Drops tab `id`'s carry from every loaded jar. One in a jar not loaded stays in its file until the tab lands on
     /// that jar again (PARKED "A closed tab's carry stays in an unloaded jar's file").
     pub(crate) fn drop_carry(&mut self, id: NodeId) {
@@ -355,9 +372,9 @@ impl App {
     /// jar, of which the host adds only what the folder lacks; a joiner otherwise sends nothing.
     /// Its baseline is what it was sent, so a cookie the folder lacks is no delete in the first pull.
     ///
-    /// A swap from engine `from` names the databases that stayed there (`StorageBody::left_toast`): every carried one
-    /// when this landing does not write them (an engine without jars). A carry for another jar or
-    /// generation names none: its data was not meant for this one.
+    /// A swap from engine `from` names the databases that stayed there (`StorageBody::left_toast`), or says the storage
+    /// was never read: every carried one when this landing does not write them (an engine without jars). A carry for
+    /// another jar or generation names none: its data was not meant for this one.
     pub(crate) fn seed_landed_host(
         &mut self,
         id: NodeId,

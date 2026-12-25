@@ -765,7 +765,7 @@ impl App {
     /// `finish_swap` would have.
     pub(crate) fn restart_with(&mut self, id: NodeId, spawn: TabSpawn) {
         let spawn = match spawn.fallback_kind {
-            Some(_) => TabSpawn { storage: self.take_carry_for(&spawn), ..spawn },
+            Some(_) => TabSpawn { storage: self.take_swap_carry(&spawn), ..spawn },
             None => spawn,
         };
         self.nodes.remove(&id);

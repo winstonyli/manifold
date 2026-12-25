@@ -85,6 +85,16 @@ impl StorageArea {
 }
 
 impl StorageBody {
+    /// The body of a swap whose storage was never read: it writes nothing where it lands, and `left_toast` says so.
+    pub fn unread(origin: String) -> StorageBody {
+        StorageBody { origin, local: None, session: StorageArea::of(&[]), indexed: Some(IdbDump::unread()) }
+    }
+
+    /// Marks the IndexedDB as unread when no deep read reported it.
+    pub fn require_indexed(&mut self) {
+        self.indexed.get_or_insert_with(IdbDump::unread);
+    }
+
     /// The size of the payload: the origin and both areas' entries as carried, in bytes. What a host logs for a pull's
     /// storage (sizes only, never a value).
     pub fn payload_bytes(&self) -> usize {
@@ -101,8 +111,8 @@ impl StorageBody {
     }
 
     /// What to tell the user once a deep read's carry lands: the databases that stayed on `engine`, or that none could
-    /// be read. Those the read left, and also those it carried unless the landing `written` them. `None` when all
-    /// rode, or when no IndexedDB was asked for.
+    /// be read, nor the web storage either (`unread`). Those the read left, and also those it carried unless the
+    /// landing `written` them. `None` when all rode.
     pub fn left_toast(&self, engine: &str, written: bool) -> Option<String> {
         let indexed = self.indexed.as_ref()?;
         let host = self.origin.split_once("://").map_or(self.origin.as_str(), |(_, host)| host);
@@ -110,6 +120,8 @@ impl StorageBody {
         names.extend(indexed.left.iter().cloned());
         if !names.is_empty() {
             Some(format!("Offline data for {host} stayed on {engine}: {}", toast_names(&names)))
+        } else if indexed.unread && self.local.is_none() {
+            Some(format!("Saved data for {host} could not be read before the switch; any it had stayed on {engine}"))
         } else if indexed.unread {
             Some(format!("Offline data for {host} could not be read before the switch and stayed on {engine}"))
         } else {

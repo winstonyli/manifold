@@ -299,7 +299,7 @@ impl App {
             return;
         };
         // The old host's last storage rides to the new one (D4).
-        let spawn = TabSpawn { storage: self.take_carry_for(&spawn), ..spawn };
+        let spawn = TabSpawn { storage: self.take_swap_carry(&spawn), ..spawn };
         // Must drop (and thus Shutdown + kill) the old tab before spawning
         // the new one at the same tab_id — the new view-host's named-pipe
         // listeners would collide with the old ones otherwise.

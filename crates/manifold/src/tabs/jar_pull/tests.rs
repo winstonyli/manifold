@@ -166,7 +166,8 @@ fn a_pull_without_storage_still_releases_the_hold() {
     app.handle_view_message(ID, ViewToHost::StateSnapshot);
     app.handle_view_message(ID, pulled(None));
     assert!(app.cookies.cookie_holds.is_empty() && carry(&app, ID).is_none());
-    assert!(land(&mut app).is_none(), "the swap went ahead, without storage");
+    let seeded = land(&mut app).expect("the swap went ahead");
+    assert!(seeded.local.is_none() && seeded.session == StorageArea::of(&[]), "without storage");
 }
 
 #[test]
@@ -341,9 +342,10 @@ fn a_shallow_reply_never_replaces_a_stashed_deep_carry() {
     assert!(carry(&app, ID).is_some_and(|c| c.body == body("v1")), "indexed survives");
 }
 
-/// The toasts about offline data queued so far.
+/// The toasts about site data a swap left behind queued so far.
 fn offline_toasts(app: &App) -> Vec<String> {
-    app.toasts.save_toast_queue.iter().filter(|t| t.starts_with("Offline data")).cloned().collect()
+    let left = |t: &&String| t.starts_with("Offline data") || t.starts_with("Saved data");
+    app.toasts.save_toast_queue.iter().filter(left).cloned().collect()
 }
 
 /// A swap of tab `ID` to `target` whose old host answers with `storage`, up to its snapshot (not landed).
@@ -383,15 +385,7 @@ fn a_landing_that_drops_the_carry_names_every_database() {
 }
 
 #[test]
-fn no_offline_toast_without_a_deep_carry_on_its_own_jar() {
-    // A shallow reply.
-    let mut app = App::default();
-    let jar = default_jar_id(&mut app);
-    let _peer = live_on(&mut app, jar);
-    swap_to(&mut app, ViewKind::Cef, Some(shallow("v1")));
-    land(&mut app);
-    assert!(offline_toasts(&app).is_empty());
-
+fn no_offline_toast_without_a_swap_landing_on_its_own_jar() {
     // A sleep and its wake.
     let mut app = App::default();
     let jar = default_jar_id(&mut app);
@@ -412,16 +406,18 @@ fn no_offline_toast_without_a_deep_carry_on_its_own_jar() {
     land(&mut app);
     assert!(offline_toasts(&app).is_empty());
 
-    // A failed swap falls back to the old engine, which still holds everything.
-    let mut app = App::default();
-    let jar = default_jar_id(&mut app);
-    let _peer = live_on(&mut app, jar);
-    swap_to(&mut app, ViewKind::Cef, Some(body("v1")));
-    let (spawn, generation) = app.test_spawns.pop().expect("the swap's spawn");
-    let err = crate::process_manager::SpawnError::ViewMissing(ViewKind::Cef);
-    app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Err(err), jar: None });
-    land(&mut app);
-    assert!(offline_toasts(&app).is_empty());
+    // A failed swap falls back to the old engine, which still holds everything, read or not.
+    for storage in [Some(body("v1")), None] {
+        let mut app = App::default();
+        let jar = default_jar_id(&mut app);
+        let _peer = live_on(&mut app, jar);
+        swap_to(&mut app, ViewKind::Cef, storage);
+        let (spawn, generation) = app.test_spawns.pop().expect("the swap's spawn");
+        let err = crate::process_manager::SpawnError::ViewMissing(ViewKind::Cef);
+        app.handle_tab_spawn_result(TabSpawnOutcome { spawn, generation, result: Err(err), jar: None });
+        land(&mut app);
+        assert!(offline_toasts(&app).is_empty());
+    }
 }
 
 /// A host that crashes after answering its swap's pull restarts on the target engine (`restart_spawn`): the swap's
@@ -505,5 +501,111 @@ fn a_swap_with_its_own_deep_pull_asks_once() {
     app.handle_view_message(ID, pulled(None));
     app.handle_view_message(ID, ViewToHost::StateSnapshot);
     assert_eq!(pulls_sent(&mut peer), [true], "one deep pull, not repeated when it found no storage");
+}
+
+const SAVED_LEFT: &str = "Saved data for a.test could not be read before the switch; any it had stayed on WebView2";
+
+/// A page too busy to answer the swap's storage read, or a host that never answered at all: the landing says so, and
+/// writes nothing over what the new engine holds.
+#[test]
+fn a_swap_whose_storage_was_never_read_says_so() {
+    for answered in [true, false] {
+        let mut app = App::default();
+        let jar = default_jar_id(&mut app);
+        let _peer = live_on(&mut app, jar);
+        app.start_swap_to(ID, ViewKind::Cef);
+        if answered {
+            app.handle_view_message(ID, pulled(None));
+        }
+        app.handle_view_message(ID, ViewToHost::StateSnapshot);
+        if !answered {
+            app.release_cookie_hold(ID); // as its deadline does
+        }
+        assert!(offline_toasts(&app).is_empty(), "nothing is said until the landing");
+        let seeded = land(&mut app).expect("the seed names the origin");
+        assert!(seeded.local.is_none() && seeded.session == StorageArea::of(&[]), "nothing to clear or write");
+        assert_eq!(offline_toasts(&app), [SAVED_LEFT], "answered {answered}");
+    }
+}
+
+/// Web storage from a periodic pull rides, but the deep read behind it ran out: its IndexedDB stayed.
+#[test]
+fn a_swap_left_with_a_shallow_carry_names_its_offline_data() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.pull_cookies(ID, false);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, pulled(Some(shallow("v1"))));
+    app.handle_view_message(ID, pulled(None));
+    app.handle_view_message(ID, ViewToHost::StateSnapshot);
+    let seeded = land(&mut app).expect("the web storage rides");
+    assert!(seeded.local == shallow("v1").local && seeded.session == shallow("v1").session);
+    let want = "Offline data for a.test could not be read before the switch and stayed on WebView2";
+    assert_eq!(offline_toasts(&app), [want]);
+}
+
+/// Nothing to leave behind, or not a swap that would have carried it: no toast.
+#[test]
+fn an_unread_swap_is_silent_without_site_data_of_its_own_to_leave() {
+    // A page with no storage origin.
+    for url in ["about:blank", "file:///C:/a.html"] {
+        let mut app = App::default();
+        let jar = default_jar_id(&mut app);
+        let _peer = live_on(&mut app, jar);
+        app.nodes.get_mut(&ID).and_then(|n| n.as_tab_mut()).unwrap().url = url.into();
+        swap_to(&mut app, ViewKind::Cef, None);
+        assert!(land(&mut app).is_none(), "{url}");
+        assert!(offline_toasts(&app).is_empty(), "{url}");
+    }
+
+    // An old engine without jars.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.nodes.get_mut(&ID).and_then(|n| n.as_tab_mut()).unwrap().tab.kind = ViewKind::Servo;
+    app.finish_swap(ID, ViewKind::Cef);
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
+
+    // Moved to another jar while the swap waits: this one's data was not meant for it.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    let other = add_jar(&mut app, "Work");
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.set_jar_edge(ID, Some(other));
+    app.handle_view_message(ID, pulled(None));
+    app.handle_view_message(ID, ViewToHost::StateSnapshot);
     assert!(land(&mut app).is_none());
+    assert!(offline_toasts(&app).is_empty());
+
+    // Clear Site Data before the landing.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    swap_to(&mut app, ViewKind::Cef, None);
+    app.clear_site_data(jar);
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
+
+    // A crash restart on the same engine.
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.handle_view_message(ID, ViewToHost::Crashed { reason: "gone".into() });
+    land(&mut app);
+    assert!(offline_toasts(&app).is_empty());
+}
+
+/// A host that crashes before it answers its swap's pull restarts on the target engine, its storage unread.
+#[test]
+fn a_crash_before_the_swap_reply_says_its_storage_stayed() {
+    let mut app = App::default();
+    let jar = default_jar_id(&mut app);
+    let _peer = live_on(&mut app, jar);
+    app.start_swap_to(ID, ViewKind::Cef);
+    app.handle_view_message(ID, ViewToHost::Crashed { reason: "gone".into() });
+    land(&mut app);
+    assert_eq!(offline_toasts(&app), [SAVED_LEFT]);
 }
