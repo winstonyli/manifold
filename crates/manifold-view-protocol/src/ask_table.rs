@@ -1,6 +1,6 @@
 //! The table every engine host shares to hold its pending page asks (`Ask`) until the app answers or the page goes.
 
-use crate::messages::{Answer, Ask, DialogKind, ViewToHost};
+use crate::messages::{Answer, Ask, DialogKind, ViewToHost, URL_CAP};
 use crate::passkey::PostLimit;
 
 const MESSAGE_CAP: usize = 10_000;
@@ -57,6 +57,22 @@ impl<H> AskTable<H> {
                 accept.iter_mut().for_each(|t| cut(t, LABEL_CAP));
             }
             Ask::Permission { origin, .. } => cut(origin, LABEL_CAP),
+            // A URL is never cut (a cut one names another page), so one over the cap is left out.
+            Ask::Menu { link, image, selection, can, .. } => {
+                for url in [link, image] {
+                    if url.as_ref().is_some_and(|u| u.chars().count() > URL_CAP) {
+                        *url = None;
+                    }
+                }
+                cut(selection, MESSAGE_CAP);
+                let mut seen = Vec::new();
+                can.retain(|c| {
+                    !seen.contains(c) && {
+                        seen.push(*c);
+                        true
+                    }
+                });
+            }
             Ask::SignIn { origin, realm } => {
                 cut(origin, LABEL_CAP);
                 cut(realm, LABEL_CAP);
@@ -130,7 +146,7 @@ impl<H> AskTable<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::messages::{Rect, SelectItem};
+    use crate::messages::{PageCommand, Rect, SelectItem};
 
     fn dbg(v: Vec<ViewToHost>) -> String {
         format!("{v:?}")
@@ -198,6 +214,34 @@ mod tests {
         assert_eq!((origin.chars().count(), realm.chars().count()), (LABEL_CAP, LABEL_CAP));
         let ViewToHost::Ask { ask: Ask::Permission { origin, .. }, .. } = &out[2] else { panic!() };
         assert_eq!(origin.chars().count(), LABEL_CAP);
+    }
+
+    fn menu(link: Option<String>, image: Option<String>, selection: String, can: Vec<PageCommand>) -> Ask {
+        Ask::Menu { at: (1.0, 2.0), link, image, selection, can }
+    }
+
+    #[test]
+    fn a_menu_url_over_the_cap_is_left_out() {
+        let mut t = AskTable::default();
+        let at_cap = "h".repeat(URL_CAP);
+        t.ask((), menu(Some(at_cap.clone()), Some("i".repeat(URL_CAP + 1)), String::new(), vec![]));
+        t.ask((), menu(Some("l".repeat(URL_CAP + 1)), Some(at_cap.clone()), "é".repeat(10_001), vec![]));
+        let out = t.outbox();
+        let ViewToHost::Ask { ask: Ask::Menu { link, image, .. }, .. } = &out[0] else { panic!() };
+        assert_eq!((link.as_ref(), image.as_ref()), (Some(&at_cap), None), "10,000 stays, 10,001 is dropped");
+        let ViewToHost::Ask { ask: Ask::Menu { link, image, selection, .. }, .. } = &out[1] else { panic!() };
+        assert_eq!((link.as_ref(), image.as_ref()), (None, Some(&at_cap)));
+        assert_eq!(selection.chars().count(), 10_000, "the selection is cut like a message");
+    }
+
+    #[test]
+    fn a_menu_lists_each_command_once() {
+        let mut t = AskTable::default();
+        let can = [PageCommand::Copy, PageCommand::Paste, PageCommand::Copy, PageCommand::Paste, PageCommand::Undo];
+        t.ask((), menu(None, None, String::new(), can.to_vec()));
+        let out = t.outbox();
+        let ViewToHost::Ask { ask: Ask::Menu { can, .. }, .. } = &out[0] else { panic!() };
+        assert_eq!(can, &[PageCommand::Copy, PageCommand::Paste, PageCommand::Undo]);
     }
 
     #[test]

@@ -204,6 +204,17 @@ impl App {
         self.send_input(id, InputEvent::Scroll { x, y: y - self.chrome_height_px() as f64, delta, modifiers });
     }
 
+    /// Sends tab `id`'s page a press and a release of `button` at `at`, in points from the page's top-left corner:
+    /// the click a menu closed by it never let through. Both go through `send_input`, so the press renews the turn.
+    pub(crate) fn click_page(&mut self, id: NodeId, at: egui::Pos2, button: MouseButton) {
+        let ppp = self.ppp();
+        let at = (f64::from(at.x) * ppp, f64::from(at.y) * ppp);
+        let modifiers = self.page_modifiers();
+        let click_count = self.page_input.click_counter.press(id, button, at, std::time::Instant::now());
+        self.send_input(id, InputEvent::MouseDown { x: at.0, y: at.1, button, modifiers, click_count });
+        self.send_input(id, InputEvent::MouseUp { x: at.0, y: at.1, button, modifiers, click_count });
+    }
+
     /// Queues `event` for tab `id`'s engine, if it has a live view. A press renews the page's turn.
     fn send_input(&mut self, id: NodeId, event: InputEvent) {
         let press = matches!(event, InputEvent::MouseDown { .. });

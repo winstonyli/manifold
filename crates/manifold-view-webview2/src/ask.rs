@@ -362,7 +362,12 @@ fn complete((args, deferral): (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreW
                 let _ = args.SetResultText(&HSTRING::from(text));
                 let _ = args.Accept();
             }
-            Answer::Cancel | Answer::Pick(_) | Answer::Passkey(_) | Answer::Files(_) | Answer::SignIn { .. } => {}
+            Answer::Cancel
+            | Answer::Pick(_)
+            | Answer::Passkey(_)
+            | Answer::Files(_)
+            | Answer::SignIn { .. }
+            | Answer::Do(_) => {}
         }
         let _ = deferral.Complete();
     }

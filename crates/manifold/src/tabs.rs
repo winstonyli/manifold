@@ -521,9 +521,20 @@ impl App {
     /// A tab opened by tab `opener` (a page link or `window.open`): a child of it, in its group,
     /// with its jar and its engine (the jar's sign-ins may be held only by that engine).
     pub(crate) fn spawn_tab_from(&mut self, opener: NodeId, url: &str, pos: Option<egui::Vec2>) -> NodeId {
+        let jar = self.doc.mirror.jar(opener);
+        self.spawn_tab_from_at(opener, url, jar, pos)
+    }
+
+    /// `spawn_tab_from` on the jar the user picked (`None`: no edge of its own, inheriting from its group): the tab is
+    /// created on it, never moved to it.
+    pub(crate) fn spawn_tab_in_jar(&mut self, opener: NodeId, url: &str, jar: Option<NodeId>) -> NodeId {
+        self.spawn_tab_from_at(opener, url, jar, None)
+    }
+
+    fn spawn_tab_from_at(&mut self, opener: NodeId, url: &str, jar: Option<NodeId>, pos: Option<egui::Vec2>) -> NodeId {
         let parent = Some(opener);
         let group = self.group_of(parent);
-        let (kind, jar) = (self.doc.mirror.view_kind(opener), self.doc.mirror.jar(opener));
+        let kind = self.doc.mirror.view_kind(opener);
         self.spawn_new_tab_with_kind(parent, group, url, kind, SpawnPurpose::New, jar, pos)
     }
 

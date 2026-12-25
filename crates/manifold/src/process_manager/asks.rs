@@ -48,6 +48,8 @@ pub(crate) enum AskUi {
     SignIn(Option<SignInUi>),
     /// A file ask's rows and picks, created on its first frame (`build_file_ask`).
     File(Option<crate::page_asks::file::FileUi>),
+    /// A menu's highlighted row and which rows show (`build_page_menu`).
+    Menu(crate::page_asks::menu::MenuUi),
 }
 
 impl AskUi {
@@ -60,6 +62,7 @@ impl AskUi {
             Ask::Permission { .. } => AskUi::Permission(None),
             Ask::SignIn { .. } => AskUi::SignIn(None),
             Ask::File { .. } => AskUi::File(None),
+            Ask::Menu { .. } => AskUi::Menu(Default::default()),
             Ask::Dialog { .. } => AskUi::Plain,
         }
     }

@@ -591,6 +591,29 @@ pub enum Ask {
     Permission { origin: String, kinds: Vec<PermissionKind> },
     /// An HTTP auth challenge. Admits `Answer::SignIn` and `Cancel`.
     SignIn { origin: String, realm: String },
+    /// A right-click on the page, held by the engine until the app answers: the app draws the menu. `at` is the
+    /// click's point in the page's surface pixels, the space `InputEvent`'s `x` and `y` use. `link` and `image` are
+    /// the URLs under the click and `selection` the selected text (all page-controlled); `can` lists the commands
+    /// the engine can run now, each once. A URL longer than `URL_CAP` is left out (`None`), never cut. Admits
+    /// `Answer::Do` of a command in `can`, and `Cancel`.
+    Menu { at: (f64, f64), link: Option<String>, image: Option<String>, selection: String, can: Vec<PageCommand> },
+}
+
+/// Longest URL a `Ask::Menu` carries; one over it is left out, since a cut URL would name another page.
+pub const URL_CAP: usize = 10_000;
+
+/// A command an engine runs on a page when the user picks it from a `Ask::Menu`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PageCommand {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    CopyImage,
+    SaveImage,
+    SaveLink,
 }
 
 /// What a `Ask::Permission` asks to use.
@@ -651,7 +674,8 @@ pub struct SelectItem {
 
 /// The answer to an `Ask` (`HostToView::Answer`): `Alert` takes `Ok`; `Confirm` `Ok`/`Cancel`; `Prompt`
 /// `Text`/`Cancel`; `Leave` `Ok` (leave) or `Cancel` (stay); `Select` `Pick`/`Cancel` (unchanged); `Passkey`
-/// `Passkey`/`Cancel`; `File` `Files`/`Cancel`; `Permission` `Ok`/`Cancel`; `SignIn` `SignIn`/`Cancel`.
+/// `Passkey`/`Cancel`; `File` `Files`/`Cancel`; `Permission` `Ok`/`Cancel`; `SignIn` `SignIn`/`Cancel`; `Menu`
+/// `Do`/`Cancel`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     Ok,
@@ -668,6 +692,8 @@ pub enum Answer {
         user: String,
         password: Secret,
     },
+    /// A menu ask's pick: the engine runs the command.
+    Do(PageCommand),
 }
 
 /// How the app treats one kind of ask, the same way for every kind (`Ask::policy`).
@@ -687,7 +713,7 @@ impl Ask {
         let none = AskPolicy { front_only: false, transient: false, bound: false };
         match self {
             Ask::Dialog { .. } => none,
-            Ask::Select { .. } => AskPolicy { transient: true, ..none },
+            Ask::Select { .. } | Ask::Menu { .. } => AskPolicy { transient: true, ..none },
             Ask::Passkey(_) => AskPolicy { front_only: true, bound: true, ..none },
             // A file ask waits while hidden, and is drawn by the guard like the others: a keystroke or click meant for
             // the page must not choose what the page gets.
@@ -716,6 +742,8 @@ impl Ask {
             (Ask::File { .. }, Answer::Cancel) => true,
             (Ask::Permission { .. }, Answer::Ok | Answer::Cancel) => true,
             (Ask::SignIn { .. }, Answer::SignIn { .. } | Answer::Cancel) => true,
+            (Ask::Menu { can, .. }, Answer::Do(command)) => can.contains(command),
+            (Ask::Menu { .. }, Answer::Cancel) => true,
             (Ask::Select { items, .. }, Answer::Pick(i)) => {
                 items.get(*i as usize).is_some_and(|item| item.enabled && !item.group)
             }

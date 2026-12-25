@@ -122,7 +122,8 @@ impl App {
     /// "permission", title, items (its button labels), armed, rested, remember}` and a sign-in ask as `{tab, kind:
     /// "signin", title, armed, rested}`, never what is typed, and a file ask as `{tab, kind: "file", multiple, folder,
     /// armed, rested, items (the row labels), picked (the labels of the picked rows)}`. Its buttons, fields and
-    /// rows are in `controls` by name.
+    /// rows are in `controls` by name, and a menu as `{tab, kind: "menu", items (the labels, section headers
+    /// included), row (the highlighted index, or null)}`.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());
@@ -137,6 +138,9 @@ impl App {
             (AskUi::List(row), Ask::Select { items, .. }) => {
                 let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
                 json!({"tab": id, "kind": "select", "items": labels, "row": row})
+            }
+            (AskUi::Menu(ui), Ask::Menu { .. }) => {
+                json!({"tab": id, "kind": "menu", "items": self.menu_labels(id, &ask.ask, ui), "row": ui.row()})
             }
             (_, dialog @ Ask::Dialog { message, kind, .. }) => {
                 let kind = match kind {

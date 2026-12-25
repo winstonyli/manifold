@@ -363,7 +363,13 @@ impl App {
     /// Reload`'s own doc comment), so there's no can-reload guard the way
     /// `GoBack`/`GoForward` need one.
     pub(crate) fn reload_focused_tab_shortcut(&mut self) {
-        let Some(id) = self.focused else { return };
+        if let Some(id) = self.focused {
+            self.reload_tab(id);
+        }
+    }
+
+    /// Reloads tab `id`, which the user asked for (it renews the page's turn).
+    pub(crate) fn reload_tab(&mut self, id: NodeId) {
         if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
             node.turn.renew_by_load();
             node.tab.send(&HostToView::Reload);
@@ -486,7 +492,13 @@ impl App {
     /// `HostToView::OpenDevTools`'s doc comment for per-engine support. An
     /// engine without DevTools (`Tag::DevTools`) gets a toast instead.
     pub(crate) fn open_devtools_shortcut(&mut self) {
-        let Some(id) = self.focused else { return };
+        if let Some(id) = self.focused {
+            self.open_devtools(id);
+        }
+    }
+
+    /// Opens tab `id`'s engine's DevTools, or toasts that it has none.
+    pub(crate) fn open_devtools(&mut self, id: NodeId) {
         let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         let kind = node.tab.kind;
         if kind.has(crate::caps::Tag::DevTools) {

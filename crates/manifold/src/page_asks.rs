@@ -10,6 +10,8 @@ use manifold_view_protocol::{Answer, Ask, DialogKind, PasskeyOp};
 
 pub(crate) mod file;
 pub(crate) mod guard;
+pub(crate) mod launch;
+pub(crate) mod menu;
 pub(crate) mod passkey;
 pub(crate) mod permission;
 pub(crate) mod signin;
@@ -121,7 +123,7 @@ impl App {
                     (_, None) => None,
                 }
             }
-            Ask::Dialog { .. } | Ask::Select { .. } | Ask::File { .. } | Ask::SignIn { .. } => None,
+            Ask::Dialog { .. } | Ask::Select { .. } | Ask::File { .. } | Ask::SignIn { .. } | Ask::Menu { .. } => None,
         }
     }
 
@@ -172,6 +174,10 @@ impl App {
                 }
                 Some(AskUi::List(_)) => {
                     self.build_page_list(ui, id, pane, i == 0);
+                    continue;
+                }
+                Some(AskUi::Menu(_)) => {
+                    self.build_page_menu(ui, id, pane, i == 0);
                     continue;
                 }
                 _ => {}
@@ -234,10 +240,10 @@ impl App {
         }
     }
 
-    /// Ends with `Answer::Cancel` every `transient` ask (a `Select`) that cannot be shown: one anywhere but the front
-    /// of a shown tab (it never waits: its rect would be stale), one with another ask queued behind it (the page has
-    /// moved on), and one whose tab stopped being shown; and every `bound` ask (a passkey) whose tab has moved to
-    /// another origin than its page's. Runs each frame after the engines' messages are applied.
+    /// Ends with `Answer::Cancel` every `transient` ask (a `Select` or a menu) that cannot be shown: one anywhere but
+    /// the front of a shown tab (it never waits: its rect would be stale), one with another ask queued behind it
+    /// (the page has moved on), and one whose tab stopped being shown; and every `bound` ask (a passkey) whose tab
+    /// has moved to another origin than its page's. Runs each frame after the engines' messages are applied.
     pub(crate) fn sweep_page_asks(&mut self) {
         let asking: Vec<NodeId> = self
             .nodes

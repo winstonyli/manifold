@@ -31,7 +31,7 @@ pub(crate) fn answers(peer: &mut FakePeer) -> Vec<(u32, Answer)> {
 }
 
 /// Two live tabs, the first focused in Tab view.
-fn rig() -> (App, NodeId, FakePeer, NodeId, FakePeer) {
+pub(crate) fn rig() -> (App, NodeId, FakePeer, NodeId, FakePeer) {
     let mut app = App::default();
     let (a, pa) = live_tab(&mut app, ViewKind::Servo, "https://a/");
     let (b, pb) = live_tab(&mut app, ViewKind::Servo, "https://b/");
@@ -285,7 +285,7 @@ fn list() -> Ask {
 }
 
 /// Draws the app's page asks `n` frames, the last with `events`.
-fn draw(app: &mut App, from: usize, n: usize, events: Vec<egui::Event>) {
+pub(crate) fn draw(app: &mut App, from: usize, n: usize, events: Vec<egui::Event>) {
     let ctx = app.egui_ctx.clone();
     for k in 0..n {
         let raw = egui::RawInput {

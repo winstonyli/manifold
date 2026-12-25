@@ -287,6 +287,8 @@ mod ask_tests {
             assert_eq!(ask.policy(), none, "{ask:?}");
         }
         assert_eq!(select().policy(), AskPolicy { transient: true, ..none });
+        let menu = Ask::Menu { at: (0.0, 0.0), link: None, image: None, selection: String::new(), can: vec![] };
+        assert_eq!(menu.policy(), AskPolicy { transient: true, ..none });
         let get = passkey(PasskeyOp::Get { allow: vec![] });
         assert_eq!(get.policy(), AskPolicy { front_only: true, bound: true, ..none });
     }
@@ -352,6 +354,42 @@ mod ask_tests {
     }
 
     #[test]
+    fn a_menu_admits_only_what_it_can_do() {
+        let menu = Ask::Menu {
+            at: (3.0, 4.0),
+            link: Some("https://a.test/".into()),
+            image: None,
+            selection: "s".into(),
+            can: vec![PageCommand::Copy, PageCommand::Paste],
+        };
+        assert!(menu.admits(&Answer::Do(PageCommand::Copy)) && menu.admits(&Answer::Do(PageCommand::Paste)));
+        assert!(menu.admits(&Answer::Cancel));
+        for other in [Answer::Ok, Answer::Pick(0), Answer::Text("t".into()), Answer::Do(PageCommand::Cut)] {
+            assert!(!menu.admits(&other), "{other:?}");
+        }
+        let only_paste = Ask::Menu {
+            at: (0.0, 0.0),
+            link: None,
+            image: None,
+            selection: String::new(),
+            can: vec![PageCommand::Paste],
+        };
+        let mut table = crate::AskTable::default();
+        let id = table.ask((), only_paste.clone());
+        assert_eq!(table.answer(id, Answer::Do(PageCommand::Copy)), Some(((), Answer::Cancel)));
+        assert_eq!(only_paste.default_answer(), Answer::Cancel);
+        assert!(!select().admits(&Answer::Do(PageCommand::Copy)));
+        match round_trip(&ViewToHost::Ask { id: 4, ask: menu.clone() }) {
+            ViewToHost::Ask { id: 4, ask: back } => assert_eq!(back, menu),
+            other => panic!("{other:?}"),
+        }
+        match round_trip(&HostToView::Answer { id: 4, answer: Answer::Do(PageCommand::SaveLink) }) {
+            HostToView::Answer { id: 4, answer: Answer::Do(PageCommand::SaveLink) } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn new_asks_admit_their_answers() {
         let file = Ask::File { accept: vec![], multiple: false, folder: false };
         assert!(file.admits(&Answer::Files(vec!["a".into()])) && file.admits(&Answer::Cancel));
@@ -394,7 +432,7 @@ mod wire_shape_tests {
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
     const RECORDED_FOR_VERSION: u32 = 23;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0xb640_426b_4797_f63c;
+    const RECORDED_FINGERPRINT: u64 = 0x2f82_4c7a_296b_5c1d;
     const HOST_TO_VIEW_VARIANTS: usize = 27;
     const VIEW_TO_HOST_VARIANTS: usize = 28;
     const INPUT_EVENT_VARIANTS: usize = 9;
@@ -720,6 +758,19 @@ mod wire_shape_tests {
             Answer::SignIn { user: "u".into(), password: Secret("p".into()) },
         ];
         bytes.extend(frames(&answers.map(|answer| HostToView::Answer { id: 1, answer })));
+        // `Answer::Do` with every `PageCommand`.
+        let commands = [
+            PageCommand::Undo,
+            PageCommand::Redo,
+            PageCommand::Cut,
+            PageCommand::Copy,
+            PageCommand::Paste,
+            PageCommand::SelectAll,
+            PageCommand::CopyImage,
+            PageCommand::SaveImage,
+            PageCommand::SaveLink,
+        ];
+        bytes.extend(frames(&commands.map(|c| HostToView::Answer { id: 1, answer: Answer::Do(c) })));
         // Every `PasskeyOp` and `Uv`, as `Ask::Passkey` carries them, and the other `PasskeySignal`s.
         let passkey = |uv, op| ViewToHost::Ask {
             id: 1,
@@ -769,6 +820,14 @@ mod wire_shape_tests {
                 ],
             }),
             ask(Ask::SignIn { origin: "https://a.test".into(), realm: "r".into() }),
+            ask(Ask::Menu {
+                at: (10.5, 20.0),
+                link: Some("https://a.test/l".into()),
+                image: Some("https://a.test/i.png".into()),
+                selection: "s".into(),
+                can: vec![PageCommand::Copy, PageCommand::SaveLink],
+            }),
+            ask(Ask::Menu { at: (0.0, 0.0), link: None, image: None, selection: String::new(), can: vec![] }),
             ViewToHost::Refused(Refusal::ScreenShare),
             ViewToHost::Printed { path: String::new(), error: None },
             ViewToHost::PrintRequested { frame: false },
