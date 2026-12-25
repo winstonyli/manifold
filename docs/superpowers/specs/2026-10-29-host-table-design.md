@@ -732,7 +732,7 @@ Each stays outside the table; where it duplicates a row, a test ties it.
 - **Freshness of the Servo and WebKit hosts** (`fresh.rs` checks neither): with the table, a loop over every host built
   in the tree is easy, but a gate run would then fail after any `manifold-pages` or protocol edit until Servo (about 33
   minutes) is rebuilt, though most runs never start a Servo tab. The check belongs per stage, for the engines the run
-  uses (`WITH_ENGINES`); parked as "Fresh-host check for opt-in engines".
+  uses (`WITH_ENGINES`); built for CEF and Servo 2026-11-05, WebKit parked as "Fresh-host check for WebKit".
 
 ## Order of work
 
