@@ -205,6 +205,9 @@ impl App {
                     tab.capture = crate::node::Capture { video, audio };
                 }
             }
+            ViewToHost::Printed { path, error } => {
+                self.printed(tab_id, &path, error, crate::profile::content_dir().as_deref());
+            }
             ViewToHost::Refused(refusal) => self.queue_toast_once(
                 match refusal {
                     manifold_view_protocol::Refusal::Picker => {

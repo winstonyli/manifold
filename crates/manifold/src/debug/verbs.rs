@@ -574,8 +574,8 @@ pub(super) const VERBS: &[Verb] = &[
             app.save_session();
         })
     }),
-    row("PRINTTOPDF path", "Print the focused tab to a PDF at `path`", |rest| with_text(rest, |app, path| app.start_print_to_pdf(path))),
-    row("TOGGLEPIN", "Ctrl+P -- pin/unpin the selected cards, or the focused one", |_| job(|app, _| app.pin_shortcut())),
+    row("PRINT", "Ctrl+P -- save the focused tab's page as a PDF card", |_| job(|app, _| app.print_focused())),
+    row("TOGGLEPIN", "Pin/unpin the selected cards, or the focused one", |_| job(|app, _| app.pin_shortcut())),
     row("SELECTCARDS [id...]", "Select exactly these cards (none: clear the selection)", |rest| {
         let ids: Vec<crate::card_id::CardId> = rest.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
         job(move |app, _| app.interaction.selected = ids.into_iter().collect())

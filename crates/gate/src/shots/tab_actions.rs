@@ -19,7 +19,7 @@ impl Shots {
         check("Tab actions > Pin pins the tab", pinned(self)? == pins0 + 1);
         // Unpinned again: a pin left behind holds the tab in place under every later view.
         send!(self, "TOGGLEPIN", "WAITIDLE")?;
-        check("Ctrl+P unpins it", pinned(self)? == pins0);
+        check("TOGGLEPIN unpins it", pinned(self)? == pins0);
         let before = self.session()?;
         self.click_named(TAB_ACTIONS)?;
         self.inst.click_control(TAB_ACTIONS_DUPLICATE)?;

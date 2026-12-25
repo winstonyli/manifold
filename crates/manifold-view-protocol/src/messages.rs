@@ -418,6 +418,10 @@ pub enum HostToView {
     /// an engine copy of a grant drops it (CEF's media permission overrides, `manifold-view-cef` `media_grant`); the
     /// others keep none and ignore it. Never refused or coalesced by the app's send queue.
     Revoke { origin: String, kinds: Vec<PermissionKind> },
+    /// Writes the page as a PDF at `path` (absolute, ending `.pdf`) on `paper`, with the engine's own margins and scale and no
+    /// header or footer, then answers with exactly one `ViewToHost::Printed`, whether it worked or not. Hosts without
+    /// a PDF call (Servo, WebKitGTK) ignore it; the app asks only a host that reports `Tag::Print`.
+    Print { path: String, paper: Paper },
 }
 
 /// The script every engine that reports `JsonBody`/`RedirectableContent` (all but CEF, which
@@ -574,6 +578,13 @@ pub enum PermissionKind {
     Geolocation,
     Notifications,
     ClipboardRead,
+}
+
+/// The paper a print is laid out on (`HostToView::Print`), by the system locale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Paper {
+    A4,
+    Letter,
 }
 
 /// What an engine could not do for a page, which the app says in a toast (`ViewToHost::Refused`).
@@ -971,6 +982,8 @@ pub enum ViewToHost {
     Capture { video: bool, audio: bool },
     /// The engine could not do something the page asked; the app says so in a toast.
     Refused(Refusal),
+    /// The one answer to `HostToView::Print`: `path` is the request's, and `error` is why no file was written.
+    Printed { path: String, error: Option<String> },
 }
 
 /// Why a download failed, by what the user can do about it (`DownloadFailure::kind`). Closed and payload-free: each

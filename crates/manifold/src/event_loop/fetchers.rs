@@ -61,6 +61,7 @@ impl App {
         let frame_updates = self.drain_view_ipc();
         let now = std::time::Instant::now();
         self.sweep_page_asks();
+        self.lapse_prints(now);
         self.advance_pending_closes(now);
         self.poll_text_timers(now);
         self.expire_trail_moves(now);

@@ -69,7 +69,6 @@ pub(crate) struct SettingsRequests {
     pub(crate) current_tab_id: Option<NodeId>,
     pub(crate) mute_toggle: bool,
     pub(crate) screenshot_requested: bool,
-    pub(crate) print_to_pdf_requested: bool,
     /// `settings_lists_section`: same popups the old toolbar "Lists"
     /// dropdown opened, just anchored to these buttons instead.
     pub(crate) bookmarks_button_rect: Option<egui::Rect>,
@@ -345,9 +344,9 @@ impl App {
         }
     }
 
-    /// Settings, "Current Tab": engine, mute, screenshot, print.
+    /// Settings, "Current Tab": engine, mute, screenshot.
     pub(crate) fn settings_current_tab_row(&mut self, ui: &mut egui::Ui, req: &mut SettingsRequests) {
-        // Engine swap, Mute, Screenshot, and Print to PDF live here, not on
+        // Engine swap, Mute and Screenshot live here, not on
         // the toolbar, which stays nav + address bar + a few page actions.
         // `focus_kind` is `None` either when no tab is focused at
         // all, or Settings was reached with a non-tab node
@@ -376,10 +375,6 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.button(format!("{} Screenshot", egui_phosphor::light::CAMERA)).clicked() {
                         req.screenshot_requested = true;
-                    }
-                    if !self.headless && ui.button(format!("{} Print to PDF", egui_phosphor::light::PRINTER)).clicked()
-                    {
-                        req.print_to_pdf_requested = true;
                     }
                 });
             }
@@ -698,12 +693,6 @@ impl App {
             self.debug.pending_screenshot = Some(path.to_string_lossy().to_string());
             if let Some(window) = &self.window {
                 window.request_redraw();
-            }
-        }
-        if req.print_to_pdf_requested {
-            if let Some(path) = rfd::FileDialog::new().set_file_name("page.pdf").add_filter("PDF", &["pdf"]).save_file()
-            {
-                self.start_print_to_pdf(path.to_string_lossy().into_owned());
             }
         }
     }

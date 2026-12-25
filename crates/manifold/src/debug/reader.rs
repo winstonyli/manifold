@@ -206,14 +206,6 @@ pub(crate) struct HeadlessDebug {
     /// The stdin reader waiting on `pending_screenshot` (see
     /// `ReaderOp::Screenshot`); sent `()` once it's been attempted.
     pub(crate) screenshot_waiter: Option<std::sync::mpsc::Sender<()>>,
-    /// "Print to PDF": (temp PNG, PDF): the capture `start_print_to_pdf`
-    /// asked for, and where its PDF goes. Paired so an unrelated screenshot
-    /// can't take the PDF target. Set alongside `pending_screenshot` so the
-    /// GPU capture needn't know PDF exists; once that capture completes
-    /// (`handle_screenshot_result`), the temp PNG is converted via
-    /// `pdf::write_image_as_pdf` and deleted. `None` the rest of the time,
-    /// including for an ordinary "Screenshot" button click.
-    pub(crate) pending_print_to_pdf: Option<(String, String)>,
     /// The headless `WAITIDLE` commands waiting for `debug_idle`.
     pub(crate) idle_waiters: Waiters,
     /// The headless `WAITINDEX` commands waiting for `index_settled`.

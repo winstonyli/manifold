@@ -22,7 +22,7 @@ pub(crate) enum Shortcut {
     QuickSwitch,
     NewGroup,
     ViewToggle,
-    PinToggle,
+    Print,
     Reload,
     RenameGroup,
     DuplicateTab,
@@ -51,7 +51,7 @@ impl Shortcut {
             Shortcut::QuickSwitch => ("Ctrl+K", "Quick switcher (jump to any open tab)"),
             Shortcut::NewGroup => ("Ctrl+Shift+G", "New group"),
             Shortcut::ViewToggle => ("Ctrl+G", "Toggle Tab / Graph view"),
-            Shortcut::PinToggle => ("Ctrl+P", "Pin / unpin focused tab"),
+            Shortcut::Print => ("Ctrl+P", "Print the page"),
             Shortcut::Reload => ("Ctrl+R / F5", "Reload focused tab"),
             Shortcut::RenameGroup => ("F2", "Rename the group currently being viewed"),
             Shortcut::DuplicateTab => ("Ctrl+D", "Duplicate focused tab"),
@@ -110,7 +110,7 @@ pub(crate) const CHORDS: &[Chord] = {
         (&[K::KeyK], CONTROL, S::QuickSwitch),
         (&[K::KeyG], CONTROL | SHIFT, S::NewGroup),
         (&[K::KeyG], CONTROL, S::ViewToggle),
-        (&[K::KeyP], CONTROL, S::PinToggle),
+        (&[K::KeyP], CONTROL, S::Print),
         (&[K::KeyR], CONTROL, S::Reload),
         (&[K::F5], 0, S::Reload),
         (&[K::F2], 0, S::RenameGroup),
@@ -290,7 +290,7 @@ impl App {
                     self.toggle_view_mode_shortcut();
                 }
             }
-            Shortcut::PinToggle => self.pin_shortcut(),
+            Shortcut::Print => self.print_focused(),
             Shortcut::Reload => self.reload_focused_tab_shortcut(),
             Shortcut::RenameGroup => self.rename_current_group_shortcut(),
             Shortcut::DuplicateTab => self.duplicate_focused_tab_shortcut(),
@@ -308,8 +308,9 @@ impl App {
         }
     }
 
-    /// `Ctrl+P` / headless `TOGGLEPIN` — pins the selected cards, or unpins them all when every one is pinned; with
-    /// nothing selected it toggles the focused card (the same effect as its pin dot or the menu's Pin/Unpin row).
+    /// The selection bar's pin and headless `TOGGLEPIN`: pins the selected cards, or unpins them all when every one is
+    /// pinned; with nothing selected it toggles the focused card (the same effect as its pin dot or the menu's
+    /// Pin/Unpin row).
     pub(crate) fn pin_shortcut(&mut self) {
         let ids: Vec<NodeId> = if self.interaction.selected.is_empty() {
             self.focused.into_iter().collect()
@@ -712,6 +713,7 @@ mod chord_tests {
         let paired = [Shortcut::PrevTab, Shortcut::ZoomOut, Shortcut::Forward];
         assert!(paired.iter().all(|a| actions.contains(a) && a.help().is_none()));
         assert_eq!(rows.len(), actions.len() - paired.len());
+        assert!(rows.contains(&("Ctrl+P", "Print the page")), "{rows:?}");
         for (keys, desc) in &rows {
             assert_eq!(rows.iter().filter(|r| r.0 == *keys).count(), 1, "{keys}: {desc}");
         }

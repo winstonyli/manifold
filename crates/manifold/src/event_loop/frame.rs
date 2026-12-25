@@ -277,10 +277,8 @@ impl App {
         }
     }
 
-    /// A screenshot `render_frame` just took: toasts where it went, or
-    /// turns it into the pending PDF. Only the capture `start_print_to_pdf`
-    /// asked for (its temp PNG) takes the PDF target; a failed one clears it.
-    /// `screenshot_path` is `None` for a headless `SCREENSHOT`, which isn't toasted.
+    /// A screenshot `render_frame` just took: toasts where it went. `screenshot_path` is `None` for a headless
+    /// `SCREENSHOT`, which isn't toasted.
     pub(crate) fn handle_screenshot_result(
         &mut self,
         screenshot_path: Option<String>,
@@ -293,25 +291,9 @@ impl App {
             }
             return;
         };
-        let pdf = self.debug.pending_print_to_pdf.take_if(|(png, _)| *png == path).map(|(_, pdf)| pdf);
-        match (result, pdf) {
-            (Ok(()), Some(pdf_path)) => {
-                match pdf::write_image_as_pdf(std::path::Path::new(&path), std::path::Path::new(&pdf_path)) {
-                    Ok(()) => self.queue_toast(format!("Saved {pdf_path}")),
-                    Err(err) => {
-                        eprintln!("print to pdf: {err}");
-                        self.queue_toast(format!("Couldn't print to PDF: {err}"));
-                    }
-                }
-                let _ = std::fs::remove_file(&path);
-            }
-            (Ok(()), None) => self.queue_toast(format!("Saved {path}")),
-            (Err(err), Some(_)) => {
-                eprintln!("print to pdf: capture failed: {err}");
-                self.queue_toast(format!("Couldn't print to PDF: {err}"));
-                let _ = std::fs::remove_file(&path);
-            }
-            (Err(err), None) => {
+        match result {
+            Ok(()) => self.queue_toast(format!("Saved {path}")),
+            Err(err) => {
                 eprintln!("screenshot: {err}");
                 self.queue_toast(format!("Couldn't save the screenshot: {err}"));
             }
@@ -454,28 +436,6 @@ mod tests {
         app.sync_host_settings();
         assert_eq!(kinds(web.sent()), ["settings"]);
         assert_eq!(kinds(page.sent()), ["settings", "reload"]);
-    }
-
-    #[test]
-    fn a_failed_print_capture_clears_the_pdf_target() {
-        let mut app = App::default();
-        app.debug.pending_print_to_pdf = Some(("p.png".into(), "out.pdf".into()));
-        app.handle_screenshot_result(Some("p.png".into()), Some(Err("no surface".into())));
-        assert!(app.debug.pending_print_to_pdf.is_none());
-        assert!(
-            app.toasts.save_toast_queue.iter().any(|t| t.contains("Couldn't print")),
-            "{:?}",
-            app.toasts.save_toast_queue
-        );
-    }
-
-    #[test]
-    fn an_ordinary_screenshot_never_takes_a_pdf_target() {
-        let mut app = App::default();
-        app.debug.pending_print_to_pdf = Some(("p.png".into(), "out.pdf".into()));
-        app.handle_screenshot_result(Some("shot.png".into()), Some(Ok(())));
-        assert!(app.toasts.save_toast_queue.iter().any(|t| t == "Saved shot.png"));
-        assert!(app.debug.pending_print_to_pdf.is_some(), "still waiting for its own capture");
     }
 
     #[test]

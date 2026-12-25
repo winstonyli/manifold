@@ -24,6 +24,7 @@ mod input;
 mod jar_cdp;
 mod nav_state;
 mod popup;
+mod print;
 mod scheme;
 mod window;
 
@@ -322,6 +323,7 @@ fn main() {
         Rc::new(RefCell::new(Default::default()));
     let pending_page_text: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let pending_cookies: Rc<RefCell<jar_cdp::PullReplies>> = Rc::default();
+    let pending_prints: print::Pending = Rc::default();
     let carry = jar_cdp::Carry::default();
     let committed = nav_state::register_handlers(
         &webview,
@@ -580,6 +582,7 @@ fn main() {
                     }
                 }
                 HostToView::SetSettings(settings) => manifold_view_protocol::host_env::apply(&settings),
+                HostToView::Print { path, paper } => print::start(&environment, &webview, path, paper, &pending_prints),
                 // Only a CEF host has a control link to open browsers on.
                 HostToView::OpenBrowser { .. } | HostToView::Revoke { .. } => {}
                 HostToView::Shutdown => {
@@ -617,6 +620,12 @@ fn main() {
         // after it (the sleep asks for both) would arrive for a tab that is gone.
         if let Some(text) = pending_page_text.borrow_mut().take() {
             let _ = control.send(&ViewToHost::PageText { text });
+        }
+
+        // The borrow ends before the sends, as a send blocks.
+        let printed = std::mem::take(&mut *pending_prints.borrow_mut());
+        for m in printed {
+            let _ = control.send(&m);
         }
 
         // A queue, so a sleep's reply and a close's in one tick both go, in order.

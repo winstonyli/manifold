@@ -11,7 +11,8 @@
 //! reads which page the dialog names. Where `EXPECT`'s `part-b` is true, eight more (`asks/{file,permission,signin}.rs`
 //! on `asks/kinds.rs`' site): `file`, `file-nav`, `permission`, `permission-nav`, `capture`, `signin`, `signin-nav`,
 //! `signin-pagenav`. Where `EXPECT`'s `scale` is true, `scale` (`asks/scale.rs`) sets `SCALE 1.25` and checks the
-//! page's pixel ratio, a click on a small target and a select list.
+//! page's pixel ratio, a click on a small target and a select list. Where `EXPECT`'s `print` is true, `print`
+//! (`asks/print.rs`) runs `PRINT` and reads the PDF card's file for the page's word.
 //! The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>` picks the engine (WebKit also needs
 //! `SITE_HOST=<ip>`, README "Engine setup for the gate"). Build first: `cargo build -p manifold -p
 //! manifold-view-webview2` (plus the engine's host).
@@ -19,6 +20,7 @@
 mod file;
 mod kinds;
 mod permission;
+mod print;
 mod scale;
 mod select;
 mod signin;
@@ -65,6 +67,8 @@ const ENGINES: [&str; 4] = ["webview2", "cef", "servo", "webkit"];
 ///   `2026-12-18-a1z1-asks3`): the row then checks the page stays still and the ask stays up.
 /// - `scale`: the page's `devicePixelRatio` follows a `SCALE n`, a click lands on a 20-pixel target and a select list
 ///   opens under its element (`asks/scale.rs`). WebView2 and CEF; Servo and WebKitGTK are pinned to scale 1.
+/// - `print`: `PRINT` writes the page as a PDF card (`Tag::Print`: WebView2 and CEF; Servo and WebKitGTK have no PDF
+///   call and toast).
 /// - `page-script`: the `<select>` is the page script's (`SELECT_SCRIPT`), so a framed select's open asks its parent
 ///   `where` and the embedding page's `message` listener sees that. Servo and WebKitGTK take selects from their
 ///   engines.
@@ -80,6 +84,7 @@ const EXPECT: &[(&str, [bool; 4])] = &[
     ("revoke-ends-capture", [false, true, false, false]),
     ("signin-page-runs", [false, true, false, false]),
     ("scale", [true, true, false, false]),
+    ("print", [true, true, false, false]),
 ];
 
 fn expects(row: &str, view: &str) -> bool {
@@ -507,6 +512,9 @@ pub(crate) fn asks(ctx: &mut Ctx) -> io::Result<()> {
         if expects("scale", &view) {
             guarded(&format!("{view} asks scale"), || run.scale());
         }
+        if expects("print", &view) {
+            guarded(&format!("{view} asks print"), || run.print());
+        }
         guarded(&format!("{view} asks frame-nav"), || run.frame_nav());
         guarded(&format!("{view} asks switch"), || run.switch());
         guarded(&format!("{view} asks frame"), || run.frame());
@@ -542,6 +550,8 @@ mod tests {
         }
         assert!(expects("activation", "webview2") && !expects("activation", "cef"));
         assert!(expects("scale", "webview2") && expects("scale", "cef") && !expects("scale", "servo"));
+        assert!(expects("print", "webview2") && expects("print", "cef") && !expects("print", "servo"));
+        assert!(!expects("print", "webkit"));
         assert!(expects("part-b", "webview2") && expects("part-b", "cef") && !expects("part-b", "servo"));
         assert!(
             !expects("part-b", "webkit") && !expects("folder-asks", "cef") && !expects("capture-badge", "webview2")

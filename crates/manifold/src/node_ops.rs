@@ -163,31 +163,6 @@ impl App {
         }
     }
 
-    /// "Print to PDF": routes through the exact same GPU screenshot
-    /// capture `pending_screenshot` already drives (a temp PNG, cleaned up
-    /// once converted), rather than teaching `gpu::GpuState` anything
-    /// about PDF -- `handle_screenshot_result` checks `pending_print_to_pdf` once that capture
-    /// actually completes and does the PNG-to-PDF conversion there. Called
-    /// by both the real toolbar button (after a real file-picker chooses
-    /// `pdf_path`) and the headless `PRINTTOPDF` debug command (which
-    /// supplies `pdf_path` directly, bypassing the picker).
-    pub(crate) fn start_print_to_pdf(&mut self, pdf_path: String) {
-        let timestamp =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let temp_png = std::env::temp_dir().join(format!("manifold-print-{timestamp}.png"));
-        let png = temp_png.to_string_lossy().into_owned();
-        if let Some((old, _)) = self.debug.pending_print_to_pdf.take() {
-            // A second request supersedes the first: its capture would never be matched, so its temp file goes.
-            let _ = std::fs::remove_file(old);
-            self.queue_toast("The earlier print was replaced by this one".to_owned());
-        }
-        self.debug.pending_screenshot = Some(png.clone());
-        self.debug.pending_print_to_pdf = Some((png, pdf_path));
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
-    }
-
     /// Tab view's "Bookmark" toggle: adds `id`'s current title/url if not
     /// already bookmarked (matched by url), removes it if it is. Persists
     /// immediately, same "no separate Save step" posture every other

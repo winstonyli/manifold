@@ -392,11 +392,11 @@ mod wire_shape_tests {
     use crate::PROTOCOL_VERSION;
 
     /// The `PROTOCOL_VERSION` that `RECORDED_FINGERPRINT` was recorded for.
-    const RECORDED_FOR_VERSION: u32 = 22;
+    const RECORDED_FOR_VERSION: u32 = 23;
     /// The fingerprint of the wire shape at `RECORDED_FOR_VERSION`.
-    const RECORDED_FINGERPRINT: u64 = 0x164a_608b_3dea_6d05;
-    const HOST_TO_VIEW_VARIANTS: usize = 26;
-    const VIEW_TO_HOST_VARIANTS: usize = 26;
+    const RECORDED_FINGERPRINT: u64 = 0x9f90_f090_037f_3623;
+    const HOST_TO_VIEW_VARIANTS: usize = 27;
+    const VIEW_TO_HOST_VARIANTS: usize = 27;
     const INPUT_EVENT_VARIANTS: usize = 9;
     const MOUSE_BUTTON_VARIANTS: usize = 3;
     const FAILURE_KIND_VARIANTS: usize = 7;
@@ -431,6 +431,7 @@ mod wire_shape_tests {
             HostToView::ForegroundToApp => 23,
             HostToView::OpenBrowser { .. } => 24,
             HostToView::Revoke { .. } => 25,
+            HostToView::Print { .. } => 26,
         }
     }
 
@@ -463,6 +464,7 @@ mod wire_shape_tests {
             ViewToHost::PasskeySignal(_) => 23,
             ViewToHost::Capture { .. } => 24,
             ViewToHost::Refused(_) => 25,
+            ViewToHost::Printed { .. } => 26,
         }
     }
 
@@ -566,6 +568,7 @@ mod wire_shape_tests {
             HostToView::ForegroundToApp,
             HostToView::OpenBrowser { socket_id: "s1".into(), initial_url: "https://example.com".into() },
             HostToView::Revoke { origin: "https://a.test".into(), kinds: vec![PermissionKind::Camera] },
+            HostToView::Print { path: "C:/c/1.pdf".into(), paper: Paper::A4 },
         ]
     }
 
@@ -629,6 +632,7 @@ mod wire_shape_tests {
             ViewToHost::PasskeySignal(PasskeySignal::Unknown { rp: "example.com".into(), id: "AQID".into() }),
             ViewToHost::Capture { video: true, audio: false },
             ViewToHost::Refused(Refusal::Picker),
+            ViewToHost::Printed { path: "C:/c/1.pdf".into(), error: Some("e".into()) },
         ]
     }
 
@@ -693,6 +697,8 @@ mod wire_shape_tests {
         // Every `FailureKind`, as `DownloadFailed` carries it.
         let failed = |kind| ViewToHost::DownloadFailed { path: String::new(), failure: DownloadFailure::new(kind, "") };
         bytes.extend(frames(&FailureKind::ALL.map(failed)));
+        // The other `Paper`, as `Print` carries it.
+        bytes.extend(frames(&[HostToView::Print { path: "p.pdf".into(), paper: Paper::Letter }]));
         // Every `PageCursor`, as `Cursor` carries it.
         bytes.extend(frames(&PageCursor::ALL.map(|cursor| ViewToHost::Cursor { cursor })));
         // Every `DialogKind`, as `Ask::Dialog` carries it, and every `Answer`, as `Answer` carries it.
@@ -762,6 +768,7 @@ mod wire_shape_tests {
             }),
             ask(Ask::SignIn { origin: "https://a.test".into(), realm: "r".into() }),
             ViewToHost::Refused(Refusal::ScreenShare),
+            ViewToHost::Printed { path: String::new(), error: None },
             ViewToHost::Capture { video: false, audio: true },
         ]));
         // `QueryPageState`'s other flag value (`host_samples` carries `true`).

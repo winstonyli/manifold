@@ -277,6 +277,8 @@ struct Handles {
     cursor: SharedCursor,
     pending_open_tab: SharedPendingOpenTab,
     find_result: SharedFindResult,
+    /// The answers to `Print` (`print.rs`), sent by the next loop turn.
+    printed: crate::print::Pending,
     download_path: SharedDownloadPath,
     closed: SharedClosed,
     context_menu_link: SharedContextMenuLink,
@@ -364,6 +366,7 @@ impl Browser {
             cursor: new_shared_cursor(),
             pending_open_tab: new_shared_pending_open_tab(),
             find_result: new_shared_find_result(),
+            printed: Default::default(),
             download_path: new_shared_download_path(),
             closed: new_shared_closed(),
             context_menu_link: new_shared_context_menu_link(),
@@ -697,6 +700,7 @@ impl Browser {
                 }
             }
             HostToView::Answer { id, answer } => ask::answer(&self.h.asks, id, answer),
+            HostToView::Print { path, paper } => crate::print::start(&browser, path, paper, &self.h.printed),
             HostToView::Revoke { origin, kinds } => {
                 if let Some(host) = browser.host() {
                     crate::media_grant::revoke(&host, &origin, &kinds);
@@ -893,6 +897,11 @@ impl Browser {
         }
         for (url, user_gesture) in h.pending_open_tab.borrow_mut().drain(..) {
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
+        }
+        // The borrow ends before the sends, as a send blocks.
+        let printed = std::mem::take(&mut *h.printed.borrow_mut());
+        for m in printed {
+            let _ = control.send(&m);
         }
         if let Some((count, active_index)) = h.find_result.borrow_mut().take() {
             let _ = control.send(&ViewToHost::FindResult { count, active_index });

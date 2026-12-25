@@ -14,6 +14,7 @@ mod life_span_handler;
 mod media_grant;
 mod nav_handler;
 mod pages;
+mod print;
 mod render_handler;
 mod render_process_handler;
 mod scale;

@@ -190,6 +190,7 @@ pub(super) fn spawn_webkit_tab(
         hwnd: None,
         jar: None,
         lease: None,
+        printing: None,
         ended: false,
     })
 }

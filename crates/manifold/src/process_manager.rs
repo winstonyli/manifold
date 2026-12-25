@@ -128,7 +128,7 @@ impl ViewKind {
                 code: 2,
                 host: &manifold_hosts::CEF,
                 label: "Blink (CEF)",
-                tags: TagSet::of(&[Tag::Blink, Tag::Bgra, Tag::Jars, Tag::DevTools, Tag::Find]),
+                tags: TagSet::of(&[Tag::Blink, Tag::Bgra, Tag::Jars, Tag::DevTools, Tag::Find, Tag::Print]),
                 link: HostLink::PipesShm,
                 control_link: true,
                 starting_default: false,
@@ -179,7 +179,7 @@ Not included: WebKit runs inside WSL, which needs a distro named Ubuntu with xvf
                 code: 4,
                 host: &manifold_hosts::WEBVIEW2,
                 label: "WebView2",
-                tags: TagSet::of(&[Tag::Blink, Tag::Bgra, Tag::Jars, Tag::DevTools, Tag::Find]),
+                tags: TagSet::of(&[Tag::Blink, Tag::Bgra, Tag::Jars, Tag::DevTools, Tag::Find, Tag::Print]),
                 link: HostLink::PipesShm,
                 control_link: false,
                 starting_default: true,
@@ -272,6 +272,8 @@ pub struct ViewTab {
     pub(crate) jar: Option<crate::jar::HostJar>,
     /// The persistent profile this host holds (`site_data::ProfileLease`), ending with it; `None` for a throwaway one.
     pub(crate) lease: Option<site_data::ProfileLease>,
+    /// The page print in flight on this host (`App::print_tab`); it ends with the host.
+    pub(crate) printing: Option<crate::print::Printing>,
     /// Set by `end` (`reaper`), so a second call and the drop after it do nothing.
     ended: bool,
 }
@@ -372,6 +374,7 @@ impl ViewTab {
             hwnd: None,
             jar: None,
             lease: None,
+            printing: None,
             ended: false,
         };
         let writer = tab.writer.clone();
@@ -783,6 +786,7 @@ fn tab_on(
         hwnd: None,
         jar: None,
         lease,
+        printing: None,
         ended: false,
     }
 }

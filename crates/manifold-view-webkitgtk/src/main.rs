@@ -494,11 +494,13 @@ fn main() {
                 HostToView::GetState => {
                     let _ = to_host.send(&ViewToHost::StateSnapshot);
                 }
-                // This engine has no cookie jar to seed or read; stays silent.
+                // This engine has no cookie jar to seed or read, and no PDF call (`Tag::Print` is off, so the app never
+                // asks); stays silent.
                 HostToView::Seed(_)
                 | HostToView::Pull { .. }
                 | HostToView::OpenBrowser { .. }
-                | HostToView::Revoke { .. } => {}
+                | HostToView::Revoke { .. }
+                | HostToView::Print { .. } => {}
                 HostToView::QueryPageState { leave_guard } => {
                     let pending = pending_page_state.clone();
                     webview.run_javascript(

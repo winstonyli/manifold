@@ -99,6 +99,8 @@ pub(crate) enum Tag {
     /// Answers `FindStart` with `FindResult` (all but Servo, whose embedding API has no find). Without it, Ctrl+F
     /// toasts instead of opening a find bar that never gets a result.
     Find,
+    /// Answers `Print` with `Printed`: writes the page as a PDF (CEF and WebView2). Without it, Ctrl+P toasts.
+    Print,
 }
 
 impl Tag {

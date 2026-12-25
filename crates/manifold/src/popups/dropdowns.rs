@@ -646,18 +646,19 @@ impl App {
         let area = menu_popup(ui.ctx(), area, fade, |ui| {
             ui.set_min_width(200.0);
             // The focused tab's own actions, each with its shortcut shown at the row's edge.
-            let rows: [TabActionRow; 5] = [
-                (if focused_pinned { "Unpin" } else { "Pin" }, "Ctrl+P", App::pin_focused_tab_shortcut),
+            let rows: [TabActionRow; 6] = [
+                (if focused_pinned { "Unpin" } else { "Pin" }, "", App::pin_focused_tab_shortcut),
                 ("Duplicate", "Ctrl+D", App::duplicate_focused_tab_shortcut),
                 ("Find in Page", "Ctrl+F", App::open_find_bar_shortcut),
+                ("Print", "Ctrl+P", App::print_focused),
                 ("Developer Tools", "F12", App::open_devtools_shortcut),
                 ("Close Tab", "Ctrl+W", App::close_focused_tab_shortcut),
             ];
             for (label, keys, action) in rows {
-                if ui
-                    .add(egui::Button::new(label).shortcut_text(keys).min_size(egui::vec2(ui.min_rect().width(), 0.0)))
-                    .clicked()
-                {
+                // An empty shortcut would still add a (blank) text atom, which ends the row's name in a space.
+                let button = egui::Button::new(label).min_size(egui::vec2(ui.min_rect().width(), 0.0));
+                let button = if keys.is_empty() { button } else { button.shortcut_text(keys) };
+                if ui.add(button).clicked() {
                     chosen = Some(TabAction::Focused(action));
                 }
             }

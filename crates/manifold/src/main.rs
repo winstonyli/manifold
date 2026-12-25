@@ -53,6 +53,7 @@ mod page_asks;
 mod page_tab_gate;
 mod pdf;
 mod popups;
+mod print;
 mod process_manager;
 mod profile;
 mod redirect_fetch;

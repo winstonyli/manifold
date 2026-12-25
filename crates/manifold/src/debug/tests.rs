@@ -154,7 +154,7 @@ fn every_verb_has_a_parsing_sample() {
         r"IMPORTGROUP C:\x.json",
         "DUPLICATETAB",
         "DUPLICATENODE 0000000000000001-1",
-        r"PRINTTOPDF C:\x.pdf",
+        "PRINT",
         "TOGGLEPIN",
         "SELECTCARDS 0000000000000001-1 0000000000000001-2",
         "LABEL urgent",
