@@ -39,6 +39,7 @@ use crate::nav_handler::{
 };
 use crate::render_handler::{SharedFrameSink, SharedPainted, SharedSize, ViewRenderHandler};
 use crate::render_process_handler::{CHECK_AUDIO_PLAYING, CHECK_PAGE_STATE, CHECK_PAGE_TEXT, STORAGE_CARRY};
+use crate::scale::to_surface;
 
 const DEFAULT_WIDTH: u32 = 1024;
 const DEFAULT_HEIGHT: u32 = 768;
@@ -897,7 +898,9 @@ impl Browser {
             let _ = control.send(&ViewToHost::FindResult { count, active_index });
         }
         if let Some((x, y, href)) = h.context_menu_link.borrow_mut().take() {
-            let _ = control.send(&ViewToHost::ContextMenuLink { x, y, href });
+            let scale = self.size.get().1;
+            let _ =
+                control.send(&ViewToHost::ContextMenuLink { x: to_surface(x, scale), y: to_surface(y, scale), href });
         }
         if let Some(body) = h.json_body.borrow_mut().take() {
             let _ = control.send(&ViewToHost::JsonBody { body });

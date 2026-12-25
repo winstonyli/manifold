@@ -28,6 +28,11 @@ pub fn to_view(at: f64, scale: f64) -> i32 {
     (at / scale) as i32
 }
 
+/// A view position CEF reports (a context menu's `xcoord`) as a surface pixel position, `to_view`'s inverse.
+pub fn to_surface(at: f64, scale: f64) -> f64 {
+    at * scale
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +61,11 @@ mod tests {
     #[test]
     fn positions_are_divided_by_the_scale() {
         assert_eq!((to_view(125.0, 1.25), to_view(-3.0, 1.0)), (100, -3));
+    }
+
+    #[test]
+    fn a_view_point_is_multiplied_back_to_surface_pixels() {
+        assert_eq!((to_surface(100.0, 1.25), to_surface(40.0, 1.25)), (125.0, 50.0));
+        assert_eq!((to_surface(100.0, 1.0), to_surface(-3.0, 1.0)), (100.0, -3.0));
     }
 }
