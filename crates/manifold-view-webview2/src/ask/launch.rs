@@ -13,15 +13,17 @@
 //!   `NavigationCompleted` does; the engine drops that navigation itself (`OPERATION_CANCELED`, the page stays). So the
 //!   navigation is noted at its start (`Outside`), and if its `NavigationCompleted` comes with no launch event having
 //!   taken it, it is raised with an empty origin: the app only toasts there.
-//! - `NavigationCompleted` follows every one of them with the same id, so `nav_state` skips it (`Outside::is_outside`),
+//! - `NavigationCompleted` follows every one of them with the same id, so `nav_state` skips it (`is_pages_completion`),
 //!   or it would end the loading of a page that is still loading.
 //!
 //! A `target=_blank` link reaches none of them: it comes through `NewWindowRequested` (`popup`), which names the
-//! opener frame, and is raised at the host's drain. A cancelled navigation is not a page change, so neither `nav_state`
-//! nor the withdrawal in `ask.rs` act on it (`outside_navigation`). A launch holds nothing of the engine's, so no
-//! answer or withdrawal calls it.
+//! opener frame, and is raised at the host's drain. An outside navigation is not a page change, so neither `nav_state`
+//! nor the withdrawal in `ask.rs` act on its start (`outside_navigation`), and `nav_state` skips its completion unless
+//! it began that navigation itself (a page's navigation a server redirected to an outside link: `is_pages_completion`).
+//! A launch holds nothing of the engine's, so no answer or withdrawal calls it.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use manifold_view_protocol::{outside_scheme, Ask};
@@ -37,8 +39,10 @@ use super::{Asks, Handle};
 
 #[derive(Default)]
 struct Seen {
-    /// The last outside navigation's id: its `NavigationCompleted` is not a page's.
-    last: Option<u64>,
+    /// The ids of the outside navigations whose `NavigationCompleted` has not come.
+    outside: HashSet<u64>,
+    /// The ids `nav_state` itself marked as loading (`began`).
+    began: HashSet<u64>,
     /// An outside navigation that no launch event has taken yet: its id and link.
     pending: Option<(u64, String)>,
 }
@@ -51,7 +55,7 @@ impl Outside {
     /// Navigation `id` to `url` started.
     fn started(&self, id: u64, url: &str) {
         let mut seen = self.0.borrow_mut();
-        seen.last = Some(id);
+        seen.outside.insert(id);
         seen.pending = Some((id, url.to_owned()));
     }
 
@@ -63,12 +67,28 @@ impl Outside {
 
     /// Navigation `id` completed: the link it was to, if no launch event took it (a scheme with no program).
     fn finished(&self, id: u64) -> Option<String> {
-        self.0.borrow_mut().pending.take_if(|(pending, _)| *pending == id).map(|(_, url)| url)
+        let mut seen = self.0.borrow_mut();
+        seen.outside.remove(&id);
+        seen.pending.take_if(|(pending, _)| *pending == id).map(|(_, url)| url)
     }
 
-    /// Whether navigation `id` was to an outside link.
-    pub(crate) fn is_outside(&self, id: u64) -> bool {
-        self.0.borrow().last == Some(id)
+    /// `nav_state` marked navigation `id` as loading.
+    pub(crate) fn began(&self, id: u64) {
+        let mut seen = self.0.borrow_mut();
+        if seen.began.len() > 64 {
+            seen.began.clear();
+        }
+        seen.began.insert(id);
+    }
+
+    /// Whether the completion of navigation `id` is a page's, for `nav_state` to act on: one it marked as loading
+    /// (a page's navigation a server redirected to an outside link keeps its id, and its one completion must end
+    /// the load it began), or one that is not to an outside link. The completion of an outside navigation `nav_state`
+    /// never began is not: it would end the loading of a page that is still loading.
+    pub(crate) fn is_pages_completion(&self, id: u64) -> bool {
+        let mut seen = self.0.borrow_mut();
+        let began = seen.began.remove(&id);
+        began || !seen.outside.contains(&id)
     }
 }
 
@@ -166,13 +186,35 @@ mod tests {
     }
 
     #[test]
-    fn a_completion_of_an_outside_navigation_is_known_to_nav_state() {
+    fn a_completion_of_an_outside_navigation_is_not_a_pages() {
         let outside = Outside::default();
-        assert!(!outside.is_outside(5));
+        assert!(outside.is_pages_completion(5), "an ordinary navigation");
         outside.started(5, "mailto:a@b.test");
         outside.launched();
-        assert!(outside.is_outside(5) && !outside.is_outside(6), "even after a launch event took it");
+        assert!(!outside.is_pages_completion(5), "even after a launch event took it");
+        assert!(outside.is_pages_completion(6));
+    }
+
+    #[test]
+    fn two_outside_navigations_in_a_row_are_both_skipped() {
+        let outside = Outside::default();
+        outside.started(5, "mailto:a@b.test");
+        outside.started(6, "mailto:c@b.test");
+        assert!(!outside.is_pages_completion(5) && !outside.is_pages_completion(6));
         outside.finished(5);
-        assert!(outside.is_outside(5));
+        outside.finished(6);
+        assert!(outside.is_pages_completion(5), "forgotten once completed");
+    }
+
+    #[test]
+    fn a_page_navigation_redirected_to_an_outside_link_still_ends_its_load() {
+        let outside = Outside::default();
+        outside.began(5);
+        outside.started(5, "mailto:a@b.test");
+        assert!(outside.is_pages_completion(5), "nav_state marked it loading, so its completion ends it");
+        assert!(outside.finished(5).is_some(), "and the link is still raised once");
+        assert!(outside.is_pages_completion(5));
+        outside.started(6, "mailto:a@b.test");
+        assert!(!outside.is_pages_completion(6), "one nav_state never began");
     }
 }

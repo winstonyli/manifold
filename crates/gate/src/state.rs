@@ -402,6 +402,11 @@ impl State {
         self.0["trail"].as_object().is_some_and(|t| t.values().any(|e| e["url"].as_str() == Some(url)))
     }
 
+    /// Whether card `id` is a tab whose engine reports a load under way.
+    pub fn loading(&self, id: &str) -> bool {
+        self.card(id).is_some_and(|c| c["loading"] == true)
+    }
+
     /// The bottom-left toast's text, if one is showing.
     pub fn toast(&self) -> Option<&str> {
         self.0["toast"].as_str()

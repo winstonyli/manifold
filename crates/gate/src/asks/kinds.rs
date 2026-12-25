@@ -89,10 +89,15 @@ on('both',()=>navigator.mediaDevices.getUserMedia({video:true,audio:true}).then(
 const LAUNCH_BODY: &str = r#"<a id=mail class=b href="mailto:gate@example.test" style="top:10px">mail</a>
 <a id=blank class=b href="mailto:blank@example.test" target=_blank style="top:50px">blank</a>
 <a id=msdt class=b href="ms-msdt:gate" style="top:90px">msdt</a>
-<a id=none class=b href="nothing-handles-this://gate" style="top:130px">none</a>"#;
+<a id=none class=b href="nothing-handles-this://gate" style="top:130px">none</a>
+<a id=redir class=b href="/redir" style="top:170px">redir</a>"#;
 
 /// A page of its own `mailto:` link with a frame of another site (the IP, the page is on `localhost`) in it, whose page
 /// is `INNER_BODY`: the frame sends the whole page, or a new tab, to a `mailto:` link.
+/// A sandboxed `srcdoc` frame (an opaque origin, as a mail reader shows an untrusted mail): its own, `target=_top` and
+/// `target=_blank` mail links, at inner tops 10, 50 and 90.
+const SRCDOC_BODY: &str = r#"<iframe sandbox="allow-scripts allow-popups allow-top-navigation" style="position:absolute;left:200px;top:10px;width:300px;height:200px;border:0" srcdoc='<body style="margin:0"><a href="mailto:s1@example.test" style="position:absolute;left:10px;top:10px;width:120px;height:30px;border:1px solid">own</a><a href="mailto:s2@example.test" target=_top style="position:absolute;left:10px;top:50px;width:120px;height:30px;border:1px solid">top</a><a href="mailto:s3@example.test" target=_blank style="position:absolute;left:10px;top:90px;width:120px;height:30px;border:1px solid">blank</a>'></iframe>"#;
+
 const OUTER_BODY: &str = r#"<a id=own class=b href="mailto:own@example.test" style="top:10px">own</a>
 <iframe id=f style="position:absolute;left:200px;top:10px;width:300px;height:200px;border:0"></iframe>
 <script>f.src=location.protocol+'//127.0.0.1:'+location.port+'/launch-inner'</script>"#;
@@ -139,6 +144,9 @@ impl Kinds {
                 "/capture" => page(CAPTURE_BODY),
                 "/plain" => page(""),
                 "/launch" => page(LAUNCH_BODY),
+                // A server sending the page on to a mail link.
+                "/redir" => response("302 Found", &[("Location", "mailto:redir@example.test")], "text/plain", b""),
+                "/launch-srcdoc" => page(SRCDOC_BODY),
                 "/launch-outer" => page(OUTER_BODY),
                 "/launch-inner" => page(INNER_BODY),
                 "/launch-load" => page(LAUNCH_LOAD_BODY),

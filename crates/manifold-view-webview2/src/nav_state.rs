@@ -65,15 +65,20 @@ pub fn register_handlers(
     {
         let state = state.clone();
         let webview_for_query = webview.clone();
+        let outside = outside.clone();
         // Not the target url: the url stays the shown page's until a document commits (`SourceChanged`), so a load that
         // never commits (a 204, a download, one cancelled by the next) never reports a page the tab did not reach.
         let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
-            // A link to another program is cancelled (`ask/launch.rs`): the page, its label and its load are as they
-            // were.
+            // A link to another program is the engine's to drop and the launch event's to raise (`ask/launch.rs`): the
+            // page, its label and its load are as they were.
             if args.as_ref().is_some_and(crate::ask::outside_navigation) {
                 return Ok(());
             }
             let redirected = args.as_ref().is_some_and(is_redirected);
+            let mut id = 0u64;
+            if args.as_ref().is_some_and(|a| unsafe { a.NavigationId(&mut id) }.is_ok()) {
+                outside.began(id);
+            }
             let mut s = state.borrow_mut();
             // A redirect continues the navigation it came from, and keeps
             // its label, while that one is under way. WebView2 also calls a
@@ -101,10 +106,13 @@ pub fn register_handlers(
         let redirect_content_type = redirect_content_type.clone();
         let committed = committed.clone();
         let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
-            // The completion of a link to another program is not a page's: it must not end the loading of the page
-            // that is still loading (`ask/launch.rs`).
+            // The completion of a link to another program that this handler never began is not a page's: it must not
+            // end the loading of the page that is still loading (`ask/launch.rs`).
             let mut id = 0u64;
-            if args.as_ref().is_some_and(|a| unsafe { a.NavigationId(&mut id) }.is_ok() && outside.is_outside(id)) {
+            if args
+                .as_ref()
+                .is_some_and(|a| unsafe { a.NavigationId(&mut id) }.is_ok() && !outside.is_pages_completion(id))
+            {
                 return Ok(());
             }
             let mut s = state.borrow_mut();

@@ -23,6 +23,7 @@ const MSDT_TOP: f64 = 90.0;
 const FRAME_X: f64 = 270.0;
 const FRAME_TOP: f64 = 10.0;
 const NONE_TOP: f64 = 130.0;
+const REDIR_TOP: f64 = 170.0;
 const NO_PROGRAM_TOAST: &str = "No program is set up for nothing-handles-this: links";
 /// The toast for a link a page may never open.
 const REFUSED_TOAST: &str = "Links that start with ms-msdt: can't be opened";
@@ -184,7 +185,84 @@ impl Run<'_> {
         );
 
         quit(inst, &format!("asks {v} launch"));
+        self.launch_redirect()?;
+        self.launch_srcdoc()?;
         self.launch_frames()
+    }
+
+    /// A link, then an address-bar load, that the server answers with a redirect to a `mailto:` link: the tab ends not
+    /// loading, on the page it was on, and the redirect is judged once.
+    fn launch_redirect(&self) -> io::Result<()> {
+        let (v, kinds) = (self.view, Kinds::start()?);
+        let mut inst = self.open("launch-redirect", &kinds, "/launch", false)?;
+        let inst = &mut inst;
+        check(&format!("asks {v} launch-redirect: the page draws"), kinds.wait_count("ready", 1, 30));
+        inst.send("WAITIDLE")?;
+        let (id, page) = {
+            let s = inst.export_state("launch-redirect-id")?;
+            (s.focused_id().to_owned(), s.focused_url().to_owned())
+        };
+        for (how, base) in [("a clicked link", 0usize), ("an address-bar load", 1)] {
+            let known = recorded(inst, "launch-redirect-before")?.len();
+            if base == 0 {
+                click(inst, page_at(70.0, REDIR_TOP))?;
+            } else {
+                navigate(inst, &kinds.url("/redir"))?;
+            }
+            let s =
+                inst.export_until("launch-redirect-judged", |s| s.opened().len() > known || s.page_ask().is_some())?;
+            inst.send("WAITIDLE")?;
+            let s = inst.export_until("launch-redirect-idle", |s| !s.loading(&id)).unwrap_or(s);
+            check(&format!("asks {v} launch-redirect: {how} leaves the tab not loading"), !s.loading(&id));
+            if base == 0 {
+                check(
+                    &format!("asks {v} launch-redirect: and on its page (at {})", s.focused_url()),
+                    s.focused_url() == page,
+                );
+                // The redirect is the page's own click: judged once, with the page's origin, so it opens.
+                check(
+                    &format!("asks {v} launch-redirect: the link is opened once, no box (opened {:?})", s.opened()),
+                    s.opened().len() == known + 1 && s.page_ask().is_none() && s.toast().is_none(),
+                );
+            } else {
+                // Typed, so nothing names an asker: judged once, as another origin, so the box.
+                check(
+                    &format!(
+                        "asks {v} launch-redirect: a typed one asks once, no remember tick (ask {:?})",
+                        s.page_ask()
+                    ),
+                    s.opened().len() == known
+                        && kind_of(&s) == "launch"
+                        && s.page_ask().is_some_and(|a| a["remember"].is_null()),
+                );
+            }
+        }
+        quit(inst, &format!("asks {v} launch-redirect"));
+        Ok(())
+    }
+
+    /// A sandboxed `srcdoc` frame has no origin of its own and is not the page: each of its mail links (own,
+    /// `target=_top`, `target=_blank`) shows the box with no remember tick and opens nothing. On both engines the
+    /// engine names no initiating origin for the first two and `about:srcdoc` as the opener of the third.
+    fn launch_srcdoc(&self) -> io::Result<()> {
+        let (v, kinds) = (self.view, Kinds::start()?);
+        let mut inst = self.open("launch-srcdoc", &kinds, "/launch-srcdoc", false)?;
+        let inst = &mut inst;
+        check(&format!("asks {v} launch-srcdoc: the page draws"), kinds.wait_count("ready", 1, 30));
+        inst.send("WAITIDLE")?;
+        for (what, top) in [("own", MAIL_TOP), ("target=_top", MAIL_TOP + 40.0), ("target=_blank", MAIL_TOP + 80.0)] {
+            click(inst, page_at(FRAME_X, top + FRAME_TOP))?;
+            let s = shown(inst, "launch-srcdoc-box", "launch")?;
+            let ask = s.page_ask().cloned().unwrap_or_default();
+            check(
+                &format!("asks {v} launch-srcdoc: the frame's {what} link shows the box, no remember tick (got {ask})"),
+                ask["remember"].is_null() && s.opened().is_empty(),
+            );
+            press(inst, "Block")?;
+            cleared(inst, "launch-srcdoc-blocked")?;
+        }
+        quit(inst, &format!("asks {v} launch-srcdoc"));
+        Ok(())
     }
 
     /// A frame of another site is not the page: the page's own link opens at once, and the frame's `target=_top` link,

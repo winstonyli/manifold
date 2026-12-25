@@ -77,7 +77,8 @@ pub enum Handle {
     Permission(Vec<permission::Request>),
     /// A basic-authentication challenge held under a deferral.
     SignIn(ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral),
-    /// A link that belongs to another program, already cancelled (`launch.rs`): nothing of the engine's is held.
+    /// A link that belongs to another program, whose launch the host cancels (`launch.rs`): nothing of the engine's is
+    /// held.
     Launch,
 }
 
@@ -155,7 +156,7 @@ pub fn register(
     let table = asks.clone();
     let nav_webview = webview.clone();
     let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
-        // A cancelled outside link is not a page change (`launch.rs`).
+        // A link to another program is not a page change (`launch.rs`).
         if !args.as_ref().is_some_and(outside_navigation) {
             withdraw_all(&nav_webview, &table);
         }

@@ -7,9 +7,9 @@
 //! `suggestions` until it fills.
 //!
 //! - `cards`: the current level's cards in draw order, each with `type` (the mime type; `stored_type` is the raw stored
-//!   string, `TYPE_UNKNOWN` in `type` for one this build doesn't know), `loaded` (a running engine only), `json_card`
-//!   (a JSON level's card, which is no stored node and has only `id`, `type`, `loaded`, `unresponsive`, `json_card`,
-//!   `screen` and `rect`), `screen` (its center) and `rect`.
+//!   string, `TYPE_UNKNOWN` in `type` for one this build doesn't know), `loaded` (a running engine only), `loading` (a
+//!   tab whose engine reports a load under way), `json_card` (a JSON level's card, which is no stored node and has only
+//!   `id`, `type`, `loaded`, `unresponsive`, `json_card`, `screen` and `rect`), `screen` (its center) and `rect`.
 //! - `mirror_*`: the replica's group, name, text and pos per node id, null where EXPORTSESSION leaves the field out.
 //! - `edges`: `screen` is the point halfway along the curve (t = 0.5); `near_from` and `near_to` are t = 0.2 and 0.8,
 //!   where a probe grabs a link's end.
@@ -334,6 +334,7 @@ impl App {
                     "type": kind.ty,
                     "stored_type": self.doc.mirror.ty(id), // the raw string; `type` is its row (`canonical_type`)
                     "loaded": kind.loaded(),
+                    "loading": node.as_tab().is_some_and(|t| t.loading),
                     "json_card": false,
                     "group": self.doc.mirror.group(id),
                     "parent": self.opened_from(id),
