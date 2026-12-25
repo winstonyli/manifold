@@ -389,6 +389,12 @@ impl State {
         self.0.get("page_ask").filter(|a| !a.is_null())
     }
 
+    /// `opened`: what the app recorded instead of opening in another program (`pdf:<path>`, `link:<url>`), oldest
+    /// first.
+    pub fn opened(&self) -> Vec<&str> {
+        self.0["opened"].as_array().map_or(vec![], |a| a.iter().filter_map(Value::as_str).collect())
+    }
+
     /// Whether a tab's trail has its cursor on the focused url: a Back or Forward has arrived, not only been sent (the
     /// tab's url changes when a plain move is sent).
     pub fn trail_at_focus(&self) -> bool {

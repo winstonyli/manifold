@@ -20,9 +20,11 @@ use manifold_view_protocol::nav_state::{
 };
 use manifold_view_protocol::transport::{self, LocalTransport};
 use manifold_view_protocol::wake::WakeEvent;
-use manifold_view_protocol::{block_fatal, Blocker, FrameSink, HostToView, InputEvent, ViewToHost, HOST_FATAL};
+use manifold_view_protocol::{
+    block_fatal, outside_scheme, Ask, Blocker, FrameSink, HostToView, InputEvent, ViewToHost, HOST_FATAL,
+};
 
-use crate::ask::{self, Asks, SignInSender, SignIns};
+use crate::ask::{self, Asks, CefAsk, SignInSender, SignIns};
 use crate::client::{
     new_shared_audio_playing, new_shared_page_state, new_shared_page_text, ClientBuilder, SharedAudioPlaying,
     SharedPageState, SharedPageText,
@@ -912,6 +914,15 @@ impl Browser {
             let _ = control.send(&ViewToHost::Cursor { cursor });
         }
         for (url, user_gesture) in h.pending_open_tab.borrow_mut().drain(..) {
+            // An outside link opens no tab: it is raised as the launch ask a link in the page is (`None` over the cap,
+            // which is dropped). The popup was cancelled in `on_before_popup`, so the engine has started nothing.
+            if outside_scheme(&url).is_some() {
+                let origin = h.nav_state.borrow().url.clone();
+                if let Some(ask) = Ask::launch(&url, &origin) {
+                    h.asks.borrow_mut().ask(CefAsk::Launch, ask);
+                }
+                continue;
+            }
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
         }
         if let Some((count, active_index)) = h.find_result.borrow_mut().take() {

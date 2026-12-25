@@ -60,6 +60,9 @@ pub enum CefAsk {
     Prompt(PermissionPromptCallback),
     /// An HTTP auth challenge: credentials continue it, anything else cancels it.
     SignIn(AuthCallback),
+    /// A link that belongs to another program, already cancelled in `on_before_browse` or `on_before_popup`: nothing
+    /// is held, so no answer or withdrawal calls the engine.
+    Launch,
 }
 
 /// What crosses from CEF's IO thread to the loop: a challenge's callback and its ask.
@@ -318,6 +321,7 @@ fn end_taken(taken: Vec<(CefAsk, Answer)>) {
             CefAsk::Media { callback, mask, top, host } => end_media(callback, mask, &top, host.as_ref(), &answer),
             CefAsk::Prompt(callback) => end_prompt(callback, &answer),
             CefAsk::SignIn(callback) => end_signin(callback, &answer),
+            CefAsk::Launch => {}
         }
     }
 }
@@ -365,6 +369,7 @@ pub fn answer(asks: &Asks, id: u32, answer: Answer) {
         }
         Some((CefAsk::Prompt(callback), answer)) => end_prompt(callback, &answer),
         Some((CefAsk::SignIn(callback), answer)) => end_signin(callback, &answer),
+        Some((CefAsk::Launch, _)) => {}
         None => {}
     }
 }

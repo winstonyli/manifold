@@ -19,8 +19,10 @@
 //! both handlers queue as a `PrintRequested` (`frame` true from a child) into `print::Pending`, drained by `main.rs`.
 
 mod file;
+mod launch;
 mod permission;
 
+pub(crate) use launch::{outside_navigation, raise as raise_launch};
 pub use permission::{release_due, Media};
 mod signin;
 
@@ -75,6 +77,8 @@ pub enum Handle {
     Permission(Vec<permission::Request>),
     /// A basic-authentication challenge held under a deferral.
     SignIn(ICoreWebView2BasicAuthenticationRequestedEventArgs, ICoreWebView2Deferral),
+    /// A link that belongs to another program, already cancelled (`launch.rs`): nothing of the engine's is held.
+    Launch,
 }
 
 impl PasskeyHandle for Handle {
@@ -146,8 +150,11 @@ pub fn register(webview: &ICoreWebView2, prints: &crate::print::Pending) -> Resu
     // A second `NavigationStarting` handler beside `nav_state`'s: whoever starts a top-level navigation ends the asks.
     let table = asks.clone();
     let nav_webview = webview.clone();
-    let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, _args| {
-        withdraw_all(&nav_webview, &table);
+    let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+        // A cancelled outside link is not a page change (`launch.rs`).
+        if !args.as_ref().is_some_and(outside_navigation) {
+            withdraw_all(&nav_webview, &table);
+        }
         Ok(())
     }));
     unsafe {
@@ -251,6 +258,7 @@ pub fn register(webview: &ICoreWebView2, prints: &crate::print::Pending) -> Resu
     file::register(webview, &asks)?;
     let media = permission::register(webview, &asks)?;
     signin::register(webview, &asks)?;
+    launch::register(webview, &asks)?;
     Ok((asks, media))
 }
 
@@ -386,6 +394,8 @@ pub fn answer(webview: &ICoreWebView2, asks: &Asks, id: u32, answer: Answer) {
         Some((Handle::File { node }, answer)) => file::complete(webview, node, answer),
         Some((Handle::Permission(requests), answer)) => permission::complete(requests, answer),
         Some((Handle::SignIn(args, deferral), answer)) => signin::complete(args, deferral, answer),
+        // Cancelled before it was raised: the answer needs no engine call.
+        Some((Handle::Launch, _)) => {}
         Some((Handle::Select { frame, token }, answer)) => {
             let pick = if let Answer::Pick(i) = answer { Some(i) } else { None };
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
@@ -439,6 +449,7 @@ pub fn withdraw_all_then(webview: &ICoreWebView2, asks: &Asks, navigate: impl Fn
             Handle::File { .. } => {}
             Handle::Permission(requests) => permission::complete(requests, answer),
             Handle::SignIn(args, deferral) => sign_ins.push((args, deferral, answer)),
+            Handle::Launch => {}
         }
     }
     navigate();

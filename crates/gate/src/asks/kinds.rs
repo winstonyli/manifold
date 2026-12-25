@@ -84,6 +84,18 @@ on('mic',()=>navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{window.A
 on('both',()=>navigator.mediaDevices.getUserMedia({video:true,audio:true}).then(s=>m('both','ok'),e=>m('both','err '+err(e))));
 </script>"#;
 
+/// Three links, each a box on the page: a `mailto:`, the same in a new tab (`target=_blank`), and `ms-msdt:`, which no
+/// page may open.
+const LAUNCH_BODY: &str = r#"<a id=mail class=b href="mailto:gate@example.test" style="top:10px">mail</a>
+<a id=blank class=b href="mailto:blank@example.test" target=_blank style="top:50px">blank</a>
+<a id=msdt class=b href="ms-msdt:gate" style="top:90px">msdt</a>"#;
+
+/// A page that sends itself to a `mailto:` link as it loads, with no one having clicked it.
+const LAUNCH_LOAD_BODY: &str = "<script>m('launch','load');location.href='mailto:load@example.test'</script>";
+
+/// A page that does so three seconds after it loaded, long enough for its tab to be switched away from.
+const LAUNCH_LATER_BODY: &str = "<script>m('later','loaded');setTimeout(()=>{m('later','fired');location.href='mailto:later@example.test'},3000)</script>";
+
 /// The 401 body: its script beacons, so the page shows it was displayed (the app stores no text for an error page).
 const DENIED: &str = "denied<script>fetch('/m?t=denied&c=shown')</script>";
 
@@ -113,6 +125,9 @@ impl Kinds {
                 "/perm" => page(PERM_BODY),
                 "/capture" => page(CAPTURE_BODY),
                 "/plain" => page(""),
+                "/launch" => page(LAUNCH_BODY),
+                "/launch-load" => page(LAUNCH_LOAD_BODY),
+                "/launch-later" => page(LAUNCH_LATER_BODY),
                 // Moves itself to `first` at once, then to `to` after `ms`: two navigations the page starts, the second
                 // while the first is still pending (Chromium lets a page's move without a gesture replace only a
                 // pending move the page started, not one the app did).

@@ -67,6 +67,11 @@ pub fn register_handlers(
         // Not the target url: the url stays the shown page's until a document commits (`SourceChanged`), so a load that
         // never commits (a 204, a download, one cancelled by the next) never reports a page the tab did not reach.
         let handler = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+            // A link to another program is cancelled (`ask/launch.rs`): the page, its label and its load are as they
+            // were.
+            if args.as_ref().is_some_and(crate::ask::outside_navigation) {
+                return Ok(());
+            }
             let redirected = args.as_ref().is_some_and(is_redirected);
             let mut s = state.borrow_mut();
             // A redirect continues the navigation it came from, and keeps

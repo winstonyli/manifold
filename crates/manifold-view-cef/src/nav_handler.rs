@@ -3,11 +3,11 @@ use std::time::Instant;
 use cef::sys::cef_cursor_type_t::{self, *};
 use cef::{rc::Rc, *};
 use manifold_view_protocol::nav_state::SharedNavState;
-use manifold_view_protocol::{Ask, PageCursor};
+use manifold_view_protocol::{outside_scheme, Ask, PageCursor};
 
 use crate::ask::{
-    drain_signins, frame_id, page_navigates, withdraw_all, withdraw_frame, withdraw_passkeys, Asks, SignInSender,
-    SignIns,
+    drain_signins, frame_id, page_navigates, withdraw_all, withdraw_frame, withdraw_passkeys, Asks, CefAsk,
+    SignInSender, SignIns,
 };
 
 /// The last `HostToView::SetMuted` value requested for this tab -- CEF's
@@ -310,6 +310,30 @@ impl FrameHandlerBuilder {
     }
 }
 
+/// What `on_before_browse` makes of a navigation.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// A link that belongs to another program: cancelled and raised as an ask (`None` when it is over the cap, which
+    /// is cancelled and raises nothing). Not a page change, and a frame's counts as much as the page's.
+    Outside(Option<Ask>),
+    /// A navigation of a child frame: left alone.
+    Frame,
+    /// A navigation of the page: it labels the load and ends the page's passkey asks.
+    Main,
+}
+
+/// Classifies a navigation to `url` by the frame at `frame_origin` (`main`: the top frame). The outside link comes
+/// first, before the frame check, so no program starts from a frame's navigation.
+fn step(url: &str, frame_origin: &str, main: bool) -> Step {
+    if outside_scheme(url).is_some() {
+        Step::Outside(Ask::launch(url, frame_origin))
+    } else if main {
+        Step::Main
+    } else {
+        Step::Frame
+    }
+}
+
 #[derive(Clone)]
 pub struct ViewRequestHandler {
     state: SharedNavState,
@@ -340,12 +364,24 @@ wrap_request_handler! {
             &self,
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
+            request: Option<&mut Request>,
             user_gesture: ::std::os::raw::c_int,
             is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            if frame.is_none_or(|f| f.is_main() == 0) {
-                return 0;
+            let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
+            let origin = frame.as_ref().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+            let main = frame.is_some_and(|f| f.is_main() != 0);
+            match step(&url, &origin, main) {
+                // Cancelled first: nothing after this can start the program. Not a page change, so the page's asks,
+                // passkeys and nav label stay as they are.
+                Step::Outside(ask) => {
+                    if let Some(ask) = ask {
+                        self.handler.asks.borrow_mut().ask(CefAsk::Launch, ask);
+                    }
+                    return 1;
+                }
+                Step::Frame => return 0,
+                Step::Main => {}
             }
             // A download or a 204 never commits, so `on_load_start` alone would leave a passkey ask unsettled.
             withdraw_passkeys(&self.handler.asks);
@@ -406,6 +442,27 @@ impl RequestHandlerBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_outside_link_is_classified_before_the_frame_check() {
+        let page = "https://a.test/";
+        let ask = |url: &str| Step::Outside(Ask::launch(url, page));
+        for main in [true, false] {
+            assert_eq!(step("mailto:x@a.test", page, main), ask("mailto:x@a.test"), "main {main}");
+            assert_eq!(step("zoommtg://a.test/j", page, main), ask("zoommtg://a.test/j"), "main {main}");
+        }
+        let Step::Outside(Some(Ask::Launch { url, origin })) = step("tel:+1555", "https://b.test/x", false) else {
+            panic!("a tel link is an outside link from a frame")
+        };
+        assert_eq!((url.as_str(), origin.as_str()), ("tel:+1555", "https://b.test/x"));
+        // Over the cap: still cancelled, but nothing is raised.
+        let long = format!("mailto:{}", "a".repeat(manifold_view_protocol::URL_CAP));
+        assert_eq!(step(&long, page, true), Step::Outside(None));
+        // A link the page keeps goes the old ways.
+        assert_eq!(step("https://a.test/next", page, true), Step::Main);
+        assert_eq!(step("https://a.test/next", page, false), Step::Frame);
+        assert_eq!(step("about:blank", page, false), Step::Frame);
+    }
 
     #[test]
     fn the_cursor_table_covers_every_cef_value_once() {

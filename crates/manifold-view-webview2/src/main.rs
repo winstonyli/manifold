@@ -637,7 +637,14 @@ fn main() {
             let _ = control.send(&ViewToHost::RedirectableContent { content_type });
         }
 
-        for (url, user_gesture) in pending_popup.borrow_mut().drain(..) {
+        let popups: Vec<_> = pending_popup.borrow_mut().drain(..).collect();
+        for (url, user_gesture) in popups {
+            // An outside link opens no tab: it is raised as a launch ask, as a click on it is (`ask/launch.rs`).
+            if manifold_view_protocol::outside_scheme(&url).is_some() {
+                let origin = nav_state.borrow().url.clone();
+                ask::raise_launch(&asks, &url, &origin);
+                continue;
+            }
             let _ = control.send(&ViewToHost::OpenTabRequested { url, user_gesture });
         }
 

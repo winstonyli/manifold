@@ -139,7 +139,8 @@ impl App {
             // doc comment): a child of whichever tab requested it, staying in
             // the current view rather than auto-focusing, same as an explicit
             // "+ New Tab" click. Only web/internal schemes, only with a user
-            // gesture, and only a few per source tab (`page_tab_gate.rs`).
+            // gesture, and only a few per source tab (`page_tab_gate.rs`). The WebView2 and CEF hosts raise an outside
+            // link (`mailto:`) as an `Ask::Launch` instead; this drop is for the engines that send it here.
             ViewToHost::OpenTabRequested { url, user_gesture } => {
                 if !crate::page_tab_gate::page_tab_url_allowed(&url) {
                     match crate::page_tab_gate::scheme_for_log(&url) {

@@ -1,0 +1,174 @@
+//! The `launch` row of `gate asks` (spec 2026-12-24-menu-print-design, section 3): a page's link to another program is
+//! cancelled by the host and judged by the app, which in `--headless` records what it would open (`EXPORTSTATE`'s
+//! `opened`) instead of opening it, so no program starts here. Rows, on `kinds`' `/launch` pages: a clicked `mailto:`
+//! is recorded once, with no toast after it; Enter on a focused one does the same; a `target=_blank` one is recorded
+//! and opens no tab; `ms-msdt:` is never recorded and toasts; a `mailto:` a page loads into shows the box, and Block
+//! records nothing; one from a tab left in the background shows nothing and records nothing, then or when the tab
+//! returns.
+
+use std::io;
+
+use crate::check::check;
+use crate::instance::Instance;
+use crate::state::State;
+
+use super::kinds::{items, navigate, page_at, press, title, Kinds};
+use super::{cleared, click, kind_of, quit, shown, Run};
+
+/// The links' tops on `/launch`.
+const MAIL_TOP: f64 = 10.0;
+const BLANK_TOP: f64 = 50.0;
+const MSDT_TOP: f64 = 90.0;
+/// The toast for a link a page may never open.
+const REFUSED_TOAST: &str = "Links that start with ms-msdt: can't be opened";
+
+/// What the app has recorded as opened, oldest first.
+fn recorded(inst: &mut Instance, name: &str) -> io::Result<Vec<String>> {
+    Ok(inst.export_state(name)?.opened().into_iter().map(str::to_owned).collect())
+}
+
+/// Exports until more than `before` links are recorded.
+fn grew(inst: &mut Instance, name: &str, before: usize) -> io::Result<State> {
+    inst.export_until(name, |s| s.opened().len() > before)
+}
+
+impl Run<'_> {
+    /// A new tab, focused, on `kinds`' `path`. (A new tab opens in the background; `NEXTTAB` focuses it.)
+    fn new_tab_on(&self, inst: &mut Instance, kinds: &Kinds, path: &str) -> io::Result<()> {
+        for line in ["NEWTAB", "WAITTABS", "NEXTTAB"] {
+            inst.send(line)?;
+        }
+        navigate(inst, &kinds.url(path))
+    }
+
+    /// The rows in the file's header.
+    pub(super) fn launch(&self) -> io::Result<()> {
+        let (v, kinds) = (self.view, Kinds::start()?);
+        let mut inst = self.open("launch", &kinds, "/launch", false)?;
+        let inst = &mut inst;
+        check(&format!("asks {v} launch: the page draws"), kinds.wait_count("ready", 1, 30));
+        inst.send("WAITIDLE")?;
+
+        // A click on a mail link opens it once, with no second ask behind it (a second would find the turn spent and
+        // toast).
+        let before = recorded(inst, "launch-start")?.len();
+        click(inst, page_at(70.0, MAIL_TOP))?;
+        let s = grew(inst, "launch-clicked", before)?;
+        let last = s.opened().last().copied().unwrap_or_default().to_owned();
+        check(
+            &format!("asks {v} launch: a clicked mailto: link is opened (got {last:?})"),
+            last.starts_with("link:mailto:gate@"),
+        );
+        inst.send("WAITIDLE")?;
+        let s = inst.export_state("launch-settled")?;
+        check(
+            &format!(
+                "asks {v} launch: once, with no toast or box after it (opened {:?}, toast {:?}, ask {:?})",
+                s.opened(),
+                s.toast(),
+                s.page_ask()
+            ),
+            s.opened().len() == before + 1 && s.toast().is_none() && s.page_ask().is_none(),
+        );
+
+        // Enter on a link the keyboard focused: the page is loaded afresh so nothing was clicked.
+        inst.send("RELOAD")?;
+        check(&format!("asks {v} launch: the page reloads"), kinds.wait_count("ready", 2, 30));
+        inst.send("WAITIDLE")?;
+        let before = recorded(inst, "launch-reloaded")?.len();
+        inst.send("KEYPAGE Tab")?;
+        inst.send("KEYPAGE Enter")?;
+        let s = grew(inst, "launch-enter", before)?;
+        let last = s.opened().last().copied().unwrap_or_default().to_owned();
+        check(
+            &format!("asks {v} launch: Enter on a focused mailto: link opens it (got {last:?})"),
+            s.opened().len() == before + 1 && last.starts_with("link:mailto:gate@"),
+        );
+
+        // A link that asks for a new tab opens the program, not a tab.
+        let (before, cards) = (s.opened().len(), s.cards().len());
+        click(inst, page_at(70.0, BLANK_TOP))?;
+        let s = grew(inst, "launch-blank", before)?;
+        inst.send("WAITIDLE")?;
+        let after = inst.export_state("launch-blank-settled")?;
+        check(
+            &format!("asks {v} launch: a target=_blank mailto: link is opened (got {:?})", s.opened().last()),
+            s.opened().last().is_some_and(|l| l.starts_with("link:mailto:blank@")),
+        );
+        check(
+            &format!("asks {v} launch: and opens no tab (cards {cards} -> {})", after.cards().len()),
+            after.cards().len() == cards && after.opened().len() == before + 1,
+        );
+
+        // A link no page may open: a toast, nothing recorded.
+        let before = after.opened().len();
+        click(inst, page_at(70.0, MSDT_TOP))?;
+        let s = inst.export_until("launch-msdt", |s| s.toast().is_some())?;
+        check(&format!("asks {v} launch: ms-msdt: toasts (got {:?})", s.toast()), s.toast() == Some(REFUSED_TOAST));
+        inst.send("WAITIDLE")?;
+        let s = inst.export_state("launch-msdt-settled")?;
+        check(
+            &format!("asks {v} launch: and is never opened (opened {:?})", s.opened()),
+            s.opened().len() == before && !s.opened().iter().any(|l| l.contains("ms-msdt")),
+        );
+
+        // A mail link from a tab left in the background shows nothing, then or when the tab returns. (Before the next
+        // row, whose Block is remembered for the page and would drop it all the same.)
+        let before = s.opened().len();
+        self.new_tab_on(inst, &kinds, "/launch-later")?;
+        check(&format!("asks {v} launch: the later page loads"), kinds.wait_line("later loaded @localhost", 30));
+        inst.send("PREVTAB")?;
+        inst.send("WAITIDLE")?;
+        check(
+            &format!("asks {v} launch: and its page goes to the link while hidden"),
+            kinds.wait_line("later fired @localhost", 30),
+        );
+        inst.send("WAITIDLE")?;
+        let s = inst.export_state("launch-hidden")?;
+        check(
+            &format!(
+                "asks {v} launch: a background tab's link shows no box and opens nothing (ask {}, opened {:?}, toast {:?})",
+                kind_of(&s),
+                s.opened(),
+                s.toast()
+            ),
+            kind_of(&s) == "none" && s.opened().len() == before,
+        );
+        inst.send("NEXTTAB")?;
+        inst.send("WAITIDLE")?;
+        let s = inst.export_state("launch-returned")?;
+        check(
+            &format!(
+                "asks {v} launch: nor does it wait for the tab's return (ask {}, opened {:?}, toast {:?})",
+                kind_of(&s),
+                s.opened(),
+                s.toast()
+            ),
+            kind_of(&s) == "none" && s.opened().len() == before,
+        );
+        // A mail link a page loads into is no click's: the box, and Block opens nothing.
+        let before = s.opened().len();
+        self.new_tab_on(inst, &kinds, "/launch-load")?;
+        let s = shown(inst, "launch-box", "launch")?;
+        check(
+            &format!("asks {v} launch: a mailto: the page loads into shows the box (got {:?})", s.page_ask()),
+            title(&s) == "localhost wants to open Test Program" && items(&s) == ["Block", "Allow"],
+        );
+        press(inst, "Block")?;
+        let s = cleared(inst, "launch-blocked")?;
+        inst.send("WAITIDLE")?;
+        let s = if s.page_ask().is_none() { inst.export_state("launch-blocked-settled")? } else { s };
+        check(
+            &format!(
+                "asks {v} launch: Block opens nothing (ask {}, opened {:?}, toast {:?})",
+                kind_of(&s),
+                s.opened(),
+                s.toast()
+            ),
+            kind_of(&s) == "none" && s.opened().len() == before,
+        );
+
+        quit(inst, &format!("asks {v} launch"));
+        Ok(())
+    }
+}
