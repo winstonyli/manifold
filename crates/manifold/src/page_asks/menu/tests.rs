@@ -408,3 +408,24 @@ fn the_menu_is_in_the_exported_state() {
     assert_eq!(ask["items"][1], "Open in New Tab");
     assert!(ask["row"].is_null());
 }
+
+/// The seam is the stored value: a lookup in a test has no counter, so the test overwrites what the menu stored and
+/// shows that every later frame, and the export, read it rather than look again.
+#[test]
+fn the_program_is_looked_up_once_per_menu() {
+    let (mut app, a, _pa) = one_tab(ViewKind::Cef);
+    raise(&mut app, a, 1, menu(Some("zoommtg://x"), None, "", &[]));
+    // Known before the first draw, so the export and the drawing agree.
+    assert_eq!(items_now(&app, a), ["Link", "Open in Test Program", "Copy Link Address"]);
+    let front = app.nodes.get_mut(&a).and_then(|n| n.as_tab_mut()).unwrap().tab.asks.front_mut().unwrap();
+    let AskUi::Menu(ui) = &mut front.ui else { panic!() };
+    ui.program = Some("Sentinel".into());
+    draw(&mut app, 0, 5, vec![]);
+    assert_eq!(items_now(&app, a), ["Link", "Open in Sentinel", "Copy Link Address"], "frames do not look again");
+    app.answer_page_ask(a, Answer::Cancel);
+    raise(&mut app, a, 2, menu(Some("nothing-handles-this:x"), None, "", &[]));
+    assert_eq!(items_now(&app, a), ["Link", "Copy Link Address"], "a new menu looks up its own");
+    app.answer_page_ask(a, Answer::Cancel);
+    raise(&mut app, a, 3, menu(Some("zoommtg://y"), None, "", &[]));
+    assert_eq!(items_now(&app, a)[1], "Open in Test Program");
+}

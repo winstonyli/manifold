@@ -3,7 +3,7 @@
 //! `ViewTab::asks` (`process_manager::asks`).
 
 use super::*;
-use crate::process_manager::{AskOrigin, AskUi};
+use crate::process_manager::{AskOrigin, AskUi, PendingAsk};
 use crate::store::model::NodeId;
 use crate::url_parts::UrlParts;
 use manifold_view_protocol::{Answer, Ask, DialogKind, PasskeyOp};
@@ -73,6 +73,7 @@ impl App {
             false => self.pre_answer(tab, &ask),
         };
         let page = self.committed_url(tab);
+        let program = self.menu_program(&ask);
         let Some(t) = self.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()) else { return };
         match answer {
             Some(answer) => {
@@ -80,6 +81,11 @@ impl App {
             }
             None => {
                 t.tab.receive_ask(id, ask, &page);
+                // A menu keeps the one program lookup made for it.
+                let queued = t.tab.asks.iter_mut().find(|a| a.origin == AskOrigin::Host(id));
+                if let Some(PendingAsk { ui: AskUi::Menu(menu), .. }) = queued {
+                    menu.program = program;
+                }
             }
         }
     }

@@ -65,6 +65,9 @@ pub(crate) struct MenuUi {
     row: Option<u32>,
     /// The rows are the list of jars, not the menu.
     jars: bool,
+    /// The program that opens the link's scheme, looked up once when the menu arrives (`ask_arrived`): a system
+    /// lookup per frame would be slow, and the label must not change under the pointer.
+    pub(super) program: Option<String>,
 }
 
 impl MenuUi {
@@ -168,11 +171,16 @@ fn items(rows: &[Row]) -> Vec<SelectItem> {
 }
 
 impl App {
-    fn menu_env(&self, id: NodeId, link: Option<&str>) -> Env {
+    /// The program for `ask`'s link, if it is a menu on an outside link: the one lookup a menu makes.
+    pub(crate) fn menu_program(&self, ask: &Ask) -> Option<String> {
+        let Ask::Menu { link: Some(link), .. } = ask else { return None };
+        outside_scheme(link).and_then(|scheme| self.outside_program(&scheme))
+    }
+
+    fn menu_env(&self, id: NodeId, program: Option<String>) -> Env {
         let kind = self.nodes.get(&id).and_then(|n| n.as_tab()).map(|t| t.tab.kind);
         let has = |tag| kind.is_some_and(|k| k.has(tag));
         let (back, forward) = self.trail_enabled(id);
-        let program = link.and_then(outside_scheme).and_then(|scheme| self.outside_program(&scheme));
         Env {
             program,
             back,
@@ -196,11 +204,7 @@ impl App {
                 })
                 .collect();
         }
-        let link = match ask {
-            Ask::Menu { link, .. } => link.as_deref(),
-            _ => None,
-        };
-        rows(ask, &self.menu_env(id, link))
+        rows(ask, &self.menu_env(id, ui.program.clone()))
     }
 
     /// The labels of tab `id`'s menu (`EXPORTSTATE`).
@@ -230,7 +234,7 @@ impl App {
             _ => None,
         };
         if act == Some(Act::PickJar) {
-            state = MenuUi { row: None, jars: true };
+            state = MenuUi { row: None, jars: true, ..state };
         }
         if let Some(AskUi::Menu(held)) =
             self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).and_then(|t| t.tab.asks.front_mut()).map(|a| &mut a.ui)
