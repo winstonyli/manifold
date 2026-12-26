@@ -2,6 +2,10 @@
 
 The one list of deferred work (format: `~/.claude/VERSIONING.md`). Delete an item when it is fixed. "Verified" is the date the evidence was last checked against the code; "not re-verified" means copied from the README or a plan.
 
+## Long-term direction
+
+- **Live canvas.** *What:* pages stay live on the graph itself, and you zoom or pan to frame one or several and use them there; Tab view and Graph view become one view, and an arrangement of pages is just where their cards sit. This was the project's original intent (the user, 2026-12-26). *Why parked:* by decision m1 (2026-12-26) v0.16 builds tiled panes instead. Open problems: one gesture means both "move the canvas" and "use the page" (wheel, drag), a card stores a position but no size, a zoomed page needs its own render size, and many live engines cost memory. *Trigger:* v0.16 shipped (it gives each shown tab its own size, which this needs too); then a throwaway spike of the gesture question first, since it decides whether the idea works. *Evidence:* survey `wf_67898d91-613` (2026-12-26, code reading only, nothing prototyped); `crates/manifold/src/card.rs:49`, `crates/manifold/src/viewport.rs:125`. *Status:* parked.
+
 ## Verified 2026-11-18
 
 - **Framed `<select>` placement misses some embedders.** *What:* `boxOf` (`crates/manifold-view-protocol/src/select_script.js:57`) finds a child's box with `querySelectorAll('iframe,frame')` on the document, so an iframe inside a shadow root, an `<object>` or `<embed>` frame, and a frame under a CSS transform or CSS zoom get no reply (the list falls back to the child's own viewport after 200 ms) or a misplaced one. *Why parked:* rare, and the cost is a misplaced list, not a lost pick. *Trigger:* a misplaced framed list reported. *Status:* parked (verified 2026-11-18).
