@@ -210,13 +210,29 @@ pub(crate) fn egui_modifiers(bits: u8) -> egui::Modifiers {
     egui::Modifiers { alt: bits & ALT != 0, ctrl, shift: bits & SHIFT != 0, mac_cmd: false, command: ctrl }
 }
 
+/// Whether a held key's repeats fire `action` again (zoom, the tab cycle) or only its first press does (a print makes
+/// a card each time).
+fn repeats(action: Shortcut) -> bool {
+    action != Shortcut::Print
+}
+
 /// The shortcuts this pass's key events fire, in `CHORDS` order, consuming the events that fired them. An
-/// action's second chord is tried only if its first didn't fire.
+/// action's second chord is tried only if its first didn't fire. A repeat of a held key is consumed, so the page
+/// never gets it, but fires only an action that `repeats`.
 pub(crate) fn fired_shortcuts(i: &mut egui::InputState) -> Vec<Shortcut> {
     let mut fired = Vec::new();
     for c in CHORDS {
         let key = egui_key(c.entry.keys[0]).expect("a chord key is not a modifier");
-        if !fired.contains(&c.action) && i.consume_key(egui_modifiers(c.entry.modifiers), key) {
+        let presses = |repeat: bool| {
+            i.events.iter().any(
+                |e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: r, .. } if *k == key && *r == repeat),
+            )
+        };
+        let fresh = presses(false);
+        if !fired.contains(&c.action)
+            && i.consume_key(egui_modifiers(c.entry.modifiers), key)
+            && (fresh || repeats(c.action))
+        {
             fired.push(c.action);
         }
     }
@@ -711,6 +727,29 @@ mod chord_tests {
             }
         }
         assert_eq!(egui_key(KeyCode::ShiftLeft), None);
+    }
+
+    /// A held key: egui marks a press it already holds as a repeat, so the passes share one context.
+    #[test]
+    fn a_held_print_chord_prints_once_and_other_chords_repeat() {
+        let ctx = egui::Context::default();
+        let pass = |k: KeyCode| {
+            let event = egui::Event::Key {
+                key: egui_key(k).unwrap(),
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui_modifiers(CONTROL),
+            };
+            let mut fired = Vec::new();
+            let raw = egui::RawInput { events: vec![event], ..Default::default() };
+            ctx.run_ui(raw, |ui| fired = ui.input_mut(fired_shortcuts)).textures_delta.clear();
+            fired
+        };
+        assert_eq!(pass(KeyCode::KeyP), [Shortcut::Print]);
+        assert_eq!(pass(KeyCode::KeyP), [], "the repeat of a held Ctrl+P");
+        assert_eq!(pass(KeyCode::Equal), [Shortcut::ZoomIn]);
+        assert_eq!(pass(KeyCode::Equal), [Shortcut::ZoomIn], "zoom keeps repeating");
     }
 
     /// Each action has one reference row, and an action shown with its pair has none of its own.

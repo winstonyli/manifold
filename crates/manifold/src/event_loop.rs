@@ -479,13 +479,14 @@ impl App {
             winit::keyboard::Key::Character(text) => Some(text.as_str()),
             _ => None,
         };
-        self.page_key(event.physical_key, event.state, event.text.as_deref(), typed, to_page);
+        self.page_key(event.physical_key, event.state, event.text.as_deref(), typed, to_page, event.repeat);
     }
 
     /// A press reaches the page only when `to_page`, no shortcut claims it and the focused tab shows no ask; a
     /// press that reaches it joins `keys_down`. A release reaches the page exactly when its key is in `keys_down`,
     /// whatever `to_page` says, so a held key is always let go and a chord's or an ask-time key's release stays home.
-    /// `typed` is winit's `logical_key` text, which decides the chord with the physical key (`chord_key`).
+    /// `typed` is winit's `logical_key` text, which decides the chord with the physical key (`chord_key`). `repeat` is
+    /// winit's: the press is the system's auto-repeat of a held key.
     pub(crate) fn page_key(
         &mut self,
         key: PhysicalKey,
@@ -493,6 +494,7 @@ impl App {
         text: Option<&str>,
         typed: Option<&str>,
         to_page: bool,
+        repeat: bool,
     ) {
         let code = match key {
             PhysicalKey::Code(code) => Some(code),
@@ -509,8 +511,10 @@ impl App {
                 {
                     return;
                 }
-                // A key the page already holds is a repeat; one with no code cannot be told, so it is never fresh.
-                let fresh = code.is_some_and(|c| !self.page_input.keys_down.contains(&c));
+                // A key the system says it is repeating, or the page already holds, is no new press (a key held while
+                // an ask closed has repeats the page does not hold yet); one with no code cannot be told, so it is
+                // never fresh.
+                let fresh = !repeat && code.is_some_and(|c| !self.page_input.keys_down.contains(&c));
                 let Some(node) = self.focused_tab_mut() else { return };
                 let mut sent = false;
                 if let Some(key) = translate_key_code(key) {

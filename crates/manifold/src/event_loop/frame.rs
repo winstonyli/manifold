@@ -273,7 +273,7 @@ impl App {
         let held: Vec<_> = self.page_input.keys_down.iter().copied().collect();
         for code in held {
             let released = winit::event::ElementState::Released;
-            self.page_key(winit::keyboard::PhysicalKey::Code(code), released, None, None, false);
+            self.page_key(winit::keyboard::PhysicalKey::Code(code), released, None, None, false, false);
         }
     }
 

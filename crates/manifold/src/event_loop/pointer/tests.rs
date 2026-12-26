@@ -706,8 +706,20 @@ fn ask(app: &mut App, id: NodeId) {
 }
 
 fn key(app: &mut App, code: winit::keyboard::KeyCode, state: winit::event::ElementState, to_page: bool, text: &str) {
+    key_repeating(app, code, state, to_page, text, false);
+}
+
+/// `key`, with winit's `repeat` flag: the system's auto-repeat of a key held down.
+fn key_repeating(
+    app: &mut App,
+    code: winit::keyboard::KeyCode,
+    state: winit::event::ElementState,
+    to_page: bool,
+    text: &str,
+    repeat: bool,
+) {
     let text = (!text.is_empty()).then_some(text);
-    app.page_key(winit::keyboard::PhysicalKey::Code(code), state, text, text, to_page);
+    app.page_key(winit::keyboard::PhysicalKey::Code(code), state, text, text, to_page, repeat);
 }
 
 #[test]
@@ -842,6 +854,25 @@ fn a_press_and_a_fresh_key_renew_but_a_held_keys_repeats_do_not() {
     key(&mut app, KeyA, Released, true, "");
     key(&mut app, KeyA, Pressed, true, "a");
     assert_eq!(spent(&mut app, a), Some(true), "pressed again, it is fresh");
+}
+
+#[test]
+fn a_key_held_while_an_ask_closes_does_not_renew_when_it_repeats() {
+    use winit::keyboard::KeyCode::KeyA;
+    let (mut app, a, mut pa) = rig();
+    ask(&mut app, a);
+    frames(&mut app, false);
+    key(&mut app, KeyA, Pressed, true, "a");
+    app.answer_page_ask(a, manifold_view_protocol::Answer::Ok);
+    let _ = got(&mut pa);
+    // The key is still down: its first repeat finds the ask gone and the page not holding the key.
+    key_repeating(&mut app, KeyA, Pressed, true, "a", true);
+    assert!(got(&mut pa).iter().any(|m| m.starts_with("kd ")), "the page still gets the key");
+    assert_eq!(spent(&mut app, a), None, "a repeat is never fresh");
+    // Let go, press again: a real press renews.
+    key(&mut app, KeyA, Released, true, "");
+    key(&mut app, KeyA, Pressed, true, "a");
+    assert_eq!(spent(&mut app, a), Some(true), "a new press renews");
 }
 
 #[test]
