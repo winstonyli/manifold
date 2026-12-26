@@ -300,8 +300,7 @@ fn page_ask_reports_the_focused_shown_ask() {
     let ask = Ask::Dialog { message: "sure?".into(), kind: DialogKind::Confirm, origin: None };
     app.handle_view_message(id, ViewToHost::Ask { id: 1, ask });
     let shown = app.export_state()["page_ask"].clone();
-    let want =
-        serde_json::json!({"tab": id, "kind": "confirm", "message": "sure?", "title": "a says", "page": "https://a/"});
+    let want = serde_json::json!({"tab": id, "kind": "confirm", "message": "sure?", "title": "a says", "page": "https://a/", "drawn": true});
     assert_eq!(shown, want);
     app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.answer_at(0, manifold_view_protocol::Answer::Ok);
     let items = ["a", "b"].map(|l| manifold_view_protocol::SelectItem { label: l.into(), group: false, enabled: true });
@@ -309,7 +308,7 @@ fn page_ask_reports_the_focused_shown_ask() {
     let ask = Ask::Select { rect, items: items.to_vec(), selected: Some(1) };
     app.handle_view_message(id, ViewToHost::Ask { id: 2, ask });
     let shown = app.export_state()["page_ask"].clone();
-    assert_eq!(shown, serde_json::json!({"tab": id, "kind": "select", "items": ["a", "b"], "row": 1}));
+    assert_eq!(shown, serde_json::json!({"tab": id, "kind": "select", "items": ["a", "b"], "row": 1, "drawn": true}));
     app.focused = None;
     assert!(app.export_state()["page_ask"].is_null(), "not shown");
 }

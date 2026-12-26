@@ -125,12 +125,13 @@ impl App {
     /// "signin", title, armed, rested}`, never what is typed, and a file ask as `{tab, kind: "file", multiple, folder,
     /// armed, rested, items (the row labels), picked (the labels of the picked rows)}`. Its buttons, fields and
     /// rows are in `controls` by name, and a menu as `{tab, kind: "menu", items (the labels, section headers
-    /// included), row (the highlighted index, or null), at (the ask's point, `[x, y]` surface pixels)}`.
+    /// included), row (the highlighted index, or null), at (the ask's point, `[x, y]` surface pixels)}`. Each also has
+    /// `drawn` (`AskUi::drawn`): false until a guarded ask's first frame, while its title and items are still empty.
     fn page_ask_state(&self) -> Value {
         let Some(id) = self.focused_view_tab().filter(|&id| self.tab_shows_ask(id)) else { return Value::Null };
         let tab = self.nodes.get(&id).and_then(|n| n.as_tab());
         let Some(ask) = tab.and_then(|t| t.tab.asks.front()) else { return Value::Null };
-        match (&ask.ui, &ask.ask) {
+        let mut state = match (&ask.ui, &ask.ask) {
             (AskUi::Passkey(_), _) => self.guarded_ask_state(id, ask),
             (AskUi::Permission(ui), _) => self.permission_ask_state(id, "permission", ui.as_ref()),
             (AskUi::Launch(ui), _) => self.permission_ask_state(id, "launch", ui.shown.as_ref()),
@@ -157,7 +158,11 @@ impl App {
                 json!({"tab": id, "kind": kind, "message": message, "title": title, "page": ask.page})
             }
             _ => Value::Null,
+        };
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("drawn".to_owned(), ask.ui.drawn().into());
         }
+        state
     }
 
     /// A guarded ask's two clocks: `armed` (500 ms since it showed) and `rested` (the label of the button under the

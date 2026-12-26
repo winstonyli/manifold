@@ -117,6 +117,10 @@ impl Run<'_> {
             &format!("asks {v} launch: and is never opened (opened {:?})", s.opened()),
             s.opened().len() == before && !s.opened().iter().any(|l| l.contains("ms-msdt")),
         );
+        // The next row's toast waits behind this one, whose 4 s pass only on the frame clock: 1/60 s per export, unless
+        // slept.
+        inst.send("SLEEP 4")?;
+        let s = inst.export_until("launch-msdt-gone", |s| s.toast().is_none())?;
 
         // A scheme with no program: WebView2 raises only a navigation for it, so the host raises it at its completion.
         let base = s.opened().len();

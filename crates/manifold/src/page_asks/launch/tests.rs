@@ -266,9 +266,11 @@ fn the_box_shows_in_the_export_and_names_a_long_program_on_one_line() {
     let (mut app, _jar, tab, _peer) = set_up("launch-export");
     load_page(&mut app, tab);
     raise(&mut app, tab, 1, launch("zoommtg://x", "https://a.test"));
+    let state = app.export_state();
+    assert_eq!((&state["page_ask"]["kind"], &state["page_ask"]["drawn"]), (&"launch".into(), &false.into()));
     settle(&mut app, 0.0);
     let state = app.export_state();
-    assert_eq!(state["page_ask"]["kind"], "launch");
+    assert_eq!((&state["page_ask"]["kind"], &state["page_ask"]["drawn"]), (&"launch".into(), &true.into()));
     assert_eq!(state["page_ask"]["title"], "a.test wants to open Test Program");
     let labels = launch_labels("https://a.test", PAGE, &format!("Zoom\n{}\u{7}", "x".repeat(200)));
     assert!(!labels.title.contains(['\n', '\u{7}']));

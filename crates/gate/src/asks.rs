@@ -123,9 +123,10 @@ fn click(inst: &mut Instance, at: (f64, f64)) -> io::Result<()> {
     inst.send(&format!("CLICK {:.0} {:.0}", at.0, at.1))
 }
 
-/// Exports until the shown ask is a `kind`; the last export either way.
+/// Exports until the shown ask is a `kind` and has been drawn (its title and items are empty before that); the last
+/// export either way.
 pub(crate) fn shown(inst: &mut Instance, name: &str, kind: &str) -> io::Result<State> {
-    inst.export_until(name, |s| s.page_ask().is_some_and(|a| a["kind"] == kind))
+    inst.export_until(name, |s| s.page_ask().is_some_and(|a| a["kind"] == kind && a["drawn"] == true))
 }
 
 /// Exports until no ask is shown.

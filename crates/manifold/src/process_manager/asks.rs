@@ -70,6 +70,18 @@ impl AskUi {
         }
     }
 
+    /// Whether its drawing state is there: a guarded ask's is created on its first frame, any other's on arrival.
+    pub(crate) fn drawn(&self) -> bool {
+        match self {
+            AskUi::Passkey(ui) => ui.is_some(),
+            AskUi::Permission(ui) => ui.is_some(),
+            AskUi::SignIn(ui) => ui.is_some(),
+            AskUi::File(ui) => ui.is_some(),
+            AskUi::Launch(ui) => ui.shown.is_some(),
+            AskUi::Plain | AskUi::Prompt(_) | AskUi::List(_) | AskUi::Menu(_) => true,
+        }
+    }
+
     /// Keeps the one program lookup an ask made when it arrived (`App::ask_program`): a system lookup per frame would
     /// be slow, and a label must not change under the pointer. Only a menu and a launch box name a program.
     pub(crate) fn keep_program(&mut self, program: Option<String>) {
