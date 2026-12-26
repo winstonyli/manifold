@@ -12,10 +12,11 @@ use std::sync::Arc;
 use crate::check::check;
 use crate::http::{self, response};
 use crate::probes::quit;
-use crate::state::PDF;
+use crate::state::{State, PDF};
 
-use super::kinds::navigate;
+use super::kinds::{navigate, Kinds};
 use super::{bring_up, launch_seeded, Run};
+use crate::native_win;
 
 /// A word no page or toolbar holds by chance.
 const WORD: &str = "manifoldprintword";
@@ -114,6 +115,97 @@ impl Run<'_> {
         }
         self.print_on_load(inst, &server.base(), &done)?;
         quit(inst, &format!("asks {v} print"));
+        self.print_edges()
+    }
+
+    /// One of `kinds`' print-edge pages in a fresh instance (typed into the address bar, so the load has its turn): the
+    /// instance's state once `until` holds (or the wait ends), the windows that appeared, and how many PDF cards
+    /// there were before. Quits the instance.
+    fn print_edge(
+        &self,
+        path: &str,
+        until: impl FnMut(&State) -> bool,
+    ) -> io::Result<(Kinds, State, Vec<String>, usize)> {
+        let (v, kinds) = (self.view, Kinds::start()?);
+        let mut inst = self.open("print-edges", &kinds, "/plain", false)?;
+        let inst = &mut inst;
+        inst.send("WAITIDLE")?;
+        let windows = || native_win::visible_top_levels().into_iter().map(native_win::class_name).collect::<Vec<_>>();
+        let before = windows();
+        let cards = pdf_cards(&inst.export_state("print-edge-before")?);
+        navigate(inst, &kinds.url(path))?;
+        check(
+            &format!("asks {v} print-edges {path}: the page's timers keep running"),
+            kinds.wait_count("beats", 1, 12),
+        );
+        let s = inst.export_until("print-edge", until)?;
+        let new = windows().into_iter().filter(|c| !before.contains(c)).collect::<Vec<_>>();
+        quit(inst, &format!("asks {v} print-edges {path}"));
+        Ok((kinds, s, new, cards))
+    }
+
+    /// The paths to the engine's own print that `window.print()`'s replacement does not cover: `execCommand("print")`,
+    /// in any case, in the page and in a frame, and a frame made and printed in one turn. Each is ours (the app's
+    /// print or its toast), never the engine's: no `beforeprint`, no window of its dialog, the page's timers keep
+    /// running. Probed 2026-12-25 on both engines before the script caught `execCommand` (devlog,
+    /// "execCommand('print')").
+    fn print_edges(&self) -> io::Result<()> {
+        let v = self.view;
+        const TOAST: &str = "Press Ctrl+P to print the whole page";
+        // `beforeprint` also fires when the app's own print (`PrintToPdf`) runs, so only a page that makes no card
+        // can say the engine's started by it; a window of the engine's dialog says it for every page.
+        let engine = |k: &Kinds, new: &[String], what: &str, card: bool| {
+            let lines = k.lines();
+            check(
+                &format!("asks {v} print-edges {what}: the engine's own print never started (lines {lines:?}, windows {new:?})"),
+                (card || !lines.iter().any(|l| l.starts_with("ev beforeprint"))) && new.is_empty(),
+            );
+        };
+        let (k, s, new, cards) =
+            self.print_edge("/print-ec", |s| s.cards().iter().filter(|c| c["type"] == PDF).count() > 0)?;
+        let line = k.lines().into_iter().find(|l| l.starts_with("ec top")).unwrap_or_default();
+        check(
+            &format!("asks {v} print-edges execCommand: true in either case, print ours (got {line:?})"),
+            line.starts_with("ec top true true print=ours"),
+        );
+        engine(&k, &new, "execCommand", true);
+        check(
+            &format!(
+                "asks {v} print-edges execCommand: asks the app, which makes a card (cards {cards} -> {})",
+                pdf_cards(&s)
+            ),
+            pdf_cards(&s) == cards + 1,
+        );
+
+        let (k, s, new, _) = self.print_edge("/print-ecframe", |s| s.toast().is_some())?;
+        let line = k.lines().into_iter().find(|l| l.starts_with("ec frame")).unwrap_or_default();
+        check(
+            &format!("asks {v} print-edges execCommand in a frame: true, print ours (got {line:?})"),
+            line.starts_with("ec frame true print=ours"),
+        );
+        engine(&k, &new, "execCommand in a frame", false);
+        check(
+            &format!(
+                "asks {v} print-edges execCommand in a frame: the app says Ctrl+P prints the page (got {:?})",
+                s.toast()
+            ),
+            s.toast() == Some(TOAST),
+        );
+
+        let (k, s, new, _) = self.print_edge("/print-fresh", |s| s.toast().is_some())?;
+        let lines = k.lines();
+        let ours = |what: &str| lines.iter().any(|l| l.starts_with(&format!("fresh {what} ours")));
+        check(
+            &format!(
+                "asks {v} print-edges a fresh frame: print is ours at once, about:blank and srcdoc (lines {lines:?})"
+            ),
+            ours("about:blank") && ours("srcdoc"),
+        );
+        engine(&k, &new, "a fresh frame", false);
+        check(
+            &format!("asks {v} print-edges a fresh frame: its call reaches the app (got {:?})", s.toast()),
+            s.toast() == Some(TOAST),
+        );
         Ok(())
     }
 }

@@ -1036,6 +1036,8 @@ o",
     #[test]
     fn the_print_script_replaces_print_with_a_post_and_only_that_line_is_a_request() {
         assert!(PRINT_SCRIPT.contains("window.print") && PRINT_SCRIPT.contains("post(\"print\")"), "{PRINT_SCRIPT}");
+        // `execCommand("print")` is caught too (any case; `print_script.js` says how).
+        assert!(PRINT_SCRIPT.contains("Document.prototype.execCommand") && PRINT_SCRIPT.contains("\"print\""));
         assert!(matches!(print_request("print", false), Some(ViewToHost::PrintRequested { frame: false })));
         assert!(matches!(print_request("print", true), Some(ViewToHost::PrintRequested { frame: true })));
         for line in ["", "print ", "Print", "printer", "open 1 0 0 1 1 -1", "passkey"] {

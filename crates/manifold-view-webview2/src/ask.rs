@@ -15,8 +15,9 @@
 //! `Select` entry holds the script's token and its frame (`None` for the top one); the answer runs
 //! `select_answer_script` in that frame. A frame's own navigation or destruction withdraws only its selects.
 //!
-//! `PRINT_SCRIPT` is installed beside it with the same bound post: a `window.print()` posts the line `print`, which
-//! both handlers queue as a `PrintRequested` (`frame` true from a child) into `print::Pending`, drained by `main.rs`.
+//! `PRINT_SCRIPT` is installed beside it with the same bound post: a `window.print()` or `execCommand("print")` posts
+//! the line `print`, which both handlers queue as a `PrintRequested` (`frame` true from a child) into `print::Pending`,
+//! drained by `main.rs`.
 
 mod file;
 mod launch;

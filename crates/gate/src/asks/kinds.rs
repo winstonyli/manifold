@@ -148,6 +148,35 @@ const LAUNCH_LOAD_BODY: &str = "<script>m('launch','load');location.href='mailto
 /// A page that does so three seconds after it loaded, long enough for its tab to be switched away from.
 const LAUNCH_LATER_BODY: &str = "<script>m('later','loaded');setTimeout(()=>{m('later','fired');location.href='mailto:later@example.test'},3000)</script>";
 
+/// The print paths beside `window.print()` (`print_edges`): `document.execCommand('print')` in the page (`/print-ec`)
+/// and in a frame (`/print-ecframe`), and fresh same-origin frames (`about:blank`, then `srcdoc`) whose
+/// `contentWindow.print()` is called in the turn they were appended (`/print-fresh`). Each reports whether `print` is
+/// the engine's (`native`) or ours, and the page counts how often a 50 ms timer ran in 2.5 s (`beats`; a page the
+/// engine's print holds ran far fewer, or none).
+const PRINT_JS: &str = r##"
+const nat=f=>/native code/.test(Function.prototype.toString.call(f))?'native':'ours';
+let beats=0;setInterval(()=>beats++,50);
+addEventListener('beforeprint',()=>m('ev','beforeprint'));
+addEventListener('afterprint',()=>m('ev','afterprint'));
+setTimeout(()=>m('beats',beats),2500);
+"##;
+const PRINT_EC_BODY: &str = r##"<body><script>
+const ec=(d,c)=>{try{return String(d.execCommand(c))}catch(e){return 'throw '+e.name}};
+m('ec','top '+ec(document,'print')+' '+ec(document,'PRINT')+' print='+nat(window.print));
+</script>"##;
+const PRINT_ECFRAME_BODY: &str = r##"<body><script>
+window.fromFrame=(k,v)=>m(k,v);
+const f=document.createElement('iframe');
+f.srcdoc='<script>parent.fromFrame("ec","frame "+(()=>{try{return String(document.execCommand("print"))}catch(e){return "throw "+e.name}})()+" print="+(/native code/.test(Function.prototype.toString.call(window.print))?"native":"ours"))<\/script>';
+document.body.append(f);
+</script>"##;
+const PRINT_FRESH_BODY: &str = r##"<body><script>
+const g=document.createElement('iframe');document.body.append(g);
+const gn=nat(g.contentWindow.print);m('fresh','about:blank '+gn);g.contentWindow.print();m('fresh','about:blank after');
+const h=document.createElement('iframe');h.srcdoc='<p>x</p>';document.body.append(h);
+const hn=nat(h.contentWindow.print);m('fresh','srcdoc '+hn);h.contentWindow.print();m('fresh','srcdoc after');
+</script>"##;
+
 /// The 401 body: its script beacons, so the page shows it was displayed (the app stores no text for an error page).
 const DENIED: &str = "denied<script>fetch('/m?t=denied&c=shown')</script>";
 
@@ -181,6 +210,9 @@ impl Kinds {
                 "/perm" => page(PERM_BODY),
                 "/capture" => page(CAPTURE_BODY),
                 "/plain" => page(""),
+                "/print-ec" => page(&format!("<script>{PRINT_JS}</script>{PRINT_EC_BODY}")),
+                "/print-ecframe" => page(&format!("<script>{PRINT_JS}</script>{PRINT_ECFRAME_BODY}")),
+                "/print-fresh" => page(&format!("<script>{PRINT_JS}</script>{PRINT_FRESH_BODY}")),
                 "/launch" => page(LAUNCH_BODY),
                 "/menu" => page(MENU_BODY),
                 "/menu-cancel" => page(MENU_CANCEL_BODY),

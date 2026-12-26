@@ -494,7 +494,8 @@ pub const DRAG_GUARD_SCRIPT: &str = "addEventListener('dragstart', e => e.preven
 /// so the host keeps the frame with each ask, and answers by running `select_answer_script` in that frame.
 pub const SELECT_SCRIPT: &str = include_str!("select_script.js");
 
-/// The page script that replaces `window.print` with a post of the line `print` (`print_request` reads it). A function
+/// The page script that replaces `window.print` and `document.execCommand("print")` with a post of the line `print`
+/// (`print_request` reads it). A function
 /// expression, installed beside `SELECT_SCRIPT` in every frame with the same bound `post`, so a page that posts
 /// `print` itself, past the host's secret, is dropped as a select line is.
 pub const PRINT_SCRIPT: &str = include_str!("print_script.js");
