@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 
 # Page menu, print, outside links and CEF scale (v0.15) Implementation Plan
