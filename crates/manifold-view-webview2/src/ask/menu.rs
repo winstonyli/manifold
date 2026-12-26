@@ -19,7 +19,8 @@
 //! `SetHandled(true)` failing would leave the engine's own menu to show beside the app's. A handler cannot end the host
 //! as startup's `or_exit` does (a crash after startup is respawned, and the next right-click would crash it again),
 //! so it does for the whole session what startup does for the setting: turns the default menus off again, logs it
-//! (no page text) and holds nothing. That event's own menu may still show; no later one does.
+//! (no page text) and holds nothing. That event's own menu may still show; no later one does, and the app's own menu
+//! stops for the session too, since the engine raises no `ContextMenuRequested` with the default menus off.
 //!
 //! The held event is finished exactly once on every path: the app's answer, a withdrawal (a navigation, a crash, the
 //! host closing: `withdraw_all_then`), a second menu replacing it (`on_request`), and a table dropped with it
@@ -52,7 +53,8 @@ fn command_of(name: &str) -> Option<PageCommand> {
     })
 }
 
-/// `Location` (the page's CSS pixels) as the surface point `Ask::Menu::at` is: times the page's scale.
+/// `Location`, which is in display DIPs with no page zoom in it, as the surface point `Ask::Menu::at` is: times the
+/// controller's `RasterizationScale`.
 fn surface_point(location: POINT, scale: f64) -> (f64, f64) {
     (f64::from(location.x) * scale, f64::from(location.y) * scale)
 }

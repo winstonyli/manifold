@@ -166,13 +166,22 @@ impl CopyToClipboard {
     }
 }
 
+/// The bytes of a `w` x `h` RGBA image, `None` when it has no pixels or more than `MAX_PIXELS`.
+fn pixel_bytes(w: usize, h: usize) -> Option<usize> {
+    w.checked_mul(h).filter(|n| *n > 0 && *n <= MAX_PIXELS).map(|n| n * 4)
+}
+
 /// Puts the downloaded image on the clipboard as straight RGBA; false when it cannot be read or is too large.
 fn copy_image(image: &Image) -> bool {
+    // The size first: `as_bitmap` allocates the whole bitmap before it can be told it is too big.
+    if pixel_bytes(image.width(), image.height()).is_none() {
+        return false;
+    }
     let (mut width, mut height) = (0, 0);
     let bitmap =
         image.as_bitmap(1.0, ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut width), Some(&mut height));
     let (Some(bitmap), Ok(w), Ok(h)) = (bitmap, usize::try_from(width), usize::try_from(height)) else { return false };
-    let Some(len) = w.checked_mul(h).filter(|n| *n > 0 && *n <= MAX_PIXELS).map(|n| n * 4) else { return false };
+    let Some(len) = pixel_bytes(w, h) else { return false };
     let mut bytes = vec![0u8; bitmap.size()];
     if bitmap.data(Some(&mut bytes), 0) < len {
         return false;
@@ -261,6 +270,15 @@ impl ContextMenuHandlerBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_is_read_only_within_the_pixel_cap() {
+        assert_eq!(pixel_bytes(4, 4), Some(64));
+        assert_eq!(pixel_bytes(MAX_PIXELS, 1), Some(MAX_PIXELS * 4));
+        for (w, h) in [(0, 5), (5, 0), (MAX_PIXELS + 1, 1), (10_000, 10_000), (usize::MAX, 2)] {
+            assert_eq!(pixel_bytes(w, h), None, "{w}x{h}");
+        }
+    }
 
     #[test]
     fn edit_flags_map_to_commands() {

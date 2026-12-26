@@ -260,8 +260,9 @@ impl App {
 
     /// Ends with `Answer::Cancel` every `transient` ask (a `Select` or a menu) that cannot be shown: one anywhere but
     /// the front of a shown tab (it never waits: its rect would be stale), one with another ask queued behind it
-    /// (the page has moved on), and one whose tab stopped being shown; and every `bound` ask (a passkey) whose tab
-    /// has moved to another origin than its page's. Runs each frame after the engines' messages are applied.
+    /// (the page has moved on), and one whose tab stopped being shown; and every `bound` ask (a passkey, a file, a
+    /// permission, a sign-in or a launch) whose tab has moved to another origin than its page's. Runs each frame
+    /// after the engines' messages are applied.
     pub(crate) fn sweep_page_asks(&mut self) {
         let asking: Vec<NodeId> = self
             .nodes

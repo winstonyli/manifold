@@ -111,7 +111,8 @@ pub(super) fn register(webview: &ICoreWebView2, asks: &Asks, outside: &Outside) 
     let webview18 = webview.cast::<ICoreWebView2_18>()?;
     let mut token = Default::default();
 
-    // First, so no navigation's own handlers run before the launch event could cancel: it cancels nothing here.
+    // Notes an outside navigation for the launch event and the completion that follow. It cancels nothing here: the
+    // launch event is the one guard.
     let seen = outside.clone();
     let navigating = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };

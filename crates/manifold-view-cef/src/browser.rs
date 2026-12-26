@@ -793,8 +793,8 @@ impl Browser {
         }
         let may_hold = self.may_hold_cookies || control.may_hold_cookies();
         self.send_pull(may_hold, now);
-        self.send_printed();
         let Some(browser) = self.browser.clone() else {
+            self.send_printed();
             // Waiting: until the seed gives up, looking again soon while its calls complete (inside the pump, which
             // does not wake the loop by itself); a gone browser needs no turn.
             let next = if self.pull.is_some() {
@@ -811,6 +811,7 @@ impl Browser {
 
         if !self.closing {
             if let Some(next) = self.blocked(&browser, now) {
+                self.send_printed();
                 return Tick { next };
             }
         }
@@ -844,6 +845,9 @@ impl Browser {
         }
         ask::raise_signins(&self.h.asks, &self.h.signins);
         self.reports(&browser, now);
+        // After `reports`, whose first send is the navigation message: the app judges a `PrintRequested` (a page's
+        // turn is its committed page's) against the page the tab has by then, as WebView2's tick does.
+        self.send_printed();
         // A pull's own deadlines (its storage read, an empty store's give-up, the hard limit) are wakes of their own:
         // the loop must look again by then, or the answer waits for the audio poll.
         // So are a closed input gate's next ask for a paint.
@@ -870,7 +874,7 @@ impl Browser {
             Some((last, jar_cookies::start_pull(asked.then(|| (self.h.storage.clone(), seq)), read_wait(deep))));
     }
 
-    /// Sends the answers to `Print` (`print.rs`), also those of a tab with no browser.
+    /// Sends the answers to `Print` and the page's `PrintRequested`s (`print.rs`), also those of a tab with no browser.
     fn send_printed(&mut self) {
         // The borrow ends before the sends, as a send blocks.
         let printed = std::mem::take(&mut *self.h.printed.borrow_mut());

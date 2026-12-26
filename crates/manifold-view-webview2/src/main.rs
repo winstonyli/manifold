@@ -322,6 +322,8 @@ fn main() {
     let pending_prints: print::Pending = Rc::default();
     let carry = jar_cdp::Carry::default();
     let outside = ask::Outside::default();
+    // `nav_state` before `ask::register`: at one `NavigationCompleted` the handlers run in registration order, and
+    // `nav_state` must read an outside navigation's note (`is_pages_completion`) before `ask/launch.rs` clears it.
     let committed = nav_state::register_handlers(
         &webview,
         nav_state.clone(),

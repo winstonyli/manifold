@@ -225,14 +225,14 @@ impl ScrollDelta {
 /// other engine, with CEF, that keeps its own separate CSS space (it sets
 /// `RasterizationScale` from `Resize.dpi_scale`, so the page's CSS
 /// viewport is the surface divided by that) — `SendMouseInput` takes the
-/// raw surface coordinate regardless, and the one remaining script-based
-/// consumer there divides by `devicePixelRatio` itself.
+/// raw surface coordinate regardless, and the select script (the one page
+/// script that reports positions) multiplies its rects by
+/// `devicePixelRatio` itself.
 ///
 /// Confirmed live on a 125%-scaled monitor: dividing these by the scale
-/// factor before sending (an earlier fix aimed at WebView2's
-/// `elementFromPoint` path, back when that drove clicks) made every native
-/// click land at 80% of the intended distance from the content's top-left
-/// corner.
+/// factor before sending (an earlier fix aimed at a script that placed
+/// clicks by CSS pixels, since removed) made every native click land at 80%
+/// of the intended distance from the content's top-left corner.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[rustfmt::skip]
 pub enum InputEvent {
