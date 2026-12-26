@@ -6,6 +6,7 @@
 
 use super::guard::{Guard, GuardLabels};
 use super::menu::{one_line, LABEL_CHARS};
+use super::passkey::host_label;
 use super::permission::{asker_label, block_allow_labels};
 use super::*;
 use crate::frame_time;
@@ -115,8 +116,18 @@ pub(crate) fn unopenable_toast(scheme: &str, program: bool) -> Option<String> {
 }
 
 /// What a launch box says: "<host> wants to open <program>". The program's name comes from Windows: one line, bounded.
+/// An asker with no real origin (none named, or an opaque one such as a sandboxed `srcdoc` frame's) may not be the
+/// page, so it is "Something on <host>", never the page's own name.
 fn launch_labels(origin: &str, page: &str, program: &str) -> GuardLabels {
-    block_allow_labels(format!("{} wants to open {}", asker_label(origin, page), one_line(program, LABEL_CHARS)))
+    let asker = if UrlParts::parse(origin).origin().is_some() {
+        asker_label(origin, page)
+    } else {
+        match asker_host(None, page).0 {
+            host if host.is_empty() => "Something on this page".to_owned(),
+            host => format!("Something on {}", host_label(&host)),
+        }
+    };
+    block_allow_labels(format!("{asker} wants to open {}", one_line(program, LABEL_CHARS)))
 }
 
 impl App {

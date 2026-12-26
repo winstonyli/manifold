@@ -274,3 +274,17 @@ fn the_box_shows_in_the_export_and_names_a_long_program_on_one_line() {
     assert!(!labels.title.contains(['\n', '\u{7}']));
     assert!(labels.title.chars().count() < 120, "{}", labels.title);
 }
+
+#[test]
+fn an_asker_with_no_real_origin_is_something_on_the_page_s_host() {
+    let title = |origin: &str, page: &str| launch_labels(origin, page, "Mail").title;
+    // No origin is named (a typed load, a referrer the page withheld), or the engine's is opaque (a sandboxed
+    // `srcdoc` frame): the box does not claim the page itself asks.
+    for origin in ["", "null", "about:srcdoc", "about:blank", "not a url"] {
+        assert_eq!(title(origin, PAGE), "Something on a.test wants to open Mail", "{origin:?}");
+    }
+    assert_eq!(title("", "about:blank"), "Something on this page wants to open Mail");
+    // A real origin keeps its wording: the page's own, and another site's frame.
+    assert_eq!(title("https://a.test", PAGE), "a.test wants to open Mail");
+    assert_eq!(title("https://ads.test", PAGE), "An embedded page at ads.test wants to open Mail");
+}

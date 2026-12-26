@@ -258,6 +258,11 @@ impl Run<'_> {
                 &format!("asks {v} launch-srcdoc: the frame's {what} link shows the box, no remember tick (got {ask})"),
                 ask["remember"].is_null() && s.opened().is_empty(),
             );
+            // The frame has no origin of its own: the box does not say the page itself asks.
+            check(
+                &format!("asks {v} launch-srcdoc: and does not name the page as the asker (title {:?})", title(&s)),
+                title(&s) == "Something on localhost wants to open Test Program",
+            );
             press(inst, "Block")?;
             cleared(inst, "launch-srcdoc-blocked")?;
         }
