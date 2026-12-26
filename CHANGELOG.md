@@ -2,6 +2,44 @@
 
 One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries the same text. Releases before v0.4.0 have no entry: see `git log --first-parent --decorate`.
 
+## 0.15.0 - 2026-12-26
+
+*View protocol 22 -> 23: a 0.14 host does not start with this build (the app names which side to rebuild), and the hosts in the release match; session store format unchanged (journal 4).*
+
+### Changed
+
+- **Breaking:** View protocol 22 -> 23: page menus, print requests and links to other programs are asked of the app ([541cecf1](https://github.com/winstonyli/manifold/commit/541cecf1), [3b949521](https://github.com/winstonyli/manifold/commit/3b949521), [832f3a7b](https://github.com/winstonyli/manifold/commit/832f3a7b)).
+- Save the page as a paginated A4 or Letter PDF card on Ctrl+P, on WebView2 and CEF; Ctrl+P no longer pins a card ([541cecf1](https://github.com/winstonyli/manifold/commit/541cecf1)).
+- Draw CEF pages at the display's scale instead of enlarging a 100% picture ([ce76c483](https://github.com/winstonyli/manifold/commit/ce76c483)).
+- Run a tab opened from a page in that page's engine instead of the default one, so it keeps the sign-ins it was opened with ([42ae039f](https://github.com/winstonyli/manifold/commit/42ae039f)).
+- Ask once, not twice, when a WebView2 page wants the camera and the microphone together ([8ca781ca](https://github.com/winstonyli/manifold/commit/8ca781ca)).
+
+### Added
+
+- Right-click a page on WebView2 or CEF for a menu of what is under the pointer (a link, an image, selected text, a text box); Save Image and Save Link are on CEF only ([3b949521](https://github.com/winstonyli/manifold/commit/3b949521), [3eaa706d](https://github.com/winstonyli/manifold/commit/3eaa706d), [832f3a7b](https://github.com/winstonyli/manifold/commit/832f3a7b)).
+- Print from a page's own button on WebView2 and CEF, once per user action, as a PDF card ([93d5d90e](https://github.com/winstonyli/manifold/commit/93d5d90e), [90ce7823](https://github.com/winstonyli/manifold/commit/90ce7823)).
+- Open a PDF card in its program with its Print button, to print it on paper ([d236466a](https://github.com/winstonyli/manifold/commit/d236466a), [7157eda2](https://github.com/winstonyli/manifold/commit/7157eda2)).
+- Open mail, phone and app links from WebView2 and CEF pages in their programs: a clicked mail or phone link opens at once, any other asks first, and Allow and Block are remembered per site in Site Permissions ([86028adb](https://github.com/winstonyli/manifold/commit/86028adb), [61a1f920](https://github.com/winstonyli/manifold/commit/61a1f920), [2f8a625d](https://github.com/winstonyli/manifold/commit/2f8a625d)).
+
+### Removed
+
+- Remove the screenshot-in-a-PDF Print to PDF button from Settings, which Ctrl+P replaces ([541cecf1](https://github.com/winstonyli/manifold/commit/541cecf1)).
+
+### Fixed
+
+- Keep a page's localStorage and IndexedDB when its tab swaps engines beside other tabs of its jar, or while a routine cookie read is under way ([39913da8](https://github.com/winstonyli/manifold/commit/39913da8), [68f83b40](https://github.com/winstonyli/manifold/commit/68f83b40)).
+- Say in a toast when a swap could not read the page's saved data and left it on the old engine ([ef3c84ca](https://github.com/winstonyli/manifold/commit/ef3c84ca)).
+- Scroll the tab and image toolbars in a narrow window, where the trailing buttons covered the leading ones ([b178f365](https://github.com/winstonyli/manifold/commit/b178f365)).
+- Open about:blank for a stored url that does not parse on every engine, not only WebView2 ([2ba7c5ce](https://github.com/winstonyli/manifold/commit/2ba7c5ce)).
+- Use less CPU after a new window opens, by drawing its first 300 frames at full rate so AMD's driver stops spinning sooner ([d993d8d0](https://github.com/winstonyli/manifold/commit/d993d8d0)).
+
+### Internal
+
+- Wait instead of polling in a headless run's event loop ([c2374da8](https://github.com/winstonyli/manifold/commit/c2374da8)).
+- Run the gate's `layout`, `shots-aa` and `chrome-shots-sizes` work in parallel ([5b3bc004](https://github.com/winstonyli/manifold/commit/5b3bc004), [86d8ef37](https://github.com/winstonyli/manifold/commit/86d8ef37)).
+- Check page menus, printing, outside links and CEF's scale in the gate's `asks` stage on WebView2 and CEF ([3eaa706d](https://github.com/winstonyli/manifold/commit/3eaa706d), [61a1f920](https://github.com/winstonyli/manifold/commit/61a1f920), [2b608fcb](https://github.com/winstonyli/manifold/commit/2b608fcb)).
+- Wait in `asks` for a page ask to be drawn, and for the last toast to go, so a loaded machine no longer fails it ([5fc32188](https://github.com/winstonyli/manifold/commit/5fc32188)).
+
 ## 0.14.0 - 2026-12-20
 
 *View protocol 20 -> 22: a 0.13 host does not start with this build (the app names which side to rebuild), and the hosts in the release match; session store format unchanged (journal 4).*
