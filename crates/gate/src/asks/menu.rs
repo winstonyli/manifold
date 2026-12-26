@@ -2,17 +2,18 @@
 //! the engine until the app answers, and the app draws the menu (`EXPORTSTATE`'s `page_ask`, `kind: "menu"`). Rows, on
 //! `kinds`' `/menu` pages: a right-click on a link shows the link rows; a second one on the text box replaces that menu
 //! with the text rows, and "Select All" makes the page report the box's selection (so a run never touches the
-//! clipboard: no row here picks Copy, Cut or a copy-address row); a page that cancels `contextmenu` shows no menu while
-//! one that does not still does; a navigation with a menu open clears it, and the next right-click works. `menu-img`
-//! right-clicks an image the gate serves and lists its rows (Save Image on CEF only), picking none.
+//! clipboard: no row here picks Copy, Cut, Copy Image or a copy-address row); a page that cancels `contextmenu` shows
+//! no menu while one that does not still does; a navigation with a menu open clears it, and the next right-click works.
+//! `menu-img` right-clicks an image the gate serves and lists its rows; on CEF, the one engine that offers them, it
+//! then picks Save Image and Save Link and reads the saved files.
 
 use std::io;
 
 use crate::check::check;
-use crate::instance::Instance;
+use crate::instance::{download_dir, Instance};
 use crate::state::{State, CHROME_HEIGHT};
 
-use super::kinds::{click_named, items, page_at, Kinds};
+use super::kinds::{click_named, items, page_at, Kinds, IMAGE_PNG, SAVED_TEXT};
 use super::{cleared, kind_of, quit, shown, Run};
 
 /// The tops of the pages' elements, and the text box's middle.
@@ -41,9 +42,10 @@ impl Run<'_> {
         self.menu_navigation()
     }
 
-    /// A right-click on an image the gate's server sends lists the image rows; nothing is picked (Copy Image writes
-    /// the clipboard and Save Image a file), and Escape closes it. Save Image is the engine's command on CEF only:
-    /// WebView2's opens a Save As window of its own, so it is not offered there (`webview2`'s `ask/menu.rs`).
+    /// A right-click on an image the gate's server sends lists the image rows, and Escape closes it. Save Image and
+    /// Save Link are the engine's commands on CEF only (WebView2's open a Save As window of their own, so they are
+    /// not offered there, `webview2`'s `ask/menu.rs`): there each is picked, and saves the server's bytes in the
+    /// profile's download folder under one finished card.
     fn menu_image(&self) -> io::Result<()> {
         let (v, kinds) = (self.view, Kinds::start()?);
         let mut inst = self.open("menu-img", &kinds, "/menu-img", false)?;
@@ -64,6 +66,33 @@ impl Run<'_> {
         );
         inst.send("ESCAPE")?;
         cleared(inst, "menu-img-gone")?;
+        if save {
+            let folder = download_dir(&self.work.join(format!("appdata-asks-menu-img-{v}")))?;
+            for (row, top, file, bytes) in
+                [("Save Image", LINK_TOP, "img.png", &IMAGE_PNG[..]), ("Save Link", BOX_TOP, "saved.txt", SAVED_TEXT)]
+            {
+                right_click(inst, page_at(70.0, top))?;
+                click_named(inst, row)?;
+                let (url, path) = (kinds.url(&format!("/{file}")), folder.join(file));
+                let done = |s: &State| {
+                    matches!(s.downloads_from(&url)[..], [d] if d["completed"] == true
+                        && d["path"] == path.to_string_lossy().as_ref())
+                };
+                let s = inst.export_until("menu-img-saved", done)?;
+                check(
+                    &format!(
+                        "asks {v} menu-img: {row} makes one finished card for {file} (got {:?})",
+                        s.downloads_from(&url)
+                    ),
+                    done(&s),
+                );
+                let saved = std::fs::read(&path);
+                check(
+                    &format!("asks {v} menu-img: {row} saved the server's bytes (got {saved:?})"),
+                    saved.as_ref().is_ok_and(|got| got == bytes),
+                );
+            }
+        }
         quit(inst, &format!("asks {v} menu-img"));
         Ok(())
     }

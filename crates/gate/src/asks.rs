@@ -15,7 +15,8 @@
 //! (`asks/print.rs`) runs `PRINT` and reads the PDF card's file for the page's word. Where `EXPECT`'s `launch` is true,
 //! `launch` (`asks/launch.rs`) clicks, types and loads links to other programs and reads what the app recorded as
 //! opened. Where `EXPECT`'s `menu` is true, `menu` (`asks/menu.rs`) right-clicks a link, a text box and a page that
-//! cancels `contextmenu`, and reads the menu the app draws and what the page sees of the command picked.
+//! cancels `contextmenu`, reads the menu the app draws and what the page sees of the command picked, and on CEF saves
+//! an image and a link from it.
 //! The rows that differ by engine are in `EXPECT`. `VIEWS=<engine>` picks the engine (WebKit also needs
 //! `SITE_HOST=<ip>`, README "Engine setup for the gate"). Build first: `cargo build -p manifold -p
 //! manifold-view-webview2` (plus the engine's host).

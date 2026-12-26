@@ -98,7 +98,8 @@ const LAUNCH_BODY: &str = r#"<a id=mail class=b href="mailto:gate@example.test" 
 /// the id it landed on. `/menu-cancel`: a box whose `contextmenu` is cancelled, above a link that is not. `/menu-go`:
 /// a link whose right-click starts the page polling `/menu-flag`, and it moves to `/menu` once that says `1` (the gate
 /// raises it after it has seen the menu, `Kinds::release`), so the engine holds the menu however slow the machine is.
-/// `/menu-img`: an image served by this server (`IMAGE_PNG`), a box wide, for the image rows.
+/// `/menu-img`: an image served by this server (`IMAGE_PNG`), a box wide, for the image rows, and a link to a text file
+/// (`SAVED_TEXT`) for Save Link.
 /// `/menu-at`: a blank page that beacons its `devicePixelRatio` (the display scale times the page zoom) at load and on
 /// each resize.
 const MENU_BODY: &str = r#"<a id=link class=b href="https://example.test/linked" style="top:10px">link</a>
@@ -107,10 +108,15 @@ const MENU_BODY: &str = r#"<a id=link class=b href="https://example.test/linked"
 let last='';setInterval(()=>{const s=box.selectionStart+'-'+box.selectionEnd;
   if(box.selectionStart!==box.selectionEnd&&s!==last){last=s;m('sel',s)}},100);</script>"#;
 
-const MENU_IMG_BODY: &str = r#"<img id=pic class=b src="/img.png" style="top:10px;height:30px">"#;
+const MENU_IMG_BODY: &str = r#"<img id=pic class=b src="/img.png" style="top:10px;height:30px">
+<a id=file class=b href="/saved.txt" style="top:50px">file</a>"#;
+
+/// What `/saved.txt` serves.
+pub(super) const SAVED_TEXT: &[u8] = b"saved by the page menu
+";
 
 /// A 1x1 red PNG.
-const IMAGE_PNG: [u8; 70] = [
+pub(super) const IMAGE_PNG: [u8; 70] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
     0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49,
     0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d,
@@ -220,6 +226,7 @@ impl Kinds {
                 "/menu-at" => page(MENU_AT_BODY),
                 "/menu-img" => page(MENU_IMG_BODY),
                 "/img.png" => response("200 OK", &[], "image/png", &IMAGE_PNG),
+                "/saved.txt" => response("200 OK", &[], "text/plain", SAVED_TEXT),
                 "/menu-flag" => {
                     response("200 OK", &[], "text/plain", if flag.load(Ordering::SeqCst) { b"1" } else { b"0" })
                 }
