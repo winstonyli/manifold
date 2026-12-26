@@ -112,8 +112,7 @@ const MENU_IMG_BODY: &str = r#"<img id=pic class=b src="/img.png" style="top:10p
 <a id=file class=b href="/saved.txt" style="top:50px">file</a>"#;
 
 /// What `/saved.txt` serves.
-pub(super) const SAVED_TEXT: &[u8] = b"saved by the page menu
-";
+pub(super) const SAVED_TEXT: &[u8] = b"saved by the page menu";
 
 /// A 1x1 red PNG.
 pub(super) const IMAGE_PNG: [u8; 70] = [
