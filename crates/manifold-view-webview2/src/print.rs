@@ -15,14 +15,6 @@ use windows::core::{Interface, HSTRING};
 /// The replies the tick loop has yet to send.
 pub type Pending = Rc<RefCell<Vec<ViewToHost>>>;
 
-/// Page size in inches (`HostToView::Print`'s `paper`).
-fn size_in_inches(paper: Paper) -> (f64, f64) {
-    match paper {
-        Paper::A4 => (8.27, 11.69),
-        Paper::Letter => (8.5, 11.0),
-    }
-}
-
 /// Starts printing `webview` to `path`; the answer lands in `pending`.
 pub fn start(
     environment: &ICoreWebView2Environment,
@@ -36,7 +28,7 @@ pub fn start(
     };
     let begun = (|| -> windows::core::Result<()> {
         let settings = unsafe { environment.cast::<ICoreWebView2Environment6>()?.CreatePrintSettings()? };
-        let (width, height) = size_in_inches(paper);
+        let (width, height) = paper.size_in_inches();
         unsafe {
             settings.SetPageWidth(width)?;
             settings.SetPageHeight(height)?;

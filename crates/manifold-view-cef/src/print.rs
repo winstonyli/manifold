@@ -13,14 +13,6 @@ use manifold_view_protocol::{Paper, ViewToHost};
 /// The replies the loop turn has yet to send.
 pub(crate) type Pending = Rc<RefCell<Vec<ViewToHost>>>;
 
-/// Page size in inches (`HostToView::Print`'s `paper`).
-fn size_in_inches(paper: Paper) -> (f64, f64) {
-    match paper {
-        Paper::A4 => (8.27, 11.69),
-        Paper::Letter => (8.5, 11.0),
-    }
-}
-
 wrap_pdf_print_callback! {
     struct Done {
         path: String,
@@ -38,7 +30,7 @@ wrap_pdf_print_callback! {
 /// Starts printing `browser` to `path`; the answer lands in `pending`. With no browser (never made, or creation
 /// failed) or no host the answer is an error, so every `Print` gets its one `Printed`.
 pub(crate) fn start(browser: Option<&cef::Browser>, path: String, paper: Paper, pending: &Pending) {
-    let (width, height) = size_in_inches(paper);
+    let (width, height) = paper.size_in_inches();
     let settings = PdfPrintSettings {
         paper_width: width,
         paper_height: height,

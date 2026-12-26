@@ -19,6 +19,17 @@ const KEPT: [&str; 15] = [
     "manifold",
 ];
 
+/// A URL's scheme for a log line or a toast: never the rest, since a `data:` or `javascript:` URL carries page content,
+/// and an address holds more than a log may keep. `None` when what precedes the first `:` isn't a scheme (RFC 3986: a
+/// letter, then letters, digits, `+`, `-`, `.`; at most 32 characters), so the caller words that case itself.
+pub fn scheme_for_log(url: &str) -> Option<&str> {
+    let (scheme, _) = url.trim().split_once(':')?;
+    let valid = scheme.len() <= 32
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    valid.then_some(scheme)
+}
+
 /// The scheme, lowercased, of a URL that belongs to another program; `None` for one a page keeps and for text that
 /// is no URL. Leading and trailing blanks are ignored, as a browser does.
 pub fn outside_scheme(url: &str) -> Option<String> {
@@ -29,6 +40,19 @@ pub fn outside_scheme(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_names_the_scheme_and_nothing_of_the_url() {
+        assert_eq!(scheme_for_log("data:text/html,<p>secret</p>"), Some("data"));
+        assert_eq!(scheme_for_log(" javascript:alert(1)"), Some("javascript"));
+        assert_eq!(scheme_for_log("ms-settings:"), Some("ms-settings"));
+        assert_eq!(scheme_for_log("mailto:a@b.test?subject=x"), Some("mailto"));
+        assert_eq!(scheme_for_log("HTTPS://a.test/p?q=1"), Some("HTTPS"));
+        let long = format!("{}:x", "a".repeat(33));
+        for none in ["", "blank", "<p>a:b", "1x:y", "no scheme here", "a@b.test:80", long.as_str()] {
+            assert_eq!(scheme_for_log(none), None, "{none}");
+        }
+    }
 
     #[test]
     fn a_program_s_scheme_is_outside_in_any_case_and_spacing() {

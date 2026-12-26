@@ -639,6 +639,16 @@ pub enum Paper {
     Letter,
 }
 
+impl Paper {
+    /// The page's width and height in inches, as the engines' PDF calls take them.
+    pub fn size_in_inches(self) -> (f64, f64) {
+        match self {
+            Paper::A4 => (8.27, 11.69),
+            Paper::Letter => (8.5, 11.0),
+        }
+    }
+}
+
 /// What an engine could not do for a page, which the app says in a toast (`ViewToHost::Refused`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {

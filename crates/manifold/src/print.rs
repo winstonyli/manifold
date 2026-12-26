@@ -19,7 +19,7 @@ pub(crate) struct Printing {
     id: NodeId,
     /// The file the host was asked to write: `<content folder>/<id>.pdf`.
     path: PathBuf,
-    /// The page's title then, which names the card.
+    /// The page's title then (its host when it has none), which names the card.
     title: String,
     since: Instant,
 }
@@ -74,6 +74,8 @@ impl App {
             return;
         }
         let title = live.title.clone();
+        // A page with no title is named for its host.
+        let title = if title.is_empty() { UrlParts::parse(&self.committed_url(tab)).host() } else { title };
         let id = self.alloc_node_id();
         let path = dir.join(format!("{id}.pdf"));
         let request =
@@ -103,7 +105,7 @@ impl App {
         }
         let Some(Printing { id, path: file, title, .. }) = live.tab.printing.take() else { return };
         let is_pdf = content::read_head(&file).is_ok_and(|head| content::passes(ContentKind::Pdf, &head));
-        if error.is_some() || !is_pdf || !self.nodes.contains_key(&tab) {
+        if error.is_some() || !is_pdf {
             if let Some(error) = error {
                 eprintln!("print: {error}");
             }

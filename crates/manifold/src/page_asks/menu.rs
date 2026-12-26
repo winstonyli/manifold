@@ -4,10 +4,10 @@
 
 use super::*;
 use crate::node_menu::JarRow;
-use crate::page_tab_gate::{page_tab_url_allowed, scheme_for_log};
+use crate::page_tab_gate::page_tab_url_allowed;
 use crate::settings::SearchEngine;
 use crate::trail::history::Dir;
-use manifold_view_protocol::{outside_scheme, MouseButton, PageCommand, SelectItem};
+use manifold_view_protocol::{outside_scheme, scheme_for_log, MouseButton, PageCommand, SelectItem};
 
 /// The longest label made from page text, program name or jar name, in characters.
 pub(super) const LABEL_CHARS: usize = 60;
@@ -76,9 +76,16 @@ impl MenuUi {
     }
 }
 
-/// `text` on one line: every run of blanks and control characters is one space, trimmed, at most `max` characters.
-/// Page text, a program's name and a jar's name all pass here before they are a label.
+/// Zero-width and direction marks (U+200B-200F, U+202A-202E, U+2060, U+2066-2069): they draw nothing, and could make a
+/// label read otherwise than its characters.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `text` on one line: the invisible marks dropped, every run of blanks and control characters one space, trimmed, at
+/// most `max` characters. Page text, a program's name and a jar's name all pass here before they are a label.
 pub(super) fn one_line(text: &str, max: usize) -> String {
+    let text: String = text.chars().filter(|&c| !is_invisible(c)).collect();
     let words = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty());
     words.collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>().trim_end().to_owned()
 }
@@ -121,7 +128,10 @@ fn rows(ask: &Ask, env: &Env) -> Vec<Row> {
     }
     if let Some(image) = image {
         out.push(header("Image"));
-        out.push(row("Open Image in New Tab", Act::OpenTab(image.clone())));
+        // A page's address, like a link's (`open_from_menu`), but a row that could only toast is left out.
+        if page_tab_url_allowed(image) {
+            out.push(row("Open Image in New Tab", Act::OpenTab(image.clone())));
+        }
         if can(PageCommand::CopyImage) {
             out.push(row("Copy Image", Act::Do(PageCommand::CopyImage)));
         }

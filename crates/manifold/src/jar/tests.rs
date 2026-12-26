@@ -857,12 +857,14 @@ fn put_grant_replaces_and_forget_removes() {
 fn an_old_jar_files_grants_still_read() {
     use manifold_view_protocol::PermissionKind::Camera;
     let dir = crate::store::testutil::temp_dir("jar-old-grants");
-    let old = r#"{"cookies":[],"grants":[{"origin":"https://a.test","kind":"Camera","allow":true}]}"#;
+    let old = r#"{"cookies":[{"name":"sid","value":"v","domain":"a.test","path":"/","expires":null,"secure":true,"http_only":true,"same_site":"Lax"}],"grants":[{"origin":"https://a.test","kind":"Camera","allow":true}]}"#;
     std::fs::write(Jar::path(&dir, d()), old).unwrap();
     let jar = Jar::load(&dir, d());
     assert!(!jar.is_locked());
     assert_eq!(jar.grant_for("https://a.test", Camera), Some(true));
     assert_eq!(jar.grants.len(), 1);
+    assert_eq!(jar.cookies.len(), 1, "the cookie in the same file survives");
+    assert_eq!((jar.cookies[0].name.as_str(), jar.cookies[0].value.as_str()), ("sid", "v"));
     let aside =
         std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("unreadable"));
     assert!(!aside, "the file was not set aside");

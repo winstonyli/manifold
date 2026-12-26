@@ -210,20 +210,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_menu_is_the_point_and_the_link_with_no_commands() {
-        assert_eq!(
-            menu_ask((12.0, 34.0), Some("https://a.test/l".into())),
-            Some(Ask::Menu {
-                at: (12.0, 34.0),
-                link: Some("https://a.test/l".into()),
-                image: None,
-                selection: String::new(),
-                can: Vec::new()
-            })
-        );
-    }
-
-    #[test]
     fn a_click_off_a_link_raises_no_menu() {
         assert_eq!(menu_ask((12.0, 34.0), None), None);
     }

@@ -36,7 +36,7 @@ pub use messages::{
     DRAG_GUARD_SCRIPT, PAGE_KIND_SCRIPT, PAGE_TEXT_SCRIPT, PRINT_SCRIPT, SELECT_SCRIPT, TEXT_CAP_UNITS, URL_CAP,
 };
 pub use nav_label::GESTURE_WINDOW;
-pub use outside_scheme::outside_scheme;
+pub use outside_scheme::{outside_scheme, scheme_for_log};
 pub use page_cursor::PageCursor;
 pub use passkey::{
     b64u, block_fatal, block_reply, no_passkey_script, passkey_answer_script, passkey_post, posting_origin,

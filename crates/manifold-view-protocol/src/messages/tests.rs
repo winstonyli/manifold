@@ -1090,4 +1090,10 @@ o",
         }
         assert!(s.trim_start().starts_with("function(post)"), "a function expression taking `post`");
     }
+
+    #[test]
+    fn paper_sizes_are_in_inches_portrait() {
+        assert_eq!(Paper::A4.size_in_inches(), (8.27, 11.69));
+        assert_eq!(Paper::Letter.size_in_inches(), (8.5, 11.0));
+    }
 }

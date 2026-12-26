@@ -1,5 +1,5 @@
 use super::*;
-use crate::node::{PdfPayload, Runtime};
+use crate::node::Runtime;
 use crate::session_sync::tests::{add, add_note, app_on, live_tab, sleeping_tab, Peer};
 use crate::store::model::Kind;
 use crate::store::testutil::temp_dir;
@@ -108,6 +108,17 @@ fn a_printed_page_becomes_a_child_pdf_card() {
 }
 
 #[test]
+fn a_page_with_no_title_names_its_card_after_its_host() {
+    let (mut app, dir, tab, mut peer) = setup("print-untitled", ViewKind::Cef);
+    app.nodes.get_mut(&tab).and_then(|n| n.as_tab_mut()).unwrap().title = String::new();
+    app.print_into(tab, Some(&dir), Instant::now());
+    let path = requests(&mut peer).remove(0).0;
+    write_pdf(&path);
+    app.printed(tab, &path, None, Some(&dir));
+    assert_eq!(app.doc.mirror.name(id_of(&path)), "a.test");
+}
+
+#[test]
 fn a_bad_file_or_an_error_makes_no_card() {
     // The file is gone, the engine said why not, and a file that is no PDF.
     for (what, file, error) in
@@ -181,7 +192,6 @@ fn a_stray_reply_never_deletes_outside_the_folder() {
     app.printed(tab, &keep[0].1, None, None);
     assert!(keep[0].0.exists());
     assert!(app.nodes.contains_key(&e));
-    let _ = add(&mut app, Kind::Pdf, Runtime::Pdf(PdfPayload { path: String::new(), outcome: None }));
 }
 
 #[test]

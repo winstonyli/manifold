@@ -24,19 +24,6 @@ use windows::core::{Interface, BOOL, PWSTR};
 
 use manifold_view_protocol::nav_state::SharedNavState;
 
-/// The scheme of `url` for a log line (the url itself is the page's, and holds addresses): at most 32 characters of
-/// `[a-z0-9+.-]` before the colon, else `none`.
-fn scheme_for_log(url: &str) -> String {
-    let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
-    scheme
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 32
-                && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-        })
-        .unwrap_or_else(|| "none".to_owned())
-}
-
 /// The url of the frame that asked for the window, empty when the engine does not say.
 fn opener(args: &ICoreWebView2NewWindowRequestedEventArgs) -> String {
     let frame =
@@ -87,7 +74,7 @@ pub fn register(webview: &ICoreWebView2, nav_state: SharedNavState) -> PendingPo
                 let real = crate::input::real_modifiers();
                 eprintln!(
                     "popup: {}: user_initiated={user_initiated} gesture={user_gesture} real_keys={real:?}",
-                    scheme_for_log(&uri)
+                    manifold_view_protocol::scheme_for_log(&uri).unwrap_or("none")
                 );
                 pending_for_handler.borrow_mut().push((uri, user_gesture, opener(&args)));
             }
@@ -102,19 +89,4 @@ pub fn register(webview: &ICoreWebView2, nav_state: SharedNavState) -> PendingPo
     }
 
     pending
-}
-
-#[cfg(test)]
-mod tests {
-    use super::scheme_for_log;
-
-    #[test]
-    fn a_log_names_the_scheme_and_nothing_of_the_link() {
-        assert_eq!(scheme_for_log("mailto:a@b.test?subject=x"), "mailto");
-        assert_eq!(scheme_for_log("HTTPS://a.test/p?q=1"), "https");
-        assert_eq!(scheme_for_log("zoommtg://x"), "zoommtg");
-        assert_eq!(scheme_for_log("no scheme here"), "none");
-        assert_eq!(scheme_for_log("a@b.test:80"), "none");
-        assert_eq!(scheme_for_log(&format!("{}:x", "a".repeat(40))), "none");
-    }
 }

@@ -54,7 +54,7 @@ pub fn redacted_url(url: &str) -> String {
     }
     match url.split_once(':') {
         Some((_, rest)) if !rest.contains('@') => {
-            crate::page_tab_gate::scheme_for_log(url).map_or_else(String::new, |scheme| format!("{scheme}:"))
+            manifold_view_protocol::scheme_for_log(url).map_or_else(String::new, |scheme| format!("{scheme}:"))
         }
         _ => String::new(),
     }

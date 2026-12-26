@@ -51,6 +51,11 @@ impl App {
     /// `cfg(test)` or `--headless` it records the target instead (`HeadlessDebug::opened`): no test or gate run opens
     /// a real program.
     pub(crate) fn open_outside(&mut self, target: Target) {
+        // `openable` judges the parsed link (`outside_scheme`), so that is the text recorded and handed over.
+        let target = match target {
+            Target::Link(link) => Target::Link(url::Url::parse(&link).map_or(link, String::from)),
+            target => target,
+        };
         if !target.openable() {
             self.queue_toast_once(target.failure().to_string());
         } else if cfg!(test) || self.headless {
@@ -209,6 +214,20 @@ mod tests {
         }
         assert_eq!(app.debug.opened, ["link:mailto:a@b.c", "link:zoommtg://x", "link:tel:+1"]);
         assert_eq!(toasts(&app), ["Couldn't open this link"]);
+    }
+
+    #[test]
+    fn what_is_judged_is_what_is_opened() {
+        let mut app = App::default();
+        // `outside_scheme` judges the parsed link: blanks around it, tabs and newlines inside it and the scheme's
+        // case are the URL parser's to settle, so the recorded (and handed-over) text is what it made.
+        app.open_outside(Target::Link(
+            "  MAILTO:a@b.c
+"
+            .into(),
+        ));
+        app.open_outside(Target::Link("zoommtg://x/jo	in?a b".into()));
+        assert_eq!(app.debug.opened, ["link:mailto:a@b.c", "link:zoommtg://x/join?a%20b"]);
     }
 
     #[test]

@@ -430,3 +430,22 @@ fn the_program_is_looked_up_once_per_menu() {
     raise(&mut app, a, 3, menu(Some("zoommtg://y"), None, "", &[]));
     assert_eq!(items_now(&app, a)[1], "Open in Test Program");
 }
+
+#[test]
+fn invisible_and_direction_marks_do_not_reach_a_label() {
+    // Zero-width marks, direction marks and overrides, the word joiner and the isolates are dropped; blanks still
+    // make one space.
+    let text = "ab\u{200B}c\u{200F}d\u{202E}e\u{2060}f\u{2066}g\u{2069}h\u{202A}i \u{200D}j";
+    assert_eq!(one_line(text, 50), "abcdefghi j");
+    assert_eq!(one_line("\u{200E}\u{200B}", 50), "");
+}
+
+#[test]
+fn an_image_that_may_not_be_a_tab_has_no_open_row() {
+    for image in ["data:image/png;base64,AAAA", "file:///c:/x.png", "javascript:1", "blob:https://a.test/1"] {
+        let ask = menu(None, Some(image), "", &[]);
+        assert_eq!(labels(&ask, &env()), ["Image", "Copy Image Address"], "{image}");
+    }
+    let ask = menu(None, Some("https://i.test/a.png"), "", &[]);
+    assert_eq!(labels(&ask, &env()), ["Image", "Open Image in New Tab", "Copy Image Address"]);
+}
