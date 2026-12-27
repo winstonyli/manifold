@@ -1,12 +1,13 @@
 //! The page's pointer: which tab, if any, owns it, and the press gesture. The rule (`point_owner`) is one position
-//! test (the pointer is over the page and nothing egui draws covers it) on the focused tab that shows a view
-//! (`focused_view_tab`); presses, the wheel and moves go to its answer, so the page and egui never both act on one
-//! event. A press starts a gesture (`Press`): a page gesture sends every move and the release of its buttons to the
-//! tab wherever the pointer goes, as a browser keeps a drag, and an app gesture, begun on anything egui draws, keeps
-//! the page out until it ends. A gesture whose tab stops qualifying is cancelled (`PointerCancel`), so the engine
-//! never keeps a button the app has let go.
+//! test: the tab of the pane under the pointer, when that pane shows its page and nothing egui draws covers it there.
+//! Presses, the wheel and moves go to its answer, so the page and egui never both act on one event, and a press first
+//! focuses its pane. A press starts a gesture (`Press`): a page gesture sends every move and the release of its
+//! buttons to the tab wherever the pointer goes, as a browser keeps a drag, and an app gesture, begun on anything egui
+//! draws, keeps the pages out until it ends. A gesture whose tab stops qualifying is cancelled (`PointerCancel`), so
+//! the engine never keeps a button the app has let go. Every point a page is sent is relative to its pane.
 
 use super::*;
+use crate::native_host::RectPx;
 use manifold_view_protocol::PageCursor;
 
 /// The buttons pressed since no button was down and still held (`PageInput::press`). `page` is the tab the gesture's
@@ -35,43 +36,51 @@ impl App {
         }
     }
 
-    /// Whether the pointer at `(x, y)` (physical window pixels) is over the focused tab's pane.
-    pub(super) fn pointer_in_content(&self, x: f64, y: f64) -> bool {
-        self.focused.and_then(|id| self.pane_px(id)).is_some_and(|pane| pane.contains(x, y))
-    }
-
-    /// The tab the app shows as a page: Tab view with no transition running, and the focused node a tab whose view
-    /// is shown (a JSON or other view egui draws is not one; a hidden tab focused since the last frame is shown only
-    /// by the next).
-    pub(crate) fn focused_view_tab(&self) -> Option<NodeId> {
-        if !self.showing_tab_view() || self.transition.is_some() {
+    /// The pane on screen at `point` (physical window pixels), whatever it shows: none in a gap, outside Tab view,
+    /// during a transition, and in a minimized window, whose panes have no area.
+    fn pane_at(&self, (x, y): (f64, f64)) -> Option<(NodeId, RectPx)> {
+        if self.transition.is_some() {
             return None;
         }
-        let id = self.focused?;
-        self.nodes.get(&id)?.as_tab()?.tab.shown().then_some(id)
+        self.arranged().panes.into_iter().find(|(_, pane)| pane.contains(x, y))
     }
 
-    /// Who gets a press, the wheel or a move outside a page gesture: `None` during an app gesture, else the focused
-    /// view tab when the pointer is over the page (inside the window, over the content, and not under anything egui
-    /// draws above the background). Read after `settle_press`, so during a page gesture it is the gesture's tab or
-    /// `None`.
-    pub(crate) fn point_owner(&self) -> Option<NodeId> {
-        if self.page_input.press.is_some_and(|p| p.page.is_none()) || !self.page_input.pointer_inside {
-            return None;
-        }
+    /// The pane under the pointer, when the pointer is inside the window and nothing egui draws above the background is
+    /// between them.
+    fn open_pane(&self) -> Option<(NodeId, RectPx)> {
         let (x, y) = self.page_input.cursor_pos;
         let ppp = self.ppp();
-        let over_page = self.pointer_in_content(x, y)
-            && !crate::input::covered(&self.egui_ctx, egui::pos2((x / ppp) as f32, (y / ppp) as f32));
-        // An ask over the tab holds its page's pointer (`tab_shows_ask`).
-        over_page.then(|| self.focused_view_tab()).flatten().filter(|&id| !self.tab_shows_ask(id))
+        let pane = self.page_input.pointer_inside.then(|| self.pane_at((x, y))).flatten()?;
+        (!crate::input::covered(&self.egui_ctx, egui::pos2((x / ppp) as f32, (y / ppp) as f32))).then_some(pane)
     }
 
-    /// Ends a page gesture whose tab is no longer the focused view tab or now shows an ask, with a cancel while the
-    /// old tab can still hear it. Runs first in each pointer event and once per frame before `sync_tab_visibility`.
+    /// The pointer relative to tab `id`'s pane.
+    fn pointer_in_pane(&self, id: NodeId) -> (f64, f64) {
+        // A pane without area shows no page; its gesture's last events still need a point.
+        let pane = self.pane_px(id).unwrap_or_else(|| self.body_px());
+        within(pane, self.page_input.cursor_pos)
+    }
+
+    /// The focused tab when the app shows it as a page (`tab_in_front`; a JSON or other view egui draws is not one, and
+    /// a hidden tab focused since the last frame is shown only by the next).
+    pub(crate) fn focused_view_tab(&self) -> Option<NodeId> {
+        self.focused.filter(|&id| self.tab_in_front(id))
+    }
+
+    /// Who gets a press, the wheel or a move outside a page gesture, with its pane: the tab under the pointer
+    /// (`open_pane`) when its page is in front and has no ask over it, which holds the page's pointer. `None` during an
+    /// app gesture and, during a page gesture, over any page but the gesture's (read after `settle_press`).
+    pub(crate) fn point_owner(&self) -> Option<(NodeId, RectPx)> {
+        let owner = self.open_pane().filter(|&(id, _)| self.tab_in_front(id) && !self.tab_shows_ask(id))?;
+        self.page_input.press.is_none_or(|press| press.page == Some(owner.0)).then_some(owner)
+    }
+
+    /// Ends a page gesture whose tab is no longer in front or now shows an ask, with a cancel while the tab can
+    /// still hear it. Focus going to another pane does not end it. Runs first in each pointer event and once per frame
+    /// before `sync_tab_visibility`.
     pub(crate) fn settle_press(&mut self) {
         if let Some(page) = self.page_input.press.and_then(|p| p.page) {
-            if self.focused_view_tab() != Some(page) || self.tab_shows_ask(page) {
+            if !self.tab_in_front(page) || self.tab_shows_ask(page) {
                 self.cancel_press();
             }
         }
@@ -106,51 +115,64 @@ impl App {
         self.settle_press();
         let (target, buttons) = match self.page_input.press {
             Some(Press { page: Some(page), held }) => (Some(page), held),
-            _ => (self.point_owner(), 0),
+            _ => (self.point_owner().map(|(id, _)| id), 0),
         };
         if let Some(id) = target {
-            let (modifiers, top) = (self.page_modifiers(), self.chrome_height_px() as f64);
+            let (modifiers, at) = (self.page_modifiers(), self.pointer_in_pane(id));
             if let Some(node) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) {
-                node.tab.send_move((x, y), top, buttons, modifiers);
+                node.tab.send_move(at, buttons, modifiers);
             }
         }
     }
 
-    /// Once per frame, after `sync_tab_visibility`: when the rule holds with no page gesture, sends the owner one
-    /// move at the pointer if its `hover` is not that point (a focus change, a popup closed, a navigation or a hide
-    /// since its last move left it stale; a `ReenterMove` while the tab is armed), then writes the owner's cursor into
-    /// `out`. Where the rule fails it writes
-    /// nothing, so over the chrome or a popup, even mid page drag, egui's cursor stays.
+    /// Once per frame, after `sync_tab_visibility`, with no gesture running: a page that last saw the pointer is told
+    /// it left once the pointer is over another pane, and the rule's owner gets one move at the pointer if its
+    /// `hover` is not that point (its pane moved, or a focus change, a popup closed, a navigation or a hide since
+    /// its last move left it stale; a `ReenterMove` while the tab is armed). Then, gesture or not, writes the
+    /// owner's cursor into `out`. Where the rule fails it writes nothing, so over the chrome or a popup, even mid
+    /// page drag, egui's cursor stays.
     pub(crate) fn sync_page_pointer(&mut self, out: &mut egui::PlatformOutput) {
-        let Some(id) = self.point_owner() else { return };
-        let at = self.page_input.cursor_pos;
-        let (modifiers, top) = (self.page_modifiers(), self.chrome_height_px() as f64);
         let idle = self.page_input.press.is_none();
+        if let Some((over, _)) = self.pane_at(self.page_input.cursor_pos).filter(|_| idle) {
+            for (&id, node) in &mut self.nodes {
+                if let Some(tab) = node.as_tab_mut().filter(|tab| id != over && tab.tab.hover.is_some()) {
+                    tab.tab.send_leave();
+                }
+            }
+        }
+        let Some((id, pane)) = self.point_owner() else { return };
+        let (modifiers, at) = (self.page_modifiers(), within(pane, self.page_input.cursor_pos));
         let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { return };
         if idle && tab.tab.hover != Some(at) {
-            tab.tab.send_move(at, top, 0, modifiers);
+            tab.tab.send_move(at, 0, modifiers);
         }
         out.cursor_icon = page_cursor_icon(tab.tab.cursor);
     }
 
-    /// `consumed_by_egui` gates only the back and forward buttons, which are app navigation, not page input.
+    /// A press with no other button down focuses the pane under it, then goes on as any press there. `consumed_by_egui`
+    /// gates only the back and forward buttons, which are app navigation, not page input.
     pub(super) fn on_mouse_input(&mut self, state: ElementState, button: WinitMouseButton, consumed_by_egui: bool) {
-        if state == ElementState::Pressed && self.showing_tab_view() && !consumed_by_egui {
-            self.side_button_nav(button);
-        }
-        let Some(button) = translate_mouse_button(button) else { return };
         self.settle_press();
+        let page_button = translate_mouse_button(button);
+        if state == ElementState::Pressed {
+            // A button already held lost its release: end that gesture, then judge this press with none.
+            let held = self.page_input.press.map_or(0, |p| p.held);
+            if page_button.is_some_and(|b| held & b.bit() != 0) {
+                self.cancel_press();
+            }
+            if self.page_input.press.is_none() {
+                self.focus_pane_at_pointer();
+            }
+            if self.showing_tab_view() && !consumed_by_egui {
+                self.side_button_nav(button);
+            }
+        }
+        let Some(button) = page_button else { return };
         let bit = button.bit();
-        let (x, y) = self.page_input.cursor_pos;
-        let at = (x, y - self.chrome_height_px() as f64);
         let modifiers = self.page_modifiers();
         match state {
             ElementState::Pressed => {
-                // A button already held lost its release: end that gesture, then judge this press with none.
-                if self.page_input.press.is_some_and(|p| p.held & bit != 0) {
-                    self.cancel_press();
-                }
-                let Some(id) = self.point_owner() else {
+                let Some((id, pane)) = self.point_owner() else {
                     match &mut self.page_input.press {
                         None => {
                             self.page_input.click_counter.reset();
@@ -162,6 +184,7 @@ impl App {
                     }
                     return;
                 };
+                let at = within(pane, self.page_input.cursor_pos);
                 let click_count = if self.page_input.press.is_none() {
                     self.page_input.click_counter.press(id, button, at, std::time::Instant::now())
                 } else {
@@ -180,16 +203,24 @@ impl App {
                 }
                 if let Some(id) = page {
                     let click_count = self.page_input.click_counter.count_for(button);
+                    let at = self.pointer_in_pane(id);
                     self.send_input(id, InputEvent::MouseUp { x: at.0, y: at.1, button, modifiers, click_count });
                 }
             }
         }
     }
 
+    fn focus_pane_at_pointer(&mut self) {
+        if let Some((id, _)) = self.open_pane().filter(|&(id, _)| self.focused != Some(id)) {
+            self.set_focused(Some(id));
+            self.save_session();
+        }
+    }
+
     pub(super) fn on_wheel(&mut self, delta: winit::event::MouseScrollDelta) {
         self.settle_press();
-        let Some(id) = self.point_owner() else { return };
-        let (x, y) = self.page_input.cursor_pos;
+        let Some((id, pane)) = self.point_owner() else { return };
+        let (x, y) = within(pane, self.page_input.cursor_pos);
         let modifiers = self.page_modifiers();
         // Passed on in the device's own unit: each view host turns notches or pixels into its engine's unit once
         // (`ScrollDelta`).
@@ -197,7 +228,7 @@ impl App {
             winit::event::MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines { x: x as f64, y: y as f64 },
             winit::event::MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels { x: p.x, y: p.y },
         };
-        self.send_input(id, InputEvent::Scroll { x, y: y - self.chrome_height_px() as f64, delta, modifiers });
+        self.send_input(id, InputEvent::Scroll { x, y, delta, modifiers });
     }
 
     /// Sends tab `id`'s page a press and a release of `button` at `at`, in points from the page's top-left corner:
@@ -221,6 +252,11 @@ impl App {
             }
         }
     }
+}
+
+/// The window point `(x, y)` relative to `pane`'s corner.
+fn within(pane: RectPx, (x, y): (f64, f64)) -> (f64, f64) {
+    (x - f64::from(pane.x), y - f64::from(pane.y))
 }
 
 /// The egui cursor that shows a page's CSS cursor keyword.

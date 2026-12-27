@@ -181,15 +181,14 @@ pub(crate) fn hwnd_of(window: &winit::window::Window) -> Option<u64> {
     }
 }
 
-/// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, it is no pane of a
-/// layout, the app is active and not headless, the tab's host has reported its window, and the pane has an area. The
-/// pane is `App::pane_px`'s. Pure: it reads `app` and `ctx`
-/// and calls nothing.
+/// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, the app is
+/// active and not headless, the tab's host has reported its window, and the pane (`App::pane_px`) has an area. Pure:
+/// it reads `app` and `ctx` and calls nothing.
 pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
     if app.headless || !app.page_input.native.app_active {
         return None;
     }
-    let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id) && !app.layouts.contains(id))?;
+    let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id))?;
     let hwnd = app.nodes.get(&id)?.as_tab()?.tab.hwnd?;
     let pane = app.pane_px(id)?;
     Some(Lift {

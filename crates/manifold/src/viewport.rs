@@ -28,13 +28,6 @@ impl App {
         self.window.as_ref().map_or(1.0, |w| w.scale_factor())
     }
 
-    pub(crate) fn chrome_height_points(&self) -> f32 {
-        match self.view_mode {
-            ViewMode::Item => CHROME_HEIGHT_POINTS,
-            ViewMode::Graph | ViewMode::Settings => GRAPH_TOOLBAR_HEIGHT_POINTS,
-        }
-    }
-
     /// Item view showing a Tab -- the case every engine-facing path (input
     /// forwarding, content panes, address bar, find bar) cares about.
     pub(crate) fn showing_tab_view(&self) -> bool {
@@ -103,11 +96,6 @@ impl App {
             window.set_title(&title);
             self.last_window_title = title;
         }
-    }
-
-    pub(crate) fn chrome_height_px(&self) -> u32 {
-        let ppp = self.ppp() as f32;
-        (self.chrome_height_points() * ppp).round() as u32
     }
 
     /// Tab view's content area: the window below the toolbar.

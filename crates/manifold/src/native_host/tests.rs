@@ -75,10 +75,6 @@ fn lift_requires_every_condition() {
     a.focused = None;
     assert!(lift_of(&a).is_none(), "no focused tab");
     let (mut a, id, ..) = lifted_app();
-    let (beside, _peer) = live_tab(&mut a, ViewKind::Webview2, "https://b/");
-    a.layouts.place(id, crate::panes::Axis::Row, beside);
-    assert!(lift_of(&a).is_none(), "two panes");
-    let (mut a, id, ..) = lifted_app();
     a.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.first_frame = FirstFrame::Waiting;
     assert!(lift_of(&a).is_none(), "waiting for the first frame");
     let (mut a, ..) = lifted_app();
@@ -101,7 +97,19 @@ fn lifted_rect_is_the_single_pane_quad() {
     let lifted = lift_of(&app).unwrap();
     assert_eq!(lifted.origin_client_px, ((quad.min.x * ppp).round() as i32, (quad.min.y * ppp).round() as i32));
     assert_eq!(lifted.size_px, ((quad.width() * ppp).round() as u32, (quad.height() * ppp).round() as u32));
-    assert_eq!(lifted.origin_client_px.1 as u32, app.chrome_height_px());
+    assert_eq!(lifted.origin_client_px.1, app.body_px().y);
+}
+
+#[test]
+fn the_focused_pane_is_lifted_at_its_own_rectangle() {
+    let (mut app, id, _peer) = lifted_app();
+    let (beside, _peer_b) = live_tab(&mut app, ViewKind::Cef, "https://b/");
+    app.layouts.place(beside, crate::panes::Axis::Row, id);
+    let lifted = lift_of(&app).expect("a layout does not keep its focused page down");
+    let pane = app.pane_px(id).unwrap();
+    assert!(pane.x > 500, "the right half: {pane:?}");
+    assert_eq!(lifted.origin_client_px, (pane.x, pane.y));
+    assert_eq!(lifted.size_px, (pane.w as u32, pane.h as u32));
 }
 
 /// Runs one egui frame with an area per `(name, order, pos)` (points) and returns their rects.

@@ -229,7 +229,8 @@ fn focus_loss_then_the_next_frame_with_the_rule_holding_sends_one_reentry_move()
 fn a_cancel_clears_hover_and_a_real_move_stores_it() {
     let (mut app, a, _pa) = rig();
     app.on_cursor_moved(CONTENT.0, CONTENT.1);
-    assert_eq!(tab_of(&mut app, a).tab.hover, Some(CONTENT));
+    let top = f64::from(app.body_px().y);
+    assert_eq!(tab_of(&mut app, a).tab.hover, Some((CONTENT.0, CONTENT.1 - top)));
     app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
     down(&mut app, Win::Left);
     app.cancel_press();

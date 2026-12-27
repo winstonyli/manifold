@@ -260,7 +260,7 @@ pub struct ViewTab {
     settings: HostSettings,
     /// The cursor the page last reported (`ViewToHost::Cursor`); `Default` until it does.
     pub(crate) cursor: PageCursor,
-    /// The window point the last move to this tab was sent at; `None` once something may have changed what lies
+    /// The point (in its pane) of the last move sent to this tab; `None` once something may have changed what lies
     /// under the pointer (`App::sync_page_pointer`).
     pub(crate) hover: Option<(f64, f64)>,
     /// See `Reenter`.

@@ -36,7 +36,7 @@ const lay=()=>{put(t,[__T__]);put(s,[__S__]);m('dpr',devicePixelRatio)};\
 lay();addEventListener('resize',lay);\
 t.addEventListener('click',()=>m('hit','t'));m('load','');</script>";
 
-/// The chrome's height in window pixels at `ppp` (`App::chrome_height_px`).
+/// The chrome's height in window pixels at `ppp` (`App::body_px`).
 fn chrome_px(ppp: f64) -> f64 {
     (CHROME_HEIGHT * ppp).round()
 }

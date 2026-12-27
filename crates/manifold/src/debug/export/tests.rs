@@ -338,7 +338,7 @@ fn export_names_native_state() {
     let native = &app.export_state()["native"];
     assert_eq!(native["lifted"], true);
     assert_eq!(native["hwnd"], 0x77);
-    assert_eq!(native["origin_px"], serde_json::json!([0, app.chrome_height_px()]));
+    assert_eq!(native["origin_px"], serde_json::json!([0, app.body_px().y]));
     assert_eq!(native["holes_px"], serde_json::json!([]), "no popup, no hole");
     app.page_input.native.owner = crate::native_host::Owner::Host(0x77);
     assert_eq!(app.export_state()["native"]["keyboard_owner"], "host");

@@ -22,13 +22,13 @@ impl super::ViewTab {
         self.reenter = Reenter::Armed;
     }
 
-    /// A move to `at`, the pointer in the window, whose page point is `top` (the chrome height) higher. With no button
-    /// held on an armed tab it is a `ReenterMove`, which every host delivers even at the point the page last saw;
-    /// else a `MouseMove`. Only a move that was queued counts: it records `hover`, and an idle one leaves the armed
-    /// re-entry awaiting the next frame. A move during a gesture leaves it armed and `hover` unset, so the first idle
-    /// sync after the release is the re-entry, even at the same point.
-    pub(crate) fn send_move(&mut self, at: (f64, f64), top: f64, buttons: u8, modifiers: u8) {
-        let (x, y) = (at.0, at.1 - top);
+    /// A move to `at`, relative to the page's corner. With no button held on an armed tab it is a `ReenterMove`, which
+    /// every host delivers even at the point the page last saw; else a `MouseMove`. Only a move that was queued
+    /// counts: it records `hover`, and an idle one leaves the armed re-entry awaiting the next frame. A move during
+    /// a gesture leaves it armed and `hover` unset, so the first idle sync after the release is the re-entry, even
+    /// at the same point.
+    pub(crate) fn send_move(&mut self, at: (f64, f64), buttons: u8, modifiers: u8) {
+        let (x, y) = at;
         let armed = self.reenter == Reenter::Armed;
         let event = if buttons == 0 && armed {
             InputEvent::ReenterMove { x, y, modifiers }
@@ -46,6 +46,13 @@ impl super::ViewTab {
         } else if !armed {
             self.hover = Some(at);
         }
+    }
+
+    /// The pointer went to another pane: one move just outside the page, so its hover styles and tooltips clear. The
+    /// page is not re-entered until the pointer is back over it, so nothing is armed.
+    pub(crate) fn send_leave(&mut self) {
+        self.send(&HostToView::Input(InputEvent::MouseMove { x: -1.0, y: -1.0, buttons: 0, modifiers: 0 }));
+        self.hover = None;
     }
 
     /// A frame came in: an awaited re-entry is spent and `hover` clears so the next sync re-sends the move.
@@ -67,7 +74,7 @@ mod tests {
         let (mut tab, _peer, _feed) = ViewTab::fake_fed(ViewKind::Servo);
         tab.clear_hover();
         tab.writer.shutdown();
-        tab.send_move((1.0, 52.0), 50.0, 0, 0);
+        tab.send_move((1.0, 2.0), 0, 0);
         assert_eq!((tab.hover, tab.reenter), (None, Reenter::Armed));
     }
 
@@ -75,9 +82,9 @@ mod tests {
     fn an_accepted_reentry_awaits_the_frame_and_a_held_move_does_not() {
         let (mut tab, _peer, _feed) = ViewTab::fake_fed(ViewKind::Servo);
         tab.clear_hover();
-        tab.send_move((1.0, 52.0), 50.0, manifold_view_protocol::buttons::LEFT, 0);
+        tab.send_move((1.0, 2.0), manifold_view_protocol::buttons::LEFT, 0);
         assert_eq!((tab.hover, tab.reenter), (None, Reenter::Armed), "a held move leaves it armed and unhovered");
-        tab.send_move((1.0, 52.0), 50.0, 0, 0);
+        tab.send_move((1.0, 2.0), 0, 0);
         assert_eq!(tab.reenter, Reenter::AwaitFrame);
     }
 }

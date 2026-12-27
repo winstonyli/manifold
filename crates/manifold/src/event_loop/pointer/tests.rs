@@ -83,6 +83,10 @@ fn rig2() -> (App, NodeId, FakePeer, NodeId, FakePeer) {
     (app, a, pa, b, pb)
 }
 
+fn owner(app: &App) -> Option<NodeId> {
+    app.point_owner().map(|(id, _)| id)
+}
+
 fn down(app: &mut App, button: Win) {
     app.on_mouse_input(Pressed, button, false);
 }
@@ -126,7 +130,7 @@ fn s(items: &[&str]) -> Vec<String> {
 #[test]
 fn the_rule_holds_over_content() {
     let (app, a, _pa) = rig();
-    assert_eq!(app.point_owner(), Some(a));
+    assert_eq!(owner(&app), Some(a));
 }
 
 #[test]
@@ -134,23 +138,23 @@ fn the_rule_fails_over_a_foreground_area() {
     let (mut app, a, _pa) = rig();
     frames(&mut app, true);
     place(&mut app, POPUP);
-    assert_eq!(app.point_owner(), None);
+    assert_eq!(owner(&app), None);
     place(&mut app, CONTENT);
-    assert_eq!(app.point_owner(), Some(a), "content beside the popup");
+    assert_eq!(owner(&app), Some(a), "content beside the popup");
 }
 
 #[test]
 fn the_rule_fails_during_a_transition() {
     let (mut app, a, _pa) = rig();
     app.transition = Some(Transition { node_id: a, kind: TransitionKind::ToGraph, start: app.egui_ctx.time() });
-    assert_eq!(app.point_owner(), None);
+    assert_eq!(owner(&app), None);
 }
 
 #[test]
 fn the_rule_fails_after_cursor_left() {
     let (mut app, _a, _pa) = rig();
     app.on_cursor_left();
-    assert_eq!(app.point_owner(), None);
+    assert_eq!(owner(&app), None);
 }
 
 #[test]
@@ -160,7 +164,7 @@ fn the_rule_fails_after_a_captured_release_outside() {
     app.on_cursor_moved(OUTSIDE.0, OUTSIDE.1);
     up(&mut app, Win::Left);
     assert_eq!(app.page_input.press, None);
-    assert_eq!(app.point_owner(), None, "the last point is outside the window");
+    assert_eq!(owner(&app), None, "the last point is outside the window");
 }
 
 #[test]
@@ -168,7 +172,7 @@ fn the_rule_fails_past_the_right_edge_without_cursor_left() {
     let (mut app, _a, _pa) = rig();
     app.on_cursor_moved(1030.0, 500.0);
     assert!(app.page_input.pointer_inside);
-    assert_eq!(app.point_owner(), None);
+    assert_eq!(owner(&app), None);
 }
 
 #[test]
@@ -177,9 +181,9 @@ fn the_rule_fails_after_entered_without_a_move_then_holds_after_the_next_move() 
     app.on_cursor_moved(OUTSIDE.0, OUTSIDE.1);
     app.on_cursor_left();
     app.on_cursor_entered();
-    assert_eq!(app.point_owner(), None, "the last point is still outside");
+    assert_eq!(owner(&app), None, "the last point is still outside");
     app.on_cursor_moved(CONTENT.0, CONTENT.1);
-    assert_eq!(app.point_owner(), Some(a));
+    assert_eq!(owner(&app), Some(a));
 }
 
 #[test]
@@ -191,7 +195,7 @@ fn the_rule_fails_on_a_json_view_where_a_press_starts_an_app_gesture() {
     app.focused = Some(note);
     frames(&mut app, false);
     place(&mut app, CONTENT);
-    assert_eq!(app.point_owner(), None);
+    assert_eq!(owner(&app), None);
     down(&mut app, Win::Left);
     assert_eq!(app.page_input.press, Some(Press { page: None, held: LEFT }));
     up(&mut app, Win::Left);
@@ -207,11 +211,11 @@ fn the_rule_fails_after_a_press_on_padding_moved_onto_and_off_the_area() {
     down(&mut app, Win::Left);
     assert_eq!(app.page_input.press, Some(Press { page: None, held: LEFT }));
     app.on_cursor_moved(POPUP.0 + 20.0, POPUP.1 + 20.0);
-    assert_eq!(app.point_owner(), None, "moved onto the area");
+    assert_eq!(owner(&app), None, "moved onto the area");
     app.on_cursor_moved(CONTENT.0, CONTENT.1);
-    assert_eq!(app.point_owner(), None, "moved off it onto content");
+    assert_eq!(owner(&app), None, "moved off it onto content");
     up(&mut app, Win::Left);
-    assert_eq!(app.point_owner(), Some(a), "the gesture ended");
+    assert_eq!(owner(&app), Some(a), "the gesture ended");
     assert_eq!(got(&mut pa), Vec::<String>::new(), "no page event went through to the release");
 }
 
@@ -221,7 +225,7 @@ fn a_page_drag_keeps_its_moves_over_a_popup_the_chrome_and_outside() {
         let (mut app, a, mut pa) = rig();
         frames(&mut app, true);
         down(&mut app, button);
-        let chrome = app.chrome_height_px() as f64;
+        let chrome = f64::from(app.body_px().y);
         let mut seen = Vec::new();
         for at in [POPUP, CHROME, OUTSIDE, (-5.0, 500.0)] {
             app.on_cursor_moved(at.0, at.1);
@@ -570,7 +574,7 @@ fn a_release_outside_after_cursor_left_reaches_the_owner_at_the_last_point() {
     app.on_cursor_moved(OUTSIDE.0, OUTSIDE.1);
     app.on_cursor_left();
     up(&mut app, Win::Left);
-    let chrome = app.chrome_height_px() as f64;
+    let chrome = f64::from(app.body_px().y);
     let release = pa.sent().into_iter().find_map(|m| match m {
         HostToView::Input(InputEvent::MouseUp { x, y, .. }) => Some((x, y)),
         _ => None,
@@ -659,11 +663,12 @@ fn cursor_left_clears_inside_and_entered_sets_it() {
 
 #[test]
 fn content_ends_at_the_window_edges() {
-    let app = App { focused: Some(crate::card_id::testutil::node(1)), ..App::default() };
-    assert!(app.pointer_in_content(1023.0, 700.0));
-    assert!(!app.pointer_in_content(1024.0, 700.0), "the right edge");
-    assert!(!app.pointer_in_content(-1.0, 700.0), "left of the window");
-    assert!(!app.pointer_in_content(500.0, 768.0), "the bottom edge");
+    let (app, a, _pa) = rig();
+    let over = |x, y| app.pane_at((x, y)).map(|(id, _)| id);
+    assert_eq!(over(1023.0, 700.0), Some(a));
+    assert_eq!(over(1024.0, 700.0), None, "the right edge");
+    assert_eq!(over(-1.0, 700.0), None, "left of the window");
+    assert_eq!(over(500.0, 768.0), None, "the bottom edge");
 }
 
 #[test]
@@ -727,7 +732,7 @@ fn an_ask_takes_the_pointer_from_its_page() {
     let (mut app, a, mut pa) = rig();
     ask(&mut app, a);
     frames(&mut app, false);
-    assert_eq!(app.point_owner(), None);
+    assert_eq!(owner(&app), None);
     app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
     app.on_cursor_moved(CONTENT_B.0, CONTENT_B.1);
     assert_eq!(got(&mut pa), Vec::<String>::new(), "no wheel, no move while it shows");
@@ -735,7 +740,7 @@ fn an_ask_takes_the_pointer_from_its_page() {
     let mut out = egui::PlatformOutput::default();
     app.sync_page_pointer(&mut out);
     assert_eq!(got(&mut pa).iter().filter(|m| m.starts_with("Answer")).count(), 1, "the answer");
-    assert_eq!(app.point_owner(), Some(a));
+    assert_eq!(owner(&app), Some(a));
 }
 
 #[test]
@@ -893,3 +898,213 @@ fn a_release_or_a_scroll_does_not_renew() {
 }
 
 mod sync;
+
+/// A layout `[a, [b, c]]` (A on the left, B over C on the right) of framed tabs, A focused, the pointer over A.
+struct Panes {
+    app: App,
+    ids: [NodeId; 3],
+    peers: [FakePeer; 3],
+}
+
+const A: usize = 0;
+const B: usize = 1;
+const C: usize = 2;
+
+fn panes() -> Panes {
+    let mut app = App::default();
+    let mut tab = || {
+        let (id, peer) = live_tab(&mut app, ViewKind::Cef, "https://t/");
+        app.note_tab_frame(id, Instant::now());
+        (id, peer)
+    };
+    let [(a, pa), (b, pb), (c, pc)] = [tab(), tab(), tab()];
+    app.layouts.place(a, crate::panes::Axis::Row, b);
+    app.layouts.place(b, crate::panes::Axis::Column, c);
+    app.focused = Some(a);
+    frames(&mut app, false);
+    let mut p = Panes { app, ids: [a, b, c], peers: [pa, pb, pc] };
+    p.go(A, 100);
+    let _ = p.got();
+    p
+}
+
+impl Panes {
+    /// The window point `inset` pixels right of and below `pane`'s corner.
+    fn at(&self, pane: usize, inset: i32) -> (f64, f64) {
+        let r = self.app.pane_px(self.ids[pane]).unwrap();
+        (f64::from(r.x + inset), f64::from(r.y + inset))
+    }
+
+    /// The pointer there, with no event.
+    fn go(&mut self, pane: usize, inset: i32) {
+        let at = self.at(pane, inset);
+        place(&mut self.app, at);
+    }
+
+    fn sync(&mut self) {
+        frames(&mut self.app, false);
+        self.app.sync_page_pointer(&mut egui::PlatformOutput::default());
+    }
+
+    /// The input each page got, with its points.
+    fn got(&mut self) -> [Vec<String>; 3] {
+        self.peers.each_mut().map(|peer| {
+            let input = |m: HostToView| match m {
+                HostToView::Input(e) => Some(e),
+                _ => None,
+            };
+            peer.sent().into_iter().filter_map(input).map(pointed).collect()
+        })
+    }
+}
+
+fn pointed(event: InputEvent) -> String {
+    let name = show(&HostToView::Input(event));
+    match event {
+        InputEvent::MouseMove { x, y, .. }
+        | InputEvent::ReenterMove { x, y, .. }
+        | InputEvent::MouseDown { x, y, .. }
+        | InputEvent::MouseUp { x, y, .. }
+        | InputEvent::Scroll { x, y, .. } => format!("{name} @{x},{y}"),
+        _ => name,
+    }
+}
+
+fn wheel(app: &mut App) {
+    app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+}
+
+#[test]
+fn a_press_in_an_unfocused_pane_focuses_it_and_reaches_it_once() {
+    let mut p = panes();
+    p.go(C, 40);
+    down(&mut p.app, Win::Left);
+    up(&mut p.app, Win::Left);
+    assert_eq!(p.app.focused, Some(p.ids[C]));
+    assert_eq!(p.got(), [s(&[]), s(&[]), s(&["down Left 1 @40,40", "up Left 1 @40,40"])]);
+}
+
+#[test]
+fn the_wheel_goes_to_the_pane_under_the_pointer_and_keeps_focus() {
+    let mut p = panes();
+    p.go(B, 30);
+    wheel(&mut p.app);
+    assert_eq!(p.app.focused, Some(p.ids[A]));
+    assert_eq!(p.got(), [s(&[]), s(&["scroll @30,30"]), s(&[])]);
+}
+
+#[test]
+fn a_drag_across_a_gap_stays_with_its_page() {
+    let mut p = panes();
+    down(&mut p.app, Win::Left);
+    let (x, y) = p.at(B, 10);
+    p.app.on_cursor_moved(x, y);
+    up(&mut p.app, Win::Left);
+    let a = p.app.pane_px(p.ids[A]).unwrap();
+    let home = format!("@{},{}", x - f64::from(a.x), y - f64::from(a.y));
+    let want = ["down Left 1 @100,100".to_owned(), format!("mv1 {home}"), format!("up Left 1 {home}")];
+    assert_eq!(p.got(), [want.to_vec(), s(&[]), s(&[])]);
+    assert_eq!(p.app.focused, Some(p.ids[A]));
+}
+
+#[test]
+fn a_second_button_over_another_pane_reaches_no_page() {
+    let mut p = panes();
+    down(&mut p.app, Win::Left);
+    p.go(B, 10);
+    down(&mut p.app, Win::Right);
+    up(&mut p.app, Win::Right);
+    wheel(&mut p.app);
+    assert_eq!(p.app.focused, Some(p.ids[A]));
+    assert_eq!(p.got(), [s(&["down Left 1 @100,100"]), s(&[]), s(&[])]);
+}
+
+#[test]
+fn a_gesture_outlives_a_focus_change_and_ends_with_its_pane() {
+    let mut p = panes();
+    down(&mut p.app, Win::Left);
+    p.app.set_focused(Some(p.ids[B]));
+    p.sync();
+    let (x, y) = p.at(A, 110);
+    p.app.on_cursor_moved(x, y);
+    assert_eq!(p.got()[A], s(&["down Left 1 @100,100", "mv1 @110,110"]));
+    p.app.layouts.remove(p.ids[A]);
+    p.sync();
+    assert_eq!(p.app.page_input.press, None);
+    assert_eq!(p.got()[A], s(&["cancel 1"]));
+}
+
+#[test]
+fn a_lost_release_does_not_keep_a_press_from_focusing_its_pane() {
+    let mut p = panes();
+    down(&mut p.app, Win::Left);
+    p.go(B, 10);
+    down(&mut p.app, Win::Left);
+    assert_eq!(p.app.focused, Some(p.ids[B]));
+    assert_eq!(p.got(), [s(&["down Left 1 @100,100", "cancel 1"]), s(&["down Left 1 @10,10"]), s(&[])]);
+}
+
+#[test]
+fn entering_another_pane_tells_the_one_left_once() {
+    let mut p = panes();
+    let (x, y) = p.at(A, 100);
+    p.app.on_cursor_moved(x, y);
+    p.sync();
+    let _ = p.got();
+    let (x, y) = p.at(B, 10);
+    p.app.on_cursor_moved(x, y);
+    p.sync();
+    p.sync();
+    assert_eq!(p.got(), [s(&["mv0 @-1,-1"]), s(&["mv0 @10,10"]), s(&[])]);
+}
+
+#[test]
+fn a_drag_over_another_pane_tells_its_page_of_no_leaving_until_it_ends() {
+    let mut p = panes();
+    down(&mut p.app, Win::Left);
+    let (x, y) = p.at(B, 10);
+    p.app.on_cursor_moved(x, y);
+    p.sync();
+    assert!(!p.got()[A].contains(&"mv0 @-1,-1".to_owned()));
+    up(&mut p.app, Win::Left);
+    p.sync();
+    assert_eq!(p.got()[A].last().map(String::as_str), Some("mv0 @-1,-1"));
+}
+
+#[test]
+fn a_pane_that_moves_under_a_still_pointer_gets_a_move() {
+    let mut p = panes();
+    p.go(C, 40);
+    p.sync();
+    let _ = p.got();
+    let (x, y) = p.app.page_input.cursor_pos;
+    p.app.layouts.remove(p.ids[B]);
+    p.app.set_focused(Some(p.ids[C]));
+    p.sync();
+    let c = p.app.pane_px(p.ids[C]).unwrap();
+    assert_eq!(p.got()[C], [format!("mv0 @{},{}", x - f64::from(c.x), y - f64::from(c.y))]);
+}
+
+#[test]
+fn a_press_on_a_dead_pane_focuses_it() {
+    let mut p = panes();
+    let dead = crate::session_sync::tests::sleeping_tab("https://b/", "B");
+    p.app.nodes.insert(p.ids[B], GraphNode { runtime: dead });
+    p.go(B, 10);
+    down(&mut p.app, Win::Left);
+    assert_eq!(p.app.focused, Some(p.ids[B]));
+    assert_eq!(p.app.page_input.press, Some(Press { page: None, held: LEFT }));
+    assert_eq!([p.got()[A].len(), p.got()[C].len()], [0, 0]);
+}
+
+#[test]
+fn a_press_in_a_gap_reaches_no_page() {
+    let mut p = panes();
+    let (x, y) = p.at(B, 10);
+    // Three points left of B: inside the six between it and A.
+    place(&mut p.app, (x - 13.0, y));
+    down(&mut p.app, Win::Left);
+    up(&mut p.app, Win::Left);
+    assert_eq!(p.app.focused, Some(p.ids[A]));
+    assert_eq!(p.got(), [s(&[]), s(&[]), s(&[])]);
+}
