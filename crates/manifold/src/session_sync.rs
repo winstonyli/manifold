@@ -340,7 +340,7 @@ impl App {
         // Graph view with the first tab focused, re-fit once restored tabs
         // land; `apply_local` below overrides both from personal state when
         // it has them.
-        self.focused = nodes.iter().find(|(_, s)| s.kind() == Kind::Tab).map(|(id, _)| *id);
+        self.set_focused(nodes.iter().find(|(_, s)| s.kind() == Kind::Tab).map(|(id, _)| *id));
         self.view_mode = ViewMode::Graph;
         self.camera.frame_restored = true;
         self.apply_local(local);

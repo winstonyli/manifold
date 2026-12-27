@@ -1,11 +1,13 @@
-//! Tab lifecycle on App: spawn, respawn, focus, hide, split, leave to graph, destroy and remove. The cookie-jar pull
-//! (`jar_pull`), landing a finished spawn (`spawn_result`) and sleeping (`sleep`) live in child modules.
+//! Tab lifecycle on App: spawn, respawn, split, leave to graph, destroy and remove. The cookie-jar pull
+//! (`jar_pull`), focus (`focus`), landing a finished spawn (`spawn_result`) and sleeping (`sleep`) live in child
+//! modules.
 
 use super::*;
 use crate::store::model::NodeId;
 use manifold_view_protocol::PageState;
 use sleep::state::{PendingSleep, SavedScroll, SleepWhy, Verdict};
 
+mod focus;
 mod jar_passkeys;
 mod jar_pull;
 mod page_text;
@@ -580,65 +582,6 @@ impl App {
         id
     }
 
-    /// Drops the focused tab's find bar, split and full-size texture -- what switching the
-    /// maximized node away from it needs, whether to another tab (`focus_tab`) or an Image (`focus_item`).
-    /// `focused` itself is left alone; it stops rendering on the next `sync_tab_visibility`.
-    pub(crate) fn hide_focused_tab(&mut self) {
-        self.close_find_bar();
-        self.close_split();
-        if let Some(old_id) = self.focused {
-            if let Some(gpu) = &mut self.gpu {
-                gpu.free_tab_texture(old_id);
-            }
-        }
-    }
-
-    /// Peek-click commits focus and switches the view to Tab; `sync_tab_visibility` then moves rendering from the
-    /// old tab to this one. A split's secondary pane (`split_tab`) is never focused; switching primary focus to a
-    /// different tab closes whatever split was open, since a split is only meaningful paired with the tab it was
-    /// opened against. An unloaded tab (`UnloadedTabPayload`) is woken.
-    pub(crate) fn focus_tab(&mut self, id: NodeId) {
-        self.spawns.pending_trail_focus = None;
-        self.end_note_edits();
-        if self.focused != Some(id) {
-            self.hide_focused_tab();
-        }
-        self.focused = Some(id);
-        self.viewed_image = None;
-        self.view_mode = ViewMode::Item;
-        // An unloaded tab opens by starting its engine; Tab view shows the
-        // respawning placeholder until it lands (`pending_respawn_focus`).
-        if self.nodes.get(&id).and_then(|n| n.as_unloaded()).is_some() {
-            self.spawns.pending_respawn_focus = Some(id);
-            self.wake_tab(id, self.doc.mirror.view_kind(id));
-        }
-        self.send_resize_to(id);
-        self.save_session();
-    }
-
-    /// Maximizes `id` into Item view, whatever its kind -- a Tab goes
-    /// through `focus_tab`; an Image becomes `viewed_image` (the last tab
-    /// stays `focused`, hidden, exactly as in Graph view). Kinds with no
-    /// Item view are a no-op (and a debug-build assertion).
-    pub(crate) fn focus_item(&mut self, id: NodeId) {
-        let Some(kind) = self.card_kind(id) else { return };
-        match kind.ty {
-            crate::store::model::TYPE_TAB => self.focus_tab(id),
-            // Nothing to view until the decode lands (`ImagePayload::decoding`).
-            crate::store::model::TYPE_IMAGE
-                if self.nodes.get(&id).and_then(|n| n.as_image()).is_some_and(|i| i.decoding()) => {}
-            crate::store::model::TYPE_IMAGE => {
-                self.end_note_edits();
-                self.hide_focused_tab();
-                self.viewed_image = Some(id);
-                self.image_view = ImageViewState::default();
-                self.view_mode = ViewMode::Item;
-                self.save_session();
-            }
-            ty => debug_assert!(false, "focus_item: {ty} nodes have no Item view"),
-        }
-    }
-
     /// Opens (or replaces) split view: the Tab-view toolbar's "Split"
     /// picker -- spawns a new tab at the focused tab's own current url on
     /// `kind`, parented to it and sharing its group, shown as the secondary
@@ -660,13 +603,12 @@ impl App {
         self.spawn_new_tab_with_kind(Some(focused_id), group, &url, kind, SpawnPurpose::Split, jar, None);
     }
 
-    /// Closes split view -- unpairs the secondary pane (it stops rendering on the next `sync_tab_visibility`) and
-    /// frees its GPU texture, but doesn't close the tab itself: it remains a normal graph node, reachable and
+    /// Closes split view -- unpairs the secondary pane (it stops rendering on the next `sync_tab_visibility`)
+    /// but doesn't close the tab itself: it remains a normal graph node, reachable and
     /// closable from Graph view like any other tab. A no-op if no split is open.
     pub(crate) fn close_split(&mut self) {
-        let Some(id) = self.split_tab.take() else { return };
-        if let Some(gpu) = &mut self.gpu {
-            gpu.free_tab_texture(id);
+        if self.split_tab.take().is_none() {
+            return;
         }
         // The primary pane was rendering at half width for the split --
         // needs to grow back to the full content width now that

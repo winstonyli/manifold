@@ -88,7 +88,9 @@ impl App {
                 crate::identity::finish_icon_frame(&ctx);
                 // Before the hide below, so a cancel reaches a tab this frame stopped showing while it is shown.
                 self.settle_press();
-                self.sync_tab_visibility(self.is_minimized(), std::time::Instant::now());
+                let minimized = self.is_minimized();
+                self.sync_tab_visibility(minimized, std::time::Instant::now());
+                self.free_hidden_textures(minimized);
                 self.sync_page_pointer(&mut output.platform_output);
                 #[cfg(not(windows))]
                 if !self.headless {

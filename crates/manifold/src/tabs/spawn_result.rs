@@ -115,7 +115,7 @@ impl App {
                 }
                 match purpose {
                     SpawnPurpose::Root => {
-                        self.focused = Some(id);
+                        self.set_focused(Some(id));
                         self.view_mode = ViewMode::Graph;
                         self.send_resize_to(id);
                         self.send_zoom_to(id);

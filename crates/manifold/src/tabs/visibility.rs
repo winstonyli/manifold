@@ -32,6 +32,23 @@ impl App {
         }
     }
 
+    /// Whether tab `id`'s full-size texture stays on the GPU: while it renders, and while it is the focused tab or the
+    /// split's, so coming back from the graph shows a picture at once.
+    pub(crate) fn keeps_texture(&self, id: NodeId, minimized: bool) -> bool {
+        self.focused == Some(id) || self.split_tab == Some(id) || self.tab_visible(id, minimized)
+    }
+
+    /// Frees the full-size texture of every tab `keeps_texture` refuses (its thumbnail stays). Runs right after
+    /// `sync_tab_visibility`; a tab that closes, sleeps or fails frees its own at once.
+    pub(crate) fn free_hidden_textures(&mut self, minimized: bool) {
+        let tabs = self.nodes.iter().filter(|(_, n)| n.as_tab().is_some()).map(|(&id, _)| id);
+        let hidden: Vec<NodeId> = tabs.filter(|&id| !self.keeps_texture(id, minimized)).collect();
+        let Some(gpu) = &mut self.gpu else { return };
+        for id in hidden {
+            gpu.free_tab_texture(id);
+        }
+    }
+
     /// A frame came in from tab `id`'s engine at `now`; it starts or extends its settling (`FirstFrame`), from the
     /// load's end if the page is still loading.
     pub(crate) fn note_tab_frame(&mut self, id: NodeId, now: std::time::Instant) {

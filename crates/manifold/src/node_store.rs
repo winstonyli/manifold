@@ -355,13 +355,12 @@ impl App {
             self.split_tab = None;
         }
         if self.focused == Some(id) {
-            self.focused = None;
+            // The tab is gone, so only the find bar's own side closes: `FindStop` has nowhere to go.
+            self.set_focused(None);
             // Only a showing Tab view drops to Graph: while an Image is maximized `focused` is the hidden last tab.
             if self.showing_tab_view() {
                 self.view_mode = ViewMode::Graph;
             }
-            // The tab is gone: nothing to send `FindStop` to, so only the UI side of the close.
-            self.find.close();
         }
         if self.viewed_image == Some(id) {
             self.viewed_image = None;

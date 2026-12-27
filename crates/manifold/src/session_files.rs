@@ -166,7 +166,7 @@ impl App {
         let zoom = self.settings.value.zoom_factor;
 
         let welcome_id = self.alloc_node_id();
-        self.focused = Some(welcome_id);
+        self.set_focused(Some(welcome_id));
         self.view_mode = ViewMode::Graph;
         let welcome = "manifold://welcome".to_string();
         self.spawn_tab_async(TabSpawn::new(welcome_id, welcome, kind, egui::Vec2::ZERO, SpawnPurpose::Restore, zoom));
@@ -458,7 +458,7 @@ impl App {
         // node ids) names nothing once the old session is gone.
         self.materialize_imported(imported, None, false);
         self.ensure_default_jar();
-        self.focused = first_tab;
+        self.set_focused(first_tab);
         self.view_mode = ViewMode::Graph;
         self.camera.frame_restored = true;
         if let Some(state) =
@@ -518,7 +518,7 @@ impl App {
         self.doc.hidden_local.clear();
         // A closed tab's trail is stashed under an id not in `nodes`, so the loop above does not forget it.
         self.scoped.nav_history.clear();
-        self.focused = None;
+        self.set_focused(None);
         self.viewed_image = None;
         self.split_tab = None;
         self.current_group = None;

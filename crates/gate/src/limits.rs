@@ -16,7 +16,7 @@ const APP_FIELDS_MAX: usize = 60;
 const PROD_ALLOWED: &[(&str, usize)] = &[
     ("gate/src/shots.rs", 1244),
     ("manifold/src/card.rs", 1297),
-    ("manifold/src/gpu.rs", 1541),
+    ("manifold/src/gpu.rs", 1534),
     ("manifold/src/store/journal.rs", 1492),
     ("gate/src/smoke.rs", 1258),
 ];

@@ -196,11 +196,8 @@ pub struct GpuState {
     downsample_pipeline: wgpu::RenderPipeline,
     downsample_bind_group_layout: wgpu::BindGroupLayout,
     /// Keyed by tab id -- see `TabTexture`'s own doc comment for why this
-    /// isn't a single slot. Bounded by however many tabs are currently
-    /// visible (at most two, focused + split partner) rather than every tab
-    /// ever focused: entries are removed via `free_tab_texture` whenever a
-    /// tab stops being visible (unfocused, split closed, or closed
-    /// outright).
+    /// isn't a single slot. Only the tabs `App::keeps_texture` names have one: `App::free_hidden_textures` frees the
+    /// rest.
     tab_textures: HashMap<NodeId, TabTexture>,
     thumbnails: HashMap<NodeId, ThumbTexture>,
     /// Tabs whose thumbnail is older than their frame texture. `upload_frame` adds a tab; `render` downsamples it
@@ -784,12 +781,8 @@ impl GpuState {
         // anymore.
     }
 
-    /// Drops `tab_id`'s own content-pipeline texture (see `tab_textures`'
-    /// own doc comment) -- called whenever a tab stops being visible
-    /// (unfocused, a split closed, or the tab closes outright) so a
-    /// suspended tab's last frame doesn't sit on the GPU indefinitely for no
-    /// reason (unlike `thumbnails`, which deliberately persists past
-    /// suspension so a graph node keeps showing its last frame).
+    /// Drops `tab_id`'s full-size texture (`tab_textures`), so a hidden tab's last frame doesn't sit on the GPU; its
+    /// thumbnail stays for its card. A tab with none is a no-op.
     ///
     /// A dirty thumbnail is downsampled first (own encoder and submit): the tab's last frame must reach its card.
     /// The close and sleep paths call `free_tab_thumbnail` before this, so they never flush one about to be freed.

@@ -346,7 +346,8 @@ impl App {
         }
         // Whatever view is leaving (the Item view, or the Settings page opened from a tab) may hold the tab showing.
         if self.viewed_image.is_none() {
-            self.hide_focused_tab();
+            self.close_find_bar();
+            self.close_split();
         }
         self.viewed_image = None;
         self.view_mode = ViewMode::Graph;

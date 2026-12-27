@@ -459,23 +459,22 @@ impl App {
     /// stands. A node still spawning keeps its entry in `self.doc.local_persist.pending_local`
     /// for `handle_tab_spawn_result` to apply once it lands.
     pub(crate) fn apply_local(&mut self, state: LocalState) {
-        let known =
-            |id: Option<NodeId>| id.filter(|id| self.nodes.contains_key(id) || self.spawns.spawning.contains_key(id));
-        if let Some(id) = known(state.focused) {
-            self.focused = Some(id);
+        let here = |app: &App, id: &NodeId| app.nodes.contains_key(id) || app.spawns.spawning.contains_key(id);
+        if let Some(id) = state.focused.filter(|id| here(self, id)) {
+            self.set_focused(Some(id));
         }
         // A level that is hidden now falls back to its nearest shown ancestor (spec decision 3).
         let level = match (self.doc.journal.as_ref(), state.current_group) {
             (Some(j), Some(g)) => j.doc().shown_level(g),
             (_, group) => group,
         };
-        if let Some(level) = level.filter(|id| self.nodes.contains_key(id) || self.spawns.spawning.contains_key(id)) {
+        if let Some(level) = level.filter(|id| here(self, id)) {
             self.current_group = Some(level);
         }
-        if let Some(id) = known(state.viewed_image) {
+        if let Some(id) = state.viewed_image.filter(|id| here(self, id)) {
             self.viewed_image = Some(id);
         }
-        if let Some(id) = known(state.split_tab) {
+        if let Some(id) = state.split_tab.filter(|id| here(self, id)) {
             self.split_tab = Some(id);
         }
         self.view_mode = if state.view_item { ViewMode::Item } else { ViewMode::Graph };

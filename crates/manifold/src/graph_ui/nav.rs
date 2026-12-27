@@ -587,7 +587,7 @@ impl App {
         best.map(|(id, _)| id)
     }
 
-    /// Moves `self.focused` to the nearest tab node in `dir` (see
+    /// Moves `focused` to the nearest tab node in `dir` (see
     /// `nearest_tab_in_direction`), or -- if nothing at this level is
     /// currently focused -- just picks a starting node so the first arrow
     /// press has something to move from next time. Shared by
@@ -602,12 +602,12 @@ impl App {
         match from_at_level {
             Some(from) => {
                 if let Some(next) = self.nearest_tab_in_direction(from, dir) {
-                    self.focused = Some(next);
+                    self.set_focused(Some(next));
                 }
             }
             None => {
                 if let Some(first) = self.tabs_at_current_level().into_iter().next() {
-                    self.focused = Some(first);
+                    self.set_focused(Some(first));
                 }
             }
         }

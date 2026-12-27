@@ -302,3 +302,68 @@ fn a_tab_with_a_url_that_does_not_parse_spawns_on_about_blank() {
         assert_eq!(app.test_spawns.last().unwrap().0.url, want);
     }
 }
+
+/// Two live tabs in Tab view, `a` focused with its find bar open and a key held in its page.
+fn holding_a_key() -> (App, [(NodeId, crate::session_sync::tests::Peer); 2]) {
+    use crate::session_sync::tests::live_tab;
+    let mut app = App::default();
+    let (a, mut pa) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
+    let (b, mut pb) = live_tab(&mut app, ViewKind::Webview2, "https://b/");
+    app.focus_tab(a);
+    app.find.open = true;
+    app.page_input.keys_down.insert(winit::keyboard::KeyCode::KeyA);
+    pa.sent();
+    pb.sent();
+    (app, [(a, pa), (b, pb)])
+}
+
+/// How many key-ups and find stops are in `sent`.
+fn ups_and_stops(sent: &[HostToView]) -> (usize, usize) {
+    use manifold_view_protocol::InputEvent;
+    let count = |want: fn(&HostToView) -> bool| sent.iter().filter(|m| want(m)).count();
+    (count(|m| matches!(m, HostToView::Input(InputEvent::KeyUp { .. }))), count(|m| matches!(m, HostToView::FindStop)))
+}
+
+#[test]
+fn a_focus_change_releases_held_keys_to_the_old_page() {
+    let (mut app, [(_, mut pa), (b, mut pb)]) = holding_a_key();
+    app.set_focused(Some(b));
+    assert_eq!(ups_and_stops(&pa.sent()), (1, 1));
+    assert_eq!(ups_and_stops(&pb.sent()), (0, 0));
+    assert!(app.page_input.keys_down.is_empty() && !app.find.open);
+    assert_eq!(app.focused, Some(b));
+}
+
+#[test]
+fn focusing_the_focused_tab_changes_nothing() {
+    let (mut app, [(a, mut pa), _]) = holding_a_key();
+    app.set_focused(Some(a));
+    assert_eq!(ups_and_stops(&pa.sent()), (0, 0));
+    assert!(app.page_input.keys_down.len() == 1 && app.find.open);
+}
+
+#[test]
+fn opening_an_image_closes_the_find_bar_and_keeps_focus() {
+    let (mut app, [(a, mut pa), _]) = holding_a_key();
+    let image = app.alloc_node_id();
+    let payload = crate::node::ImagePayload { path: "i.png".into(), width: 1, height: 1, error: None };
+    app.insert_placeholder_node(image, egui::Vec2::ZERO, crate::store::model::Kind::Image, Runtime::Image(payload));
+    app.focus_item(image);
+    assert_eq!(app.viewed_image, Some(image));
+    assert_eq!(ups_and_stops(&pa.sent()).1, 1);
+    assert!(!app.find.open);
+    assert_eq!(app.focused, Some(a));
+}
+
+#[test]
+fn the_focused_tab_keeps_its_texture_in_the_graph_and_a_hidden_one_does_not() {
+    let (mut app, [(a, _pa), (b, _pb)]) = holding_a_key();
+    assert!(app.keeps_texture(b, false), "still waiting for its first frame, for its card");
+    let now = Instant::now();
+    app.note_tab_frame(b, now);
+    app.note_tab_frame(a, now);
+    app.sync_tab_visibility(false, now + Duration::from_secs(5));
+    app.view_mode = ViewMode::Graph;
+    assert!(app.keeps_texture(a, false) && app.keeps_texture(a, true));
+    assert!(!app.keeps_texture(b, false));
+}

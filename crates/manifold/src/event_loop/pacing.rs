@@ -225,6 +225,7 @@ impl App {
         self.poll_view_installs();
         self.drain_tab_events();
         self.sync_tab_visibility(true, std::time::Instant::now());
+        self.free_hidden_textures(true);
     }
 }
 
