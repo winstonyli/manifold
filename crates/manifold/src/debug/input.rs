@@ -40,7 +40,7 @@ impl App {
     /// What keeps `debug_idle` from holding, one name per condition (none when idle); a `WAITIDLE` that times out
     /// prints them.
     pub(crate) fn debug_idle_blockers(&self) -> Vec<&'static str> {
-        let shown = || [self.focused, self.split_tab].into_iter().flatten().filter_map(|id| self.nodes.get(&id));
+        let shown = || self.focused.into_iter().chain(self.shown_panes()).filter_map(|id| self.nodes.get(&id));
         let tab = |f: fn(&crate::node::TabPayload) -> bool| shown().any(|n| n.as_tab().is_some_and(f));
         [
             (self.debug_input_pending(), "debug input"),
@@ -223,10 +223,13 @@ mod tests {
     /// A pane with no frame yet draws its placeholder, and nothing asks for a frame while the engine paints
     /// (`shots-aa`, 2026-11-06: `tabview-split` was shot with an empty pane once `SLEEP` stopped covering for it).
     #[test]
-    fn a_split_pane_holds_idle_until_its_first_frame() {
+    fn a_pane_holds_idle_until_its_first_frame() {
         let mut app = App::default();
+        let beside = add(&mut app, Kind::Tab, sleeping_tab("https://b/", "B"));
         let (id, _peer) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
-        app.split_tab = Some(id);
+        app.layouts.place(beside, crate::panes::Axis::Row, id);
+        app.focused = Some(beside);
+        app.view_mode = ViewMode::Item;
         assert_eq!(app.debug_idle_blockers(), ["a tab short of its first frame"], "its page hasn't painted");
         let now = std::time::Instant::now();
         app.note_tab_frame(id, now);

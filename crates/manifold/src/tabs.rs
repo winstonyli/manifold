@@ -1,6 +1,6 @@
-//! Tab lifecycle on App: spawn, respawn, split, leave to graph, destroy and remove. The cookie-jar pull
-//! (`jar_pull`), focus (`focus`), landing a finished spawn (`spawn_result`) and sleeping (`sleep`) live in child
-//! modules.
+//! Tab lifecycle on App: spawn, respawn, leave to graph, destroy and remove. The cookie-jar pull
+//! (`jar_pull`), focus (`focus`), panes (`layout`), landing a finished spawn (`spawn_result`) and sleeping (`sleep`)
+//! live in child modules.
 
 use super::*;
 use crate::store::model::NodeId;
@@ -10,6 +10,7 @@ use sleep::state::{PendingSleep, SavedScroll, SleepWhy, Verdict};
 mod focus;
 mod jar_passkeys;
 mod jar_pull;
+mod layout;
 mod page_text;
 mod seat;
 pub(crate) mod sleep;
@@ -183,12 +184,6 @@ pub(crate) enum SpawnPurpose {
     /// whatever `self.focused` was set to before any of them were issued,
     /// not capture time.
     Restore,
-    /// `App::start_split`'s secondary pane -- spawned invisible like `New`,
-    /// but once it completes it becomes `self.split_tab` and turns visible
-    /// (a split's secondary pane is always live, unlike an ordinary
-    /// background tab) rather than gaining focus. See `App::split_tab`'s
-    /// own doc comment.
-    Split,
     /// `App::wake_tab`: an unloaded tab's engine starting (a sleeping tab
     /// opened, a failed one retried). Lands like `Respawn`, decided at
     /// completion against `self.focused`, and is a host-started load
@@ -475,11 +470,13 @@ impl App {
     }
 
     /// A failed card already standing for the intent `(url, kind, group)`, other than `id`: a repeat failure refreshes
-    /// it instead of adding a second card. Urls compare as exact strings (no normalization).
+    /// it instead of adding a second card. One in a layout keeps its place and stands for nothing else. Urls compare as
+    /// exact strings (no normalization).
     fn failed_twin(&self, id: NodeId, url: &str, kind: ViewKind, group: Option<NodeId>) -> Option<NodeId> {
         self.nodes.iter().find_map(|(other, node)| {
             let tab = node.as_unloaded()?;
             let same = *other != id
+                && !self.layouts.contains(*other)
                 && matches!(tab.state, UnloadedState::Failed(_))
                 && tab.url == url
                 && self.doc.mirror.view_kind(*other) == kind
@@ -541,10 +538,9 @@ impl App {
     }
 
     /// Shared by `spawn_new_tab` (always `default_starting_view_kind`),
-    /// `duplicate_tab` (the original tab's own engine), and `start_split`
-    /// (`SpawnPurpose::Split` instead of `New`, everything else identical)
+    /// `duplicate_tab` (the original tab's own engine) and `split_in`
     /// -- `purpose` is threaded through to `spawn_tab_async` rather than
-    /// hardcoded, since those cases genuinely differ in what should happen once the
+    /// hardcoded, since what should happen differs once the
     /// spawn completes (see `handle_tab_spawn_result`'s own per-purpose
     /// match). Returns the new tab's id, allocated synchronously even
     /// though the real view-host process spawn (and thus the node's own
@@ -580,42 +576,6 @@ impl App {
         let spawn = TabSpawn::new(id, url.to_string(), kind, pos, purpose, self.settings.value.zoom_factor);
         self.spawn_tab_async(TabSpawn { parent, group, jar, ..spawn });
         id
-    }
-
-    /// Opens (or replaces) split view: the Tab-view toolbar's "Split"
-    /// picker -- spawns a new tab at the focused tab's own current url on
-    /// `kind`, parented to it and sharing its group, shown as the secondary
-    /// pane once it finishes spawning (`SpawnPurpose::Split` -- see
-    /// `handle_tab_spawn_result`). A no-op if there's no focused tab to
-    /// compare against. Replacing an already-open split just spawns a
-    /// fresh secondary tab and overwrites `split_tab` once *that* finishes
-    /// spawning -- the old secondary tab is left exactly as `close_split`
-    /// would leave it (unpaired, but not closed), since a real tab node no
-    /// longer being shown in a split isn't otherwise different from any
-    /// other background tab.
-    pub(crate) fn start_split(&mut self, kind: ViewKind) {
-        let Some(focused_id) = self.focused else { return };
-        let Some(url) = self.nodes.get(&focused_id).and_then(|n| n.as_tab()).map(|t| t.url.clone()) else {
-            return;
-        };
-        let group = self.group_of(Some(focused_id));
-        let jar = self.doc.mirror.jar(focused_id);
-        self.spawn_new_tab_with_kind(Some(focused_id), group, &url, kind, SpawnPurpose::Split, jar, None);
-    }
-
-    /// Closes split view -- unpairs the secondary pane (it stops rendering on the next `sync_tab_visibility`)
-    /// but doesn't close the tab itself: it remains a normal graph node, reachable and
-    /// closable from Graph view like any other tab. A no-op if no split is open.
-    pub(crate) fn close_split(&mut self) {
-        if self.split_tab.take().is_none() {
-            return;
-        }
-        // The primary pane was rendering at half width for the split --
-        // needs to grow back to the full content width now that
-        // `content_size_px` sees `split_tab` as unset.
-        if let Some(focused_id) = self.focused {
-            self.send_resize_to(focused_id);
-        }
     }
 
     /// Leaves Item view for Graph view -- starts a shrink animation (see
@@ -672,13 +632,9 @@ impl App {
             gpu.free_tab_texture(id);
         }
         // Tab view, focused on this card, falls back to Graph by itself
-        // (`build_tab_view_ui`) unless a stale respawn spinner names it; a
-        // split pane showing it has nothing left to show.
+        // (`build_tab_view_ui`) unless a stale respawn spinner names it.
         if self.spawns.pending_respawn_focus == Some(id) {
             self.spawns.pending_respawn_focus = None;
-        }
-        if self.split_tab == Some(id) {
-            self.close_split();
         }
         self.spawns.tab_crashes.remove(&id);
         let group = self.doc.mirror.group(id);

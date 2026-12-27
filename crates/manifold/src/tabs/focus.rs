@@ -15,15 +15,10 @@ impl App {
     }
 
     /// Peek-click commits focus and switches the view to Tab; `sync_tab_visibility` then moves rendering from the
-    /// old tab to this one. A split's secondary pane (`split_tab`) is never focused; switching primary focus to a
-    /// different tab closes whatever split was open, since a split is only meaningful paired with the tab it was
-    /// opened against. An unloaded tab (`UnloadedTabPayload`) is woken.
+    /// old tab's layout to this one's. An unloaded tab (`UnloadedTabPayload`) is woken.
     pub(crate) fn focus_tab(&mut self, id: NodeId) {
         self.spawns.pending_trail_focus = None;
         self.end_note_edits();
-        if self.focused != Some(id) {
-            self.close_split();
-        }
         self.set_focused(Some(id));
         self.viewed_image = None;
         self.view_mode = ViewMode::Item;
@@ -33,7 +28,6 @@ impl App {
             self.spawns.pending_respawn_focus = Some(id);
             self.wake_tab(id, self.doc.mirror.view_kind(id));
         }
-        self.send_resize_to(id);
         self.save_session();
     }
 
@@ -51,7 +45,6 @@ impl App {
             crate::store::model::TYPE_IMAGE => {
                 self.end_note_edits();
                 self.close_find_bar();
-                self.close_split();
                 self.viewed_image = Some(id);
                 self.image_view = ImageViewState::default();
                 self.view_mode = ViewMode::Item;

@@ -520,7 +520,7 @@ impl App {
         self.scoped.nav_history.clear();
         self.set_focused(None);
         self.viewed_image = None;
-        self.split_tab = None;
+        self.layouts = Default::default();
         self.current_group = None;
         // Not a switch: nothing is saved, and the replaced session's level views and toggle go with it.
         self.scoped.level_views.clear();

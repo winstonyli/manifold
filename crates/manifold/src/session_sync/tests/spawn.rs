@@ -3,7 +3,7 @@
 use super::*;
 
 /// A Root/New spawn that fails keeps its place as a failed card, in the document whether or not a save had created
-/// it while in flight; Split, whose pane is not a card, is deleted and only toasts.
+/// it while in flight.
 #[test]
 fn a_failed_new_spawn_leaves_a_failed_card() {
     for saved_first in [true, false] {
@@ -32,19 +32,6 @@ fn a_failed_root_spawn_shows_its_card_in_graph_view() {
     fail_spawns(&mut app);
     assert_eq!(app.nodes.len(), 1);
     assert_eq!(app.view_mode, ViewMode::Graph);
-}
-
-/// A failed Split makes no card: its node is deleted, and the failure only toasts.
-#[test]
-fn a_failed_split_spawn_toasts_and_makes_no_card() {
-    let mut app = app_on(&temp_dir("failed-split-spawn").join("session.mnf"), 1);
-    let id =
-        app.spawn_new_tab_with_kind(None, None, "https://s/", crate::ViewKind::Servo, SpawnPurpose::Split, None, None);
-    assert!(app.save_session());
-    fail_spawns(&mut app);
-    assert!(!app.nodes.contains_key(&id), "no card for a split pane");
-    assert!(!live_in_doc(&app, id), "deleted by the failure's save");
-    assert!(app.toasts.save_toast_queue.iter().any(|toast| toast.contains("Couldn't start split view")));
 }
 
 /// A tab closed while its wake is in flight lands hidden; reopened before it lands, it shows when it does
@@ -172,12 +159,9 @@ fn a_restore_starts_only_the_focused_tab() {
     assert_eq!(app.nodes[&b].as_unloaded().unwrap().state, UnloadedState::Waking);
 }
 
-/// A restored split session wakes both halves -- the focused tab and
-/// the saved split tab -- leaving every other tab asleep (`apply_local`
-/// restores `split_tab`, so waking only the focused tab would leave the
-/// split pane empty).
+/// A restored layout wakes every tab of it, once Tab view shows it, and leaves the others asleep.
 #[test]
-fn restoring_a_split_session_wakes_both_the_focused_and_split_tab() {
+fn restoring_a_layout_wakes_its_tabs_only() {
     let path = temp_dir("lazy-restore-split").join("session.mnf");
     let (a, b, c) = {
         let mut app = app_on(&path, 1);
@@ -185,7 +169,7 @@ fn restoring_a_split_session_wakes_both_the_focused_and_split_tab() {
         let b = add(&mut app, Kind::Tab, sleeping_tab("https://b/", "B"));
         let c = add(&mut app, Kind::Tab, sleeping_tab("https://c/", "C"));
         app.focused = Some(a);
-        app.split_tab = Some(b);
+        app.layouts.place(a, crate::panes::Axis::Row, b);
         assert!(app.save_session());
         app.maybe_write_local(true);
         app.close_store();
@@ -193,6 +177,7 @@ fn restoring_a_split_session_wakes_both_the_focused_and_split_tab() {
     };
     let mut app = app_on(&path, 2);
     assert!(app.restore_session());
+    app.wake_shown();
     let mut spawned: Vec<NodeId> = app.test_spawns.iter().map(|(s, _)| s.id).collect();
     spawned.sort();
     let mut expected = [a, b];

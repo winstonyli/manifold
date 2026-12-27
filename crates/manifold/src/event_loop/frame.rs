@@ -1,6 +1,7 @@
 //! Each frame: the egui pass, the render, the OS cursor and window focus, screenshots and the headless end of frame.
 
 use super::*;
+use crate::native_host::RectPx;
 use crate::process_manager::runtime::HostRuntime;
 use manifold_view_protocol::HostSettings;
 
@@ -89,6 +90,8 @@ impl App {
                 // Before the hide below, so a cancel reaches a tab this frame stopped showing while it is shown.
                 self.settle_press();
                 let minimized = self.is_minimized();
+                self.wake_shown();
+                self.sync_pane_sizes();
                 self.sync_tab_visibility(minimized, std::time::Instant::now());
                 self.free_hidden_textures(minimized);
                 self.sync_page_pointer(&mut output.platform_output);
@@ -114,9 +117,7 @@ impl App {
     /// which tab's texture to draw at each — a `Transition`
     /// overrides this to one entry, the animated in-between rect
     /// and that tab's id, regardless of `view_mode`; otherwise
-    /// the normal Tab-view rule, which is two entries (primary +
-    /// secondary, side by side) while a split is open, one
-    /// otherwise, none in Graph view.
+    /// one entry per pane on screen (`arranged`), none in Graph view.
     pub(crate) fn content_panes_points(&self, ppp: f32) -> Vec<(egui::Rect, egui::Rect, NodeId)> {
         if let Some(transition) = &self.transition {
             // Only a Tab has a GPU pane; an Image's transition is
@@ -127,25 +128,9 @@ impl App {
             } else {
                 vec![]
             }
-        } else if self.showing_tab_view() {
-            let screen = self.window_size_px();
-            let top = self.chrome_height_points();
-            let full_rect = egui::Rect::from_min_size(
-                egui::pos2(0.0, top),
-                egui::vec2(screen.width as f32 / ppp, (screen.height as f32 / ppp - top).max(0.0)),
-            );
-            match (self.focused, self.split_tab) {
-                (Some(focused_id), Some(split_id)) => {
-                    let mid_x = full_rect.center().x;
-                    let left = egui::Rect::from_min_max(full_rect.min, egui::pos2(mid_x, full_rect.max.y));
-                    let right = egui::Rect::from_min_max(egui::pos2(mid_x, full_rect.min.y), full_rect.max);
-                    vec![(left, left, focused_id), (right, right, split_id)]
-                }
-                (Some(focused_id), None) => vec![(full_rect, full_rect, focused_id)],
-                (None, _) => vec![],
-            }
         } else {
-            vec![]
+            let pane = |(id, rect): (NodeId, RectPx)| (rect.points(ppp), rect.points(ppp), id);
+            self.arranged().panes.into_iter().map(pane).collect()
         }
     }
 

@@ -659,7 +659,7 @@ fn cursor_left_clears_inside_and_entered_sets_it() {
 
 #[test]
 fn content_ends_at_the_window_edges() {
-    let app = App::default();
+    let app = App { focused: Some(crate::card_id::testutil::node(1)), ..App::default() };
     assert!(app.pointer_in_content(1023.0, 700.0));
     assert!(!app.pointer_in_content(1024.0, 700.0), "the right edge");
     assert!(!app.pointer_in_content(-1.0, 700.0), "left of the window");

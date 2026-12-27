@@ -23,7 +23,7 @@ pub const SEARCH: &str = "Search cards, history, settings...";
 /// buttons, with the Tab actions popup's rows (each row's name ends in its shortcut, `Button::shortcut_text`).
 pub const COPY_VALUE: &str = "Copy value";
 pub const TAB_ACTIONS: &str = "Tab actions";
-pub const SPLIT_VIEW: &str = "Split view: compare engines";
+pub const SPLIT_VIEW: &str = "Split view";
 pub const TAB_ACTIONS_PIN: &str = "Pin";
 pub const TAB_ACTIONS_DUPLICATE: &str = "Duplicate Ctrl+D";
 pub const TAB_ACTIONS_CLOSE_TAB: &str = "Close Tab Ctrl+W";

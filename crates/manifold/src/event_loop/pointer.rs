@@ -35,13 +35,9 @@ impl App {
         }
     }
 
-    /// Whether the pointer at `(x, y)` (physical window pixels) is over the primary pane's content: inside the window
-    /// (the size `viewport.rs` reads), below the chrome and, while a split is open, left of its divider.
+    /// Whether the pointer at `(x, y)` (physical window pixels) is over the focused tab's pane.
     pub(super) fn pointer_in_content(&self, x: f64, y: f64) -> bool {
-        let size = self.window_size_px();
-        let in_primary_pane = self.split_divider_x_px().is_none_or(|divider| x < divider);
-        let in_window = x >= 0.0 && x < size.width as f64 && y < size.height as f64;
-        in_window && y >= self.chrome_height_px() as f64 && in_primary_pane
+        self.focused.and_then(|id| self.pane_px(id)).is_some_and(|pane| pane.contains(x, y))
     }
 
     /// The tab the app shows as a page: Tab view with no transition running, and the focused node a tab whose view

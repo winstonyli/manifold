@@ -508,24 +508,12 @@ impl App {
         self.spawns.host_loads.insert(id, std::time::Instant::now());
     }
 
-    /// Starts the engines a restored session starts (spec "Lazy tabs"): the
-    /// focused tab's, and the saved split tab's too when the session was
-    /// saved split -- otherwise `apply_local` restores `split_tab` onto a
-    /// card that never wakes, leaving the split pane empty forever.
+    /// Starts the engine of a restored session's focused tab (spec "Lazy tabs"); `wake_shown` starts the rest of its
+    /// layout once Tab view shows it.
     pub(crate) fn wake_focused(&mut self) {
-        let asleep = |id: NodeId, this: &Self| {
-            let card = this.nodes.get(&id).and_then(|n| n.as_unloaded());
-            card.is_some_and(|t| t.state == UnloadedState::Sleeping).then(|| this.doc.mirror.view_kind(id))
-        };
-        if let Some(id) = self.focused {
-            if let Some(kind) = asleep(id, self) {
-                self.wake_tab(id, kind);
-            }
-        }
-        if let Some(id) = self.split_tab {
-            if let Some(kind) = asleep(id, self) {
-                self.wake_tab(id, kind);
-            }
+        let Some(id) = self.focused else { return };
+        if self.nodes.get(&id).and_then(|n| n.as_unloaded()).is_some_and(|t| t.state == UnloadedState::Sleeping) {
+            self.wake_tab(id, self.doc.mirror.view_kind(id));
         }
     }
 

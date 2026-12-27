@@ -91,7 +91,7 @@ fn a_select_not_at_the_front_of_a_shown_tab_is_cancelled() {
 }
 
 #[test]
-fn a_split_tabs_ask_shows_and_a_hidden_tabs_waits() {
+fn another_panes_ask_shows_and_a_hidden_tabs_waits() {
     let (mut app, a, _pa, b, mut pb) = rig();
     assert!(!app.tab_shows_ask(a), "no ask, nothing to show");
     raise(&mut app, a, 1, confirm());
@@ -99,7 +99,7 @@ fn a_split_tabs_ask_shows_and_a_hidden_tabs_waits() {
     assert!(app.tab_shows_ask(a), "the focused tab in Tab view");
     assert!(!app.tab_shows_ask(b), "a tab in the background");
 
-    app.split_tab = Some(b);
+    app.layouts.place(a, crate::panes::Axis::Row, b);
     assert!(app.tab_shows_ask(b), "the split pane's tab");
     assert!(app.tab_shows_ask(a), "both panes show their dialogs");
 
@@ -226,7 +226,7 @@ fn a_dialogs_title_is_fixed_when_it_arrives() {
 #[test]
 fn with_two_shown_asks_only_the_focused_tab_takes_keys() {
     let (mut app, a, mut pa, b, mut pb) = rig();
-    app.split_tab = Some(b);
+    app.layouts.place(a, crate::panes::Axis::Row, b);
     assert!(app.shown_asks().is_empty());
     raise(&mut app, b, 1, confirm());
     assert_eq!(app.shown_asks(), [b]);

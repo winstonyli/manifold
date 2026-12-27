@@ -16,6 +16,8 @@
 //! - `trail`: per tab, `NavHistory::export` plus the chips' enablement (`App::trail_state`).
 //! - `opened`: what `App::open_outside` recorded instead of opening (a test or `--headless` run), each `pdf:<path>` or
 //!   `link:<url>`.
+//! - `panes`: the tabs on screen in Tab view, in order, each `id` and `rect` as `[x, y, width, height]` in the window
+//!   pixels `CLICK` takes.
 //! - `native`: the focused tab's host window: `lifted`, its `hwnd` and `origin_px` (client pixels), the page scale
 //!   `ppp`, the `keyboard_owner` (`"host"` or `"app"`), the app window's `app_hwnd` and `app_active` (the foreground
 //!   hook's value, `native_host/active.rs`: used by the lift, the keyboard hand-over and `raw_input.focused`), and
@@ -24,7 +26,9 @@
 //!
 //! The file is replaced atomically (`store::atomic::replace`), so a test may read it as soon as it exists.
 
+use crate::native_host::RectPx;
 use crate::process_manager::AskUi;
+use crate::store::model::NodeId;
 use crate::*;
 use manifold_view_protocol::{Ask, DialogKind};
 use serde_json::{json, Map, Value};
@@ -64,8 +68,8 @@ impl App {
         Value::Object(state)
     }
 
-    /// `export_state`'s `tab_view`, `transition`, `focused` (the focused tab's id), `focused_url` and `page_cursor`
-    /// (the CSS keyword of the focused live tab's last reported cursor, else null).
+    /// `export_state`'s `tab_view`, `panes`, `transition`, `focused` (the focused tab's id), `focused_url` and
+    /// `page_cursor` (the CSS keyword of the focused live tab's last reported cursor, else null).
     fn focus_state(&self) -> Value {
         let focused_url =
             self.focused.as_ref().and_then(|id| self.nodes.get(id)).and_then(|n| n.as_tab()).map(|t| t.url.clone());
@@ -75,8 +79,11 @@ impl App {
             .and_then(|id| self.nodes.get(id))
             .and_then(|n| n.as_tab())
             .map(|t| t.tab.cursor.css_name());
+        let pane = |(id, r): (NodeId, RectPx)| json!({"id": id, "rect": [r.x, r.y, r.w, r.h]});
+        let panes: Vec<Value> = self.arranged().panes.into_iter().map(pane).collect();
         json!({
             "tab_view": self.showing_tab_view(),
+            "panes": panes,
             "transition": self.transition.is_some(),
             "focused": self.focused,
             "focused_url": focused_url,

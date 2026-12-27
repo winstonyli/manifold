@@ -272,17 +272,9 @@ struct App {
     viewed_image: Option<NodeId>,
     /// Zoom/pan for `viewed_image` -- see `ImageViewState`.
     image_view: ImageViewState,
-    /// The secondary pane's tab id while a split (engine-vs-engine compare
-    /// view) is showing, alongside `focused` in the primary pane -- `None`
-    /// for ordinary single-pane Tab view. Set once the tab `start_split`
-    /// spawns actually finishes (`SpawnPurpose::Split`). Unlike `focused`,
-    /// this tab never receives keyboard/mouse input in this first cut --
-    /// it's a live, real graph node (its own view-host process, closable
-    /// and reachable from Graph view like any other tab), just view-only
-    /// while shown here. Cleared (not the tab itself closed) whenever the
-    /// split closes, `focused` changes to a different tab, or this tab
-    /// closes out from under the split -- see `close_split`.
-    split_tab: Option<NodeId>,
+    /// The tabs that share Tab view, two or more to a layout (`panes`). The layout on screen is the one that holds
+    /// `focused`, which names its active pane; a tab in none is shown alone.
+    layouts: panes::Layouts<NodeId>,
     /// When each live tab was last on screen, for idle auto-sleep.
     idle_clock: tabs::sleep::idle::IdleClock,
     /// Page text: load-end timers and awaited answers (`tabs::page_text`).
@@ -496,7 +488,7 @@ impl App {
             focused: None,
             viewed_image: None,
             image_view: ImageViewState::default(),
-            split_tab: None,
+            layouts: Default::default(),
             idle_clock: tabs::sleep::idle::IdleClock::default(),
             page_text: Default::default(),
             search: search::Search::open(search_dir.as_deref()),
@@ -594,7 +586,7 @@ fn main() {
     // `main()` had (see that module's doc comment on
     // `SetProcessDpiAwarenessContext` for the full mechanism). Without this,
     // the whole app runs on virtualized, bitmap-stretched coordinates:
-    // `content_size_px()` (and so every engine's rendered surface) comes out
+    // `body_px()` (and so every engine's rendered surface) comes out
     // at the wrong real size, and the cursor positions winit reports don't
     // line up with where the content actually is on screen. Windows-only:
     // winit already reports the real scale factor on X11/Wayland.

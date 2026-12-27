@@ -32,6 +32,19 @@ pub(crate) struct RectPx {
     pub(crate) h: i32,
 }
 
+impl RectPx {
+    pub(crate) fn contains(self, x: f64, y: f64) -> bool {
+        let within = |at: f64, start: i32, size: i32| at >= f64::from(start) && at < f64::from(start + size);
+        within(x, self.x, self.w) && within(y, self.y, self.h)
+    }
+
+    /// In egui's points, at `ppp` pixels each.
+    pub(crate) fn points(self, ppp: f32) -> egui::Rect {
+        let min = egui::pos2(self.x as f32, self.y as f32) / ppp;
+        egui::Rect::from_min_size(min, egui::vec2(self.w as f32, self.h as f32) / ppp)
+    }
+}
+
 /// Where the focused tab's host window goes (`lift`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Lift {
@@ -168,22 +181,21 @@ pub(crate) fn hwnd_of(window: &winit::window::Window) -> Option<u64> {
     }
 }
 
-/// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, no split is open,
-/// the app is active and not headless, the tab's host has reported its window, and the pane has an area. The pane is
-/// the single-pane quad (`content_panes_points`), rounded as `content_size_px` rounds. Pure: it reads `app` and `ctx`
+/// Where the focused tab's host window goes: `Some` exactly when a view tab is focused and framed, it is no pane of a
+/// layout, the app is active and not headless, the tab's host has reported its window, and the pane has an area. The
+/// pane is `App::pane_px`'s. Pure: it reads `app` and `ctx`
 /// and calls nothing.
 pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
-    if app.headless || !app.page_input.native.app_active || app.split_tab.is_some() {
+    if app.headless || !app.page_input.native.app_active {
         return None;
     }
-    let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id))?;
+    let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id) && !app.layouts.contains(id))?;
     let hwnd = app.nodes.get(&id)?.as_tab()?.tab.hwnd?;
-    let (width, height) = app.content_size_px()?;
-    let pane = RectPx { x: 0, y: app.chrome_height_px() as i32, w: width as i32, h: height as i32 };
+    let pane = app.pane_px(id)?;
     Some(Lift {
         hwnd,
         origin_client_px: (pane.x, pane.y),
-        size_px: (width, height),
+        size_px: (pane.w as u32, pane.h as u32),
         holes_px: holes(ctx, pane, app.ppp() as f32),
     })
 }

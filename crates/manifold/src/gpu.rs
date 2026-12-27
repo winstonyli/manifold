@@ -143,8 +143,8 @@ fn non_srgb_view_format(format: wgpu::TextureFormat) -> wgpu::TextureFormat {
 }
 
 /// One visible tab's frame as a GPU texture for the hand-rolled content
-/// pipeline. Keyed by tab id in `GpuState::tab_textures` -- split view needs
-/// two of these live at once (the primary and secondary pane), so a single
+/// pipeline. Keyed by tab id in `GpuState::tab_textures` -- Tab view needs
+/// one of these live per pane, so a single
 /// slot does not suffice. `texture`/`width`/`height`/`format` are
 /// kept (not just the `bind_group`) so `upload_frame` can tell whether a new
 /// frame's dimensions match this one closely enough to reuse it in place via
@@ -817,7 +817,7 @@ impl GpuState {
     }
 
     /// Draws every entry in `panes` (0 for Graph view/nothing focused yet,
-    /// 1 for ordinary Tab view, 2 for a split) as its own viewport-clipped
+    /// 1 for ordinary Tab view, one per pane of a layout) as its own viewport-clipped
     /// content-pipeline quad -- `record_content_pass`'s own fullscreen-
     /// triangle-plus-`set_viewport` trick already confines each draw to its
     /// own rect, so compositing more than one is just calling it more than
@@ -983,7 +983,7 @@ impl GpuState {
     /// plain Graph view (nothing to composite, `record_content_layers`
     /// still clears the screen), one for ordinary Tab view or a `Transition`
     /// (`main.rs`'s animated shrink/expand rect, in place of the full
-    /// content area), two for a split-view pane pair. Each pane draws
+    /// content area), one per pane of a layout. Each pane draws
     /// nothing (rather than a stale previous frame) until its own tab_id
     /// has an uploaded texture -- see `record_content_pass`'s own doc
     /// comment.

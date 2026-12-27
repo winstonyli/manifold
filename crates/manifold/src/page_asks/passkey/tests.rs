@@ -436,7 +436,7 @@ fn only_the_keyboard_ask_takes_focus() {
     let (b, mut pb) =
         crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "https://a.test/");
     crate::session_sync::tests::bind_jar(&mut app, b, jar);
-    app.split_tab = Some(b);
+    app.layouts.place(a, crate::panes::Axis::Row, b);
     raise_passkey(&mut app, a, 1, create_ask(b"u", "alice", &[], Uv::Discouraged));
     raise_passkey(&mut app, b, 2, create_ask(b"u", "alice", &[], Uv::Discouraged));
     draw_at(&mut app, &[(0.0, vec![]), (0.1, vec![]), (0.2, key(egui::Key::Tab)), (0.3, vec![])]);

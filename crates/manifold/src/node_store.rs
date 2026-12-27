@@ -343,22 +343,20 @@ impl App {
 
     /// Takes `id` out of the live graph without touching the document: its `nodes` entry (a tab's `ViewTab` drops,
     /// shutting its view host down), its image decode or PDF render (`Workers::cancel_node`), its `node_order` slot,
-    /// the view state naming it (`focused`, `split_tab`, `viewed_image`, an open find bar), then `forget_id`. Shared
+    /// the view state naming it (`focused`, `layouts`, `viewed_image`, an open find bar), then `forget_id`. Shared
     /// by the delete paths (`take_out`) and the hide path (`hide_node`), which add what each needs. Returns the
     /// removed node.
     pub(crate) fn unshow(&mut self, id: NodeId) -> Option<crate::GraphNode> {
         let removed = self.nodes.remove(&id);
         self.workers.cancel_node(id);
         self.node_order.retain(|d| *d != id);
-        // A split only makes sense paired with its focused tab (`focus_tab`): losing either half clears it.
-        if self.split_tab == Some(id) || self.focused == Some(id) {
-            self.split_tab = None;
-        }
+        let next = self.layouts.remove(id);
         if self.focused == Some(id) {
             // The tab is gone, so only the find bar's own side closes: `FindStop` has nowhere to go.
-            self.set_focused(None);
-            // Only a showing Tab view drops to Graph: while an Image is maximized `focused` is the hidden last tab.
-            if self.showing_tab_view() {
+            self.set_focused(next);
+            // Tab view goes on with the next pane, else drops to Graph; while an Image is maximized `focused` is the
+            // hidden last tab.
+            if next.is_none() && self.showing_tab_view() {
                 self.view_mode = ViewMode::Graph;
             }
         }
@@ -382,12 +380,13 @@ impl App {
     /// `every_id_field_of_app_is_forgotten_or_excused` (`main/tests.rs`) covers `App`'s own fields. Deliberately not
     /// here:
     /// - `undo` (`UndoHistory`): its entries keep their ids so Reopen works;
-    /// - `layout`, `node_order`, `focused`, `split_tab`, `viewed_image`, `current_group`: see `EXCUSED` in that test.
+    /// - `layout`, `node_order`, `focused`, `viewed_image`, `current_group`: see `EXCUSED` in that test.
     ///
     /// Never call it for a crash respawn or an engine swap: those are temporary, and keep `tab_crashes`,
     /// `nav_history` and `saved_scroll`.
     pub(crate) fn forget_id(&mut self, id: NodeId) {
         self.drop_waiting_joiner(id);
+        self.layouts.remove(id);
         self.spawns.forget(id);
         self.doc.forget(id);
         self.scoped.forget(id);

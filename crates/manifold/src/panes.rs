@@ -4,9 +4,9 @@
 //! A layout is a tree whose levels alternate direction, so only the root stores one. Every operation leaves the tree
 //! sound: a split has two or more children, a layout two or more tabs, and a tab is in at most one place.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "used from the layouts change on"))]
-
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::str::FromStr;
 
 use crate::native_host::RectPx;
 
@@ -58,7 +58,7 @@ fn px(points: f64, scale: f64) -> i32 {
 }
 
 /// The arrangements of two or more tabs. The one on screen is the one that holds the focused tab.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Layouts<K>(Vec<Layout<K>>);
 
@@ -68,7 +68,7 @@ impl<K> Default for Layouts<K> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 struct Layout<K> {
     /// The root's direction; each level below turns.
     axis: Axis,
@@ -76,16 +76,39 @@ struct Layout<K> {
 }
 
 /// A child of a split, with its size relative to its siblings'.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 struct Share<K> {
     size: f32,
     pane: Pane<K>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 enum Pane<K> {
     Tab(K),
     Split(Vec<Share<K>>),
+}
+
+/// Layouts as read: whatever does not read as a layout or a pane is dropped on its own, and a size that is no number is
+/// 0, which `tidy` replaces. The result is sound only once tidied.
+impl<'de, K: FromStr> Deserialize<'de> for Layouts<K> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let layout = |raw: &Value| {
+            let axis = Axis::deserialize(&raw["axis"]).ok()?;
+            Some(Layout { axis, root: read_shares(raw["root"].as_array()?) })
+        };
+        Ok(Layouts(Value::deserialize(d)?.as_array().into_iter().flatten().filter_map(layout).collect()))
+    }
+}
+
+fn read_shares<K: FromStr>(raw: &[Value]) -> Vec<Share<K>> {
+    let share = |raw: &Value| {
+        let pane = match raw["pane"]["Tab"].as_str() {
+            Some(id) => Pane::Tab(id.parse().ok()?),
+            None => Pane::Split(read_shares(raw["pane"]["Split"].as_array()?)),
+        };
+        Some(Share { size: raw["size"].as_f64().unwrap_or(0.0) as f32, pane })
+    };
+    raw.iter().filter_map(share).collect()
 }
 
 /// The gap between children `after` and `after + 1` of the split at `path` (child indices from the root).
@@ -111,6 +134,7 @@ impl<K> Default for Arranged<K> {
 }
 
 /// Whether the halves of `pane`, split along `axis`, are both at least the smallest pane.
+#[cfg_attr(not(test), expect(dead_code, reason = "asked once the split menu places panes"))]
 pub(crate) fn fits_split(pane: RectPx, axis: Axis, scale: f64) -> bool {
     axis.len(pane) >= 2 * axis.min_pane(scale) + px(GAP, scale)
 }
@@ -249,6 +273,12 @@ fn tidied<K: Copy + Eq>(shares: Vec<Share<K>>, keep: &impl Fn(K) -> bool, seen: 
     out
 }
 
+impl<K> Layouts<K> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl<K: Copy + Eq> Layouts<K> {
     fn of(&self, id: K) -> Option<&Layout<K>> {
         self.0.iter().find(|l| l.root.iter().any(|s| s.pane.tabs().contains(&id)))
@@ -301,6 +331,7 @@ impl<K: Copy + Eq> Layouts<K> {
 
     /// Moves `divider` by `delta_px`: only the two children beside it change, down to the smallest pane. One already
     /// under it may grow but not shrink. A divider the shown layout no longer has does nothing.
+    #[cfg_attr(not(test), expect(dead_code, reason = "called once a gap can be dragged"))]
     pub(crate) fn resize(&mut self, focused: K, body: RectPx, scale: f64, divider: &Divider, delta_px: i32) {
         let Some(at) = self.0.iter().position(|l| l.root.iter().any(|s| s.pane.tabs().contains(&focused))) else {
             return;

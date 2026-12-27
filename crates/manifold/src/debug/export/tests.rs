@@ -1,5 +1,6 @@
 use super::*;
 use crate::card_id::testutil::node;
+use crate::session_sync::tests::live_tab;
 
 /// `EXPORTSTATE` names a card by its type: `type` (the mime), `loaded` (true for a live tab
 /// only) and `json_card` (a JSON level's card, not a stored node); the old card enum's `kind` is gone.
@@ -357,4 +358,21 @@ fn export_state_gives_the_palettes_own_text() {
     let state = app.export_state();
     assert_eq!(state["palette_text"].as_str(), Some("abc"));
     assert_ne!(state["address_bar_text"].as_str(), Some("abc"), "the inline bar has its own text");
+}
+
+#[test]
+fn panes_are_exported_with_their_pixels() {
+    let mut app = App::default();
+    let (a, _peer_a) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
+    let (b, _peer_b) = live_tab(&mut app, ViewKind::Webview2, "https://b/");
+    app.layouts.place(a, crate::panes::Axis::Row, b);
+    app.focused = Some(a);
+    app.view_mode = ViewMode::Graph;
+    assert_eq!(app.export_state()["panes"], json!([]), "Graph view shows none");
+    app.view_mode = ViewMode::Item;
+    let pane = |id| {
+        let r = app.pane_px(id).unwrap();
+        json!({"id": id, "rect": [r.x, r.y, r.w, r.h]})
+    };
+    assert_eq!(app.export_state()["panes"], json!([pane(a), pane(b)]));
 }

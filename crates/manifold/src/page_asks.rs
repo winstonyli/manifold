@@ -38,28 +38,25 @@ pub(crate) fn asker_host(origin: Option<&str>, page: &str) -> (String, bool) {
 }
 
 impl App {
-    /// Whether tab `id` is where a dialog may show: the focused view tab, or the split pane's tab in Tab view with no
-    /// transition running. A page's ask raised anywhere else is refused (as Chromium refuses an unfocused frame).
+    /// Whether tab `id` is where a dialog may show: a pane on screen, its view shown, with no transition running. A
+    /// page's ask raised anywhere else is refused (as Chromium refuses an unfocused frame).
     pub(crate) fn tab_in_front(&self, id: NodeId) -> bool {
-        let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else { return false };
-        let in_tab_view = self.showing_tab_view() && self.transition.is_none();
-        let split = self.split_tab == Some(id) && in_tab_view && tab.tab.shown();
-        self.focused_view_tab() == Some(id) || split
+        let shown = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.shown());
+        shown && self.transition.is_none() && self.shown_panes().contains(&id)
     }
 
-    /// Whether `id`'s front ask is shown: the tab has one and is the focused view tab, or the split pane's tab in Tab
-    /// view with no transition running (either one also needs its view shown: a minimized window hides every tab).
+    /// Whether `id`'s front ask is shown: the tab has one and is in front (a minimized window hides every tab).
     /// Elsewhere (graph view, a hidden tab, mid-transition) a dialog waits and the page stays blocked.
     pub(crate) fn tab_shows_ask(&self, id: NodeId) -> bool {
         let has_ask = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| !t.tab.asks.is_empty());
         has_ask && self.tab_in_front(id)
     }
 
-    /// The tabs whose front ask is shown, the focused tab first, then the split pane's: the one rule for what draws
+    /// The tabs whose front ask is shown, the focused tab first, then the other panes': the one rule for what draws
     /// a dialog, holds the page's input and counts as modal.
     pub(crate) fn shown_asks(&self) -> Vec<NodeId> {
-        let mut ids: Vec<NodeId> = [self.focused_view_tab(), self.split_tab].into_iter().flatten().collect();
-        ids.dedup();
+        let mut ids = self.shown_panes();
+        ids.sort_by_key(|&id| self.focused != Some(id));
         ids.retain(|&id| self.tab_shows_ask(id));
         ids
     }

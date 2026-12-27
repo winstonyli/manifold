@@ -38,6 +38,18 @@ fn an_imported_jar_is_created() {
 }
 
 #[test]
+fn teardown_clears_the_layouts() {
+    let mut app = app_on(&temp_dir("teardown-layouts").join("session.mnf"), 1);
+    let tabs = ["https://a/", "https://b/", "https://c/", "https://d/"]
+        .map(|url| add(&mut app, Kind::Tab, sleeping_tab(url, "")));
+    app.layouts.place(tabs[0], crate::panes::Axis::Row, tabs[1]);
+    app.layouts.place(tabs[2], crate::panes::Axis::Row, tabs[3]);
+    app.focused = Some(tabs[0]);
+    app.teardown_running_session();
+    assert_eq!((app.focused, &app.layouts), (None, &Default::default()));
+}
+
+#[test]
 fn teardown_forgets_hidden_personal_state() {
     let path = temp_dir("sync-teardown-hidden").join("session.mnf");
     let mut app = app_on(&path, 1);

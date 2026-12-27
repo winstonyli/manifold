@@ -1,0 +1,59 @@
+//! The panes of Tab view on App: which tabs are on screen, starting those that sleep, and adding and closing a pane.
+//! The arrangement itself is `panes::Layouts`.
+
+use super::*;
+use crate::panes::Axis;
+
+impl App {
+    /// The tabs Tab view holds, in order, also while it leaves for the graph.
+    pub(crate) fn tab_view_panes(&self) -> Vec<NodeId> {
+        match self.focused.filter(|_| self.showing_tab_view()) {
+            Some(focused) => self.layouts.shown(focused),
+            None => Vec::new(),
+        }
+    }
+
+    /// The tabs on screen as panes, in order: none once Tab view leaves for the graph, when only the focused tab's
+    /// page is drawn, shrinking into its card.
+    pub(crate) fn shown_panes(&self) -> Vec<NodeId> {
+        let leaving = self.transition.as_ref().is_some_and(|t| matches!(t.kind, TransitionKind::ToGraph));
+        if leaving {
+            return Vec::new();
+        }
+        self.tab_view_panes()
+    }
+
+    /// Starts the engine of every tab on screen that sleeps. A failed one waits to be opened.
+    pub(crate) fn wake_shown(&mut self) {
+        for id in self.shown_panes() {
+            let card = self.nodes.get(&id).and_then(|n| n.as_unloaded());
+            if card.is_some_and(|t| t.state == UnloadedState::Sleeping) {
+                self.wake_tab(id, self.doc.mirror.view_kind(id));
+            }
+        }
+    }
+
+    /// Opens the focused page again on `kind`, in its group and jar, in a new pane after it along `axis`, and focuses
+    /// that. Nothing without a live page.
+    pub(crate) fn split_in(&mut self, axis: Axis, kind: ViewKind) {
+        let Some(from) = self.focused else { return };
+        let Some(url) = self.nodes.get(&from).and_then(|n| n.as_tab()).map(|t| t.url.clone()) else { return };
+        let (group, jar) = (self.group_of(Some(from)), self.doc.mirror.jar(from));
+        let new = self.spawn_new_tab_with_kind(Some(from), group, &url, kind, SpawnPurpose::New, jar, None);
+        self.layouts.place(from, axis, new);
+        self.focus_tab(new);
+        // It has no node until its engine lands.
+        self.spawns.pending_respawn_focus = Some(new);
+    }
+
+    /// Takes the focused pane out of its layout and focuses the next; its tab stays a card. Nothing for a lone tab.
+    pub(crate) fn close_pane(&mut self) {
+        if let Some(next) = self.focused.and_then(|id| self.layouts.remove(id)) {
+            self.set_focused(Some(next));
+            self.save_session();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -252,6 +252,8 @@ pub struct ViewTab {
     host: Option<HostRef>,
     /// The visibility last sent (`set_visible`); `true` at first, as every host starts.
     shown: bool,
+    /// The size and scale last sent (`App::sync_pane_sizes`); none to a new host.
+    pub(crate) sent_size: Option<(u32, u32, f64)>,
     /// Whether the loaded page's frames have settled into the one its card keeps (`App::tab_visible`).
     pub(crate) first_frame: FirstFrame,
     /// The settings this host was last given (at spawn, then `set_settings`).
@@ -365,6 +367,7 @@ impl ViewTab {
             frame_map: view_io::FrameMap::default(),
             host: None,
             shown: true,
+            sent_size: None,
             first_frame: FirstFrame::Waiting,
             settings: HostSettings::default(),
             cursor: PageCursor::default(),
@@ -777,6 +780,7 @@ fn tab_on(
         frame_map,
         host: Some(host),
         shown: true,
+        sent_size: None,
         first_frame: FirstFrame::Waiting,
         settings: spawn.settings,
         cursor: PageCursor::default(),

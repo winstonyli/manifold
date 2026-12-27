@@ -2,6 +2,7 @@
 
 use super::reader::debug_key_event;
 use super::*;
+use crate::panes::Axis;
 use crate::store::model::Anchor;
 
 fn job<R>(run: impl FnOnce(&mut App, &ActiveEventLoop) -> R + Send + 'static) -> Option<Parsed> {
@@ -695,7 +696,7 @@ pub(super) const VERBS: &[Verb] = &[
     }),
     // Replaces the `SLEEP 1` between `ADDRESSBAR` and `ENTER` (they land in one frame otherwise, Enter first) and the
     // `SLEEP 3` for a new tab's first load. A tab that hasn't reported its first load yet counts as not loading.
-    row("WAITIDLE [secs]", "Hold later commands until typed input has landed, no view transition runs and neither the focused tab nor the split's pane is loading, waking or short of its first frame (default 60 s max)", |rest| {
+    row("WAITIDLE [secs]", "Hold later commands until typed input has landed, no view transition runs and no pane on screen is loading, waking or short of its first frame (default 60 s max)", |rest| {
         wait_timeout(rest).map(|timeout| Parsed::Reader(ReaderOp::WaitIdle(timeout)))
     }),
     row("SUGGEST", "Toolbar's Suggest groups: cluster this level's cards by page text (read the offers in EXPORTSTATE `group_suggestions`)", |_| {
@@ -761,11 +762,17 @@ pub(super) const VERBS: &[Verb] = &[
             popups::toggle_popup(&mut app.menus.open_popup, which);
         })
     }),
-    row("SPLIT kind", "Open a Split pane running `kind` (servo|cef|webkit|webview2)", |rest| {
-        let kind = ViewKind::from_name(rest)?;
-        job(move |app, _| app.start_split(kind))
+    row("SPLIT right|down kind", "Open the focused page again in a new pane right of or below it, running `kind` (servo|cef|webkit|webview2)", |rest| {
+        let (side, kind) = rest.split_once(' ')?;
+        let axis = match side {
+            "right" => Axis::Row,
+            "down" => Axis::Column,
+            _ => return None,
+        };
+        let kind = ViewKind::from_name(kind)?;
+        job(move |app, _| app.split_in(axis, kind))
     }),
-    row("CLOSESPLIT", "Close the Split pane", |_| job(|app, _| app.close_split())),
+    row("CLOSEPANE", "Take the focused pane out of its layout (its tab stays a card)", |_| job(|app, _| app.close_pane())),
     row("JSONSELECT [pointer]", "Select an entry on the current JSON level (no pointer: the root)", |rest| {
         with_str(rest, |app, pointer| app.apply_json_edit(JsonEdit::Select(pointer)))
     }),

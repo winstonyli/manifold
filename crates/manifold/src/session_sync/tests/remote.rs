@@ -20,6 +20,22 @@ fn a_remote_removal_queues_no_delete() {
     }
 }
 
+/// A tab another replica deletes leaves its layout, focused or not; when focused, the next pane is.
+#[test]
+fn a_remotely_deleted_pane_leaves_its_layout() {
+    let mut app = App::default();
+    let tabs = ["https://a/", "https://b/", "https://c/"].map(|url| live_tab(&mut app, ViewKind::Servo, url).0);
+    app.layouts.place(tabs[0], crate::panes::Axis::Row, tabs[1]);
+    app.layouts.place(tabs[1], crate::panes::Axis::Row, tabs[2]);
+    app.focus_tab(tabs[1]);
+    app.apply_remote(vec![(tabs[0], Remote::Deleted)]);
+    assert_eq!((app.focused, app.shown_panes()), (Some(tabs[1]), vec![tabs[1], tabs[2]]));
+    app.apply_remote(vec![(tabs[1], Remote::Deleted)]);
+    assert_eq!((app.focused, app.shown_panes()), (Some(tabs[2]), vec![tabs[2]]));
+    assert_eq!(app.view_mode, ViewMode::Item);
+    assert_eq!(app.layouts, Default::default());
+}
+
 #[test]
 fn a_tabs_and_a_groups_jar_edge_project_to_fields_and_back() {
     let jar = NodeId { actor: ActorId(7), counter: 1 };

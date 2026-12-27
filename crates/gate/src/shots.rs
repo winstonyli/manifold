@@ -1034,12 +1034,12 @@ impl Shots {
                 s.shot("tabview-split-key-down")?;
                 send!(s, "ENTER")?;
                 s.shot("tabview-split-key")?;
-                send!(s, "CLOSESPLIT", "WAITIDLE")?;
+                send!(s, "CLOSEPANE", "WAITIDLE")?;
             }
             if s.has("tabview-split") {
-                send!(s, "SPLIT webview2")?;
+                send!(s, "SPLIT right webview2")?;
                 s.shot("tabview-split")?;
-                send!(s, "CLOSESPLIT", "WAITIDLE")?;
+                send!(s, "CLOSEPANE", "WAITIDLE")?;
             }
             // Last, because Close Tab ends the Tab view and a view after it would find no toolbar to click.
             if s.has("tabview-actions-click") {

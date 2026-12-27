@@ -5,7 +5,7 @@ use super::*;
 
 impl App {
     /// Applies a finished `spawn_tab_async` call — inserts the new tab node
-    /// (or leaves a failed card, or toasts for a split), with per-`SpawnPurpose` follow-up.
+    /// (or leaves a failed card), with per-`SpawnPurpose` follow-up.
     /// Focus/visibility for `Respawn` is decided here, at completion time.
     pub(crate) fn handle_tab_spawn_result(&mut self, outcome: TabSpawnOutcome) {
         let TabSpawnOutcome {
@@ -58,27 +58,12 @@ impl App {
         } else {
             (parent, group, anchor, muted)
         };
-        if purpose.lands_existing() && self.spawns.pending_respawn_focus == Some(id) {
+        if self.spawns.pending_respawn_focus == Some(id) {
             self.spawns.pending_respawn_focus = None;
         }
         match result {
             Ok(mut tab) => {
                 self.seed_landed_host(id, jar, (&purpose, fallback_kind), storage, &mut tab);
-                let is_focused = match purpose {
-                    SpawnPurpose::Root => true,
-                    SpawnPurpose::New | SpawnPurpose::Split => false,
-                    SpawnPurpose::Respawn | SpawnPurpose::Restore | SpawnPurpose::Wake => self.focused == Some(id),
-                };
-                // A split's secondary pane is always live even though it's
-                // never `focused` -- true for a fresh `Split` spawn, and
-                // also (the `self.split_tab` check) for a crash-respawn of
-                // whatever tab currently happens to be playing that role,
-                // which arrives as an ordinary `Respawn`, not `Split` --
-                // see `SpawnPurpose::Split`'s own doc comment.
-                let is_split = matches!(purpose, SpawnPurpose::Split) || self.split_tab == Some(id);
-                // Image view covers the focused tab -- e.g. relaunching straight into Image view, or a crash respawn
-                // of the tab it is covering -- so it needs no resize. Visibility is `sync_tab_visibility`'s.
-                let focused_shown = is_focused && !self.showing_image_view();
                 if muted {
                     tab.send(&HostToView::SetMuted { muted: true });
                 }
@@ -117,22 +102,13 @@ impl App {
                     SpawnPurpose::Root => {
                         self.set_focused(Some(id));
                         self.view_mode = ViewMode::Graph;
-                        self.send_resize_to(id);
                         self.send_zoom_to(id);
                     }
                     SpawnPurpose::New => {
                         self.send_zoom_to(id);
-                        self.camera.reveal = Some(id);
-                    }
-                    SpawnPurpose::Split => {
-                        self.split_tab = Some(id);
-                        self.send_zoom_to(id);
-                        self.send_resize_to(id);
-                        // The primary pane was rendering at full width until
-                        // now -- it needs to shrink to half now that
-                        // `content_size_px` sees `split_tab` as set.
-                        if let Some(focused_id) = self.focused {
-                            self.send_resize_to(focused_id);
+                        // A new pane is in view already.
+                        if self.focused != Some(id) {
+                            self.camera.reveal = Some(id);
                         }
                     }
                     SpawnPurpose::Respawn | SpawnPurpose::Wake => {
@@ -145,22 +121,16 @@ impl App {
                         }
                         // A respawned tab is a fresh view-host process
                         // that starts at that engine's own default zoom --
-                        // unlike Root/New/Split/Restore above, this arm
+                        // unlike Root/New/Restore, this arm
                         // never told it about `zoom_factor` at all, so a
                         // crash-recovery or engine-swap respawn silently
                         // reset the page's zoom while Settings kept
                         // showing the configured value.
                         self.send_zoom_to(id);
-                        if focused_shown || is_split {
-                            self.send_resize_to(id);
-                        }
                     }
                     SpawnPurpose::Restore => {
                         self.note_host_load(id);
                         self.send_zoom_to(id);
-                        if focused_shown {
-                            self.send_resize_to(id);
-                        }
                     }
                 }
                 self.land_remote_in_flight(id, remote);
@@ -199,81 +169,71 @@ impl App {
                 }
                 // A tab keeps its place as a failed card rather than disappearing (see `UnloadedTabPayload`):
                 // one that already existed (a crash restart, a restored session or group, a retry) and one just
-                // asked for (Root, New). A split's secondary pane is not a card (`App::split_tab`).
-                if !matches!(purpose, SpawnPurpose::Split) {
-                    // "Couldn't start Blink (CEF): Blink (CEF) is not installed" says it twice.
-                    let toast = match err {
-                        process_manager::SpawnError::ViewMissing(_)
-                        | process_manager::SpawnError::ViewOutdated(_)
-                        | process_manager::SpawnError::ViewUnavailable(..) => {
-                            format!("Couldn't open {}: {err}", Self::toast_url(&url))
+                // asked for (Root, New).
+
+                // "Couldn't start Blink (CEF): Blink (CEF) is not installed" says it twice.
+                let toast = match err {
+                    process_manager::SpawnError::ViewMissing(_)
+                    | process_manager::SpawnError::ViewOutdated(_)
+                    | process_manager::SpawnError::ViewUnavailable(..) => {
+                        format!("Couldn't open {}: {err}", Self::toast_url(&url))
+                    }
+                    _ => format!("Couldn't start {} for {}: {err}", view_label(kind), Self::toast_url(&url)),
+                };
+                self.queue_failure_toast(kind, &url, group, &err.to_string(), toast);
+                // The same intent failing again refreshes the card already standing for it; a new pane keeps its place.
+                if matches!(purpose, SpawnPurpose::Root | SpawnPurpose::New) && !self.layouts.contains(id) {
+                    if let Some(twin) = self.failed_twin(id, &url, kind, group) {
+                        if let Some(Runtime::Unloaded(tab)) = self.nodes.get_mut(&twin).map(|node| &mut node.runtime) {
+                            tab.state = UnloadedState::Failed(err.to_string());
                         }
-                        _ => format!("Couldn't start {} for {}: {err}", view_label(kind), Self::toast_url(&url)),
-                    };
-                    self.queue_failure_toast(kind, &url, group, &err.to_string(), toast);
-                    // The same intent failing again refreshes the card already standing for it.
-                    if matches!(purpose, SpawnPurpose::Root | SpawnPurpose::New) {
-                        if let Some(twin) = self.failed_twin(id, &url, kind, group) {
-                            if let Some(Runtime::Unloaded(tab)) =
-                                self.nodes.get_mut(&twin).map(|node| &mut node.runtime)
-                            {
-                                tab.state = UnloadedState::Failed(err.to_string());
-                            }
-                            if matches!(purpose, SpawnPurpose::Root) {
-                                self.view_mode = ViewMode::Graph;
-                            }
-                            self.camera.reveal = Some(twin);
-                            self.queue_delete(id);
-                            self.save_session();
-                            return;
+                        if matches!(purpose, SpawnPurpose::Root) {
+                            self.view_mode = ViewMode::Graph;
                         }
+                        self.camera.reveal = Some(twin);
+                        self.queue_delete(id);
+                        self.save_session();
+                        return;
                     }
-                    // A retry (or restart) that fails beside a card already failed for its intent, which a Root/New
-                    // failure made while the retry was waking, keeps the retried card (its id is the one in use) and
-                    // drops the other: one card per intent, with this error.
-                    if matches!(purpose, SpawnPurpose::Respawn | SpawnPurpose::Wake) {
-                        if let Some(twin) = self.failed_twin(id, &url, kind, group) {
-                            self.remove_tab(twin);
-                        }
-                    }
-                    let state = UnloadedState::Failed(err.to_string());
-                    let failed = UnloadedTabPayload { url: url.clone(), title, muted, zoom_factor, state };
-                    let runtime = Runtime::Unloaded(failed);
-                    self.nodes.insert(id, GraphNode { runtime });
-                    // A tab the mirror holds already shows the engine that failed: a switch's target, written when
-                    // it started (`edit_view_kind`); a new one lands on it here.
-                    let view_kind = session_sync::view_code(kind);
-                    let carried = Carried::tab(Some(pos), anchor, (parent, group), url, view_kind, spawn_jar);
-                    self.seed_landing(id, carried.with_trees(trees.clone()));
-                    if !self.node_order.contains(&id) {
-                        self.node_order.push(id);
-                    }
-                    self.apply_pending_local(id);
-                    if matches!(purpose, SpawnPurpose::Root) {
-                        // Success switches to Graph view; the failed card must be seen too.
-                        self.view_mode = ViewMode::Graph;
-                    }
-                    if matches!(purpose, SpawnPurpose::Root | SpawnPurpose::New) {
-                        self.camera.reveal = Some(id);
-                    }
-                    self.land_remote_in_flight(id, remote);
-                    self.save_session();
-                    return;
                 }
-                self.queue_toast(format!("Couldn't start split view: {err}"));
-                // A save while it was in flight may have created it
-                // (`spawning`); it's gone now. One never
-                // created is just forgotten.
-                self.queue_delete(id);
+                // A retry (or restart) that fails beside a card already failed for its intent, which a Root/New
+                // failure made while the retry was waking, keeps the retried card (its id is the one in use) and
+                // drops the other: one card per intent, with this error.
+                if matches!(purpose, SpawnPurpose::Respawn | SpawnPurpose::Wake) {
+                    if let Some(twin) = self.failed_twin(id, &url, kind, group) {
+                        self.remove_tab(twin);
+                    }
+                }
+                let state = UnloadedState::Failed(err.to_string());
+                let failed = UnloadedTabPayload { url: url.clone(), title, muted, zoom_factor, state };
+                let runtime = Runtime::Unloaded(failed);
+                self.nodes.insert(id, GraphNode { runtime });
+                // A tab the mirror holds already shows the engine that failed: a switch's target, written when
+                // it started (`edit_view_kind`); a new one lands on it here.
+                let view_kind = session_sync::view_code(kind);
+                let carried = Carried::tab(Some(pos), anchor, (parent, group), url, view_kind, spawn_jar);
+                self.seed_landing(id, carried.with_trees(trees.clone()));
+                if !self.node_order.contains(&id) {
+                    self.node_order.push(id);
+                }
+                self.apply_pending_local(id);
+                if matches!(purpose, SpawnPurpose::Root) {
+                    // Success switches to Graph view; the failed card must be seen too.
+                    self.view_mode = ViewMode::Graph;
+                }
+                if matches!(purpose, SpawnPurpose::Root | SpawnPurpose::New) {
+                    self.camera.reveal = Some(id);
+                }
+                self.land_remote_in_flight(id, remote);
                 self.save_session();
             }
         }
     }
 
     /// A tab for `url` landed (`landed`): failed cards for the same url in the landing tab's group (any engine),
-    /// other than `landed`, are resolved. Each is deleted outright (not closed, so never in Recently Closed), and
-    /// removed without a save: the landing's own save commits the delete, after the parked remote changes
-    /// land. Another url's card, or the same url's card in another group, stays.
+    /// other than `landed`, are resolved, except those in a layout. Each is deleted outright (not closed, so never in
+    /// Recently Closed), and removed without a save: the landing's own save commits the delete, after the parked
+    /// remote changes land. Another url's card, or the same url's card in another group, stays.
     fn clear_failed_cards(&mut self, url: &str, landed: NodeId) {
         let group = self.doc.mirror.group(landed);
         let stale: Vec<NodeId> = self
@@ -281,6 +241,7 @@ impl App {
             .iter()
             .filter(|(id, node)| {
                 **id != landed
+                    && !self.layouts.contains(**id)
                     && self.doc.mirror.group(**id) == group
                     && node
                         .as_unloaded()

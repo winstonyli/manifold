@@ -11,11 +11,10 @@ impl App {
     /// same id, place, url, pin, mute and zoom, and it saves as the same tab.
     /// Opening it starts the engine again (`wake_tab`) and reloads the url;
     /// `scroll`, when not the origin, is put back once that load finishes. The
-    /// tab Tab view shows and the split pane's tab stay live. Returns whether
+    /// tabs Tab view holds stay live. Returns whether
     /// it slept. Callers go through `request_sleep`.
     fn sleep_now(&mut self, id: NodeId, scroll: Option<(f64, f64)>) -> bool {
-        let open = self.showing_tab_view() && self.focused == Some(id);
-        if open || self.split_tab == Some(id) {
+        if self.tab_view_panes().contains(&id) {
             return false;
         }
         let Some(node) = self.nodes.get_mut(&id) else { return false };
@@ -45,10 +44,9 @@ impl App {
     /// `expire_pending_sleeps` (run by `sweep_idle_tabs`) settles requests
     /// nobody answered. Returns whether a query was sent.
     pub(crate) fn request_sleep(&mut self, id: NodeId, why: SleepWhy) -> bool {
-        let open = self.showing_tab_view() && self.focused == Some(id);
         // A request nobody answered must not block a new one.
         self.expire_pending_sleeps(std::time::Instant::now());
-        if open || self.split_tab == Some(id) || self.scoped.pending_sleeps.contains_key(&id) {
+        if self.tab_view_panes().contains(&id) || self.scoped.pending_sleeps.contains_key(&id) {
             return false;
         }
         if self.nodes.get(&id).and_then(|n| n.as_tab()).is_none() {
@@ -129,7 +127,7 @@ impl App {
 
     /// What the idle and jar-switch sweeps need to know about each live tab.
     pub(super) fn tab_idle_views(&self) -> Vec<idle::TabIdleView> {
-        let on_screen = self.showing_tab_view().then_some(self.focused).flatten();
+        let on_screen = self.tab_view_panes();
         // A download card's parent is the tab it came from; it is in flight until the engine finishes or fails it.
         let downloading: std::collections::HashSet<NodeId> = self
             .nodes
@@ -143,7 +141,7 @@ impl App {
                 let t = n.as_tab()?;
                 Some(idle::TabIdleView {
                     id: *id,
-                    on_screen: on_screen == Some(*id) || self.split_tab == Some(*id),
+                    on_screen: on_screen.contains(id),
                     audio_playing: t.audio_playing,
                     pinned: self.doc.mirror.pinned(*id),
                     loading: t.loading,

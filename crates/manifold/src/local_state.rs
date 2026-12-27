@@ -8,6 +8,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::node::Runtime;
+use crate::panes::Layouts;
 use crate::session_sync::SAVE_RETRY;
 use crate::store::journal::JournalError;
 use crate::store::model::{Node, NodeId};
@@ -28,8 +29,9 @@ pub(crate) struct LocalState<K = NodeId> {
     pub current_group: Option<K>,
     #[serde(default, deserialize_with = "lenient_id")]
     pub viewed_image: Option<K>,
-    #[serde(default, deserialize_with = "lenient_id")]
-    pub split_tab: Option<K>,
+    /// The tabs that share Tab view (`App::layouts`).
+    #[serde(default, skip_serializing_if = "Layouts::is_empty")]
+    pub layouts: Layouts<K>,
     /// Each level's view (`None` the top level; a JSON level under its Json node's id), written as an object keyed by
     /// the level's id text, the top level under `TOP_LEVEL`. An entry whose key or value does not read costs only
     /// itself (`lenient_levels`).
@@ -195,7 +197,7 @@ impl<K> Default for LocalState<K> {
             view_item: false,
             current_group: None,
             viewed_image: None,
-            split_tab: None,
+            layouts: Layouts::default(),
             levels: BTreeMap::new(),
             nodes: BTreeMap::new(),
             json_accessor_paths: false,
@@ -213,7 +215,7 @@ impl LocalState<String> {
             focused: id(&self.focused),
             current_group: id(&self.current_group),
             viewed_image: id(&self.viewed_image),
-            split_tab: id(&self.split_tab),
+            layouts: self.layouts.map(&|old| map.get(old).copied()),
             levels: self
                 .levels
                 .into_iter()
@@ -237,12 +239,13 @@ impl LocalState<String> {
 impl LocalState {
     /// This state as written: serde_json writes NaN and infinity as `null`, which a plain `f32` can't read back, so one
     /// bad value would make the whole file unreadable. A non-finite camera or panel width is dropped (a level keeps its
-    /// toggle).
+    /// toggle), and a pane size gets its siblings' average.
     fn finite(&self) -> LocalState {
         let mut clean = self.clone();
         for view in clean.levels.values_mut() {
             view.camera = view.camera.filter(|r| r.iter().all(|v| v.is_finite()));
         }
+        clean.layouts.tidy(|_| true);
         clean.right_panel_width = clean.right_panel_width.filter(|w| w.is_finite());
         clean
     }
@@ -443,7 +446,7 @@ impl App {
             view_item: item,
             current_group: self.current_group,
             viewed_image: self.viewed_image.filter(|_| item),
-            split_tab: self.split_tab,
+            layouts: self.layouts.clone(),
             levels,
             nodes,
             json_accessor_paths: self.json_ui.json_accessor_paths,
@@ -474,9 +477,9 @@ impl App {
         if let Some(id) = state.viewed_image.filter(|id| here(self, id)) {
             self.viewed_image = Some(id);
         }
-        if let Some(id) = state.split_tab.filter(|id| here(self, id)) {
-            self.split_tab = Some(id);
-        }
+        let mut layouts = state.layouts;
+        layouts.tidy(|id| here(self, &id));
+        self.layouts = layouts;
         self.view_mode = if state.view_item { ViewMode::Item } else { ViewMode::Graph };
         self.json_ui.json_accessor_paths = state.json_accessor_paths;
         self.json_ui.json_outline_visible = !state.json_outline_hidden;
@@ -596,6 +599,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::card_id::testutil::node;
+    use crate::panes::Axis;
 
     fn with_title(title: &str) -> LocalState {
         let entry = LocalNode { title: title.into(), ..LocalNode::default() };
@@ -648,15 +652,92 @@ mod tests {
     #[test]
     fn an_unreadable_id_costs_only_itself() {
         let text = format!(
-            r#"{{"focused":"not an id","split_tab":"{}","levels":{{"nope":{{"collapsed":true}},"{}":{{"camera":"junk"}},"top":{{"collapsed":true}}}},"nodes":{{"junk":{{"title":"j"}},"{}":{{"title":"k"}}}}}}"#,
+            r#"{{"focused":"not an id","viewed_image":"{}","levels":{{"nope":{{"collapsed":true}},"{}":{{"camera":"junk"}},"top":{{"collapsed":true}}}},"nodes":{{"junk":{{"title":"j"}},"{}":{{"title":"k"}}}}}}"#,
             node(5),
             node(7),
             node(6)
         );
         let state = LocalState::from_bytes(text.as_bytes()).expect("the file still reads");
-        assert_eq!((state.focused, state.split_tab), (None, Some(node(5))));
+        assert_eq!((state.focused, state.viewed_image), (None, Some(node(5))));
         assert_eq!(state.levels, BTreeMap::from([(None, LevelView { camera: None, collapsed: true })]));
         assert_eq!(state.nodes.keys().collect::<Vec<_>>(), [&node(6)]);
+    }
+
+    /// `a` left of `b`, over `c`.
+    fn layouts<K: Copy + Eq>(a: K, b: K, c: K) -> Layouts<K> {
+        let mut layouts = Layouts::default();
+        layouts.place(a, Axis::Row, b);
+        layouts.place(b, Axis::Column, c);
+        layouts
+    }
+
+    #[test]
+    fn layouts_survive_a_save_and_load() {
+        let state = LocalState { layouts: layouts(node(1), node(2), node(3)), ..LocalState::default() };
+        let back = LocalState::from_bytes(&state.to_bytes()).expect("reads back");
+        assert!(back.layouts.contains(node(3)));
+        assert_eq!(back.layouts, state.layouts);
+    }
+
+    #[test]
+    fn layouts_follow_an_imports_new_ids() {
+        let text = |id: &u64| Some(node(*id).to_string());
+        let state = LocalState::<String> { layouts: layouts(1, 2, 3).map(&text), ..LocalState::default() };
+        let map = [(1, 11), (2, 12), (3, 13)].map(|(old, new)| (node(old).to_string(), node(new)));
+        let out = state.clone().remap(&map.clone().into());
+        assert_eq!(out.layouts, layouts(node(11), node(12), node(13)));
+        let mut out = state.remap(&map[..2].iter().cloned().collect()).layouts;
+        out.tidy(|_| true);
+        assert_eq!(out.shown(node(11)), [node(11), node(12)], "a tab the import has no new id for");
+    }
+
+    /// A damaged file loses the one pane it names badly; a size that is no number gets its siblings' average.
+    #[test]
+    fn an_unreadable_pane_costs_only_itself() {
+        let share = |id: String, size: serde_json::Value| serde_json::json!({"size": size, "pane": {"Tab": id}});
+        let root = [
+            share(node(1).to_string(), 1.0.into()),
+            share("not an id".into(), 1.0.into()),
+            share(node(2).to_string(), "wide".into()),
+            serde_json::json!("not a pane"),
+            share(node(3).to_string(), serde_json::Value::Null),
+        ];
+        let good = [share(node(4).to_string(), 1.0.into()), share(node(5).to_string(), 1.0.into())];
+        let file = serde_json::json!({"layouts": [
+            {"axis": "Row", "root": root},
+            {"axis": "Slanted", "root": good},
+            {"axis": "Column", "root": good},
+        ]});
+        let mut read = LocalState::from_bytes(file.to_string().as_bytes()).expect("the file still reads").layouts;
+        read.tidy(|_| true);
+        assert_eq!(read.shown(node(1)), [node(1), node(2), node(3)]);
+        assert_eq!(read.shown(node(4)), [node(4), node(5)]);
+        let body = crate::native_host::RectPx { x: 0, y: 0, w: 316, h: 100 };
+        let widths: Vec<i32> = read.arrange(node(1), body, 1.0).panes.iter().map(|(_, r)| r.w).collect();
+        assert_eq!(widths, [100, 100, 100]);
+    }
+
+    #[test]
+    fn a_not_a_number_size_is_not_a_change() {
+        let read = || {
+            let file = format!(
+                r#"{{"layouts":[{{"axis":"Row","root":[{{"size":null,"pane":{{"Tab":"{}"}}}},{{"size":1.0,"pane":{{"Tab":"{}"}}}}]}}]}}"#,
+                node(1),
+                node(2)
+            );
+            LocalState::from_bytes(file.as_bytes()).unwrap()
+        };
+        let mended = LocalState {
+            layouts: {
+                let mut l = Layouts::default();
+                l.place(node(1), Axis::Row, node(2));
+                l
+            },
+            ..LocalState::default()
+        };
+        assert!(read().layouts.contains(node(1)));
+        assert!(!differs(&read(), &mended));
+        assert!(differs(&read(), &LocalState::default()));
     }
 
     #[test]

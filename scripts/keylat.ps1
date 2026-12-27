@@ -207,7 +207,7 @@ Set-Content -Encoding ascii "$work\lat2.html" @'
 '@
 $page = 'http://127.0.0.1:8123/lat2.html'
 # ADDRESSBAR then a pause then ENTER: the typed text must land before the key does.
-$splitSteps = if ($Split) { [K]::ProbeX = 0.25; @('SLEEP 2', 'SPLIT webview2') } else { @() }
+$splitSteps = if ($Split) { [K]::ProbeX = 0.25; @('SLEEP 2', 'SPLIT right webview2') } else { @() }
 @(@('NEWTAB', 'WAITTABS', 'GRAPHOPEN', 'SLEEP 1', 'FOCUSADDRESS', "ADDRESSBAR $page", 'SLEEP 2', 'ENTER') + $splitSteps + 'SLEEP 600') |
     Set-Content -Encoding ascii "$work\keylat.script"
 

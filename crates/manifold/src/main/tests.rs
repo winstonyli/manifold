@@ -78,8 +78,7 @@ const EXCUSED: &[(&str, &str)] = &[
     ("node_order", "removed with `nodes` by each caller (kind-specific order); `unshow` takes it"),
     ("layout", "pruned to live nodes at every save (`layout.retain`)"),
     ("current_group", "`take_out` switches level"),
-    ("focused", "`unshow`'s focus, split and view-mode logic"),
-    ("split_tab", "`unshow`'s focus, split and view-mode logic"),
+    ("focused", "`unshow`'s focus and view-mode logic"),
     ("viewed_image", "`unshow` clears it with the Item view; `image_view` resets when the image is gone"),
 ];
 

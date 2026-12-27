@@ -2,6 +2,7 @@
 //! toolbar, address bar and the spawned engine's content pane).
 
 use super::*;
+use crate::panes::Axis;
 use crate::store::model::NodeId;
 use crate::trail::history::Dir;
 
@@ -43,7 +44,7 @@ pub(crate) struct ItemToolbarActions {
     pub(crate) toggle_bookmark_requested: bool,
     /// The jar dot was clicked while the tab waits to switch: "Switch Jar Now".
     pub(crate) switch_jar: bool,
-    pub(crate) close_split_requested: bool,
+    pub(crate) close_pane_requested: bool,
     /// The Graph button inside the Tab toolbar's nav chip was clicked.
     pub(crate) back_to_graph: bool,
     pub(crate) tab_actions_button_rect: Option<egui::Rect>,
@@ -232,7 +233,7 @@ impl App {
         // at the far end.
         //
         // The trailing cluster (Bookmark, View-as-JSON, Split +
-        // Close Split, Tab actions) is drawn *first*, into the frame's
+        // Close Pane, Tab actions) is drawn *first*, into the frame's
         // right-to-left `trailing_ui` (`render_item_toolbar`, which has
         // already put the Universal chip at its far right), so its real
         // consumed width can be measured rather than guessed with a
@@ -245,23 +246,17 @@ impl App {
                 .named_tip("Tab actions");
         self.popup_opener_clicked(trailing_ui, AnchoredPopup::TabActions, &tab_actions_response);
         actions.tab_actions_button_rect = Some(tab_actions_response.rect);
-        if self.split_tab.is_some()
-            && icon_button_eased(trailing_ui, egui::Id::new("icon_btn_close_split"), egui_phosphor::light::X)
-                .named_tip("Close Split")
+        if self.layouts.contains(focused_id)
+            && icon_button_eased(trailing_ui, egui::Id::new("icon_btn_close_pane"), egui_phosphor::light::X)
+                .named_tip("Close Pane")
                 .clicked()
         {
-            actions.close_split_requested = true;
+            actions.close_pane_requested = true;
         }
-        // Engine-vs-engine compare view -- see `App::split_tab`'s
-        // own doc comment. Picking an engine here (re-)opens a
-        // split against the focused tab's current url; the
-        // secondary pane is view-only in this first cut, so its
-        // own toolbar/address-bar controls only ever apply to
-        // the primary (left) pane.
+        // Picking an engine opens the focused page again beside it.
         let split_view_response =
-            icon_button_eased(trailing_ui, egui::Id::new("icon_btn_split"), egui_phosphor::light::COLUMNS).named_tip(
-                if self.split_tab.is_some() { "Split view: change engine" } else { "Split view: compare engines" },
-            );
+            icon_button_eased(trailing_ui, egui::Id::new("icon_btn_split"), egui_phosphor::light::COLUMNS)
+                .named_tip("Split view");
         self.popup_opener_clicked(trailing_ui, AnchoredPopup::SplitView, &split_view_response);
         actions.split_view_button_rect = Some(split_view_response.rect);
         let is_bookmarked = self
@@ -386,7 +381,7 @@ impl App {
                     home_requested,
                     toggle_bookmark_requested,
                     switch_jar,
-                    close_split_requested,
+                    close_pane_requested,
                     // Folded into `back_to_graph` by `render_item_toolbar`.
                     back_to_graph: _,
                     // Used by `render_item_toolbar`.
@@ -439,19 +434,11 @@ impl App {
             let home_page = self.settings.value.home_page.clone();
             self.navigate_tab(focused_id, home_page);
         }
-        if close_split_requested {
-            self.close_split();
-        }
-        // The secondary pane's own small "which engine is this" label plus
-        // a thin divider line -- drawn here (real egui, on top of both raw
-        // content quads) rather than as part of either pane's own content,
-        // since the secondary pane has no toolbar of its own to put it in
-        // (view-only in this first cut, see `split_tab`'s own doc comment).
-        if let Some(split_id) = self.split_tab {
-            self.build_split_pane_label(ui, split_id);
+        if close_pane_requested {
+            self.close_pane();
         }
         if self.pane_waits_for_frame(focused_id) {
-            self.build_content_spinner(ui);
+            self.build_content_spinner(ui, focused_id);
         }
         if toggle_bookmark_requested {
             self.toggle_bookmark(focused_id);
@@ -475,15 +462,9 @@ impl App {
                 self.build_trail_branches_popup(ui, dir, rect, focused_id, fade);
             }
         }
-        // Highlights the split's own current engine (if one is already
-        // open) rather than nothing, so re-opening this shows what's
-        // already showing.
-        let split_kind =
-            self.split_tab.as_ref().and_then(|id| self.nodes.get(id)).and_then(|n| n.as_tab()).map(|t| t.tab.kind);
-        if let Some(kind) =
-            self.build_anchored_view_picker(ui, AnchoredPopup::SplitView, split_view_button_rect, split_kind)
+        if let Some(kind) = self.build_anchored_view_picker(ui, AnchoredPopup::SplitView, split_view_button_rect, None)
         {
-            self.start_split(kind);
+            self.split_in(Axis::Row, kind);
         }
     }
 
@@ -523,55 +504,18 @@ impl App {
         });
     }
 
-    /// The split pane's engine label and the divider line between the panes.
-    fn build_split_pane_label(&self, ui: &mut egui::Ui, split_id: NodeId) {
-        let ppp = self.ppp() as f32;
-        let screen_size = self.window_size_px();
-        let screen_max_y = screen_size.height as f32 / ppp;
-        let divider_x = (screen_size.width as f32 / ppp) / 2.0;
-        let kind = self.nodes.get(&split_id).and_then(|n| n.as_tab()).map(|t| t.tab.kind);
-        ui.painter().line_segment(
-            [egui::pos2(divider_x, CHROME_HEIGHT_POINTS), egui::pos2(divider_x, screen_max_y)],
-            egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
-        );
-        egui::Area::new(egui::Id::new("split_pane_label"))
-            .fixed_pos(egui::pos2(divider_x + 8.0, CHROME_HEIGHT_POINTS + 6.0))
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::default()
-                    .fill(ui.visuals().window_fill)
-                    .corner_radius(4u8)
-                    .inner_margin(egui::Margin::symmetric(8, 3))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if let Some(kind) = kind {
-                                view_dot(ui, kind, 8.0);
-                            }
-                            ui.label(kind.map(view_label).unwrap_or("?"));
-                        });
-                    });
-            });
-    }
-
     /// Whether tab `id`'s pane shows the spinner: it has no frame to draw and its page has not settled
     /// (`FirstFrame`). A new or respawned tab's pane would otherwise sit plain black with no feedback
     /// (`record_content_pass` clears it with nothing to draw); a page that settled with no frame at all (CEF paints
-    /// nothing for a first load that answers 204) stays blank rather than spinning for good. Only the primary pane;
-    /// the split's secondary pane is left as-is.
+    /// nothing for a first load that answers 204) stays blank rather than spinning for good.
     pub(crate) fn pane_waits_for_frame(&self, id: NodeId) -> bool {
         let settled = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.first_frame.framed());
         !settled && !self.gpu.as_ref().is_some_and(|g| g.has_tab_texture(id))
     }
 
-    /// A spinner over the primary pane until its first frame arrives.
-    fn build_content_spinner(&self, ui: &mut egui::Ui) {
-        let ppp = self.ppp() as f32;
-        let screen_size = self.window_size_px();
-        let screen_width = screen_size.width as f32 / ppp;
-        let screen_height = screen_size.height as f32 / ppp;
-        let primary_width = if self.split_tab.is_some() { screen_width / 2.0 } else { screen_width };
-        let content_rect =
-            egui::Rect::from_min_max(egui::pos2(0.0, CHROME_HEIGHT_POINTS), egui::pos2(primary_width, screen_height));
+    /// A spinner over tab `id`'s pane until its first frame arrives.
+    fn build_content_spinner(&self, ui: &mut egui::Ui, id: NodeId) {
+        let Some(content_rect) = self.pane_points(id) else { return };
         ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
             ui.centered_and_justified(|ui| {
                 ui.add(egui::Spinner::new().size(32.0));

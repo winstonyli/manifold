@@ -1,4 +1,4 @@
-//! View modes: Graph/Item/Split, the item transition and swap, and the graph camera's tween and pan momentum.
+//! View modes: Graph/Item, the item transition and swap, and the graph camera's tween and pan momentum.
 
 use super::*;
 use crate::store::model::NodeId;
@@ -194,18 +194,14 @@ impl App {
 
     /// Where a `Transition` draws its tab's live content *this frame* (egui points, screen space),
     /// as `(viewport, clip)`: the page is stretched over `viewport` and only `clip` shows. It eases
-    /// between Tab view's full content area and the tab's graph-card thumbnail, direction per
+    /// between the tab's pane in Tab view and the tab's graph-card thumbnail, direction per
     /// `transition.kind`. At the card end the page is scaled to cover the thumbnail area
     /// (`cover_uv`, as `paint_tab_body` crops it), so the quad lands on what the card shows.
     pub(crate) fn transition_content_rects_points(&self, transition: &Transition) -> (egui::Rect, egui::Rect) {
         let now = self.egui_ctx.time();
-        let screen = self.screen_size_points();
-        let full_content_rect = egui::Rect::from_min_size(
-            egui::pos2(0.0, CHROME_HEIGHT_POINTS),
-            egui::vec2(screen.x, (screen.y - CHROME_HEIGHT_POINTS).max(0.0)),
-        );
+        let pane = self.pane_points(transition.node_id).unwrap_or_else(|| self.item_body_rect());
         if !self.nodes.contains_key(&transition.node_id) {
-            let rect = transition_eased_rect(transition, now, full_content_rect, full_content_rect);
+            let rect = transition_eased_rect(transition, now, pane, pane);
             return (rect, rect);
         }
         // Same rect `paint_tab_body` blits the thumbnail at, so the transition starts and ends on it.
@@ -221,8 +217,8 @@ impl App {
             None => clip_end,
         };
         (
-            transition_eased_rect(transition, now, full_content_rect, viewport_end),
-            transition_eased_rect(transition, now, full_content_rect, clip_end),
+            transition_eased_rect(transition, now, pane, viewport_end),
+            transition_eased_rect(transition, now, pane, clip_end),
         )
     }
 

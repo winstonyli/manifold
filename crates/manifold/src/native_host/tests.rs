@@ -49,7 +49,7 @@ fn a_modifier_key_is_no_app_key() {
     assert!(matches!(released, egui::Event::Key { pressed: false, repeat: true, .. }));
 }
 
-/// An app that lifts: a focused, framed WebView2 tab whose host has reported its window, in Tab view with no split.
+/// An app that lifts: a focused, framed WebView2 tab whose host has reported its window, alone in Tab view.
 fn lifted_app() -> (App, NodeId, Peer) {
     let mut app = App::default();
     let (id, peer) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
@@ -75,8 +75,9 @@ fn lift_requires_every_condition() {
     a.focused = None;
     assert!(lift_of(&a).is_none(), "no focused tab");
     let (mut a, id, ..) = lifted_app();
-    a.split_tab = Some(id);
-    assert!(lift_of(&a).is_none(), "split open");
+    let (beside, _peer) = live_tab(&mut a, ViewKind::Webview2, "https://b/");
+    a.layouts.place(id, crate::panes::Axis::Row, beside);
+    assert!(lift_of(&a).is_none(), "two panes");
     let (mut a, id, ..) = lifted_app();
     a.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.first_frame = FirstFrame::Waiting;
     assert!(lift_of(&a).is_none(), "waiting for the first frame");
@@ -101,7 +102,6 @@ fn lifted_rect_is_the_single_pane_quad() {
     assert_eq!(lifted.origin_client_px, ((quad.min.x * ppp).round() as i32, (quad.min.y * ppp).round() as i32));
     assert_eq!(lifted.size_px, ((quad.width() * ppp).round() as u32, (quad.height() * ppp).round() as u32));
     assert_eq!(lifted.origin_client_px.1 as u32, app.chrome_height_px());
-    assert_eq!(Some(lifted.size_px), app.content_size_px());
 }
 
 /// Runs one egui frame with an area per `(name, order, pos)` (points) and returns their rects.

@@ -416,37 +416,17 @@ impl App {
         self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut())
     }
 
-    fn resize_panes(&mut self) {
-        if let Some(id) = self.focused {
-            self.send_resize_to(id);
-        }
-        if let Some(id) = self.split_tab {
-            self.send_resize_to(id);
-        }
-    }
-
     /// Fires when the window moves to a monitor with a different
     /// scale factor (also on a live resolution/scaling change).
-    /// Confirmed live this was a real gap, not just theoretical:
-    /// instrumenting a live cross-monitor drag showed a transitional
-    /// `send_resize_to` call computed with the size already updated
-    /// for the new monitor but `window.scale_factor()` still
-    /// reporting the *old* monitor's value -- a genuine race between
-    /// winit's size and scale-factor updates that `Resized` alone
-    /// doesn't protect against. This handler re-triggers the same
-    /// tab-resize notification `Resized` does, so whichever event
-    /// actually lands last with the fully-settled state (typically
-    /// this one, since it specifically announces the scale change
-    /// completed) corrects any bad intermediate value the other
-    /// sent. `window.inner_size()` (not the stale pre-change size)
-    /// is used for the GPU surface for the same reason.
+    /// The next frame sends the panes their new sizes (`sync_pane_sizes`). The surface takes
+    /// `window.inner_size()`, not the size from before the change: winit's size and scale updates race, and the
+    /// last of the two events sees both settled.
     pub(crate) fn on_scale_factor_changed(&mut self) {
         if let Some(gpu) = &mut self.gpu {
             if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
                 gpu.resize(size.width, size.height);
             }
         }
-        self.resize_panes();
         self.place_native();
     }
 
@@ -454,8 +434,6 @@ impl App {
         if let Some(gpu) = &mut self.gpu {
             gpu.resize(size.width, size.height);
         }
-        // A minimized window's size leaves the pane no area, which `send_resize_to` does not send.
-        self.resize_panes();
         self.place_native();
         // Not saved in headless mode -- see `Settings::window_width`'s
         // own doc comment for why that would corrupt a real saved

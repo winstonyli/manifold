@@ -1,19 +1,19 @@
 //! Which live tabs render (`HostToView::SetVisible`): one rule, `tab_visible`, applied once per frame by
-//! `sync_tab_visibility`, instead of each focus, split, transition and minimize path sending its own.
+//! `sync_tab_visibility`, instead of each focus, layout, transition and minimize path sending its own.
 
 use super::*;
 
 impl App {
-    /// Whether live tab `id` should be capturing and sending frames: the split's pane; the focused tab while Tab
-    /// view shows it or a transition animates it; and any tab whose loaded page has not yet settled into a frame
+    /// Whether live tab `id` should be capturing and sending frames: every pane on screen; the focused tab while a
+    /// transition animates it; and any tab whose loaded page has not yet settled into a frame
     /// (`ViewTab::first_frame`), so a tab opened in the background gets its card's thumbnail (M5 lets only shown tabs
     /// send frames, and the card spins until then). Nothing renders behind a minimized window.
     pub(crate) fn tab_visible(&self, id: NodeId, minimized: bool) -> bool {
         let Some(tab) = self.nodes.get(&id).and_then(|n| n.as_tab()) else { return false };
-        let shown = self.focused == Some(id)
+        let moving = self.focused == Some(id)
             && self.viewed_image.is_none()
-            && (self.view_mode == ViewMode::Item || self.transition.as_ref().is_some_and(|t| t.node_id == id));
-        !minimized && (self.split_tab == Some(id) || shown || !tab.tab.first_frame.framed())
+            && self.transition.as_ref().is_some_and(|t| t.node_id == id);
+        !minimized && (moving || self.shown_panes().contains(&id) || !tab.tab.first_frame.framed())
     }
 
     /// Settles each live tab's first frame as of `now`, then sends it `tab_visible`'s answer; `ViewTab::set_visible`
@@ -32,10 +32,10 @@ impl App {
         }
     }
 
-    /// Whether tab `id`'s full-size texture stays on the GPU: while it renders, and while it is the focused tab or the
-    /// split's, so coming back from the graph shows a picture at once.
+    /// Whether tab `id`'s full-size texture stays on the GPU: while it renders, and while it is the focused tab or
+    /// shares its layout, so coming back from the graph shows a picture at once.
     pub(crate) fn keeps_texture(&self, id: NodeId, minimized: bool) -> bool {
-        self.focused == Some(id) || self.split_tab == Some(id) || self.tab_visible(id, minimized)
+        self.focused.is_some_and(|f| self.layouts.shown(f).contains(&id)) || self.tab_visible(id, minimized)
     }
 
     /// Frees the full-size texture of every tab `keeps_texture` refuses (its thumbnail stays). Runs right after
@@ -218,7 +218,7 @@ mod tests {
 
     /// Each reason a framed tab renders, and minimizing overriding them all.
     #[test]
-    fn tab_visible_follows_focus_split_transition_and_minimize() {
+    fn tab_visible_follows_focus_transition_and_minimize() {
         let mut app = App::default();
         let (id, _peer) = live_tab(&mut app, ViewKind::Webview2, "https://a/");
         let t0 = Instant::now();
@@ -236,10 +236,41 @@ mod tests {
         app.viewed_image = Some(crate::card_id::testutil::node(99));
         assert!(!app.tab_visible(id, false), "an image is shown in front of it");
         app.viewed_image = None;
-        app.focused = None;
-        app.split_tab = Some(id);
-        assert!(app.tab_visible(id, false), "the split's pane");
         assert!(!app.tab_visible(id, true), "minimized");
+    }
+
+    /// Every pane of the shown layout renders in Tab view and while one of them opens; the one that leaves for the
+    /// graph is alone from the start.
+    #[test]
+    fn every_pane_on_screen_is_visible() {
+        let mut app = App::default();
+        let t0 = Instant::now();
+        let tabs = ["https://a/", "https://b/", "https://c/"].map(|url| {
+            let (id, _peer) = live_tab(&mut app, ViewKind::Webview2, url);
+            app.note_tab_frame(id, t0);
+            id
+        });
+        let [a, b, other] = tabs;
+        app.sync_tab_visibility(false, ms(t0, 5000));
+        app.layouts.place(a, crate::panes::Axis::Row, b);
+        let visible = |app: &App| tabs.map(|id| app.tab_visible(id, false));
+        app.view_mode = ViewMode::Graph;
+        app.focused = Some(b);
+        assert_eq!(visible(&app), [false; 3], "the graph shows");
+        app.start_transition_to_item(b);
+        assert_eq!(visible(&app), [true, true, false], "opening");
+        app.transition = None;
+        assert_eq!(visible(&app), [true, true, false], "Tab view");
+        app.viewed_image = Some(crate::card_id::testutil::node(99));
+        assert_eq!(visible(&app), [false; 3], "an image in front");
+        app.viewed_image = None;
+        app.leave_to_graph();
+        assert_eq!(visible(&app), [false, true, false], "leaving");
+        assert!(tabs.iter().all(|&id| !app.tab_visible(id, true)), "minimized");
+        app.transition = None;
+        app.view_mode = ViewMode::Graph;
+        assert!(app.keeps_texture(a, false) && app.keeps_texture(b, false), "a picture for coming back");
+        assert!(!app.keeps_texture(other, false));
     }
 
     /// Minimizing stops a tab still waiting for its first loaded frame too.
