@@ -23,7 +23,7 @@ use crate::store::model::NodeId;
 use crate::App;
 use manifold_view_protocol::KeyCode;
 
-/// A rectangle in physical pixels.
+/// A rectangle in physical pixels of the app window: a pane, a gap between panes, a hole in a lifted page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RectPx {
     pub(crate) x: i32,

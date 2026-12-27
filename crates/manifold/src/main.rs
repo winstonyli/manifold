@@ -51,6 +51,7 @@ mod omnibar;
 mod outside;
 mod page_asks;
 mod page_tab_gate;
+mod panes;
 mod pdf;
 mod popups;
 mod print;
