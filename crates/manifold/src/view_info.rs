@@ -269,9 +269,9 @@ pub(crate) fn draw_view_card(
 }
 
 /// The shared engine-picker popup -- see `draw_view_card`'s own doc
-/// comment for each card's content. Used by all three places this app lets
-/// you choose an engine (Settings' "Default starting engine," Settings'
-/// "Current Tab" swap, and the Tab toolbar's "Split" picker), each through
+/// comment for each card's content. Used by both places this app lets
+/// you choose an engine by its card (Settings' "Default starting engine" and
+/// "Current Tab" swap), each through
 /// `App::build_anchored_view_picker`. Returns the popup's own drawn rect (for the caller's
 /// `clicked_outside_popup` check) and whichever engine was clicked this
 /// frame, if any. `interactable` is whether the popup is open, same as

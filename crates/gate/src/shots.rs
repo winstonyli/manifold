@@ -63,7 +63,7 @@ use crate::state::{
 };
 use crate::windows_main::Ctx;
 
-const DEFAULT_VIEWS: &str = "graph graph-hover graph-menu-tab graph-menu-group graph-menu-note graph-link graph-menu-links graph-link-hover graph-link-handles graph-link-drag graph-drop-hint graph-dissolve-undo graph-filter graph-group json-level json-menu tabview tabview-dropdown tabview-find tabview-actions tabview-split settings popup-bookmarks popup-history popup-downloads shortcuts quickswitch graph-closed graph-newnode-menu newnode-zoom graph-tooltip image-view cards-f note-edit missing-file download-real download-progress download-failed download-resume json-zoom settings-engine settings-engine-tab settings-combo toast tabview-engine json-tooltip engine-states-picker engine-states-settings engine-install-confirm graph-enter-group graph-enter-json graph-menu-key graph-select-key graph-pinned-dense json-keys tabview-split-key note-key digit-jump graph-shift-tab json-tab-offscreen mouse-regress tabview-actions-click";
+const DEFAULT_VIEWS: &str = "graph graph-hover graph-menu-tab graph-menu-group graph-menu-note graph-link graph-menu-links graph-link-hover graph-link-handles graph-link-drag graph-drop-hint graph-dissolve-undo graph-filter graph-group json-level json-menu tabview tabview-dropdown tabview-find tabview-actions tabview-split settings popup-bookmarks popup-history popup-downloads shortcuts quickswitch graph-closed graph-newnode-menu newnode-zoom graph-tooltip image-view cards-f note-edit missing-file download-real download-progress download-failed download-resume json-zoom settings-engine settings-engine-tab settings-combo toast json-tooltip engine-states-picker engine-states-settings engine-install-confirm graph-enter-group graph-enter-json graph-menu-key graph-select-key graph-pinned-dense json-keys tabview-split-key note-key digit-jump graph-shift-tab json-tab-offscreen mouse-regress tabview-actions-click";
 const SIZES_VIEWS: &str = "graph graph-menu-tab graph-newnode-menu shortcuts quickswitch settings tabview";
 /// Where a click outside every popup lands and closes it.
 const AWAY: &str = "CLICK 1100 300";
@@ -957,7 +957,6 @@ impl Shots {
             "tabview-actions",
             "tabview-actions-click",
             "tabview-split",
-            "tabview-engine",
             "hover-find",
             "hover-dropdown",
             "tab-find",
@@ -1019,27 +1018,23 @@ impl Shots {
                 s.tab_scan("find", knob("FIND_BAND", 90))?;
                 send!(s, "CLOSEFINDBAR")?;
             }
-            // The Split button opens the engine picker.
-            if s.has("tabview-engine") {
-                s.click_named(SPLIT_VIEW)?;
-                s.shot("tabview-engine")?;
-                send!(s, "ESCAPE", "WAITIDLE")?;
-            }
-            // Keyboard-only pick from the Split engine picker: it opens on the selected card, Down moves, Enter picks
-            // and opens the Split pane.
+            // The keyboard's way to a new pane: the Split button's menu, then the box that chooses its tab, whose first
+            // row is this page again.
             if s.has("tabview-split-key") {
                 s.click_named(SPLIT_VIEW)?;
                 s.shot("tabview-split-key-open")?;
                 send!(s, "ARROWDOWN")?;
                 s.shot("tabview-split-key-down")?;
                 send!(s, "ENTER")?;
+                s.shot("tabview-split-key-box")?;
+                send!(s, "ENTER")?;
                 s.shot("tabview-split-key")?;
                 send!(s, "CLOSEPANE", "WAITIDLE")?;
             }
             if s.has("tabview-split") {
-                send!(s, "SPLIT right webview2")?;
+                send!(s, "SPLIT right webview2", "SPLIT down webview2")?;
                 s.shot("tabview-split")?;
-                send!(s, "CLOSEPANE", "WAITIDLE")?;
+                send!(s, "CLOSEPANE", "CLOSEPANE", "WAITIDLE")?;
             }
             // Last, because Close Tab ends the Tab view and a view after it would find no toolbar to click.
             if s.has("tabview-actions-click") {

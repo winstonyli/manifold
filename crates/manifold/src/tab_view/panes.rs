@@ -1,6 +1,8 @@
-//! What a pane shows besides its page: a tab that is starting, or one whose engine failed, in the pane's own rectangle.
+//! What Tab view draws around its pages: a pane whose tab is starting or whose engine failed, the focused pane's
+//! outline, the gaps that resize panes, and the split button's menu.
 
 use super::*;
+use crate::panes::{fits_split, Axis};
 
 /// A tab Tab view can hold, whether or not its engine runs.
 #[derive(Debug, PartialEq)]
@@ -82,7 +84,83 @@ impl App {
             }
         }
     }
+
+    /// Outlines the focused pane and lets the gaps between panes be dragged. One pane has neither.
+    pub(crate) fn build_pane_frame(&mut self, ui: &mut egui::Ui) {
+        let arranged = self.arranged();
+        if arranged.dividers.is_empty() {
+            return;
+        }
+        let Some(focused) = self.focused else { return };
+        let ppp = self.ppp();
+        let tabs: Vec<NodeId> = arranged.panes.iter().map(|(id, _)| *id).collect();
+        let mut drag = None;
+        for divider in arranged.dividers {
+            // The tabs are part of the name: when the layout changes under a drag, the gap dragged is gone and egui
+            // ends the drag, instead of moving whichever gap took its place.
+            let id = egui::Id::new(("pane_gap", &tabs, &divider.path, divider.after));
+            let rect = divider.rect.points(ppp as f32);
+            let (cursor, along): (_, fn(egui::Vec2) -> f32) = match divider.axis {
+                Axis::Row => (egui::CursorIcon::ResizeHorizontal, |v| v.x),
+                Axis::Column => (egui::CursorIcon::ResizeVertical, |v| v.y),
+            };
+            let gap = ui.interact(rect, id, egui::Sense::drag()).on_hover_and_drag_cursor(cursor);
+            if gap.hovered() || gap.dragged() {
+                ui.painter().rect_filled(rect, 0.0, accent(ui.visuals()).gamma_multiply(0.5));
+            }
+            if let Some(pointer) = gap.interact_pointer_pos().filter(|_| gap.dragged()) {
+                // Where in the gap it was taken: that point stays under the pointer, also back from beyond the stop.
+                let taken =
+                    gap.drag_started().then(|| ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer) - rect.min);
+                let held = ui.data_mut(|d| {
+                    let held = d.get_temp_mut_or_default::<egui::Vec2>(id);
+                    *held = taken.unwrap_or(*held);
+                    *held
+                });
+                let by = along(pointer - rect.min - held);
+                drag = Some((divider, (f64::from(by) * ppp).round() as i32));
+            }
+            if gap.drag_stopped() {
+                self.save_session();
+            }
+        }
+        if let Some((divider, by)) = drag {
+            self.layouts.resize(focused, self.body_px(), ppp, &divider, by);
+        }
+        if let Some(rect) = self.pane_points(focused) {
+            let stroke = egui::Stroke::new(OUTLINE, accent(ui.visuals()));
+            ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Outside);
+        }
+    }
+
+    /// The split button's menu: which side the new pane goes. Either row opens the Ctrl+K box to choose its tab.
+    pub(super) fn build_split_menu(&mut self, ui: &egui::Ui, anchor: egui::Rect, focused_id: NodeId, fade: f32) {
+        let mut chosen = None;
+        let open = self.menus.open_popup == Some(AnchoredPopup::Split);
+        let area = egui::Area::new(egui::Id::new("split_menu")).fixed_pos(anchor.left_bottom()).interactable(open);
+        let area = menu_popup(ui.ctx(), area, fade, |ui| {
+            for (label, axis) in [("Split right", Axis::Row), ("Split down", Axis::Column)] {
+                let fits = self.pane_px(focused_id).is_some_and(|pane| fits_split(pane, axis, self.ppp()));
+                let row = ui.add_enabled(fits, egui::Button::new(label));
+                if fits {
+                    nav_row(ui, &row);
+                }
+                if row.on_disabled_hover_text("This pane is too small to split").clicked() {
+                    chosen = Some(axis);
+                }
+            }
+            list_row_nav(ui, open);
+        });
+        let outside = clicked_outside_popup(ui, area.rect, Some(anchor));
+        settle_popup(&mut self.menus.open_popup, AnchoredPopup::Split, chosen.is_some(), outside);
+        if let Some(axis) = chosen {
+            self.open_place_popup(axis);
+        }
+    }
 }
+
+/// How wide the focused pane's outline is, in points: `panes` keeps that much free around the panes.
+const OUTLINE: f32 = 2.0;
 
 #[cfg(test)]
 mod tests;

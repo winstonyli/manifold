@@ -497,9 +497,9 @@ impl App {
     /// rather than auto-focusing, and
     /// background tabs render nothing until focused anyway. A tab a page
     /// opens is `spawn_tab_from`.
-    pub(crate) fn spawn_new_tab(&mut self, parent: Option<NodeId>, group: Option<NodeId>, url: &str) {
+    pub(crate) fn spawn_new_tab(&mut self, parent: Option<NodeId>, group: Option<NodeId>, url: &str) -> NodeId {
         let kind = self.settings.value.default_starting_view_kind;
-        self.spawn_new_tab_with_kind(parent, group, url, kind, SpawnPurpose::New, None, None);
+        self.spawn_new_tab_with_kind(parent, group, url, kind, SpawnPurpose::New, None, None)
     }
 
     /// A tab opened by tab `opener` (a page link or `window.open`): a child of it, in its group,
@@ -793,9 +793,7 @@ impl App {
         // JSON files), not just tabs -- filter to live and unloaded tabs
         // first (same filter the omnibar's cards use) so this
         // never lands on a non-tab node. Landing on an unloaded tab is
-        // fine: `focus_tab` wakes it, and `render_tab_toolbar_content`
-        // shows the respawning placeholder until it's live rather than
-        // assuming `as_tab().unwrap()`.
+        // fine: `focus_tab` wakes it, and its pane says so meanwhile.
         let tab_ids: Vec<NodeId> = self
             .node_order
             .iter()

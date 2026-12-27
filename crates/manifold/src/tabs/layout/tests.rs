@@ -198,7 +198,7 @@ fn a_split_opens_the_page_again_beside_itself() {
     let mut app = App::default();
     let (a, _peer) = live(&mut app, "https://a/");
     app.focus_tab(a);
-    app.split_in(Row, ViewKind::Cef);
+    app.split_in(a, Row, ViewKind::Cef);
     let (spawn, _) = app.test_spawns.last().expect("a spawn");
     assert_eq!((spawn.url.as_str(), spawn.kind, spawn.parent), ("https://a/", ViewKind::Cef, Some(a)));
     let new = spawn.id;
@@ -215,7 +215,7 @@ fn a_dead_pane_splits_with_its_address() {
     let broken = add(&mut app, Kind::Tab, sleeping_tab("https://b/", "B"));
     app.focus_tab(broken);
     fail_all(&mut app);
-    app.split_in(Row, ViewKind::Cef);
+    app.split_in(broken, Row, ViewKind::Cef);
     let starting = app.focused.unwrap();
     assert_eq!(app.shown_panes(), [broken, starting]);
     // The new pane has no card before its engine starts, only the spawn to copy from.
@@ -223,7 +223,7 @@ fn a_dead_pane_splits_with_its_address() {
     let snapshot = app.spawns.spawning.get_mut(&starting).unwrap();
     snapshot.group = Some(group);
     snapshot.fields.insert(crate::store::model::field::JAR, crate::store::model::FieldValue::Id(Some(jar)));
-    app.split_in(Column, ViewKind::Servo);
+    app.split_in(starting, Column, ViewKind::Servo);
     let (spawn, _) = app.test_spawns.last().unwrap();
     assert_eq!((spawn.url.as_str(), spawn.group, spawn.jar), ("https://b/", Some(group), Some(jar)));
     assert_eq!(app.shown_panes(), [broken, starting, spawn.id]);
@@ -232,8 +232,6 @@ fn a_dead_pane_splits_with_its_address() {
 #[test]
 fn a_split_needs_a_tab() {
     let mut app = App::default();
-    app.split_in(Row, ViewKind::Cef);
-    app.focused = Some(node(9));
-    app.split_in(Row, ViewKind::Cef);
+    app.split_in(node(9), Row, ViewKind::Cef);
     assert!(app.test_spawns.is_empty());
 }

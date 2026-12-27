@@ -8,8 +8,7 @@ impl App {
     /// close button, drop-onto-group), but with three visual states
     /// instead of one -- still rendering in the background
     /// (`outcome: None`, a plain spinner, same fixed
-    /// `PDF_PENDING_NODE_SIZE` box a tab respawn placeholder uses
-    /// `Spinner` for too), failed (`Some(Err(_))`, a real error
+    /// `PDF_PENDING_NODE_SIZE` box), failed (`Some(Err(_))`, a real error
     /// glyph plus the message as a hover tooltip -- unlike an
     /// image's "somehow outlived its own texture" broken-image
     /// case, this is an *expected*, real outcome worth explaining,

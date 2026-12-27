@@ -82,8 +82,8 @@ pub(crate) fn popup_start_rect(bounds: egui::Rect, cursor: Option<egui::Rect>, v
 }
 
 impl App {
-    /// One of the three engine pickers (Settings' default and current-tab
-    /// engines, the Tab toolbar's Split): the tier/pros/cons cards of
+    /// One of the two engine pickers (Settings' default and current-tab
+    /// engines): the tier/pros/cons cards of
     /// `build_view_picker_popup` below `anchor`, with `highlighted`
     /// marked. Closes on a pick or a click outside, and returns the engine
     /// picked; what picking does is the caller's.

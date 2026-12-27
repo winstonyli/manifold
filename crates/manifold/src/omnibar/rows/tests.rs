@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::model::ActorId;
+use crate::ViewKind;
 
 fn id(n: u64) -> NodeId {
     NodeId { actor: ActorId(1), counter: n }
@@ -14,6 +15,8 @@ struct Fake {
     /// `(card, snippet)` for the cards a page-text search finds.
     text_hits: Vec<(u64, &'static str)>,
     commands: bool,
+    /// The engines a new pane may run the page beside it on; `None` when opening.
+    placing: Option<Vec<ViewKind>>,
 }
 
 fn other(n: u64, label: &'static str) -> (u64, &'static str, Vec<&'static str>) {
@@ -61,6 +64,9 @@ impl Corpus for Fake {
     fn offers_commands(&self) -> bool {
         self.commands
     }
+    fn placing(&self) -> Option<Vec<ViewKind>> {
+        self.placing.clone()
+    }
 }
 
 fn kinds(rows: &[Row]) -> Vec<&'static str> {
@@ -73,6 +79,7 @@ fn kinds(rows: &[Row]) -> Vec<&'static str> {
             Row::Typed { .. } => "typed",
             Row::Suggestion { .. } => "suggestion",
             Row::Command(_) => "command",
+            Row::SamePage { .. } => "same page",
         })
         .collect()
 }
@@ -250,4 +257,33 @@ fn a_card_matching_by_title_and_by_text_is_offered_once() {
         ..Default::default()
     };
     assert_eq!(rows(&fake, "borrow", &[]).iter().filter(|r| matches!(r, Row::Card { .. })).count(), 1);
+}
+
+/// A pane holds a tab, so a new one is offered tabs, addresses and searches, and the page beside it on each engine.
+#[test]
+fn placing_offers_only_what_a_pane_can_hold() {
+    let fake = |placing| Fake {
+        cards: vec![(1, "Theme cef notes", "https://a.test/", false)],
+        others: vec![other(2, "Note: theme"), other(3, "Note: suggest")],
+        history: vec![("Theme blog", "https://blog.test/")],
+        text_hits: vec![(2, "a theme")],
+        commands: true,
+        placing,
+    };
+    let placing = fake(Some(vec![ViewKind::Webview2, ViewKind::Cef]));
+    let page = |kind| Row::SamePage { kind };
+    let empty = rows(&placing, "", &[]);
+    assert_eq!(empty[..2], [page(ViewKind::Webview2), page(ViewKind::Cef)]);
+    assert_eq!(kinds(&empty[2..]), ["card"]);
+
+    let opening = kinds(&rows(&fake(None), "theme", &[]));
+    assert!(opening.contains(&"other") && opening.contains(&"setting"), "{opening:?}");
+    assert_eq!(kinds(&rows(&placing, "theme", &["theme park".into()])), ["card", "history", "typed", "suggestion"]);
+    assert_eq!(kinds(&rows(&placing, "suggest", &[])), ["typed"], "no command");
+
+    // A typed text finds the tab first: it may only happen to be in an engine's name.
+    let cef = rows(&placing, "cef", &[]);
+    assert_eq!(kinds(&cef), ["card", "same page", "typed"]);
+    assert_eq!(cef[1], page(ViewKind::Cef));
+    assert!(!kinds(&rows(&placing, "#work", &[])).contains(&"same page"), "a label is no page");
 }

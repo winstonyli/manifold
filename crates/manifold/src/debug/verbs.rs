@@ -770,7 +770,11 @@ pub(super) const VERBS: &[Verb] = &[
             _ => return None,
         };
         let kind = ViewKind::from_name(kind)?;
-        job(move |app, _| app.split_in(axis, kind))
+        job(move |app, _| {
+            if let Some(id) = app.focused {
+                app.split_in(id, axis, kind);
+            }
+        })
     }),
     row("CLOSEPANE", "Take the focused pane out of its layout (its tab stays a card)", |_| job(|app, _| app.close_pane())),
     row("JSONSELECT [pointer]", "Select an entry on the current JSON level (no pointer: the root)", |rest| {

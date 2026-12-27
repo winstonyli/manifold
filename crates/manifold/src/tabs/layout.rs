@@ -33,10 +33,18 @@ impl App {
         }
     }
 
-    /// Opens the focused tab's address again on `kind`, in its group and jar, in a new pane after it along `axis`, and
+    /// Puts tab `id` in a new pane after `beside` along `axis`, taking it out of where it was, and focuses it. With
+    /// either gone there is no pane to make: `id` just opens.
+    pub(crate) fn place_tab(&mut self, beside: NodeId, axis: Axis, id: NodeId) {
+        if [beside, id].iter().all(|&tab| self.pane_tab(tab).is_some()) {
+            self.layouts.place(beside, axis, id);
+        }
+        self.focus_tab(id);
+    }
+
+    /// Opens tab `from`'s address again on `kind`, in its group and jar, in a new pane after it along `axis`, and
     /// focuses that. The tab needs no live page.
-    pub(crate) fn split_in(&mut self, axis: Axis, kind: ViewKind) {
-        let Some(from) = self.focused else { return };
+    pub(crate) fn split_in(&mut self, from: NodeId, axis: Axis, kind: ViewKind) {
         let Some(url) = self.pane_tab(from).map(|t| t.url) else { return };
         let (group, jar) = match self.spawns.spawning.get(&from) {
             // A tab still starting for the first time is only in its spawn.
@@ -44,8 +52,7 @@ impl App {
             None => (self.group_of(Some(from)), self.doc.mirror.jar(from)),
         };
         let new = self.spawn_new_tab_with_kind(Some(from), group, &url, kind, SpawnPurpose::New, jar, None);
-        self.layouts.place(from, axis, new);
-        self.focus_tab(new);
+        self.place_tab(from, axis, new);
     }
 
     /// Takes the focused pane out of its layout and focuses the next; its tab stays a card. Nothing for a lone tab.

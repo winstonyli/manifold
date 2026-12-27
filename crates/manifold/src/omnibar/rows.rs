@@ -1,7 +1,10 @@
 //! The omnibar's rows: what each source offers for a typed text, in the fixed order the dropdown shows them. Pure over
 //! a `Corpus`, so the tests need no `App`.
 
+use crate::panes::Axis;
+use crate::process_manager::ViewKind;
 use crate::store::model::NodeId;
+use crate::view_info::view_label;
 use crate::App;
 
 /// Rows each section offers at most; the dimming set (`App::omni_matches`) is not capped.
@@ -13,6 +16,13 @@ pub(crate) const ROW_CAP: usize = 5;
 pub(crate) enum Mode {
     Query,
     Address,
+}
+
+/// What choosing a row does with its tab: opens it, or puts it in a new pane after `beside` along `axis`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Choice {
+    Open,
+    Place { beside: NodeId, axis: Axis },
 }
 
 #[rustfmt::skip]
@@ -29,6 +39,8 @@ pub(crate) enum Row {
     Suggestion { text: String },
     /// An action the typed words name.
     Command(&'static Command),
+    /// The page beside the new pane, opened again on `kind`.
+    SamePage { kind: ViewKind },
 }
 
 /// An action the omnibar offers by name: what it is called, the phrases whose prefix (two letters or more) offers
@@ -92,6 +104,13 @@ pub(crate) trait Corpus {
     fn snippet(&self, id: NodeId, text: &str) -> Option<String>;
     /// Whether commands are offered (not in the address bar, where the text is a url or a search).
     fn offers_commands(&self) -> bool;
+    /// When choosing for a new pane: the engines the page beside it can also open on. `None` when opening.
+    fn placing(&self) -> Option<Vec<ViewKind>>;
+}
+
+/// What a `Row::SamePage` says, which a typed text is matched against.
+pub(crate) fn same_page_label(kind: ViewKind) -> String {
+    format!("This page in {}", view_label(kind))
 }
 
 /// Whether `text` (trimmed) is a case-insensitive substring of any of `haystacks`.
@@ -152,7 +171,8 @@ fn other_rows(corpus: &impl Corpus, text: &str, tags: &[String], plain: &str, hi
 
 /// The rows for `text`: open cards, the other cards, history, settings, the typed text, then search `suggestions`, each
 /// section at most `ROW_CAP`. An empty text offers the first open cards and nothing else (the Ctrl+K list before a
-/// keystroke).
+/// keystroke). Choosing for a new pane leaves out what is no page, and offers the page beside it on each engine: first
+/// while nothing is typed, then after the cards, since a typed text may only happen to be in an engine's name.
 pub(crate) fn rows(corpus: &impl Corpus, text: &str, suggestions: &[String]) -> Vec<Row> {
     let text = text.trim();
     let (tags, plain) = split_query(text);
@@ -182,7 +202,15 @@ pub(crate) fn rows(corpus: &impl Corpus, text: &str, suggestions: &[String]) -> 
         let snippet = corpus.snippet(id, &plain);
         out.push(Row::Card { id, label: c.label.clone(), url: c.url.clone(), jar: c.jar.clone(), snippet });
     }
-    out.extend(other_rows(corpus, text, &tags, &plain, &hits));
+    let placing = corpus.placing();
+    if let Some(kinds) = placing.as_ref().filter(|_| tags.is_empty()) {
+        let at = if text.is_empty() { 0 } else { out.len() };
+        let named = kinds.iter().filter(|&&kind| contains(text, &[&same_page_label(kind)]));
+        out.splice(at..at, named.map(|&kind| Row::SamePage { kind }));
+    }
+    if placing.is_none() {
+        out.extend(other_rows(corpus, text, &tags, &plain, &hits));
+    }
     // Only `#label` words: the cards with those labels, and nothing else to offer.
     if plain.is_empty() {
         return out;
@@ -195,14 +223,17 @@ pub(crate) fn rows(corpus: &impl Corpus, text: &str, suggestions: &[String]) -> 
             .take(ROW_CAP)
             .map(|(title, url)| Row::History { url, title }),
     );
-    out.extend(crate::settings::rows::matching(text).into_iter().take(ROW_CAP).map(|r| Row::Setting {
-        id: r.id,
-        title: r.title,
-        section: r.section,
-    }));
-    if corpus.offers_commands() && text.chars().count() >= 2 {
-        let lower = text.to_lowercase();
-        out.extend(COMMANDS.into_iter().filter(|c| c.phrases.iter().any(|p| p.starts_with(&lower))).map(Row::Command));
+    if placing.is_none() {
+        out.extend(crate::settings::rows::matching(text).into_iter().take(ROW_CAP).map(|r| Row::Setting {
+            id: r.id,
+            title: r.title,
+            section: r.section,
+        }));
+        if corpus.offers_commands() && text.chars().count() >= 2 {
+            let lower = text.to_lowercase();
+            let named = |c: &&Command| c.phrases.iter().any(|p| p.starts_with(&lower));
+            out.extend(COMMANDS.into_iter().filter(named).map(Row::Command));
+        }
     }
     out.push(Row::Typed { text: text.to_string() });
     out.extend(suggestions.iter().take(ROW_CAP).map(|s| Row::Suggestion { text: s.clone() }));

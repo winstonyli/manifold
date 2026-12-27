@@ -4,11 +4,13 @@
 mod rows;
 mod ui;
 
-pub(crate) use rows::{default_highlight, Mode, Row};
+pub(crate) use rows::{default_highlight, Choice, Mode, Row};
 
 use super::*;
 use crate::card_kind::kind_caps;
+use crate::panes::Axis;
 use crate::store::model::NodeId;
+use crate::view_info::{pick_outcome, PickOutcome};
 use rows::{CardInfo, Corpus, OtherInfo};
 use std::collections::HashMap;
 
@@ -38,6 +40,10 @@ pub(crate) struct OmniBar {
     /// Index into the rows Enter picks; `None` means none (Enter opens the typed text).
     pub(crate) highlighted: Option<usize>,
     pub(crate) mode: Mode,
+    pub(crate) choice: Choice,
+    /// The egui frame a menu opened this bar in. The Enter that picked the menu's row is still pressed there, and is
+    /// not this bar's.
+    opened_in: Option<u64>,
     /// The host that drew this bar last frame: a different one reseeds the text.
     pub(crate) host: Option<Host>,
     /// The dropdown is showing: the text was edited since it last closed, or this is the popup.
@@ -57,6 +63,8 @@ impl OmniBar {
             focused: false,
             highlighted: None,
             mode: Mode::Query,
+            choice: Choice::Open,
+            opened_in: None,
             host: None,
             open: false,
             search_suggestions: Vec::new(),
@@ -95,13 +103,23 @@ impl OmniBar {
 /// The open cards and history `rows` draws from.
 struct AppCorpus<'a> {
     app: &'a App,
-    /// The tab the Item view shows: no use offering a jump to where the user is.
+    /// The tab the Item view shows, no use offering a jump to where the user is; or the one a new pane goes beside.
     exclude: Option<NodeId>,
+    /// The bar chooses for a new pane.
+    placing: bool,
 }
 
 impl Corpus for AppCorpus<'_> {
     fn offers_commands(&self) -> bool {
-        self.exclude.is_none()
+        !self.placing && self.exclude.is_none()
+    }
+
+    fn placing(&self) -> Option<Vec<ViewKind>> {
+        let app = self.app;
+        // A tab gone since has no page to open again.
+        let page = self.exclude.is_some_and(|beside| app.pane_tab(beside).is_some());
+        let ready = |kind: &ViewKind| matches!(pick_outcome(*kind, &app.view_status(*kind)), PickOutcome::Switch(_));
+        self.placing.then(|| ViewKind::picker_order().into_iter().filter(|kind| page && ready(kind)).collect())
     }
     fn cards(&self) -> Vec<CardInfo> {
         let app = self.app;
@@ -225,8 +243,11 @@ impl App {
     /// The rows `host`'s bar offers for its text.
     pub(crate) fn omni_rows(&self, host: Host) -> Vec<Row> {
         let bar = self.bar(host);
-        let exclude = (host.mode() == Mode::Address).then_some(self.focused).flatten();
-        rows::rows(&AppCorpus { app: self, exclude }, &bar.text, &bar.search_suggestions)
+        let (exclude, placing) = match bar.choice {
+            Choice::Place { beside, .. } => (Some(beside), true),
+            Choice::Open => ((host.mode() == Mode::Address).then_some(self.focused).flatten(), false),
+        };
+        rows::rows(&AppCorpus { app: self, exclude, placing }, &bar.text, &bar.search_suggestions)
     }
 
     /// The text of `host`'s bar changed: its highlight restarts at the default, the dropdown opens and a search
@@ -316,7 +337,19 @@ impl App {
 
     /// Opens the Ctrl+K popup, empty, with its field focused (Ctrl+K and `QUICKSWITCHOPEN`).
     pub(crate) fn open_omni_popup(&mut self) {
+        self.open_popup_for(Choice::Open, None);
+    }
+
+    /// Opens the popup to choose what goes in a new pane after the focused one along `axis` (the split menu).
+    pub(crate) fn open_place_popup(&mut self, axis: Axis) {
+        let Some(beside) = self.focused else { return };
+        let frame = self.egui_ctx.cumulative_frame_nr();
+        self.open_popup_for(Choice::Place { beside, axis }, Some(frame));
+    }
+
+    fn open_popup_for(&mut self, choice: Choice, opened_in: Option<u64>) {
         let mut bar = OmniBar::new(String::new());
+        (bar.choice, bar.opened_in) = (choice, opened_in);
         bar.host = Some(Host::Popup);
         bar.open = true;
         self.omni_popup = bar;
@@ -357,9 +390,45 @@ impl App {
 
     /// What Enter (or a click) on `row` does in `host` (spec decision 8): a tab is jumped to in the Graph and opened
     /// elsewhere, any other card is shown in the Graph from every host, a page or search opens in a new tab (the Item
-    /// view navigates its own), a setting opens the Settings page at its row.
+    /// view navigates its own), a setting opens the Settings page at its row. A bar choosing for a new pane puts the
+    /// tab there instead.
     pub(crate) fn omni_activate(&mut self, row: Row, host: Host) {
+        match self.bar(host).choice {
+            Choice::Open => self.open_row(row, host),
+            Choice::Place { beside, axis } => self.place_row(row, beside, axis),
+        }
+        self.omni_close(host);
+    }
+
+    /// The address `row` stands for, when it is one.
+    fn row_url(&self, row: &Row) -> Option<String> {
         let engine = self.settings.value.default_search_engine;
+        match row {
+            Row::History { url, .. } => Some(url.clone()),
+            Row::Typed { text } => Some(resolve_navigation_url(text, engine)),
+            Row::Suggestion { text } => Some(engine.search_url(text)),
+            _ => None,
+        }
+    }
+
+    /// Puts `row`'s tab in a new pane after `beside` along `axis`, starting one for an address. The graph stays on its
+    /// level.
+    fn place_row(&mut self, row: Row, beside: NodeId, axis: Axis) {
+        let id = match row {
+            Row::Card { id, .. } => id,
+            Row::SamePage { kind } => return self.split_in(beside, axis, kind),
+            row => {
+                let Some(url) = self.row_url(&row) else { return };
+                self.spawn_new_tab(None, self.insertion_group(), &url)
+            }
+        };
+        self.place_tab(beside, axis, id);
+    }
+
+    fn open_row(&mut self, row: Row, host: Host) {
+        if let Some(url) = self.row_url(&row) {
+            return self.omni_open_url(url, host);
+        }
         match row {
             Row::Card { id, .. } => {
                 self.show_level_of(id);
@@ -374,12 +443,10 @@ impl App {
                 self.open_settings_page();
                 self.settings.focus = Some(id);
             }
-            Row::History { url, .. } => self.omni_open_url(url, host),
-            Row::Typed { text } => self.omni_open_url(resolve_navigation_url(&text, engine), host),
-            Row::Suggestion { text } => self.omni_open_url(engine.search_url(&text), host),
             Row::Command(command) => (command.run)(self),
+            // `row_url`'s, and the row only a new pane offers.
+            Row::History { .. } | Row::Typed { .. } | Row::Suggestion { .. } | Row::SamePage { .. } => {}
         }
-        self.omni_close(host);
     }
 }
 

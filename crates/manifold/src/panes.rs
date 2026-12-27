@@ -134,7 +134,6 @@ impl<K> Default for Arranged<K> {
 }
 
 /// Whether the halves of `pane`, split along `axis`, are both at least the smallest pane.
-#[cfg_attr(not(test), expect(dead_code, reason = "asked once the split menu places panes"))]
 pub(crate) fn fits_split(pane: RectPx, axis: Axis, scale: f64) -> bool {
     axis.len(pane) >= 2 * axis.min_pane(scale) + px(GAP, scale)
 }
@@ -331,7 +330,6 @@ impl<K: Copy + Eq> Layouts<K> {
 
     /// Moves `divider` by `delta_px`: only the two children beside it change, down to the smallest pane. One already
     /// under it may grow but not shrink. A divider the shown layout no longer has does nothing.
-    #[cfg_attr(not(test), expect(dead_code, reason = "called once a gap can be dragged"))]
     pub(crate) fn resize(&mut self, focused: K, body: RectPx, scale: f64, divider: &Divider, delta_px: i32) {
         let Some(at) = self.0.iter().position(|l| l.root.iter().any(|s| s.pane.tabs().contains(&focused))) else {
             return;

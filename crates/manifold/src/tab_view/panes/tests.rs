@@ -55,7 +55,7 @@ fn a_starting_pane_leaves_the_others_working() {
     let mut app = App::default();
     let (a, _peer) = live_tab(&mut app, ViewKind::Servo, "https://a/");
     app.focus_tab(a);
-    app.split_in(Axis::Row, ViewKind::Cef);
+    app.split_in(a, Axis::Row, ViewKind::Cef);
     let new = app.focused.unwrap();
     let tab = app.pane_tab(new).expect("it is starting");
     assert_eq!((tab.url.as_str(), tab.kind), ("https://a/", ViewKind::Cef));
@@ -134,4 +134,167 @@ fn an_unavailable_engine_says_why() {
     let PaneState::Failed { text, button } = app.pane_tab(id).unwrap().state else { panic!() };
     assert!(text.ends_with("is unavailable: wrong system"), "{text}");
     assert_eq!(button, None);
+}
+
+fn has(controls: &[DrawnControl], label: &str) -> bool {
+    controls.iter().any(|c| c.label == label)
+}
+
+/// `n` live tabs side by side, the first focused.
+fn row_of(n: usize) -> (App, Vec<NodeId>, Vec<crate::session_sync::tests::Peer>) {
+    let mut app = App::default();
+    let (tabs, peers): (Vec<_>, Vec<_>) =
+        (0..n).map(|i| live_tab(&mut app, ViewKind::Servo, &format!("https://{i}/"))).unzip();
+    for pair in tabs.windows(2) {
+        app.layouts.place(pair[0], Axis::Row, pair[1]);
+    }
+    app.focus_tab(tabs[0]);
+    (app, tabs, peers)
+}
+
+#[test]
+fn split_is_greyed_out_where_a_half_would_be_too_small() {
+    // The last pane is 252 points wide, and half of that is under 160.
+    let (mut app, tabs, _peers) = row_of(3);
+    app.focus_tab(tabs[2]);
+    click(&mut app, "Split view");
+    let controls = draw(&mut app, vec![]);
+    assert!(!find(&controls, "Split right").focusable && find(&controls, "Split down").focusable);
+    click(&mut app, "Split down");
+    assert_eq!(app.menus.open_popup, None);
+    assert!(
+        matches!(app.omni_popup.choice, crate::omnibar::Choice::Place { beside, axis: Axis::Column } if beside == tabs[2])
+    );
+    assert!(app.menus.omni_popup.open.is_some());
+}
+
+/// Moves the pointer to `at` (points), with the button as `pressed` says if it changes.
+fn point(app: &mut App, at: egui::Pos2, pressed: Option<bool>) {
+    let button = pressed.map(|pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    });
+    draw(app, std::iter::once(egui::Event::PointerMoved(at)).chain(button).collect());
+}
+
+fn width(app: &App, id: NodeId) -> i32 {
+    app.pane_px(id).unwrap().w
+}
+
+#[test]
+fn a_gap_drag_resizes_its_two_sides() {
+    let (mut app, tabs, _peers) = row_of(3);
+    let widths = |app: &App| [width(app, tabs[0]), width(app, tabs[1]), width(app, tabs[2])];
+    let [a, b, c] = widths(&app);
+    let gap = app.arranged().dividers[0].rect.points(1.0);
+    let at = |dx: f32| gap.center() + egui::vec2(1.0 + dx, 0.0);
+    draw(&mut app, vec![]);
+    point(&mut app, at(0.0), Some(true));
+    assert_eq!(widths(&app), [a, b, c], "a press moves nothing");
+    point(&mut app, at(40.0), None);
+    assert_eq!(widths(&app), [a + 40, b - 40, c]);
+    point(&mut app, at(-2000.0), None);
+    assert_eq!(widths(&app), [160, a + b - 160, c], "stopped at the smallest pane");
+    point(&mut app, at(-30.0), None);
+    assert_eq!(widths(&app), [a - 30, b + 30, c], "back past the stop, the gap is under the pointer again");
+    point(&mut app, at(-30.0), Some(false));
+    point(&mut app, at(100.0), None);
+    assert_eq!(widths(&app), [a - 30, b + 30, c], "let go");
+}
+
+#[test]
+fn a_drag_on_a_changed_layout_ends() {
+    let (mut app, tabs, _peers) = row_of(2);
+    let (new, _peer) = live_tab(&mut app, ViewKind::Servo, "https://new/");
+    let gap = app.arranged().dividers[0].rect.points(1.0).center();
+    draw(&mut app, vec![]);
+    point(&mut app, gap, Some(true));
+    point(&mut app, gap + egui::vec2(20.0, 0.0), None);
+    app.layouts.place(tabs[1], Axis::Row, new);
+    let before = app.arranged();
+    point(&mut app, gap + egui::vec2(60.0, 0.0), None);
+    point(&mut app, gap + egui::vec2(90.0, 0.0), None);
+    assert_eq!(app.arranged(), before);
+}
+
+#[test]
+fn one_pane_has_no_outline_and_no_close_button() {
+    let (mut app, tabs, _peers) = row_of(2);
+    assert!(has(&draw(&mut app, vec![]), "Close Pane"));
+    assert_eq!(outlined(&mut app), [app.pane_points(tabs[0]).unwrap()]);
+    app.focus_tab(tabs[1]);
+    assert_eq!(outlined(&mut app), [app.pane_points(tabs[1]).unwrap()], "it follows focus");
+    app.close_pane();
+    assert!(!has(&draw(&mut app, vec![]), "Close Pane"));
+    assert!(outlined(&mut app).is_empty());
+}
+
+/// The rectangles Item view outlines from outside in the accent color.
+fn outlined(app: &mut App) -> Vec<egui::Rect> {
+    let ctx = app.egui_ctx.clone();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+    let mut color = egui::Color32::TRANSPARENT;
+    let mut out = ctx.run_ui(input, |ui| {
+        color = accent(ui.visuals());
+        app.build_item_ui(ui);
+    });
+    out.textures_delta.clear();
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.color == color && r.stroke_kind == egui::StrokeKind::Outside => {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tab that turned out to be a file becomes that card, which no pane can hold.
+#[test]
+fn a_converted_tab_gives_its_pane_up() {
+    let (mut app, tabs, _peers) = row_of(2);
+    let node = crate::card_id::testutil::node(900);
+    let dir = crate::store::testutil::temp_dir("pane_convert");
+    let body = crate::redirect_fetch::save(&dir, node, crate::content::ContentKind::Json, b"[1]".to_vec()).unwrap();
+    app.redirect_tab_to_content(tabs[0], node, "https://0/".into(), body);
+    assert!(app.nodes[&node].as_json().is_some());
+    assert_eq!((app.view_mode, app.focused, app.shown_panes()), (ViewMode::Item, Some(tabs[1]), vec![tabs[1]]));
+    assert!(app.layouts.is_empty());
+}
+
+/// A popup closed from the keyboard gives focus back to its button, but the box the split menu opens is typed into.
+#[test]
+fn the_keyboard_goes_from_the_split_menu_to_the_box() {
+    let (mut app, tabs, _peers) = row_of(1);
+    let ctx = app.egui_ctx.clone();
+    let mut time = 0.0;
+    let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+        time += 0.2;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, time: Some(time), ..Default::default() };
+        ctx.run_ui(input, |ui| app.build_ui(ui)).textures_delta.clear();
+    };
+    app.menus.open_popup = Some(AnchoredPopup::Split);
+    (0..4).for_each(|_| frame(&mut app, vec![]));
+    let press = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // The menu opens on its first row.
+    frame(&mut app, vec![press(egui::Key::ArrowDown)]);
+    frame(&mut app, vec![press(egui::Key::Enter)]);
+    assert!(matches!(app.omni_popup.choice, crate::omnibar::Choice::Place { axis: Axis::Column, .. }));
+    assert_eq!((app.menus.open_popup, app.menus.omni_popup.open), (None, Some(())), "the box, and no menu");
+    (0..3).for_each(|_| frame(&mut app, vec![]));
+    frame(&mut app, vec![egui::Event::Text("z".into())]);
+    frame(&mut app, vec![]);
+    assert_eq!(app.omni_popup.text, "z");
+    assert_eq!(app.shown_panes(), tabs, "nothing was chosen yet");
 }

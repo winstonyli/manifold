@@ -162,7 +162,9 @@ impl App {
             self.menus.open_popup = None;
         }
         if let Some(which) = open_at_start.filter(|_| self.menus.open_popup.is_none()) {
-            if !ui.input(|i| i.pointer.any_click()) {
+            // The split menu's rows open the Ctrl+K box, which takes the focus itself.
+            let boxed = self.menus.omni_popup.open.is_some();
+            if !boxed && !ui.input(|i| i.pointer.any_click()) {
                 if let Some(button) = ui.data(|d| d.get_temp::<egui::Id>(App::popup_opener_key(which))) {
                     ui.memory_mut(|m| m.request_focus(button));
                 }

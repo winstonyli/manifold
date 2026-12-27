@@ -311,9 +311,8 @@ impl JsonPayload {
 /// the tab where it was, and in the saved session as a plain tab. Opening
 /// it (`focus_tab`), or a click on a failed card, starts its engine
 /// (`App::wake_tab`), and a success replaces the card with the live tab
-/// under the same id. It can stay `App::focused`: Tab view shows only live
-/// tabs, so it shows the respawning placeholder while waking and falls
-/// back to Graph otherwise.
+/// under the same id. It can stay `App::focused`: its pane says which of
+/// these it is (`App::pane_tab`).
 pub(crate) struct UnloadedTabPayload {
     pub(crate) url: String,
     /// From personal state (`LocalNode::title`); the live tab reports its

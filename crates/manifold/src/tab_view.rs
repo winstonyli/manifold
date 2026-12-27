@@ -2,7 +2,6 @@
 //! toolbar, address bar and the spawned engine's content pane).
 
 use super::*;
-use crate::panes::Axis;
 use crate::store::model::NodeId;
 use crate::trail::history::Dir;
 
@@ -51,7 +50,7 @@ pub(crate) struct ItemToolbarActions {
     /// The Graph button inside the Tab toolbar's nav chip was clicked.
     pub(crate) back_to_graph: bool,
     pub(crate) tab_actions_button_rect: Option<egui::Rect>,
-    pub(crate) split_view_button_rect: Option<egui::Rect>,
+    pub(crate) split_button_rect: Option<egui::Rect>,
     /// The Back chip's branch marker, when drawn: the branch list anchors to it.
     pub(crate) back_branches_rect: Option<egui::Rect>,
     pub(crate) forward_branches_rect: Option<egui::Rect>,
@@ -255,12 +254,11 @@ impl App {
         {
             actions.close_pane_requested = true;
         }
-        // Picking an engine opens the focused page again beside it.
-        let split_view_response =
+        let split_response =
             icon_button_eased(trailing_ui, egui::Id::new("icon_btn_split"), egui_phosphor::light::COLUMNS)
                 .named_tip("Split view");
-        self.popup_opener_clicked(trailing_ui, AnchoredPopup::SplitView, &split_view_response);
-        actions.split_view_button_rect = Some(split_view_response.rect);
+        self.popup_opener_clicked(trailing_ui, AnchoredPopup::Split, &split_response);
+        actions.split_button_rect = Some(split_response.rect);
         let is_bookmarked = self.bookmarks.iter().any(|b| b.url == tab.url);
         // A standalone button, not a chip: pressed look for "already
         // bookmarked", a real `BOOKMARK_SIMPLE` icon rather than a star
@@ -378,7 +376,7 @@ impl App {
                     // Used by `render_item_toolbar`.
                     slack: _,
                     tab_actions_button_rect,
-                    split_view_button_rect,
+                    split_button_rect,
                     back_branches_rect,
                     forward_branches_rect,
                 },
@@ -429,6 +427,7 @@ impl App {
             self.close_pane();
         }
         self.build_pane_states(ui);
+        self.build_pane_frame(ui);
         if toggle_bookmark_requested {
             self.toggle_bookmark(focused_id);
         }
@@ -451,9 +450,8 @@ impl App {
                 self.build_trail_branches_popup(ui, dir, rect, focused_id, fade);
             }
         }
-        if let Some(kind) = self.build_anchored_view_picker(ui, AnchoredPopup::SplitView, split_view_button_rect, None)
-        {
-            self.split_in(Axis::Row, kind);
+        if let Some((rect, fade)) = self.anchored_popup_fade(&ctx, AnchoredPopup::Split, split_button_rect) {
+            self.build_split_menu(ui, rect, focused_id, fade);
         }
     }
 

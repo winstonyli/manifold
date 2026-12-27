@@ -1,4 +1,5 @@
 use super::*;
+use crate::panes::Axis;
 use crate::session_sync::tests::{add, add_group, add_note, app_on, live_tab, sleeping_tab};
 use crate::store::model::Kind;
 
@@ -9,7 +10,7 @@ impl App {
 }
 
 fn others(app: &App) -> Vec<(NodeId, String)> {
-    AppCorpus { app, exclude: None }.others().into_iter().map(|o| (o.id, o.label)).collect()
+    AppCorpus { app, exclude: None, placing: false }.others().into_iter().map(|o| (o.id, o.label)).collect()
 }
 
 fn other_ids(app: &App, host: Host) -> Vec<NodeId> {
@@ -27,7 +28,7 @@ fn every_card_kind_but_a_tab_or_a_jar_is_an_other_card_named_by_its_accessible_n
     add(&mut app, Kind::Jar, Runtime::Jar);
     tab(&mut app, "https://a.test/", "Alpha");
     assert_eq!(others(&app), [(note, "Note: buy milk".to_owned()), (group, "Group: Research".to_owned())]);
-    let corpus = AppCorpus { app: &app, exclude: Some(note) };
+    let corpus = AppCorpus { app: &app, exclude: Some(note), placing: false };
     assert_eq!(corpus.others().len(), 1, "the excluded card is left out");
 }
 
@@ -370,4 +371,161 @@ fn a_ctrl_l_focus_selects_the_url_so_typing_replaces_it() {
         output.textures_delta.clear();
     }
     assert_eq!(app.omni.text, "juv");
+}
+
+/// A page of `kind` alone in Tab view, whose engines read as installed.
+fn paged(kind: ViewKind) -> (App, NodeId, crate::session_sync::tests::Peer) {
+    let mut app = App::default();
+    let (id, peer) = live_tab(&mut app, kind, "https://a.test/");
+    install(&app);
+    app.focused = Some(id);
+    app.view_mode = ViewMode::Item;
+    (app, id, peer)
+}
+
+/// Only Servo is missing.
+fn install(app: &App) {
+    use crate::view_install::ViewStatus;
+    let mut cache = app.view_ui.view_status_cache.borrow_mut();
+    for kind in ViewKind::picker_order() {
+        let missing = kind == ViewKind::Servo;
+        cache.insert(kind, if missing { ViewStatus::NotInstalled { size: 1 } } else { ViewStatus::Installed });
+    }
+}
+
+#[test]
+fn placing_an_open_tab_moves_it_and_focuses_it() {
+    let (mut app, a, _peer) = paged(ViewKind::Cef);
+    let (b, c) = (tab(&mut app, "https://b.test/", "Beta"), tab(&mut app, "https://c.test/", "Gamma"));
+    app.layouts.place(b, Axis::Row, c);
+    let group = add_group(&mut app, "G");
+    app.edit_group(b, Some(group));
+    app.open_place_popup(Axis::Column);
+    let offered: Vec<NodeId> = app
+        .omni_rows(Host::Popup)
+        .into_iter()
+        .filter_map(|r| if let Row::Card { id, .. } = r { Some(id) } else { None })
+        .collect();
+    assert_eq!(offered, [b, c], "not the tab beside");
+    app.omni_set_text(Host::Popup, "beta");
+    app.omni_confirm(Host::Popup);
+    assert_eq!((app.focused, app.shown_panes()), (Some(b), vec![a, b]));
+    assert!(!app.layouts.contains(c), "its old layout is left with one tab");
+    assert_eq!((app.view_mode, app.current_group), (ViewMode::Item, None));
+    assert!(app.menus.omni_popup.open.is_none());
+}
+
+#[test]
+fn placing_an_address_starts_a_tab_in_the_pane() {
+    let (mut app, a, _peer) = paged(ViewKind::Cef);
+    let group = add_group(&mut app, "G");
+    app.current_group = Some(group);
+    app.open_place_popup(Axis::Row);
+    app.omni_set_text(Host::Popup, "https://new.test/");
+    app.omni_confirm(Host::Popup);
+    let (spawn, _) = app.test_spawns.last().expect("a tab");
+    let (id, url, in_group, jar) = (spawn.id, spawn.url.clone(), spawn.group, spawn.jar);
+    assert_eq!((url.as_str(), in_group, jar), ("https://new.test/", Some(group), None));
+    assert_eq!((app.focused, app.shown_panes()), (Some(id), vec![a, id]));
+    assert_eq!((app.view_mode, app.current_group), (ViewMode::Item, Some(group)));
+}
+
+/// Opening an address leaves a JSON level for its card's; a pane's new tab goes to that level and leaves the graph be.
+#[test]
+fn placing_an_address_on_a_json_level_stays_there() {
+    let (mut app, _a, _peer) = paged(ViewKind::Cef);
+    let group = add_group(&mut app, "G");
+    let payload = crate::node::JsonPayload::inline(1, std::sync::Arc::new(serde_json::json!([1])), Default::default());
+    let json = add(&mut app, Kind::Json, Runtime::Json(payload));
+    app.edit_group(json, Some(group));
+    app.current_group = Some(json);
+    assert!(app.current_json_node().is_some());
+    app.open_place_popup(Axis::Row);
+    app.omni_set_text(Host::Popup, "https://new.test/");
+    app.omni_confirm(Host::Popup);
+    assert_eq!(app.test_spawns.last().expect("a tab").0.group, Some(group));
+    assert_eq!(app.current_group, Some(json));
+}
+
+#[test]
+fn placing_this_page_keeps_its_group_and_jar() {
+    let (mut app, a, _peer) = paged(ViewKind::Cef);
+    let group = add_group(&mut app, "G");
+    let jar = add(&mut app, Kind::Jar, Runtime::Jar);
+    app.edit_group(a, Some(group));
+    app.set_jar_edge(a, Some(jar));
+    app.open_place_popup(Axis::Row);
+    let rows = app.omni_rows(Host::Popup);
+    let engines: Vec<ViewKind> =
+        rows.iter().filter_map(|r| if let Row::SamePage { kind } = r { Some(*kind) } else { None }).collect();
+    assert!(engines.contains(&ViewKind::Cef) && !engines.contains(&ViewKind::Servo), "installed ones: {engines:?}");
+    assert_eq!(app.omni_popup.highlighted, Some(0));
+    app.omni_confirm(Host::Popup);
+    let (spawn, _) = app.test_spawns.last().expect("a tab");
+    let (id, url) = (spawn.id, spawn.url.clone());
+    assert_eq!((url.as_str(), spawn.kind), ("https://a.test/", engines[0]));
+    assert_eq!((spawn.group, spawn.jar), (Some(group), Some(jar)));
+    assert_eq!((app.focused, app.shown_panes()), (Some(id), vec![a, id]));
+}
+
+#[test]
+fn escape_in_the_empty_box_changes_nothing() {
+    let (mut app, a, _peer) = paged(ViewKind::Cef);
+    app.open_place_popup(Axis::Row);
+    assert!(app.menus.omni_popup.open.is_some());
+    app.omni_escape(Host::Popup);
+    assert!(app.menus.omni_popup.open.is_none() && app.test_spawns.is_empty());
+    assert_eq!((app.focused, app.shown_panes(), app.layouts.is_empty()), (Some(a), vec![a], true));
+}
+
+/// The menu's Enter is still pressed later in the same frame, when the box it opened is drawn.
+#[test]
+fn the_enter_that_picked_split_right_does_not_choose_a_row() {
+    let (mut app, a, _peer) = paged(ViewKind::Cef);
+    let ctx = app.egui_ctx.clone();
+    let enter = || egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let frame = |app: &mut App, events: Vec<egui::Event>, open: bool| {
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            if open {
+                app.open_place_popup(Axis::Row);
+            }
+            app.build_omni_popup(ui);
+        });
+        out.textures_delta.clear();
+    };
+    frame(&mut app, vec![enter()], true);
+    assert!(app.menus.omni_popup.open.is_some() && app.test_spawns.is_empty());
+    frame(&mut app, vec![], false);
+    frame(&mut app, vec![enter()], false);
+    assert_eq!(app.test_spawns.len(), 1, "the next one does");
+    assert_eq!(app.shown_panes()[0], a);
+}
+
+#[test]
+fn placing_beside_a_gone_tab_opens_it_alone() {
+    let (mut app, a, _peer) = paged(ViewKind::Cef);
+    let b = tab(&mut app, "https://b.test/", "Beta");
+    app.open_place_popup(Axis::Row);
+    app.destroy_tab(a);
+    assert!(!app.omni_rows(Host::Popup).iter().any(|r| matches!(r, Row::SamePage { .. })), "no page to repeat");
+    app.omni_activate(card_row(&app, b), Host::Popup);
+    assert_eq!((app.focused, app.view_mode, app.shown_panes()), (Some(b), ViewMode::Item, vec![b]));
+    assert!(app.layouts.is_empty());
+}
+
+#[test]
+fn the_next_ctrl_k_opens_again() {
+    let (mut app, _a, _peer) = paged(ViewKind::Cef);
+    let b = tab(&mut app, "https://b.test/", "Beta");
+    app.open_place_popup(Axis::Row);
+    app.omni_escape(Host::Popup);
+    app.open_omni_popup();
+    app.omni_activate(card_row(&app, b), Host::Popup);
+    assert_eq!((app.focused, app.shown_panes(), app.layouts.is_empty()), (Some(b), vec![b], true));
 }

@@ -48,7 +48,8 @@ pub(crate) enum AnchoredPopup {
     TabActions,
     DefaultViewKind,
     CurrentViewKind,
-    SplitView,
+    /// The Tab toolbar's Split right and Split down.
+    Split,
     /// The Back chip's branch list (trail spec decision 8).
     BackBranches,
     ForwardBranches,

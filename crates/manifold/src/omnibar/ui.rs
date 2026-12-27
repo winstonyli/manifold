@@ -12,6 +12,7 @@ fn row_icon(row: &Row) -> Identity {
         Row::Typed { text } if looks_like_url(text) => egui_phosphor::light::ARROW_RIGHT,
         Row::Typed { .. } | Row::Suggestion { .. } => egui_phosphor::light::MAGNIFYING_GLASS,
         Row::Command(_) => egui_phosphor::light::SPARKLE,
+        Row::SamePage { .. } => egui_phosphor::light::COLUMNS,
     };
     Identity::Glyph { glyph, color: None }
 }
@@ -33,6 +34,7 @@ pub(crate) fn row_text(row: &Row) -> String {
         Row::Typed { text } => format!("Search for \u{201c}{text}\u{201d}"),
         Row::Suggestion { text } => text.clone(),
         Row::Command(command) => command.title.to_owned(),
+        Row::SamePage { kind } => rows::same_page_label(*kind),
     }
 }
 
@@ -192,7 +194,8 @@ impl App {
         if let Some(results) = self.omni_popup.fetcher.tick() {
             self.omni_popup.search_suggestions = results;
         }
-        if is_live {
+        let opening = self.omni_popup.opened_in == Some(ui.ctx().cumulative_frame_nr());
+        if is_live && !opening {
             // Read once, outside the `Area`, so arrow/Enter/Escape work regardless of whether the field inside
             // currently has egui focus. Gated on `is_live`: once closing there is no live bar left to move or confirm.
             let (delta, enter, escape) = ui
@@ -205,6 +208,10 @@ impl App {
             }
         }
         let rows = self.omni_rows(Host::Popup);
+        let hint = match self.omni_popup.choice {
+            Choice::Open => "Search cards, history, settings...",
+            Choice::Place { .. } => "Search tabs and history, or enter an address...",
+        };
         let live = self.menus.omni_popup.open.is_some() && is_live;
         let mut clicked = None;
         egui::Area::new(egui::Id::new("omni_popup"))
@@ -223,7 +230,7 @@ impl App {
                                 // Tab would otherwise walk focus out to the toolbar behind the popup; arrows and
                                 // Enter pick a row.
                                 .lock_focus(true)
-                                .hint_text("Search cards, history, settings..."),
+                                .hint_text(hint),
                         )
                     });
                     if take_focus(&mut self.pending_focus, FocusTarget::Omni(Host::Popup)) {
