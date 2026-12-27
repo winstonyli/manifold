@@ -68,7 +68,12 @@ impl App {
             self.save_session();
         }
         if !self.restorable(id) {
-            self.destroy_node(id);
+            if self.spawns.spawning.contains_key(&id) {
+                // Its landing would bring it back.
+                self.hide_node(id);
+            } else {
+                self.destroy_node(id);
+            }
             // A closed jar's tabs now resolve to the Default jar.
             self.sweep_jar_switches();
             self.save_session();

@@ -446,7 +446,7 @@ fn swap_target(app: &App, tab: NodeId) -> Option<ViewKind> {
 }
 
 /// Lands every spawn in flight on a fake host of the kind it asked for. The peers keep the hosts' channels open.
-fn land_spawns(app: &mut App) -> Vec<Peer> {
+pub(crate) fn land_spawns(app: &mut App) -> Vec<Peer> {
     let mut peers = Vec::new();
     for (spawn, generation) in std::mem::take(&mut app.test_spawns) {
         let (tab, peer) = crate::process_manager::ViewTab::fake(spawn.kind);

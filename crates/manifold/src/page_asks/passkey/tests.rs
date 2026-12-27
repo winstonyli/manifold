@@ -431,7 +431,7 @@ fn a_click_counts_by_the_pointers_rest_not_the_focus() {
 #[test]
 fn only_the_keyboard_ask_takes_focus() {
     let (mut app, _jar, a, mut pa) = set_up("pk-two-asks");
-    // A second tab on the same jar, in the split pane, with its own ask.
+    // A second tab on the same jar, in another pane, with its own ask.
     let jar = app.tab_jar_id(a).unwrap();
     let (b, mut pb) =
         crate::session_sync::tests::live_tab(&mut app, crate::process_manager::ViewKind::Webview2, "https://a.test/");

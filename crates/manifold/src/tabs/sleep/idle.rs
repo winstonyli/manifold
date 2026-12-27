@@ -14,7 +14,7 @@ pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(10);
 /// What `IdleClock::sweep` needs to know about one live tab.
 pub(crate) struct TabIdleView {
     pub(crate) id: NodeId,
-    /// Shown in Tab view or the split pane right now.
+    /// In a pane of Tab view right now.
     pub(crate) on_screen: bool,
     pub(crate) audio_playing: bool,
     pub(crate) pinned: bool,

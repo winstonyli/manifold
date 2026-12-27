@@ -86,17 +86,19 @@ impl App {
     }
 
     /// `Ctrl+F`'s floating find bar: a text field, prev/next, a match count,
-    /// and a close button. Anchored top-right of the content area in
-    /// screen space rather than off some toolbar button's rect — unlike
-    /// Settings, there's no persistent visible button to anchor from (this
-    /// only ever opens via `Ctrl+F`/headless `OPENFINDBAR`).
+    /// and a close button. At the top right of the pane it searches (the
+    /// focused one), kept inside the window — unlike Settings, there's no
+    /// persistent visible button to anchor from (this only ever opens via
+    /// `Ctrl+F`/headless `OPENFINDBAR`).
     pub(crate) fn build_find_bar(&mut self, ui: &mut egui::Ui) {
         let mut close = false;
         let mut text_changed = false;
         let mut go_next = false;
         let mut go_prev = false;
+        let Some(pane) = self.focused.and_then(|id| self.pane_points(id)) else { return };
         egui::Area::new(egui::Id::new("find_bar"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, CHROME_HEIGHT_POINTS + 6.0))
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(pane.right_top() + egui::vec2(-12.0, 6.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
                 bar_frame(ui).show(ui, |ui| {

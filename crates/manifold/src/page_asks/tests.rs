@@ -100,7 +100,7 @@ fn another_panes_ask_shows_and_a_hidden_tabs_waits() {
     assert!(!app.tab_shows_ask(b), "a tab in the background");
 
     app.layouts.place(a, crate::panes::Axis::Row, b);
-    assert!(app.tab_shows_ask(b), "the split pane's tab");
+    assert!(app.tab_shows_ask(b), "the other pane's tab");
     assert!(app.tab_shows_ask(a), "both panes show their dialogs");
 
     app.transition = Some(Transition { node_id: a, kind: TransitionKind::ToGraph, start: app.egui_ctx.time() });
@@ -117,11 +117,11 @@ fn another_panes_ask_shows_and_a_hidden_tabs_waits() {
     app.sweep_page_asks();
     assert_eq!(queued(&app, a), 1, "its dialog stays queued");
 
-    // The split pane's tab, hidden (a minimized window): its dialog waits and its list is cancelled.
+    // The other pane's tab, hidden (a minimized window): its dialog waits and its list is cancelled.
     app.nodes.get_mut(&a).and_then(|n| n.as_tab_mut()).unwrap().tab.set_visible(true);
     let split = app.nodes.get_mut(&b).and_then(|n| n.as_tab_mut()).unwrap();
     split.tab.set_visible(false);
-    assert!(!app.tab_shows_ask(b), "a hidden split tab");
+    assert!(!app.tab_shows_ask(b), "a hidden tab in another pane");
     app.sweep_page_asks();
     assert_eq!(queued(&app, b), 1, "its dialog stays queued");
     raise(&mut app, b, 3, select());
@@ -249,7 +249,7 @@ fn enter_answers_only_the_focused_panes_dialog() {
     }
     frame(4, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
     assert_eq!(answers(&mut pa), [(2, Answer::Ok)], "the focused tab's dialog took Enter");
-    assert!(answers(&mut pb).is_empty(), "the split pane's did not");
+    assert!(answers(&mut pb).is_empty(), "the other pane's did not");
     // With the focused tab's dialog gone, the other pane's still waits for its pane to be focused.
     frame(5, vec![]);
     frame(6, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
@@ -438,7 +438,7 @@ fn a_list_is_confined_to_its_pane() {
         Ask::Select { rect: Rect { x, y, w: 100.0, h: 20.0 }, items, selected: None }
     };
     let list_id = |n: u32| egui::Id::new(format!("page_ask_{a}_Host({n})"));
-    // Right of the pane (over the other split pane, or off the window).
+    // Right of the pane (over the other pane, or off the window).
     raise(&mut app, a, 1, at((pane.width() + 50.0) * ppp, 10.0));
     draw(&mut app, 0, 2, vec![]);
     assert_eq!(answers(&mut pa), [(1, Answer::Cancel)]);

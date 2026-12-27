@@ -297,3 +297,58 @@ fn a_root_unlinked_while_the_close_waits_is_skipped_at_finishing() {
     assert!(app.scoped.pending_closes.is_empty());
     assert!(app.doc.writes.has_creates(), "nothing was closed, so nothing was flushed");
 }
+
+/// A new tab splits off, still starting, and Ctrl+W closes it: its pane goes at once, and its engine when it lands.
+#[test]
+fn a_tab_still_starting_closes_at_once_and_stays_closed_when_it_lands() {
+    for store in [true, false] {
+        let mut app = if store { app("close-starting") } else { App::default() };
+        let (a, _pa) = tab(&mut app, "https://a/");
+        app.focus_tab(a);
+        app.split_in(a, crate::panes::Axis::Row, ViewKind::Servo);
+        let new = app.focused.unwrap();
+        assert!(!app.nodes.contains_key(&new), "still starting");
+        app.close_focused_tab_shortcut();
+        assert_eq!((app.shown_panes(), app.focused), (vec![a], Some(a)), "store: {store}");
+        assert!(app.showing_tab_view() && !app.layouts.contains(new));
+        let _peers = crate::session_sync::tests::land_spawns(&mut app);
+        assert!(!app.nodes.contains_key(&new), "it does not come back");
+        assert_eq!((app.focused, app.camera.reveal), (Some(a), None));
+        if store {
+            assert_eq!(closed_ids(&app), [new], "reopened like any other");
+            app.reopen_node(new);
+            assert!(app.nodes.contains_key(&new));
+        }
+    }
+}
+
+#[test]
+fn a_reconnecting_pane_closes_at_once() {
+    let mut app = app("close-reconnecting");
+    let (a, _pa) = tab(&mut app, "https://a/");
+    let (b, _pb) = tab(&mut app, "https://b/");
+    app.layouts.place(a, crate::panes::Axis::Row, b);
+    app.focus_tab(b);
+    assert!(app.restart_view(b));
+    app.close_focused_tab_shortcut();
+    assert_eq!((app.shown_panes(), app.focused), (vec![a], Some(a)));
+    let _peers = crate::session_sync::tests::land_spawns(&mut app);
+    assert!(!app.nodes.contains_key(&b));
+    assert_eq!(closed_ids(&app), [b]);
+}
+
+/// The question is answered from the keyboard, so its pane takes the focus even when it is already on screen.
+#[test]
+fn a_question_in_another_pane_takes_the_focus() {
+    let mut app = app("close-other-pane");
+    let (a, _pa) = tab(&mut app, "https://a/");
+    let (b, _pb) = tab(&mut app, "https://b/");
+    app.layouts.place(a, crate::panes::Axis::Row, b);
+    app.focus_tab(a);
+    app.sync_tab_visibility(false, Instant::now());
+    app.close_node(b);
+    reply(&mut app, b, Some(true));
+    advance(&mut app);
+    assert!(app.tab_shows_ask(b));
+    assert_eq!((app.focused, app.shown_panes()), (Some(b), vec![a, b]));
+}

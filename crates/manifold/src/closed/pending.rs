@@ -149,9 +149,9 @@ impl App {
         self.show_close_question(id);
     }
 
-    /// Opens tab `id` in Tab view unless its question already shows.
+    /// Opens tab `id` in Tab view, focused: only the focused pane's question takes keys.
     fn show_close_question(&mut self, id: NodeId) {
-        if !self.tab_shows_ask(id) && !(self.showing_tab_view() && self.focused == Some(id)) {
+        if !(self.showing_tab_view() && self.focused == Some(id)) {
             self.focus_tab(id);
         }
     }
@@ -215,11 +215,11 @@ impl App {
         }
     }
 
-    /// The second step: closes each root still linked as `close_node_now` does (each tab's drop starts its own
-    /// reaper, so they end in parallel).
+    /// The second step: closes each root still here, a tab starting for the first time included, as `close_node_now`
+    /// does (each tab's drop starts its own reaper, so they end in parallel).
     fn finish_close(&mut self, roots: &[NodeId]) {
         for &root in roots {
-            if self.is_linked(root) {
+            if self.is_linked(root) || self.spawns.spawning.contains_key(&root) {
                 self.close_node_now(root);
             }
         }

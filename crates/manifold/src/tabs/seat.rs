@@ -124,6 +124,8 @@ impl App {
             return false;
         }
         self.spawns.spawning.remove(&tab);
+        // It never lands, so what waited for that would apply to the tab's next spawn.
+        self.spawns.remote_in_flight.remove(&tab);
         self.spawns.wakes_in_flight.remove(&tab);
         self.spawns.count_down(1);
         true

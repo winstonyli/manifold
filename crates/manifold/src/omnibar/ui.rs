@@ -210,7 +210,7 @@ impl App {
         let rows = self.omni_rows(Host::Popup);
         let hint = match self.omni_popup.choice {
             Choice::Open => "Search cards, history, settings...",
-            Choice::Place { .. } => "Search tabs and history, or enter an address...",
+            Choice::Place { .. } => "Open in the new pane...",
         };
         let live = self.menus.omni_popup.open.is_some() && is_live;
         let mut clicked = None;

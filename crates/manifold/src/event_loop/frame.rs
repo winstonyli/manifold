@@ -35,7 +35,7 @@ impl App {
                 // background), so losing scroll-as-pan costs nothing.
                 // Tab view's own page-content scroll is untouched:
                 // that's a distinct `InputEvent::Scroll` forwarded to
-                // the focused tab's view-host, not egui's Scene.
+                // the view-host of the pane under it, not egui's Scene.
                 // `egui` treats "is this scroll a zoom gesture" as a
                 // single frame-wide flag (`InputState::begin_pass`
                 // computes it once from the whole event list, not

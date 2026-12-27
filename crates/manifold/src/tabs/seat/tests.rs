@@ -431,3 +431,24 @@ fn only_a_cef_join_carries_a_process_seed() {
     assert_eq!(merge.seed, Seed::Merge);
     assert_eq!(seed(ViewKind::Cef, Some(&merge)), None, "a Merge start's own Seed carries the jar");
 }
+
+/// A close parks "hide it when it lands"; a queued spawn it cancels never lands, so nothing may be left to hide the
+/// tab after a reopen.
+#[test]
+fn a_tab_closed_while_its_wake_is_queued_leaves_nothing_in_flight() {
+    use crate::session_sync::tests::{add, app_on, sleeping_tab};
+    let mut app = app_on(&temp_dir("seat-close-queued-wake").join("session.mnf"), 1);
+    app.cookies.site = SiteData::for_test(temp_dir("seat-close-queued-wake-site"));
+    let jar = crate::session_sync::tests::default_jar_id(&mut app);
+    let k = key(&app, jar);
+    spawn(&mut app, jar, SpawnPurpose::Restore);
+    let tab = add(&mut app, crate::store::model::Kind::Tab, sleeping_tab("https://b/", "B"));
+    assert!(app.save_session());
+    app.wake_tab(tab, ViewKind::Webview2);
+    assert_eq!(waiting(&app, k), [tab]);
+    app.close_node(tab);
+    assert!(waiting(&app, k).is_empty() && !app.nodes.contains_key(&tab));
+    app.reopen_node(tab);
+    assert!(app.nodes.contains_key(&tab));
+    assert!(app.spawns.remote_in_flight.is_empty());
+}

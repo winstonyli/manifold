@@ -104,24 +104,26 @@ impl App {
                 Axis::Row => (egui::CursorIcon::ResizeHorizontal, |v| v.x),
                 Axis::Column => (egui::CursorIcon::ResizeVertical, |v| v.y),
             };
-            let gap = ui.interact(rect, id, egui::Sense::drag()).on_hover_and_drag_cursor(cursor);
-            if gap.hovered() || gap.dragged() {
+            let gap = ui.interact(rect, id, egui::Sense::drag());
+            // egui also gives a widget the pointer near it, where the page beside the gap has it (`point_owner`).
+            let inside = |at: &egui::Pos2| divider.rect.contains(f64::from(at.x) * ppp, f64::from(at.y) * ppp);
+            if gap.drag_started() {
+                // Where in the gap it was taken: that point stays under the pointer, also back from beyond the stop.
+                let origin = ui.input(|i| i.pointer.press_origin()).filter(inside);
+                ui.data_mut(|d| d.insert_temp(id, origin.map(|at| at - rect.min)));
+            }
+            let held = ui.data(|d| d.get_temp::<Option<egui::Vec2>>(id)).flatten();
+            let held = held.filter(|_| gap.dragged() || gap.drag_stopped());
+            if held.is_some() || (gap.hovered() && gap.hover_pos().as_ref().is_some_and(inside)) {
+                ui.ctx().set_cursor_icon(cursor);
                 ui.painter().rect_filled(rect, 0.0, accent(ui.visuals()).gamma_multiply(0.5));
             }
-            if let Some(pointer) = gap.interact_pointer_pos().filter(|_| gap.dragged()) {
-                // Where in the gap it was taken: that point stays under the pointer, also back from beyond the stop.
-                let taken =
-                    gap.drag_started().then(|| ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer) - rect.min);
-                let held = ui.data_mut(|d| {
-                    let held = d.get_temp_mut_or_default::<egui::Vec2>(id);
-                    *held = taken.unwrap_or(*held);
-                    *held
-                });
-                let by = along(pointer - rect.min - held);
-                drag = Some((divider, (f64::from(by) * ppp).round() as i32));
-            }
+            let Some(held) = held else { continue };
             if gap.drag_stopped() {
                 self.save_session();
+            } else if let Some(pointer) = gap.interact_pointer_pos() {
+                let by = along(pointer - rect.min - held);
+                drag = Some((divider, (f64::from(by) * ppp).round() as i32));
             }
         }
         if let Some((divider, by)) = drag {

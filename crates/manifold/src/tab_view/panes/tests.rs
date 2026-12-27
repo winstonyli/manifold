@@ -298,3 +298,74 @@ fn the_keyboard_goes_from_the_split_menu_to_the_box() {
     assert_eq!(app.omni_popup.text, "z");
     assert_eq!(app.shown_panes(), tabs, "nothing was chosen yet");
 }
+
+/// egui gives a press near a widget to it; the page beside the gap takes that press too.
+#[test]
+fn a_press_beside_a_gap_is_the_pages_alone() {
+    let (mut app, tabs, _peers) = row_of(2);
+    let gap = app.arranged().dividers[0].rect.points(1.0);
+    let before = app.arranged();
+    for x in [gap.left() - 2.0, gap.right() + 2.0, gap.right()] {
+        let at = egui::pos2(x, gap.center().y);
+        draw(&mut app, vec![]);
+        app.page_input.cursor_pos = (f64::from(at.x), f64::from(at.y));
+        app.page_input.pointer_inside = true;
+        assert!(app.point_owner().is_some_and(|(id, _)| tabs.contains(&id)), "{x}: the page has it");
+        point(&mut app, at, None);
+        assert_ne!(cursor(&mut app), egui::CursorIcon::ResizeHorizontal, "{x}");
+        point(&mut app, at, Some(true));
+        point(&mut app, at + egui::vec2(40.0, 0.0), None);
+        point(&mut app, at + egui::vec2(60.0, 0.0), None);
+        assert_eq!(app.arranged(), before, "{x}");
+        point(&mut app, at + egui::vec2(60.0, 0.0), Some(false));
+    }
+    point(&mut app, gap.center(), None);
+    assert_eq!(cursor(&mut app), egui::CursorIcon::ResizeHorizontal, "over the gap itself");
+}
+
+/// The cursor Item view asks for where the pointer rests.
+fn cursor(app: &mut App) -> egui::CursorIcon {
+    let ctx = app.egui_ctx.clone();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+    let mut out = ctx.run_ui(input, |ui| app.build_item_ui(ui));
+    out.textures_delta.clear();
+    out.platform_output.cursor_icon
+}
+
+#[test]
+fn the_find_bar_sits_on_the_pane_it_searches() {
+    let (mut app, tabs, _peers) = row_of(2);
+    for id in tabs {
+        app.focus_tab(id);
+        app.open_find_bar_shortcut();
+        let ctx = app.egui_ctx.clone();
+        for _ in 0..3 {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| app.build_find_bar(ui)).textures_delta.clear();
+        }
+        let bar = ctx.memory(|m| m.area_rect(egui::Id::new("find_bar"))).unwrap();
+        let pane = app.pane_points(id).unwrap();
+        assert!(pane.contains_rect(bar), "{bar:?} in {pane:?}");
+        assert!((pane.right() - bar.right() - 12.0).abs() < 1.0, "at its right: {bar:?} in {pane:?}");
+    }
+}
+
+/// The box is the Ctrl+K one; only its hint says that the choice goes into a new pane.
+#[test]
+fn the_split_box_says_where_its_choice_goes() {
+    let (mut app, _tabs, _peers) = row_of(1);
+    app.open_place_popup(Axis::Row);
+    let ctx = app.egui_ctx.clone();
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.build_ui(ui));
+        out.textures_delta.clear();
+        shapes = out.shapes;
+    }
+    let says = |s: &egui::Shape| matches!(s, egui::Shape::Text(t) if t.galley.text() == "Open in the new pane...");
+    assert!(shapes.iter().any(|s| says(&s.shape)));
+}

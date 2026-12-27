@@ -350,6 +350,20 @@ impl App {
         let removed = self.nodes.remove(&id);
         self.workers.cancel_node(id);
         self.node_order.retain(|d| *d != id);
+        self.leave_layout(id);
+        if self.viewed_image == Some(id) {
+            self.viewed_image = None;
+            if self.view_mode == ViewMode::Item {
+                self.view_mode = ViewMode::Graph;
+            }
+        }
+        // The texture of an image or PDF (`GpuState::images`) goes with `forget_id`.
+        self.forget_id(id);
+        removed
+    }
+
+    /// Tab `id` is going: its pane closes, and the focus it had goes to the next.
+    pub(crate) fn leave_layout(&mut self, id: NodeId) {
         let next = self.layouts.remove(id);
         if self.focused == Some(id) {
             // The tab is gone, so only the find bar's own side closes: `FindStop` has nowhere to go.
@@ -360,15 +374,6 @@ impl App {
                 self.view_mode = ViewMode::Graph;
             }
         }
-        if self.viewed_image == Some(id) {
-            self.viewed_image = None;
-            if self.view_mode == ViewMode::Item {
-                self.view_mode = ViewMode::Graph;
-            }
-        }
-        // The texture of an image or PDF (`GpuState::images`) goes with `forget_id`.
-        self.forget_id(id);
-        removed
     }
 
     /// Everything a permanently removed node leaves behind that carries no order: per-id tables, the gestures and
@@ -398,6 +403,7 @@ impl App {
         self.menus.node_menu.forget(id);
         self.interaction.forget(CardId::from(id));
         self.link.forget(id);
+        self.camera.reveal = self.camera.reveal.filter(|&card| card != id);
         if let Some(gpu) = &mut self.gpu {
             gpu.forget(id);
         }
