@@ -199,9 +199,16 @@ fn a_gap_drag_resizes_its_two_sides() {
     assert_eq!(widths(&app), [160, a + b - 160, c], "stopped at the smallest pane");
     point(&mut app, at(-30.0), None);
     assert_eq!(widths(&app), [a - 30, b + 30, c], "back past the stop, the gap is under the pointer again");
-    point(&mut app, at(-30.0), Some(false));
+    let release = egui::Event::PointerButton {
+        pos: at(-50.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    draw(&mut app, vec![egui::Event::PointerMoved(at(-50.0)), release, egui::Event::PointerMoved(at(70.0))]);
+    assert_eq!(widths(&app), [a - 50, b + 50, c], "in the release's frame, moves count up to the release");
     point(&mut app, at(100.0), None);
-    assert_eq!(widths(&app), [a - 30, b + 30, c], "let go");
+    assert_eq!(widths(&app), [a - 50, b + 50, c], "let go");
 }
 
 #[test]

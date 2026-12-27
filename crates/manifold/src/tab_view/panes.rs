@@ -24,6 +24,14 @@ pub(crate) enum PaneState {
     },
 }
 
+/// Where `event` let a mouse button go.
+fn released_at(event: &egui::Event) -> Option<egui::Pos2> {
+    match event {
+        egui::Event::PointerButton { pos, pressed: false, .. } => Some(*pos),
+        _ => None,
+    }
+}
+
 impl App {
     /// Tab `id` as a pane shows it; `None` when there is no such tab.
     pub(crate) fn pane_tab(&self, id: NodeId) -> Option<PaneTab> {
@@ -94,7 +102,7 @@ impl App {
         let Some(focused) = self.focused else { return };
         let ppp = self.ppp();
         let tabs: Vec<NodeId> = arranged.panes.iter().map(|(id, _)| *id).collect();
-        let mut drag = None;
+        let (mut drag, mut stopped) = (None, false);
         for divider in arranged.dividers {
             // The tabs are part of the name: when the layout changes under a drag, the gap dragged is gone and egui
             // ends the drag, instead of moving whichever gap took its place.
@@ -119,15 +127,23 @@ impl App {
                 ui.painter().rect_filled(rect, 0.0, accent(ui.visuals()).gamma_multiply(0.5));
             }
             let Some(held) = held else { continue };
-            if gap.drag_stopped() {
-                self.save_session();
-            } else if let Some(pointer) = gap.interact_pointer_pos() {
+            // The frame a drag ends in may also hold moves from before the release, and from after it.
+            let pointer = if gap.drag_stopped() {
+                stopped = true;
+                ui.input(|i| i.events.iter().find_map(released_at))
+            } else {
+                gap.interact_pointer_pos()
+            };
+            if let Some(pointer) = pointer {
                 let by = along(pointer - rect.min - held);
                 drag = Some((divider, (f64::from(by) * ppp).round() as i32));
             }
         }
         if let Some((divider, by)) = drag {
             self.layouts.resize(focused, self.body_px(), ppp, &divider, by);
+        }
+        if stopped {
+            self.save_session();
         }
         if let Some(rect) = self.pane_points(focused) {
             let stroke = egui::Stroke::new(OUTLINE, accent(ui.visuals()));
