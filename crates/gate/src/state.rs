@@ -58,6 +58,14 @@ pub fn fmt_pair(x: f64, y: f64) -> String {
     format!("{} {}", fmt0(x), fmt0(y))
 }
 
+/// One pane of the export's `panes`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pane {
+    pub id: String,
+    /// `[x, y, w, h]` in window px.
+    pub rect: [i64; 4],
+}
+
 /// One entry of the export's `controls`: a widget with a name, as a screen reader hears it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Control {
@@ -362,6 +370,15 @@ impl State {
     /// The app's scale, `native.ppp` (egui points to window pixels), 1 when the export has none.
     pub fn ppp(&self) -> f64 {
         self.native()["ppp"].as_f64().unwrap_or(1.0)
+    }
+
+    /// `panes`, the tabs on screen in Tab view and their rectangles, in the layout's order.
+    pub fn panes(&self) -> Vec<Pane> {
+        let pane = |v: &Value| {
+            let rect = v["rect"].as_array()?.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?;
+            Some(Pane { id: v["id"].as_str()?.to_owned(), rect: rect.try_into().ok()? })
+        };
+        self.0["panes"].as_array().into_iter().flatten().filter_map(pane).collect()
     }
 
     /// `focused`, the focused tab's id; `""` with no focused tab.

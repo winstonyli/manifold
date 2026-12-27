@@ -62,6 +62,7 @@ mod overlap;
 #[cfg(windows)]
 mod package;
 mod page_text;
+mod panes;
 #[cfg(windows)]
 mod passkeys;
 mod probes;
@@ -193,6 +194,7 @@ mod windows_main {
         Stage::work("failed-spawn", crate::probes::failed_spawn),
         Stage::work("wheel", crate::probes::wheel),
         Stage::work("cursor", crate::cursor::cursor),
+        Stage::work("panes", crate::panes::panes),
         Stage::work("asks", crate::asks::asks),
         Stage::work("passkeys", crate::passkeys::passkeys),
         Stage::work("key", crate::probes::key),

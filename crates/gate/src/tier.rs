@@ -24,6 +24,7 @@ const UI_FILES: &[&str] = &[
     "input",
     "json/ui",
     "json/view",
+    "panes",
     "pdf/render",
     "rgba",
     "shortcuts",

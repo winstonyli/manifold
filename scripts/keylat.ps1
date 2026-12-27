@@ -2,9 +2,10 @@
 #
 #   keylat.ps1 -Build a=<exe>,b=<exe> [-Order a,b,b,a] [-Trials 25] [-PresentMon] [-ClientSize WxH] [-HostPixel|-Split]
 #
-# -Split opens a WebView2 Split pane beside the page, so the page is not lifted (`native_host::lift` is None with a split
-# open) and typing reaches it through the host's CDP char events; the probe moves to the left pane's centre. It fails
-# if a visible host window covers the probe. A browser build gets no split; its probe moves too (its page is full-size).
+# -Split opens a second WebView2 pane beside the page and clicks back into the first, so the timing is a lifted page's
+# with another live pane on screen (only the focused pane's page is lifted); the probe moves to the left pane's centre.
+# It fails if no visible host window covers the probe after that click. A build before v0.16 has another `SPLIT` and
+# never opens the pane. A browser build gets no split; its probe moves too (its page is full-size).
 #
 # -HostPixel is for a lifted page (native hosting): the WebView2 host's window is shown over the app's pane, so the one
 # probe pixel at the pane reads the host's page and the timing is the lifted path's. It moves nothing; it fails if no
@@ -44,7 +45,7 @@ param(
     [switch]$Split
 )
 $ErrorActionPreference = 'Stop'
-if ($HostPixel -and $Split) { throw '-HostPixel reads a lifted page and -Split keeps it unlifted: pass one' }
+if ($HostPixel -and $Split) { throw '-HostPixel reads one lifted page, -Split a lifted one beside a second pane: pass one' }
 if ($ClientSize) {
     if ($ClientSize -notmatch '^(\d+)x(\d+)$') { throw "-ClientSize wants WxH, got '$ClientSize'" }
     $cw = [int]$Matches[1]; $ch = [int]$Matches[2]
@@ -306,17 +307,21 @@ try {
                 "host window lifted over the pane: probe $($pt.X),$($pt.Y); $([K]::Where($st.hw))"
             }
             if ($Split -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
-                # The page may lift once loaded and drops back when the split opens: wait for the split's host (a second
-                # host window) and for no host window over the probe, then for the re-laid-out pane to hold still.
+                # The split focuses the new right pane, whose page is then the lifted one: wait for its host (a second
+                # host window) and for none over the probe, then for the left pane to hold still. The click below
+                # focuses the left pane and lifts its page.
                 Wait-Until {
                     $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { [int]$_.ProcessId })
                     @([K]::WindowsOf($kids, 'manifold-webview2-host')).Count -ge 2 -and (Get-HostOver $p $pt) -eq [IntPtr]::Zero
                 } 30 '-Split: a second host window and none over the probe (the split never opened)'
                 [void](Wait-Still { [K]::Pixel([K]::Probe($h)) } 1 20 'page after the split opened')
-                "page unlifted beside a split: probe $($pt.X),$($pt.Y)"
             }
             Wait-Until { [K]::Foreground($h) } 10 'foreground'
             [K]::Click($pt) # focuses the page's full-size input
+            if ($Split -and (Split-Path -Leaf $exes[$name]) -notin 'msedge.exe', 'chrome.exe') {
+                Wait-Until { (Get-HostOver $p $pt) -ne [IntPtr]::Zero } 20 '-Split: the clicked pane''s page lifted over the probe'
+                "page lifted beside a second pane: probe $($pt.X),$($pt.Y)"
+            }
             $polls = New-Object double[] 1
             $warm = [K]::Trials($h, $pts, 3, $polls)
             foreach ($k in 0..($pts.Count - 1)) {

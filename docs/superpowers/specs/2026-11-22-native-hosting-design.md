@@ -23,7 +23,7 @@ directly does: 19.1 ms against 35.3 (run `2026-11-19-t1-lift-ab`), 18.0 ms with 
   - egui overlays (menus, Ctrl+K, find bar, toasts, page asks) still draw over the page.
 - **Non-goals**
   - Other engines and the PDF view: CEF, Servo, WebKitGTK and PDFium render off-screen and have no host window.
-  - Split view, transitions, graph cards, image view: they keep the captured quad.
+  - Unfocused panes (v0.16), transitions, graph cards, image view: they keep the captured quad.
   - Removing capture. It stays for all of the above, as the underlay of holes, and for headless gates, with its costs
     (PARKED "Capture runs on the iGPU", "Frames cross the CPU twice").
   - WebView2's own popup windows (PARKED "UI the engine owns has no path into the app").
@@ -114,7 +114,7 @@ nothing is ever lifted. The per-tab HWND is `ViewTab.hwnd`.
 
 `lift(&App, &egui::Context) -> Option<Lift { hwnd, origin_client_px, size_px, holes_px }>` is pure and returns `Some`
 exactly when:
-- `focused_view_tab()` holds, no split is open, and the pane is not `pane_waits_for_frame`;
+- `focused_view_tab()` holds, and the pane is not `pane_waits_for_frame`;
 - `app_active` holds (§3): a background app parks its host, so the host is off-screen exactly as today
   whenever another application is in front; on a desktop with other windows a minimize hands the foreground to the next
   window (`app_active` goes false), and a restore that activates the app (a taskbar click; the gate's restore does the
@@ -127,7 +127,7 @@ exactly when:
 pane-relative cut-outs. The screen origin (`ClientToScreen`) is made by `place_native`, which posts `Lift` with it as a
 `Desired` (`origin_screen_px`, and `host_foreground` while the keyboard rule wants a host in front).
 
-Every disturbance (tab switch, crash, split, transition) parks the window, with no per-case code.
+Every disturbance (tab switch, crash, a click on another pane, transition) parks the window, with no per-case code.
 
 The origin comes from `content_panes_points` (the source `render_frame` uses for the quad), rounded once and converted
 with `ClientToScreen` in `place_native`. The size has one owner, the host, through `HostToView::Resize` (`content_size_px`,

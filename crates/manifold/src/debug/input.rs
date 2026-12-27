@@ -221,7 +221,8 @@ mod tests {
     }
 
     /// A pane with no frame yet draws its placeholder, and nothing asks for a frame while the engine paints
-    /// (`shots-aa`, 2026-11-06: `tabview-split` was shot with an empty pane once `SLEEP` stopped covering for it).
+    /// (`shots-aa`, 2026-11-06: `tabview-split`, now `tabview-panes`, was shot with an empty pane once `SLEEP` stopped
+    /// covering for it).
     #[test]
     fn a_pane_holds_idle_until_its_first_frame() {
         let mut app = App::default();

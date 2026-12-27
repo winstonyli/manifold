@@ -286,11 +286,11 @@ pub(crate) const CURSOR_NEXT_PAGE: &str = "<!doctype html><title>cursor-next</ti
 addEventListener('mousemove', () => fetch('/m?c=next&t=move'));</script>";
 
 /// The local site: `/` reports keydowns (`/k`), `/plane` scroll positions (`/w`), `/tall` vertical scrolls (`/s`),
-/// `/text` a fixed page for the page-text probe (and a still page for `hostrate`), `/animate` a page that changes every
-/// frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real content types; `/cursor` (with
-/// `/cursor-next` and the beacon `/m`) the `cursor` stage's cell grid, `/slow`, `/color`, `/hop`, `/go`, `/swap` (with
-/// `/armed`, `/swapped`), `/spa` (with `/fetched`), `/spa-click` and `/deep` are the `loads` stage's. Everything the
-/// page reports lands in `lines`.
+/// `/pane` the `panes` stage's pages, `/text` a fixed page for the page-text probe (and a still page for `hostrate`),
+/// `/animate` a page that changes every frame for `hostrate`, `/data.json` and `/pixel.png` answer with their real
+/// content types; `/cursor` (with `/cursor-next` and the beacon `/m`) the `cursor` stage's cell grid, `/slow`,
+/// `/color`, `/hop`, `/go`, `/swap` (with `/armed`, `/swapped`), `/spa` (with `/fetched`), `/spa-click` and `/deep` are
+/// the `loads` stage's. Everything the page reports lands in `lines`.
 pub(crate) struct Site {
     server: http::Server,
     lines: Arc<Mutex<Vec<String>>>,
@@ -374,6 +374,7 @@ impl Site {
                 "/plane" => response("200 OK", &[], "text/html", PLANE.as_bytes()),
                 "/text" => response("200 OK", &[], "text/html", TEXT.as_bytes()),
                 "/animate" => response("200 OK", &[], "text/html", ANIMATE.as_bytes()),
+                "/pane" => response("200 OK", &[], "text/html", crate::panes::page(&param("n")).as_bytes()),
                 "/tall" => response("200 OK", &[], "text/html", TALL.as_bytes()),
                 // The loads stage's pages. `/slow` holds its headers back, so a second load lands while it is pending.
                 // `s` sets the wait (default 4 s), `c` makes it a full-window colour page.

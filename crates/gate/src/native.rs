@@ -20,6 +20,8 @@
 //!   press on the caption band moves the window, a press on the right edge widens it, and the app reports inactive
 //!   while another window is in front and active again once it is back. Win+arrows, Alt+Tab and the snap-layouts flyout
 //!   are the shell's, which the gate's desktop does not run; they stay checks by hand.
+//! - `panes`: two panes, clicked in turn: the click and the key sent right after it reach the clicked page alone
+//!   (`native/panes.rs`).
 //!
 //! WARNING: takes the screen and the OS foreground and types and clicks for real, a minute or two. It runs on a desktop
 //! switched to the screen (`on_input_desktop`, `desktop::switched`; the gate's own has no foreground and refuses
@@ -45,21 +47,24 @@ use crate::state::State;
 use crate::windows_main::Ctx;
 
 mod frame_cases;
+mod panes;
 
 /// The watchdog's silence limit in seconds, a copy of `process_manager::view_io::UNRESPONSIVE_AFTER` (the gate cannot
 /// import the app); `limits::the_gate_unresponsive_after_is_the_apps` keeps the two equal.
 pub(crate) const UNRESPONSIVE_AFTER_SECS: u64 = 2;
 
 const CASES: &str =
-    "page-click ctrl-k minimize-restore ctrl-l-type kill-host suspend-minimize drag edge-resize switch-away";
+    "page-click ctrl-k minimize-restore ctrl-l-type kill-host suspend-minimize drag edge-resize switch-away panes";
 /// How long a reaction to input may take (the hand-over's own waits are a fraction of it).
 const REACT: Duration = Duration::from_secs(2);
 
-/// A page that reports every key and mouse press to `/e` as `D|U <code> c<ctrl>` or `M c<ctrl>`; the one text area
-/// holds the focus so typed characters have somewhere to go.
+/// A page that reports its load, every key and every mouse press to `/e` as `load`, `D|U <code> c<ctrl>` or `M
+/// c<ctrl>`, each ending in an id the page picks at load; the one text area holds the focus so typed characters have
+/// somewhere to go.
 const PAGE: &str = "<!doctype html><title>native</title><body style=\"margin:0\">\
     <textarea id=t autofocus style=\"width:100%;height:100vh\"></textarea><script>\n\
-    const L = (l) => fetch('/e?l=' + encodeURIComponent(l)).catch(() => {});\n\
+    const I = 'p' + Math.random().toString(36).slice(2, 8);\n\
+    const L = (l) => fetch('/e?l=' + encodeURIComponent(l + ' ' + I)).catch(() => {});\n\
     const c = (e) => ' c' + (e.ctrlKey ? 1 : 0);\n\
     addEventListener('keydown', (e) => L('D ' + e.code + c(e)), true);\n\
     addEventListener('keyup', (e) => L('U ' + e.code + c(e)), true);\n\
@@ -570,6 +575,7 @@ pub(crate) fn native(ctx: &mut Ctx) -> io::Result<()> {
                 "drag" => frame_cases::drag,
                 "edge-resize" => frame_cases::edge_resize,
                 "switch-away" => frame_cases::switch_away,
+                "panes" => panes::panes,
                 other => return Err(io::Error::other(format!("unknown case {other}"))),
             };
             let Some(mut rig) = Rig::start(exe, work, case)? else { return Ok(()) };
