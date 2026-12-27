@@ -100,8 +100,10 @@ owned windows synchronously, and parked hosts are owned too (spike 6). The exist
 (`UNRESPONSIVE_AFTER`, `view_io.rs`) cannot see it, since it reads a blocked pipe write and an idle app writes nothing.
 So a watchdog thread of its own (the UI and window-call threads may both be blocked), started when not headless,
 probes every window of the WebView2 host class that the app owns and another process runs, with
-`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG)`, and kills the process of one unanswered for `UNRESPONSIVE_AFTER`;
-the existing crash path then restarts the tab (`AfterCrash::Restart`). It enumerates owned windows, so it needs no app
+`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG)`, and kills the process of one silent for `UNRESPONSIVE_AFTER`;
+the existing crash path then restarts the tab (`AfterCrash::Restart`). A host starved of CPU is as silent as a hung one,
+so the first miss raises its process to high priority until it answers, and only time spent probing counts as silence
+(the watchdog can be starved too; 2026-12-27, dev log). It enumerates owned windows, so it needs no app
 state. It relies on the host pumping from window creation on (§1's pumping retry); page script runs in WebView2's
 renderer process, so a busy page does not stall the host's thread.
 

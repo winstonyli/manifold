@@ -1,13 +1,15 @@
 //! The watchdog (spec §1): a host window whose thread stops pumping messages freezes the app's minimize (Windows hides
 //! owned windows synchronously, parked hosts included), and the writer's unresponsive signal cannot see it. So a
 //! thread of its own probes every host window the app owns with `WM_NULL` and kills the process of one that stays
-//! silent for `UNRESPONSIVE_AFTER`; the crash path then restarts the tab. It reads no app state: it finds the
-//! windows by owner, class and process.
+//! silent for `UNRESPONSIVE_AFTER`; the crash path then restarts the tab. A host that gets no CPU, because threads of
+//! a higher priority fill every core, is as silent as a hung one, so the first missed probe raises its priority
+//! (`Raised`) until it answers: a hung one still does not. It reads no app state: it finds the windows by owner, class
+//! and process.
 
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
 use manifold_view_protocol::host_env::HOST_WINDOW_CLASS;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Whether a top-level window is a host to probe: owned by the app window `app` (`owner` is its `GW_OWNER`), of the
 /// host class, and run by another process (`pid` against `own_pid`; the watchdog never probes the thread it could
@@ -16,31 +18,53 @@ pub(crate) fn probed(owner: u64, app: u64, class: &str, pid: u32, own_pid: u32) 
     owner == app && class == HOST_WINDOW_CLASS && pid != own_pid
 }
 
-/// When each unanswered window first missed a probe.
-#[derive(Default)]
-pub(crate) struct Silence {
-    first_missed: HashMap<u64, Instant>,
+/// How often the host windows are probed, and how long one probe waits for an answer.
+pub(crate) const TICK: Duration = Duration::from_millis(250);
+
+/// The windows whose last probe went unanswered.
+pub(crate) struct Silence<R> {
+    missed: HashMap<u64, Missed<R>>,
 }
 
-impl Silence {
-    /// Records one probe of `hwnd` at `now`: true once, when it has gone unanswered for `UNRESPONSIVE_AFTER` (the
-    /// entry is then dropped, so a window that outlives its kill is counted afresh). An answer clears it.
-    pub(crate) fn observe(&mut self, hwnd: u64, answered: bool, now: Instant) -> bool {
+struct Missed<R> {
+    /// How long the window has been probed in vain. One step adds at most a sleep and a probe (`2 * TICK`): the
+    /// watchdog may get no CPU itself, or the machine sleeps, and a host is not silent while nobody asks. Several
+    /// silent hosts share a pass, so each is then killed later.
+    silent: Duration,
+    last: Instant,
+    /// What `raise` returned on the first miss (`Raised`), held until the window answers, is killed or goes.
+    _raised: R,
+}
+
+impl<R> Default for Silence<R> {
+    fn default() -> Self {
+        Self { missed: HashMap::new() }
+    }
+}
+
+impl<R> Silence<R> {
+    /// Records one probe of `hwnd` at `now`: true once, when it has been silent for `UNRESPONSIVE_AFTER` (the entry
+    /// is then dropped, so a window that outlives its kill is counted afresh). An answer clears it. The first miss
+    /// calls `raise`.
+    pub(crate) fn observe(&mut self, hwnd: u64, answered: bool, now: Instant, raise: impl FnOnce() -> R) -> bool {
         if answered {
-            self.first_missed.remove(&hwnd);
+            self.missed.remove(&hwnd);
             return false;
         }
-        let first = *self.first_missed.entry(hwnd).or_insert(now);
-        let dead = now.saturating_duration_since(first) >= UNRESPONSIVE_AFTER;
+        let missed =
+            self.missed.entry(hwnd).or_insert_with(|| Missed { silent: Duration::ZERO, last: now, _raised: raise() });
+        missed.silent += now.saturating_duration_since(missed.last).min(2 * TICK);
+        missed.last = now;
+        let dead = missed.silent >= UNRESPONSIVE_AFTER;
         if dead {
-            self.first_missed.remove(&hwnd);
+            self.missed.remove(&hwnd);
         }
         dead
     }
 
     /// Forgets windows not in `live`, so a recycled handle never inherits a stale time.
     pub(crate) fn retain(&mut self, live: &[u64]) {
-        self.first_missed.retain(|hwnd, _| live.contains(hwnd));
+        self.missed.retain(|hwnd, _| live.contains(hwnd));
     }
 }
 
@@ -58,10 +82,6 @@ pub(crate) fn start(app: u64) {
 #[cfg(not(windows))]
 pub(crate) fn start(_app: u64) {}
 
-/// How often the host windows are probed, and how long one probe waits for an answer.
-#[cfg(windows)]
-const TICK: std::time::Duration = std::time::Duration::from_millis(250);
-
 #[cfg(windows)]
 fn watch(app: u64) {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -74,7 +94,7 @@ fn watch(app: u64) {
         let live: Vec<u64> = hosts.iter().map(|&(hwnd, _)| hwnd).collect();
         silence.retain(&live);
         for (hwnd, pid) in hosts {
-            if silence.observe(hwnd, answers(hwnd), Instant::now()) {
+            if silence.observe(hwnd, answers(hwnd), Instant::now(), || Raised::new(pid)) {
                 eprintln!("native host: host window {hwnd:#x} (pid {pid}) did not answer for {UNRESPONSIVE_AFTER:?}; killing it");
                 kill(pid);
             }
@@ -124,6 +144,47 @@ fn answers(hwnd: u64) -> bool {
         SendMessageTimeoutW(hwnd as _, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, TICK.as_millis() as u32, &mut result)
     };
     sent != 0
+}
+
+/// A process at high priority; dropping this gives it its own back.
+#[cfg(windows)]
+pub(crate) struct Raised {
+    process: windows_sys::Win32::Foundation::HANDLE,
+    was: u32,
+}
+
+#[cfg(windows)]
+impl Raised {
+    /// `None` when the process has gone or may not be changed.
+    pub(crate) fn new(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::System::Threading::{
+            GetPriorityClass, OpenProcess, SetPriorityClass, HIGH_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SET_INFORMATION,
+        };
+        // SAFETY: plain Win32 calls; the drop closes the handle.
+        unsafe {
+            let process = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process as usize == 0 {
+                return None;
+            }
+            let raised = Self { process, was: GetPriorityClass(process) };
+            (raised.was != 0 && SetPriorityClass(process, HIGH_PRIORITY_CLASS) != 0).then_some(raised)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Raised {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::SetPriorityClass;
+        // SAFETY: `process` is the live handle `new` opened, closed here alone. A `was` of 0 is no class: the call
+        // then fails and changes nothing.
+        unsafe {
+            SetPriorityClass(self.process, self.was);
+            CloseHandle(self.process);
+        }
+    }
 }
 
 /// Ends the process `pid`.

@@ -2,7 +2,9 @@ use super::calls::{plan_calls, Call, PARK};
 use super::keyboard::{
     handover, keyboard_owner, modifier_bits, modifiers_for, reconcile_modifier_keys, shell_keys_held,
 };
-use super::watchdog::{probed, Silence};
+#[cfg(windows)]
+use super::watchdog::Raised;
+use super::watchdog::{probed, Silence, TICK};
 use super::*;
 use crate::process_manager::view_io::UNRESPONSIVE_AFTER;
 use crate::process_manager::{FirstFrame, ViewKind};
@@ -265,29 +267,81 @@ fn ours_is_what_the_app_owns() {
 fn a_host_silent_for_unresponsive_after_is_killed() {
     let t0 = Instant::now();
     let mut silence = Silence::default();
-    assert!(!silence.observe(5, false, t0));
-    assert!(!silence.observe(5, false, t0 + UNRESPONSIVE_AFTER - Duration::from_millis(1)));
-    assert!(silence.observe(5, false, t0 + UNRESPONSIVE_AFTER));
+    assert!(!miss_until(&mut silence, t0, UNRESPONSIVE_AFTER - TICK));
+    assert!(silence.observe(5, false, t0 + UNRESPONSIVE_AFTER, || ()));
+}
+
+/// Misses a probe of window 5 every `TICK` from `t0` to `t0 + span`: whether one of them was the end of it.
+fn miss_until(silence: &mut Silence<()>, t0: Instant, span: Duration) -> bool {
+    (0..=span.as_millis() / TICK.as_millis()).any(|i| silence.observe(5, false, t0 + TICK * i as u32, || ()))
+}
+
+/// The watchdog may get no CPU either, and a laptop sleeps: a host is not silent while nobody asks.
+#[test]
+fn time_without_probes_is_not_silence() {
+    let t0 = Instant::now();
+    let mut silence = Silence::default();
+    assert!(!silence.observe(5, false, t0, || ()));
+    assert!(!silence.observe(5, false, t0 + UNRESPONSIVE_AFTER * 10, || ()), "one late miss");
+    assert!(miss_until(&mut silence, t0 + UNRESPONSIVE_AFTER * 10, UNRESPONSIVE_AFTER), "it still counts from there");
 }
 
 #[test]
 fn an_answer_resets_the_silence() {
     let t0 = Instant::now();
     let mut silence = Silence::default();
-    assert!(!silence.observe(5, false, t0));
-    assert!(!silence.observe(5, true, t0 + UNRESPONSIVE_AFTER));
-    assert!(!silence.observe(5, false, t0 + UNRESPONSIVE_AFTER + Duration::from_millis(1)), "counts from the new miss");
+    assert!(!silence.observe(5, false, t0, || ()));
+    assert!(!silence.observe(5, true, t0 + UNRESPONSIVE_AFTER, || ()));
+    let missed_again = t0 + UNRESPONSIVE_AFTER + Duration::from_millis(1);
+    assert!(!silence.observe(5, false, missed_again, || ()), "counts from the new miss");
+}
+
+#[test]
+fn a_host_is_raised_once_for_as_long_as_it_is_silent() {
+    let (t0, raised, raises) = (Instant::now(), std::rc::Rc::new(()), std::cell::Cell::new(0));
+    let raise = || {
+        raises.set(raises.get() + 1);
+        raised.clone()
+    };
+    let seen = || (raises.get(), std::rc::Rc::strong_count(&raised) - 1);
+    let mut silence = Silence::default();
+    silence.observe(5, true, t0, raise);
+    assert_eq!(seen(), (0, 0), "one that answers is left alone");
+    silence.observe(5, false, t0, raise);
+    silence.observe(5, false, t0 + Duration::from_millis(1), raise);
+    assert_eq!(seen(), (1, 1), "the first miss raises it");
+    silence.observe(5, true, t0 + Duration::from_millis(2), raise);
+    assert_eq!(seen(), (1, 0), "an answer ends that");
+    assert!((0..100).any(|i| silence.observe(5, false, t0 + TICK * i, raise)));
+    assert_eq!(seen(), (2, 0), "so does the kill");
+    silence.observe(5, false, t0, raise);
+    silence.retain(&[]);
+    assert_eq!(seen(), (3, 0), "and the window going");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_raised_process_gets_its_own_priority_back() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass, HIGH_PRIORITY_CLASS};
+    // SAFETY: a query on this process.
+    let class = || unsafe { GetPriorityClass(GetCurrentProcess()) };
+    let before = class();
+    let raised = Raised::new(std::process::id()).expect("a process may raise itself");
+    assert_eq!(class(), HIGH_PRIORITY_CLASS);
+    drop(raised);
+    assert_eq!(class(), before);
 }
 
 #[test]
 fn gone_windows_are_forgotten() {
     let t0 = Instant::now();
     let mut silence = Silence::default();
-    silence.observe(5, false, t0);
-    silence.observe(6, false, t0);
-    silence.retain(&[6]);
-    assert!(!silence.observe(5, false, t0 + UNRESPONSIVE_AFTER), "a recycled handle starts afresh");
-    assert!(silence.observe(6, false, t0 + UNRESPONSIVE_AFTER), "a live one keeps its time");
+    assert!(!miss_until(&mut silence, t0, UNRESPONSIVE_AFTER - TICK));
+    silence.retain(&[5]);
+    assert!(silence.observe(5, false, t0 + UNRESPONSIVE_AFTER, || ()), "a live one keeps its time");
+    assert!(!miss_until(&mut silence, t0, UNRESPONSIVE_AFTER - TICK));
+    silence.retain(&[]);
+    assert!(!silence.observe(5, false, t0 + UNRESPONSIVE_AFTER, || ()), "a recycled handle starts afresh");
 }
 
 #[test]
