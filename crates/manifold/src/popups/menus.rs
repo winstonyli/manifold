@@ -163,11 +163,11 @@ impl App {
     }
 
     /// Whether a popup, menu-like surface or confirm owns the keyboard, so the page behind must not act on a press
-    /// that closes it (Escape) or on its own shortcuts.
+    /// that closes it (Escape) or on its own shortcuts. Another pane's dialog holds only its own page.
     pub(crate) fn modal_open(&self) -> bool {
         self.popup_open()
             || self.confirm_open()
-            || !self.shown_asks().is_empty()
+            || self.focused.is_some_and(|id| self.tab_shows_ask(id))
             || self.menus.node_menu.open.is_some()
             || self.menus.shortcuts_help_open
     }

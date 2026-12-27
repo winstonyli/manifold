@@ -6,6 +6,9 @@ use crate::panes::Axis;
 use crate::store::model::NodeId;
 use crate::trail::history::Dir;
 
+mod panes;
+pub(crate) use panes::{PaneState, PaneTab};
+
 /// The "back to Graph" control every non-Graph item view shares (today,
 /// only Tab view; see the design spec's "item-view shared chip" layer).
 /// Deliberately not chip-wrapped, unlike the icon clusters elsewhere in
@@ -84,7 +87,8 @@ impl App {
         let mut shortcuts_help_button_rect = None;
         let mut actions = ItemToolbarActions::default();
         toolbar_panel("toolbar", ui, |ui| {
-            let least_width_id = egui::Id::new(("item_toolbar_least_width", self.card_kind(node_id).map(|k| k.ty)));
+            let tab = self.pane_tab(node_id);
+            let least_width_id = egui::Id::new(("item_toolbar_least_width", tab.is_some()));
             let least_width = ui.data(|d| d.get_temp::<f32>(least_width_id)).unwrap_or(0.0);
             // Before the row below, which `toolbar_chip` must still see as empty.
             ui.set_min_width(least_width);
@@ -95,9 +99,7 @@ impl App {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 // A Tab's Graph button lives in its nav chip (see
                 // `render_tab_toolbar_content`); other kinds keep it standalone.
-                let graph_in_chip =
-                    self.card_kind(node_id).is_some_and(|k| k.ty == crate::store::model::TYPE_TAB && k.loaded());
-                if !graph_in_chip && render_return_to_graph(ui) {
+                if tab.is_none() && render_return_to_graph(ui) {
                     back_to_graph = true;
                 }
                 let mut trailing_ui = ui.new_child(
@@ -106,7 +108,11 @@ impl App {
                         .layout(egui::Layout::right_to_left(egui::Align::Min)),
                 );
                 shortcuts_help_button_rect = Some(self.render_universal_chip(&mut trailing_ui));
-                actions = self.render_item_toolbar_content(node_id, ui, &mut trailing_ui);
+                actions = match tab {
+                    Some(tab) => self.render_tab_toolbar_content(node_id, tab, ui, &mut trailing_ui),
+                    // Item view shows nothing else (`focus_item`).
+                    None => self.render_image_toolbar_content(node_id, ui, &mut trailing_ui),
+                };
                 let leading_width = ui.cursor().left() - ui.min_rect().left() - actions.slack;
                 let measured = leading_width + trailing_ui.min_rect().width();
                 if (measured - least_width).abs() > 0.5 {
@@ -120,32 +126,23 @@ impl App {
         ItemToolbarFrame { back_to_graph, shortcuts_help_button_rect, actions }
     }
 
-    pub(crate) fn render_item_toolbar_content(
-        &mut self,
-        node_id: NodeId,
-        ui: &mut egui::Ui,
-        trailing_ui: &mut egui::Ui,
-    ) -> ItemToolbarActions {
-        use crate::store::model::{TYPE_IMAGE, TYPE_TAB};
-        let Some(kind) = self.card_kind(node_id) else { return ItemToolbarActions::default() };
-        match kind.ty {
-            TYPE_TAB if kind.loaded() => self.render_tab_toolbar_content(node_id, ui, trailing_ui),
-            TYPE_IMAGE => self.render_image_toolbar_content(node_id, ui, trailing_ui),
-            // An unloaded tab and every other kind have no toolbar content of their own.
-            _ => ItemToolbarActions::default(),
-        }
-    }
-
+    /// A tab's own toolbar. Without a live page the page's own buttons are off and its address is read-only; the graph,
+    /// a split and closing the pane work.
     pub(crate) fn render_tab_toolbar_content(
         &mut self,
         focused_id: NodeId,
+        tab: PaneTab,
         ui: &mut egui::Ui,
         trailing_ui: &mut egui::Ui,
     ) -> ItemToolbarActions {
         let mut actions = ItemToolbarActions::default();
+        let live = tab.state == PaneState::Live;
         let (can_go_back, can_go_forward) = self.trail_enabled(focused_id);
-        let (back_fork, forward_fork) =
-            self.scoped.nav_history.get(&focused_id).map_or((false, false), |h| (h.back_fork(), h.forward_fork()));
+        let (back_fork, forward_fork) = self
+            .scoped
+            .nav_history
+            .get(&focused_id)
+            .map_or((false, false), |h| (live && h.back_fork(), live && h.forward_fork()));
         let mut back_marker: Option<egui::Response> = None;
         let mut forward_marker: Option<egui::Response> = None;
         toolbar_chip(ui, |ui| {
@@ -166,7 +163,7 @@ impl App {
                 ui,
                 egui::Id::new("icon_btn_back"),
                 egui_phosphor::light::CARET_LEFT,
-                can_go_back,
+                live && can_go_back,
             )
             .named_tip("Back");
             grow(back.rect);
@@ -184,7 +181,7 @@ impl App {
                 ui,
                 egui::Id::new("icon_btn_forward"),
                 egui_phosphor::light::CARET_RIGHT,
-                can_go_forward,
+                live && can_go_forward,
             )
             .named_tip("Forward");
             grow(forward.rect);
@@ -203,13 +200,18 @@ impl App {
             // `egui_phosphor` icon instead, same reasoning as every
             // other icon migrated once the icon font was already
             // wired in.
-            let reload = chip_icon_button(ui, egui::Id::new("icon_btn_reload"), egui_phosphor::light::ARROW_CLOCKWISE)
-                .named_tip("Reload (Ctrl+R)");
+            let reload = chip_icon_button_enabled(
+                ui,
+                egui::Id::new("icon_btn_reload"),
+                egui_phosphor::light::ARROW_CLOCKWISE,
+                live,
+            )
+            .named_tip("Reload (Ctrl+R)");
             grow(reload.rect);
             if reload.clicked() {
                 actions.reload_requested = true;
             }
-            let home = chip_icon_button(ui, egui::Id::new("icon_btn_home"), egui_phosphor::light::HOUSE)
+            let home = chip_icon_button_enabled(ui, egui::Id::new("icon_btn_home"), egui_phosphor::light::HOUSE, live)
                 .named_tip("Go to home page");
             grow(home.rect);
             if home.clicked() {
@@ -259,17 +261,14 @@ impl App {
                 .named_tip("Split view");
         self.popup_opener_clicked(trailing_ui, AnchoredPopup::SplitView, &split_view_response);
         actions.split_view_button_rect = Some(split_view_response.rect);
-        let is_bookmarked = self
-            .nodes
-            .get(&focused_id)
-            .and_then(|n| n.as_tab())
-            .is_some_and(|n| self.bookmarks.iter().any(|b| b.url == n.url));
+        let is_bookmarked = self.bookmarks.iter().any(|b| b.url == tab.url);
         // A standalone button, not a chip: pressed look for "already
         // bookmarked", a real `BOOKMARK_SIMPLE` icon rather than a star
         // glyph's tofu risk. Sits right after the address bar, mirroring
         // Chrome/Firefox's own star icon at the address bar's right edge.
         let bookmark = rest_borderless(trailing_ui, |ui| {
-            ui.add(
+            ui.add_enabled(
+                live,
                 egui::Button::new(egui_phosphor::light::BOOKMARK_SIMPLE)
                     .selected(is_bookmarked)
                     .min_size(egui::vec2(32.0, 0.0)),
@@ -321,10 +320,13 @@ impl App {
         let text_width = (ui.available_rect_before_wrap().width() - trailing_width - ui.spacing().item_spacing.x)
             .max(MIN_ADDRESS_WIDTH);
         actions.slack = text_width - MIN_ADDRESS_WIDTH;
-        let response = self.omni_ui(ui, Host::Item, text_width);
-        let node = self.nodes[&focused_id].as_tab().unwrap();
-        let (url, loading, kind) = (node.url.clone(), node.loading, node.tab.kind);
-        let identity = self.tab_identity(&url, loading, kind);
+        let response = ui.add_enabled_ui(live, |ui| self.omni_ui(ui, Host::Item, text_width)).inner;
+        let loading = match tab.state {
+            PaneState::Live => self.nodes.get(&focused_id).and_then(|n| n.as_tab()).is_some_and(|t| t.loading),
+            PaneState::Starting(_) => true,
+            PaneState::Failed { .. } => false,
+        };
+        let identity = self.tab_identity(&tab.url, loading, tab.kind);
         // 8 px of field inside the border on the left, the same before the text on the right (the 32 px text margin
         // less this offset and the icon, plus the text's own side bearing).
         let icon_center = egui::pos2(response.rect.min.x + 9.0 + ICON_SIZE / 2.0, response.rect.center().y);
@@ -348,25 +350,14 @@ impl App {
     }
 
     pub(crate) fn build_tab_view_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(focused_id) = self.focused else {
+        let Some((focused_id, tab)) = self.focused.and_then(|id| Some((id, self.pane_tab(id)?))) else {
             self.view_mode = ViewMode::Graph;
             return;
         };
-        // Missing (mid-respawn), or a failed tab's card.
-        if !self.nodes.get(&focused_id).is_some_and(|n| n.as_tab().is_some()) {
-            if self.spawns.pending_respawn_focus == Some(focused_id) {
-                self.build_respawn_placeholder(ui, focused_id);
-            } else {
-                self.view_mode = ViewMode::Graph;
-            }
-            return;
-        }
         // Another view's edit mustn't come back over the address: `omni_sync_host` reseeds on a host change, and the
         // text resyncs to the tab's url unless the user is mid-edit here.
-        if self.omni.host != Some(Host::Item) || !self.omni.editing() {
-            if let Some(tab) = self.nodes.get(&focused_id).and_then(|n| n.as_tab()) {
-                self.omni.text = tab.url.clone();
-            }
+        if self.omni.host != Some(Host::Item) || !self.omni.editing() || tab.state != PaneState::Live {
+            self.omni.text = tab.url;
         }
         // Exhaustive (no `..`): a new `ItemToolbarActions` field that isn't
         // wired up here fails to compile.
@@ -437,9 +428,7 @@ impl App {
         if close_pane_requested {
             self.close_pane();
         }
-        if self.pane_waits_for_frame(focused_id) {
-            self.build_content_spinner(ui, focused_id);
-        }
+        self.build_pane_states(ui);
         if toggle_bookmark_requested {
             self.toggle_bookmark(focused_id);
         }
@@ -468,42 +457,6 @@ impl App {
         }
     }
 
-    /// Stand-in while the focused tab is being respawned or woken: just enough chrome to escape to Graph.
-    fn build_respawn_placeholder(&mut self, ui: &mut egui::Ui, focused_id: NodeId) {
-        // An engine swap or crash recovery is respawning the tab
-        // the user is currently looking at — stay in Tab view
-        // (don't bounce to Graph, see `pending_respawn_focus`'s doc
-        // comment) and show a lightweight placeholder (with just
-        // enough chrome to still escape to Graph) instead of
-        // nothing until it reappears in `self.nodes`.
-        // An Unloaded card still in `self.nodes` (state `Waking`)
-        // is a tab being woken from sleep; anything else missing
-        // here (a crash respawn, or an engine swap) is a real tab
-        // reconnecting.
-        let label = if self.nodes.get(&focused_id).and_then(|n| n.as_unloaded()).is_some() {
-            "Loading…"
-        } else {
-            "Reconnecting…"
-        };
-        let mut back_to_graph = false;
-        toolbar_panel("tab_strip_respawning", ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                if render_return_to_graph(ui) {
-                    back_to_graph = true;
-                }
-                ui.add(egui::Spinner::new().size(12.0));
-                ui.label(label);
-            });
-        });
-        if back_to_graph {
-            self.view_mode = ViewMode::Graph;
-            return;
-        }
-        ui.centered_and_justified(|ui| {
-            ui.add(egui::Spinner::new().size(32.0));
-        });
-    }
-
     /// Whether tab `id`'s pane shows the spinner: it has no frame to draw and its page has not settled
     /// (`FirstFrame`). A new or respawned tab's pane would otherwise sit plain black with no feedback
     /// (`record_content_pass` clears it with nothing to draw); a page that settled with no frame at all (CEF paints
@@ -511,16 +464,6 @@ impl App {
     pub(crate) fn pane_waits_for_frame(&self, id: NodeId) -> bool {
         let settled = self.nodes.get(&id).and_then(|n| n.as_tab()).is_some_and(|t| t.tab.first_frame.framed());
         !settled && !self.gpu.as_ref().is_some_and(|g| g.has_tab_texture(id))
-    }
-
-    /// A spinner over tab `id`'s pane until its first frame arrives.
-    fn build_content_spinner(&self, ui: &mut egui::Ui, id: NodeId) {
-        let Some(content_rect) = self.pane_points(id) else { return };
-        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.add(egui::Spinner::new().size(32.0));
-            });
-        });
     }
 }
 

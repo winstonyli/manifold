@@ -63,17 +63,6 @@ pub(crate) struct SpawnTracker {
     /// tab crashing too often is left as a failed card, not respawned.
     pub(crate) tab_crashes: HashMap<NodeId, Vec<std::time::Instant>>,
 
-    /// The tab id `respawn_tab` was called for *while it was the focused
-    /// tab* — i.e. an engine swap or crash recovery is currently respawning
-    /// the tab the user is looking at. `build_tab_view_ui`'s "focused
-    /// tab missing from `self.nodes`" guard would otherwise bounce the user
-    /// to Graph view for the tab's *entire* respawn duration, a visible
-    /// multi-second flicker back to Graph and then back to Tab view when a
-    /// WebKit respawn takes many seconds. Set in `respawn_tab`, cleared in
-    /// `handle_tab_spawn_result` once that same id's `Respawn` outcome
-    /// (`Ok` or `Err`) arrives.
-    pub(crate) pending_respawn_focus: Option<NodeId>,
-
     /// The opened-from step's target (trail spec decision 6) while a reopen has not put it in `nodes` yet;
     /// `App::poll_trail_focus` finishes it.
     pub(crate) pending_trail_focus: Option<NodeId>,
@@ -111,7 +100,6 @@ impl SpawnTracker {
         let Self {
             skip_convert,
             tab_crashes,
-            pending_respawn_focus,
             pending_trail_focus,
             // The spawn lifecycle owns these: the landing or the teardown removes them. `wakes_in_flight` is read by a
             // tab closed while waking, so the landing commits its delete; `host_loads` expires by `shares_url_change`.
@@ -130,9 +118,6 @@ impl SpawnTracker {
         } = self;
         skip_convert.remove(&id);
         tab_crashes.remove(&id);
-        if *pending_respawn_focus == Some(id) {
-            *pending_respawn_focus = None;
-        }
         if *pending_trail_focus == Some(id) {
             *pending_trail_focus = None;
         }
@@ -631,11 +616,6 @@ impl App {
             gpu.free_tab_thumbnail(id);
             gpu.free_tab_texture(id);
         }
-        // Tab view, focused on this card, falls back to Graph by itself
-        // (`build_tab_view_ui`) unless a stale respawn spinner names it.
-        if self.spawns.pending_respawn_focus == Some(id) {
-            self.spawns.pending_respawn_focus = None;
-        }
         self.spawns.tab_crashes.remove(&id);
         let group = self.doc.mirror.group(id);
         // One failed card per intent: keep this one (its id is the live one) and drop another standing for it.
@@ -778,14 +758,10 @@ impl App {
         }
     }
 
-    /// Shared by swap-finish and crash recovery: starts `spawn` (from
-    /// `TabSpawn::respawn`, so the tab keeps its `TabCarry`; its place in the
-    /// graph is its `App::layout` entry) and, if it's the focused tab, shows a spinner until it's
-    /// back (only the focused tab is ever visible).
+    /// Shared by swap-finish and crash recovery: starts `spawn` (from `TabSpawn::respawn`, so the tab keeps its
+    /// `TabCarry`; its place in the graph is its `App::layout` entry). A pane showing it says so until it is back
+    /// (`build_pane_states`).
     pub(crate) fn respawn_tab(&mut self, spawn: TabSpawn) {
-        if self.focused == Some(spawn.id) {
-            self.spawns.pending_respawn_focus = Some(spawn.id);
-        }
         // The old host is gone: its gesture ends here, with no cancel, and the new view never saw the press.
         if self.page_input.press.is_some_and(|p| p.page == Some(spawn.id)) {
             self.page_input.press = None;

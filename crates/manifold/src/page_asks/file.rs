@@ -254,7 +254,7 @@ impl App {
                 FileUi { guard: Guard::new(now), labels, picked: vec![false; rows.len()], rows }
             }
         };
-        let area_id = format!("page_ask_{tab}_Host({id})");
+        let area_id = ask_area_id(tab, AskOrigin::Host(id));
         let rows_height = (pane.height() - 220.0).max(60.0);
         let FileUi { guard, labels, rows, picked } = &mut state;
         let choice = guarded_dialog(ui, &area_id, pane, guard, labels, keys, |ui| {

@@ -119,7 +119,7 @@ impl App {
                 PasskeyUi::new(labels, now)
             }
         };
-        let area_id = format!("page_ask_{tab}_Host({id})");
+        let area_id = ask_area_id(tab, AskOrigin::Host(id));
         // While Windows Hello waits, the dialog says so and keeps only Cancel.
         let waiting = GuardLabels {
             title: "Waiting for Windows Hello".to_owned(),

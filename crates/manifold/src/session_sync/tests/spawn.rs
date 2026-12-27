@@ -188,7 +188,7 @@ fn restoring_a_layout_wakes_its_tabs_only() {
 }
 
 /// Opening a sleeping tab, by any path, wakes it once: focused, in Tab
-/// view (showing the respawning placeholder), one spawn. A second open
+/// view, one spawn. A second open
 /// while it wakes issues none.
 #[test]
 fn opening_a_sleeping_tab_wakes_it_once() {
@@ -200,7 +200,6 @@ fn opening_a_sleeping_tab_wakes_it_once() {
     assert_eq!(app.test_spawns.len(), 1);
     assert_eq!(app.focused, Some(a));
     assert_eq!(app.view_mode, ViewMode::Item);
-    assert_eq!(app.spawns.pending_respawn_focus, Some(a));
     app.focus_tab(b);
     assert_eq!(app.test_spawns.len(), 2);
     assert_eq!(app.nodes[&b].as_unloaded().unwrap().state, UnloadedState::Waking);
@@ -228,8 +227,7 @@ fn tab_lists_include_sleeping_tabs() {
     assert!(app.nodes.is_empty());
 }
 
-/// A failed wake leaves a failed card, still focused, and ends the
-/// respawning placeholder (Tab view then falls back to Graph).
+/// A failed wake leaves a failed card, still focused.
 #[test]
 fn a_failed_wake_leaves_a_failed_card() {
     let mut app = app_on(&temp_dir("lazy-fail").join("session.mnf"), 1);
@@ -238,22 +236,8 @@ fn a_failed_wake_leaves_a_failed_card() {
     fail_spawns(&mut app);
     assert!(matches!(app.nodes[&a].as_unloaded().unwrap().state, UnloadedState::Failed(_)));
     assert_eq!(app.nodes[&a].as_unloaded().unwrap().title, "A", "the wake carried its title");
-    assert_eq!(app.spawns.pending_respawn_focus, None);
+    assert_eq!(app.focused, Some(a));
     assert!(app.spawns.wakes_in_flight.is_empty());
-}
-
-/// Closing a waking tab clears `pending_respawn_focus` when it names
-/// the removed id -- otherwise it keeps pointing at a gone node, which
-/// `build_tab_view_ui`'s guard reads to decide whether Item view stays
-/// put during a respawn.
-#[test]
-fn removing_a_tab_clears_its_stale_pending_respawn_focus() {
-    let mut app = app_on(&temp_dir("remove-pending-focus").join("session.mnf"), 1);
-    let tab = add(&mut app, Kind::Tab, sleeping_tab("https://a/", "A"));
-    app.focus_tab(tab);
-    assert_eq!(app.spawns.pending_respawn_focus, Some(tab));
-    app.destroy_tab(tab);
-    assert_eq!(app.spawns.pending_respawn_focus, None);
 }
 
 /// The same intent failing again (same url, engine, group) refreshes the one card instead of adding another; a

@@ -33,7 +33,6 @@ fn forget_id_clears_every_id_keyed_table() {
     app.scoped.naming_jar = Some((t, String::new()));
     app.scoped.renaming_group = Some((t, String::new()));
     app.menus.node_menu.open(t, egui::Pos2::ZERO);
-    app.spawns.pending_respawn_focus = Some(t);
     app.interaction.peek_suppressed = Some(tc);
     app.interaction.dragging = Some(tc);
     app.link.connecting = Some((t, crate::caps::LINK));
@@ -59,7 +58,7 @@ fn forget_id_clears_every_id_keyed_table() {
     assert!(
         app.scoped.naming_jar.is_none() && app.scoped.renaming_group.is_none() && app.menus.node_menu.open.is_none()
     );
-    assert!(app.spawns.pending_respawn_focus.is_none() && app.interaction.peek_suppressed.is_none());
+    assert!(app.interaction.peek_suppressed.is_none());
     assert!(app.interaction.dragging.is_none() && app.link.connecting.is_none() && app.link.connect_drag.is_none());
     assert!(app.interaction.hovered.is_none());
     assert!(

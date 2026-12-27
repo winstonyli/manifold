@@ -224,14 +224,14 @@ fn a_dialogs_title_is_fixed_when_it_arrives() {
 }
 
 #[test]
-fn with_two_shown_asks_only_the_focused_tab_takes_keys() {
+fn enter_answers_only_the_focused_panes_dialog() {
     let (mut app, a, mut pa, b, mut pb) = rig();
     app.layouts.place(a, crate::panes::Axis::Row, b);
     assert!(app.shown_asks().is_empty());
     raise(&mut app, b, 1, confirm());
     assert_eq!(app.shown_asks(), [b]);
     raise(&mut app, a, 2, confirm());
-    assert_eq!(app.shown_asks(), [a, b], "the focused tab first");
+    assert_eq!(app.shown_asks(), [a, b]);
 
     let ctx = app.egui_ctx.clone();
     let mut frame = |n: usize, events: Vec<egui::Event>| {
@@ -250,10 +250,22 @@ fn with_two_shown_asks_only_the_focused_tab_takes_keys() {
     frame(4, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
     assert_eq!(answers(&mut pa), [(2, Answer::Ok)], "the focused tab's dialog took Enter");
     assert!(answers(&mut pb).is_empty(), "the split pane's did not");
-    // With the focused tab's dialog gone, the split pane's takes the keys.
+    // With the focused tab's dialog gone, the other pane's still waits for its pane to be focused.
     frame(5, vec![]);
-    frame(6, vec![crate::theme::testutil::key_event(egui::Key::Escape)]);
-    assert_eq!(answers(&mut pb), [(1, Answer::Cancel)]);
+    frame(6, vec![crate::theme::testutil::key_event(egui::Key::Enter)]);
+    assert!(answers(&mut pb).is_empty(), "Enter was not meant for it");
+}
+
+/// It holds its own page, not the app: Ctrl+T and the rest still work from the focused pane.
+#[test]
+fn another_panes_dialog_blocks_no_shortcut() {
+    let (mut app, a, _pa, b, _pb) = rig();
+    app.layouts.place(a, crate::panes::Axis::Row, b);
+    raise(&mut app, b, 1, confirm());
+    assert_eq!(app.shown_asks(), [b], "it shows");
+    assert!(!app.modal_open());
+    app.set_focused(Some(b));
+    assert!(app.modal_open());
 }
 
 #[test]

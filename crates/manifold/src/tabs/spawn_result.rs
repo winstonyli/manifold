@@ -58,9 +58,6 @@ impl App {
         } else {
             (parent, group, anchor, muted)
         };
-        if self.spawns.pending_respawn_focus == Some(id) {
-            self.spawns.pending_respawn_focus = None;
-        }
         match result {
             Ok(mut tab) => {
                 self.seed_landed_host(id, jar, (&purpose, fallback_kind), storage, &mut tab);

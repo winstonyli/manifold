@@ -486,22 +486,6 @@ impl App {
         if let Some(width) = state.right_panel_width {
             self.right_panel_width = width;
         }
-        // Item view showing a tab still spawning (`focused` names it, but
-        // it's not in `self.nodes` yet -- a tab's restore is always async):
-        // `build_tab_view_ui` bounces an unknown-tab Item view back to
-        // Graph every frame *unless* `pending_respawn_focus` names it, the
-        // same guard a crash respawn or engine swap relies on to stay put
-        // while its own tab is missing mid-respawn. Without this, Item view
-        // never actually survives a restore -- it bounces to Graph the very
-        // first frame after `apply_local`, before the spawn can land.
-        if self.view_mode == ViewMode::Item && self.viewed_image.is_none() {
-            if let Some(id) = self.focused {
-                if !self.nodes.get(&id).is_some_and(|n| n.as_tab().is_some()) {
-                    self.spawns.pending_respawn_focus = Some(id);
-                }
-            }
-        }
-
         let mut pending = HashMap::new();
         let mut leftover = Vec::new();
         for (id, node) in state.nodes {

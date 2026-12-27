@@ -1108,3 +1108,40 @@ fn a_press_in_a_gap_reaches_no_page() {
     assert_eq!(p.app.focused, Some(p.ids[A]));
     assert_eq!(p.got(), [s(&[]), s(&[]), s(&[])]);
 }
+
+/// A press on another pane's dialog focuses that pane, whose dialog then has the keyboard; a menu drawn over the pane
+/// is not the pane's.
+#[test]
+fn a_click_on_another_panes_dialog_focuses_it() {
+    let mut p = panes();
+    ask(&mut p.app, p.ids[B]);
+    let ctx = p.app.egui_ctx.clone();
+    let draw = |p: &mut Panes, menu_at: Option<egui::Pos2>| {
+        for _ in 0..3 {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+            let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                p.app.build_page_dialogs(ui);
+                if let Some(at) = menu_at {
+                    let menu = egui::Area::new(egui::Id::new("menu")).order(egui::Order::Tooltip).fixed_pos(at);
+                    menu.show(ui.ctx(), |ui| ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::click()));
+                }
+            });
+            out.textures_delta.clear();
+        }
+    };
+    draw(&mut p, None);
+    let dialog = p.app.pane_points(p.ids[B]).unwrap().center();
+    assert!(crate::input::covered(&ctx, dialog), "the dialog is in the middle of its pane");
+    place(&mut p.app, (f64::from(dialog.x), f64::from(dialog.y)));
+
+    draw(&mut p, Some(dialog - egui::vec2(40.0, 40.0)));
+    down(&mut p.app, Win::Left);
+    up(&mut p.app, Win::Left);
+    assert_eq!(p.app.focused, Some(p.ids[A]), "the press was the menu's");
+
+    draw(&mut p, None);
+    down(&mut p.app, Win::Left);
+    assert_eq!(p.app.focused, Some(p.ids[B]));
+    assert!(p.app.modal_open());
+}

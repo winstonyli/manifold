@@ -214,7 +214,7 @@ fn drag(app: &mut App, ids: &[NodeId], delta: egui::Vec2) {
 #[derive(serde::Serialize)]
 struct Wrap(#[serde(with = "crate::process_manager::view_kind_serde")] ViewKind);
 
-fn failed_tab(url: &str, zoom_factor: f64) -> Runtime {
+pub(crate) fn failed_tab(url: &str, zoom_factor: f64) -> Runtime {
     Runtime::Unloaded(UnloadedTabPayload {
         url: url.into(),
         title: String::new(),

@@ -24,7 +24,43 @@ fn paint_card_title(
     }
 }
 
+/// Why a tab has no page (`App::tab_failure`), as its card's tooltip and its pane say it.
+pub(crate) struct TabFailure {
+    pub(crate) text: String,
+    /// What trying again (`App::retry_missing_file`) does: a button's label, and the words for a click on the card.
+    /// `None` when it could not help.
+    pub(crate) click: Option<(&'static str, String)>,
+    /// The engine can't run here as it is, which trying again alone does not change.
+    pub(crate) missing_engine: bool,
+}
+
 impl App {
+    /// Why a tab on `kind` that failed with `error` has no page, and what can be done: download the engine it lacks,
+    /// nothing when that is unavailable here, else try again.
+    pub(crate) fn tab_failure(&self, kind: ViewKind, error: &str) -> TabFailure {
+        let status = self.view_status(kind);
+        let outcome = pick_outcome(kind, &status);
+        let (label, button) = (view_label(kind), outcome.retry_label());
+        match outcome {
+            PickOutcome::Switch(_) => TabFailure {
+                text: format!("Couldn't start {label}: {error}"),
+                click: Some((button, "Click to try again.".to_owned())),
+                missing_engine: false,
+            },
+            PickOutcome::Unavailable(kind, reason) => {
+                TabFailure { text: PickOutcome::unavailable_toast(kind, &reason), click: None, missing_engine: true }
+            }
+            PickOutcome::AskInstall(_) | PickOutcome::AlreadyInstalling(_) => {
+                let size = crate::view_info::megabytes(self.view_download_size(kind));
+                TabFailure {
+                    text: format!("{label} {}", missing_view_phrases(&status).0),
+                    click: Some((button, format!("Click to download it ({size})."))),
+                    missing_engine: true,
+                }
+            }
+        }
+    }
+
     /// Unloaded (see `UnloadedTabPayload`), by state: **Sleeping** draws the
     /// title (or url) and host dimmed, no icon; **Waking** adds the spinner
     /// over the same dimmed labels; **Failed** draws a
@@ -46,23 +82,14 @@ impl App {
         };
         let (url, title, state) = (tab.url.clone(), tab.title.clone(), tab.state.clone());
         let kind = self.doc.mirror.view_kind(id);
-        // A failed card whose engine can't run offers what a click on it does: its Download, or why it is unavailable.
-        let missing_view_kind = matches!(state, UnloadedState::Failed(_))
-            && !matches!(pick_outcome(kind, &self.view_status(kind)), PickOutcome::Switch(_));
-        body.tooltip = Some(match &state {
-            UnloadedState::Failed(_) if missing_view_kind => match self.view_status(kind) {
-                crate::view_install::ViewStatus::Unavailable(reason) => PickOutcome::unavailable_toast(kind, &reason),
-                state => format!(
-                    "{} {}\nClick to download it ({}).",
-                    view_label(kind),
-                    missing_view_phrases(&state).0,
-                    crate::view_info::megabytes(self.view_download_size(kind))
-                ),
-            },
-            UnloadedState::Failed(error) => {
-                format!("Couldn't start {}: {error}\nClick to try again.", view_label(kind))
-            }
-            UnloadedState::Sleeping | UnloadedState::Waking => sleeping_or_waking_tooltip(&state).to_string(),
+        let failure = match &state {
+            UnloadedState::Failed(error) => Some(self.tab_failure(kind, error)),
+            UnloadedState::Sleeping | UnloadedState::Waking => None,
+        };
+        body.tooltip = Some(match &failure {
+            Some(TabFailure { text, click: Some((_, hint)), .. }) => format!("{text}\n{hint}"),
+            Some(TabFailure { text, .. }) => text.clone(),
+            None => sleeping_or_waking_tooltip(&state).to_string(),
         });
         let chip = self.jar_chip(id);
         body.tooltip = chain_tooltip(body.tooltip, chip.as_ref().and_then(|c| c.tooltip.clone()));
@@ -75,7 +102,7 @@ impl App {
         // per origin.
         self.request_favicons([url.as_str()]);
         let favicon = self.favicon_texture(&url);
-        let failed = matches!(state, UnloadedState::Failed(_));
+        let failed = failure.is_some();
         let header = CardHeader {
             identity: match (failed, favicon) {
                 (false, Some(tex)) => Identity::Image(tex),
@@ -97,7 +124,7 @@ impl App {
         // moon of a sleeping tab.
         let middle = card_body_rect(rect, tall, inv_zoom).center();
         match &state {
-            UnloadedState::Failed(_) if missing_view_kind => {
+            UnloadedState::Failed(_) if failure.is_some_and(|f| f.missing_engine) => {
                 let up = egui::vec2(0.0, 8.0 * inv_zoom);
                 push_centered_text(
                     deferred_overlays,

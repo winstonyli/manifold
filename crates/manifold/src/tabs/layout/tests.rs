@@ -204,14 +204,33 @@ fn a_split_opens_the_page_again_beside_itself() {
     let new = spawn.id;
     assert_eq!((app.focused, app.view_mode), (Some(new), ViewMode::Item));
     assert_eq!(app.shown_panes(), [a, new]);
-    assert_eq!(app.spawns.pending_respawn_focus, Some(new), "Tab view waits for it");
     fail_all(&mut app);
-    assert_eq!(app.spawns.pending_respawn_focus, None);
     assert_eq!(app.shown_panes(), [a, new], "a failed pane keeps its place");
 }
 
+/// A pane with no page yet (or no more) splits on the address it has, in the same group and jar.
 #[test]
-fn a_split_needs_a_live_page() {
+fn a_dead_pane_splits_with_its_address() {
+    let mut app = App::default();
+    let broken = add(&mut app, Kind::Tab, sleeping_tab("https://b/", "B"));
+    app.focus_tab(broken);
+    fail_all(&mut app);
+    app.split_in(Row, ViewKind::Cef);
+    let starting = app.focused.unwrap();
+    assert_eq!(app.shown_panes(), [broken, starting]);
+    // The new pane has no card before its engine starts, only the spawn to copy from.
+    let (group, jar) = (node(70), node(71));
+    let snapshot = app.spawns.spawning.get_mut(&starting).unwrap();
+    snapshot.group = Some(group);
+    snapshot.fields.insert(crate::store::model::field::JAR, crate::store::model::FieldValue::Id(Some(jar)));
+    app.split_in(Column, ViewKind::Servo);
+    let (spawn, _) = app.test_spawns.last().unwrap();
+    assert_eq!((spawn.url.as_str(), spawn.group, spawn.jar), ("https://b/", Some(group), Some(jar)));
+    assert_eq!(app.shown_panes(), [broken, starting, spawn.id]);
+}
+
+#[test]
+fn a_split_needs_a_tab() {
     let mut app = App::default();
     app.split_in(Row, ViewKind::Cef);
     app.focused = Some(node(9));

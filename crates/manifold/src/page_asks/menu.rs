@@ -223,7 +223,7 @@ impl App {
         let (Ask::Menu { at, link, .. }, AskUi::Menu(state)) = (&front.ask, &front.ui) else { return };
         let (at, link, mut state) = (*at, link.clone(), state.clone());
         let rows = self.menu_rows(id, &front.ask, &state);
-        let area_id = format!("page_ask_{id}_{:?}", front.origin);
+        let area_id = ask_area_id(id, front.origin);
         // A point from the engine, drawn in the pane whatever it says. The anchor is one point square: the list's own
         // check cancels an empty one.
         let finite = |v: f64| if v.is_finite() { v as f32 } else { 0.0 };

@@ -573,8 +573,7 @@ fn a_converted_tab_keeps_its_place_and_url() {
     assert!(app.children_of(tab).next().is_none(), "children moved up");
 }
 
-/// A converted tab leaves no reference behind: focus, selection
-/// and a pending respawn focus all clear, and the view drops to Graph.
+/// A converted tab leaves no reference behind: focus and selection clear, and the view drops to Graph.
 #[test]
 fn a_converted_tab_clears_every_stale_reference() {
     use crate::session_sync::tests::{add, sleeping_tab};
@@ -585,7 +584,6 @@ fn a_converted_tab_clears_every_stale_reference() {
     app.view_mode = ViewMode::Item;
     app.focused = Some(tab);
     app.interaction.selected.insert(crate::card_id::CardId::from(tab));
-    app.spawns.pending_respawn_focus = Some(tab);
 
     let body = crate::redirect_fetch::save(&dir, node(3), crate::content::ContentKind::Json, b"[1]".to_vec()).unwrap();
     app.redirect_tab_to_content(tab, node(3), "https://x.test/a.json".into(), body);
@@ -593,7 +591,6 @@ fn a_converted_tab_clears_every_stale_reference() {
     assert!(!app.nodes.contains_key(&tab));
     assert_eq!(app.focused, None, "focused cleared");
     assert!(!app.interaction.selected.contains(&crate::card_id::CardId::from(tab)), "selected cleared");
-    assert_eq!(app.spawns.pending_respawn_focus, None, "pending respawn focus cleared");
     assert_eq!(app.view_mode, ViewMode::Graph, "falls back to Graph like any other close of the focused tab");
 }
 

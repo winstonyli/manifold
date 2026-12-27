@@ -33,17 +33,19 @@ impl App {
         }
     }
 
-    /// Opens the focused page again on `kind`, in its group and jar, in a new pane after it along `axis`, and focuses
-    /// that. Nothing without a live page.
+    /// Opens the focused tab's address again on `kind`, in its group and jar, in a new pane after it along `axis`, and
+    /// focuses that. The tab needs no live page.
     pub(crate) fn split_in(&mut self, axis: Axis, kind: ViewKind) {
         let Some(from) = self.focused else { return };
-        let Some(url) = self.nodes.get(&from).and_then(|n| n.as_tab()).map(|t| t.url.clone()) else { return };
-        let (group, jar) = (self.group_of(Some(from)), self.doc.mirror.jar(from));
+        let Some(url) = self.pane_tab(from).map(|t| t.url) else { return };
+        let (group, jar) = match self.spawns.spawning.get(&from) {
+            // A tab still starting for the first time is only in its spawn.
+            Some(spawn) => (spawn.group, spawn.jar()),
+            None => (self.group_of(Some(from)), self.doc.mirror.jar(from)),
+        };
         let new = self.spawn_new_tab_with_kind(Some(from), group, &url, kind, SpawnPurpose::New, jar, None);
         self.layouts.place(from, axis, new);
         self.focus_tab(new);
-        // It has no node until its engine lands.
-        self.spawns.pending_respawn_focus = Some(new);
     }
 
     /// Takes the focused pane out of its layout and focuses the next; its tab stays a card. Nothing for a lone tab.

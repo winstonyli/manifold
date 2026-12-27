@@ -210,8 +210,14 @@ impl App {
         }
     }
 
+    /// Focuses the pane under the pointer: open to it, or under the dialog the pane itself shows.
     fn focus_pane_at_pointer(&mut self) {
-        if let Some((id, _)) = self.open_pane().filter(|&(id, _)| self.focused != Some(id)) {
+        let asked = || {
+            let ((x, y), ppp) = (self.page_input.cursor_pos, self.ppp());
+            let top = self.egui_ctx.layer_id_at(egui::pos2((x / ppp) as f32, (y / ppp) as f32))?;
+            self.pane_at((x, y)).filter(|&(id, _)| self.shown_ask_layer(id) == Some(top))
+        };
+        if let Some((id, _)) = self.open_pane().or_else(asked).filter(|&(id, _)| self.focused != Some(id)) {
             self.set_focused(Some(id));
             self.save_session();
         }

@@ -48,16 +48,9 @@ fn a_restart_places_a_node_at_its_document_position() {
     assert_eq!(stored(&app, note, field::POS), FieldValue::Pos(Some((10.0, 20.0))));
 }
 
-/// Item view (`view_item`) restoring onto a tab that's still spawning
-/// (a tab's restore is always async) must not bounce back to Graph the
-/// first frame -- `build_tab_view_ui` (tab_view.rs) does exactly that
-/// for any Item view whose focused id isn't a live tab yet, unless
-/// `pending_respawn_focus` names it (the same guard a crash respawn
-/// uses). `apply_local` sets it for this case; this only re-checks the
-/// state it leaves behind, since the actual bounce-back is UI code this
-/// module can't drive without a window.
+/// Tab view restored on a tab whose engine is still starting (a tab's restore is always async) stays there.
 #[test]
-fn item_view_restoring_onto_a_still_spawning_tab_sets_the_respawn_focus_guard() {
+fn tab_view_restored_on_a_starting_tab_stays() {
     let path = crate::store::testutil::temp_dir("view-item-spawning").join("session.mnf");
     let mut app = app_on(&path, 1);
     let tab = add(&mut app, Kind::Tab, failed_tab("https://x/", 1.0));
@@ -69,7 +62,9 @@ fn item_view_restoring_onto_a_still_spawning_tab_sets_the_respawn_focus_guard() 
     let state = LocalState { focused: Some(tab), view_item: true, ..LocalState::default() };
     app.apply_local(state);
     assert_eq!(app.view_mode, ViewMode::Item);
-    assert_eq!(app.spawns.pending_respawn_focus, Some(tab));
+    let ctx = app.egui_ctx.clone();
+    ctx.run_ui(egui::RawInput::default(), |ui| app.build_ui(ui)).textures_delta.clear();
+    assert_eq!((app.view_mode, app.focused), (ViewMode::Item, Some(tab)));
 }
 
 /// An unloaded tab's title and mute survive a restart through personal

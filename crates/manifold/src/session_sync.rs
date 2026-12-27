@@ -63,6 +63,21 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    /// A tab's address; empty when it has none.
+    pub(crate) fn url(&self) -> String {
+        str_of(&self.fields, field::URL)
+    }
+
+    /// A tab's engine.
+    pub(crate) fn view_kind(&self) -> ViewKind {
+        view_kind_of(self.fields.get(&field::VIEW_KIND).map_or(0, FieldValue::as_view_code))
+    }
+
+    /// A tab's own jar.
+    pub(crate) fn jar(&self) -> Option<NodeId> {
+        self.fields.get(&field::JAR).and_then(FieldValue::as_id)
+    }
+
     /// What the document shows for its node `id`: its type, its effective group and its fields (`fields_of`).
     pub(crate) fn of(doc: &Doc, id: NodeId, node: &Node) -> Snapshot {
         Snapshot {

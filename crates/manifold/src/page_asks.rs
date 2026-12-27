@@ -37,6 +37,11 @@ pub(crate) fn asker_host(origin: Option<&str>, page: &str) -> (String, bool) {
     }
 }
 
+/// What names the egui area of the ask from `origin` on tab `tab`: one per ask, so the next starts afresh.
+pub(crate) fn ask_area_id(tab: NodeId, origin: AskOrigin) -> String {
+    format!("page_ask_{tab}_{origin:?}")
+}
+
 impl App {
     /// Whether tab `id` is where a dialog may show: a pane on screen, its view shown, with no transition running. A
     /// page's ask raised anywhere else is refused (as Chromium refuses an unfocused frame).
@@ -52,13 +57,17 @@ impl App {
         has_ask && self.tab_in_front(id)
     }
 
-    /// The tabs whose front ask is shown, the focused tab first, then the other panes': the one rule for what draws
-    /// a dialog, holds the page's input and counts as modal.
+    /// The tabs whose front ask is shown: the one rule for what draws a dialog and holds its page's input.
     pub(crate) fn shown_asks(&self) -> Vec<NodeId> {
         let mut ids = self.shown_panes();
-        ids.sort_by_key(|&id| self.focused != Some(id));
         ids.retain(|&id| self.tab_shows_ask(id));
         ids
+    }
+
+    /// The egui layer of the ask tab `id` shows, when it shows one.
+    pub(crate) fn shown_ask_layer(&self, id: NodeId) -> Option<egui::LayerId> {
+        let front = self.nodes.get(&id)?.as_tab()?.tab.asks.front().filter(|_| self.tab_shows_ask(id))?;
+        Some(egui::LayerId::new(egui::Order::Foreground, egui::Id::new(ask_area_id(id, front.origin))))
     }
 
     /// Tab `tab`'s host raised ask `id`: the one funnel every kind arrives through. A `front_only` kind is refused
@@ -157,49 +166,50 @@ impl App {
         }
     }
 
-    /// Draws each shown dialog over its tab's pane and answers it. With two shown, only the focused tab's takes the
-    /// keyboard. Ends by dropping the text state of a sign-in field no ask drew this frame.
+    /// Draws each shown dialog over its tab's pane and answers it. Only the focused pane's takes the keyboard. Ends by
+    /// dropping the text state of a sign-in field no ask drew this frame.
     pub(crate) fn build_page_dialogs(&mut self, ui: &mut egui::Ui) {
         let shown = self.shown_asks();
         let panes = self.content_panes_points(self.ppp() as f32);
         let mut drawn_fields = Vec::new();
-        for (i, &id) in shown.iter().enumerate() {
+        for id in shown {
+            let keys = self.focused == Some(id);
             let Some(pane) = panes.iter().find(|p| p.2 == id).map(|p| p.0) else { continue };
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
             match tab.tab.asks.front().map(|a| &a.ui) {
                 Some(AskUi::Passkey(_)) => {
-                    self.build_passkey_ask(ui, id, pane, i == 0);
+                    self.build_passkey_ask(ui, id, pane, keys);
                     continue;
                 }
                 Some(AskUi::Permission(_)) => {
-                    self.build_permission_ask(ui, id, pane, i == 0);
+                    self.build_permission_ask(ui, id, pane, keys);
                     continue;
                 }
                 Some(AskUi::File(_)) => {
-                    self.build_file_ask(ui, id, pane, i == 0);
+                    self.build_file_ask(ui, id, pane, keys);
                     continue;
                 }
                 Some(AskUi::SignIn(_)) => {
-                    drawn_fields.extend(self.build_signin_ask(ui, id, pane, i == 0).into_iter().flatten());
+                    drawn_fields.extend(self.build_signin_ask(ui, id, pane, keys).into_iter().flatten());
                     continue;
                 }
                 Some(AskUi::List(_)) => {
-                    self.build_page_list(ui, id, pane, i == 0);
+                    self.build_page_list(ui, id, pane, keys);
                     continue;
                 }
                 Some(AskUi::Menu(_)) => {
-                    self.build_page_menu(ui, id, pane, i == 0);
+                    self.build_page_menu(ui, id, pane, keys);
                     continue;
                 }
                 Some(AskUi::Launch(_)) => {
-                    self.build_launch_ask(ui, id, pane, i == 0);
+                    self.build_launch_ask(ui, id, pane, keys);
                     continue;
                 }
                 _ => {}
             }
             let Some(labels) = tab.tab.asks.front().and_then(|a| page_dialog_labels(&a.ask, &a.page)) else { continue };
             let front = tab.tab.asks.front_mut().expect("page_dialog_labels found it");
-            let area_id = format!("page_ask_{id}_{:?}", front.origin);
+            let area_id = ask_area_id(id, front.origin);
             let mut text = match &mut front.ui {
                 AskUi::Prompt(text) => Some(std::mem::take(text)),
                 _ => None,
@@ -213,7 +223,7 @@ impl App {
                 destructive: false,
                 text: text.as_mut(),
                 centre: Some(pane),
-                keys: i == 0,
+                keys,
             };
             let result = confirm_dialog(ui, opts);
             let Some(tab) = self.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()) else { continue };
@@ -246,7 +256,7 @@ impl App {
             self.answer_page_ask(id, Answer::Cancel);
             return;
         }
-        let area_id = format!("page_ask_{id}_{:?}", front.origin);
+        let area_id = ask_area_id(id, front.origin);
         let result = page_list(ui, &area_id, anchor, pane, items, row, keys);
         match result {
             Some(Some(pick)) => self.answer_page_ask(id, Answer::Pick(pick)),

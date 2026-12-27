@@ -85,7 +85,7 @@ impl App {
                 password: Secret(String::new()),
             },
         };
-        let area_id = format!("page_ask_{tab}_Host({id})");
+        let area_id = ask_area_id(tab, AskOrigin::Host(id));
         let [user_id, password_id] = field_ids(&area_id);
         // No field takes the keyboard by itself: keys typed for the page as the ask arrives reach neither field, and
         // the user chooses one with a click or Tab (the guard's rest starts there).

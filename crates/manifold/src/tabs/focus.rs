@@ -22,10 +22,8 @@ impl App {
         self.set_focused(Some(id));
         self.viewed_image = None;
         self.view_mode = ViewMode::Item;
-        // An unloaded tab opens by starting its engine; Tab view shows the
-        // respawning placeholder until it lands (`pending_respawn_focus`).
+        // An unloaded tab opens by starting its engine.
         if self.nodes.get(&id).and_then(|n| n.as_unloaded()).is_some() {
-            self.spawns.pending_respawn_focus = Some(id);
             self.wake_tab(id, self.doc.mirror.view_kind(id));
         }
         self.save_session();

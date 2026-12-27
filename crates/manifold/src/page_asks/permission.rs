@@ -145,7 +145,7 @@ impl App {
     ) -> Option<Choice> {
         let ephemeral = self.tab_jar_id(tab).is_some_and(|j| self.is_ephemeral(j));
         let box_label = if ephemeral { "Remember until Manifold quits" } else { "Remember for this jar" };
-        let area_id = format!("page_ask_{tab}_Host({id})");
+        let area_id = ask_area_id(tab, AskOrigin::Host(id));
         let PermissionUi { guard, labels, remember } = state;
         guarded_dialog(ui, &area_id, pane, guard, labels, keys, |ui| {
             if let Some(remember) = remember {
