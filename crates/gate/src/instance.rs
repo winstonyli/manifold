@@ -23,8 +23,21 @@ use std::time::{Duration, Instant};
 use crate::shots_net::{Offline, Proxy};
 use crate::state::State;
 
-/// `BELOW_NORMAL_PRIORITY_CLASS`: the instance never competes with the user's work (LONG_RUNS.md).
+/// `BELOW_NORMAL_PRIORITY_CLASS`: a run beside the user's work never competes with it (LONG_RUNS.md).
 pub(crate) const BELOW_NORMAL: u32 = 0x4000;
+/// `NORMAL_PRIORITY_CLASS`: what the app gets when the user starts it.
+const NORMAL: u32 = 0x20;
+
+/// The priority of an instance started on `desktop`. A run on the switched desktop holds the screen, so its app gets
+/// what the user's would: at below normal, other work on every core leaves the app's hosts no CPU for seconds.
+fn priority(desktop: &str) -> u32 {
+    if desktop == crate::desktop::switched::DESKTOP {
+        NORMAL
+    } else {
+        BELOW_NORMAL
+    }
+}
+
 /// How long an instance may take to exit after QUIT.
 pub(crate) const QUIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// The poll interval of every wait; the scripts use 0.25 s for files and 0.2 s for a screenshot's size.
@@ -220,7 +233,7 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Starts `exe --headless --profile-dir PROFILE` at BelowNormal in the kill-on-close job, its output in
+    /// Starts `exe --headless --profile-dir PROFILE` at `priority` in the kill-on-close job, its output in
     /// `WORK/LOG_NAME`, offline (an `Offline` of its own). The caller seeds the profile first
     /// (`seed_settings`). The exports go to `WORK`.
     pub fn launch(exe: &Path, profile: &Path, work: &Path, log_name: &str) -> io::Result<Instance> {
@@ -287,7 +300,7 @@ impl Instance {
             .stdin(Stdio::piped())
             .stdout(out)
             .stderr(err)
-            .creation_flags(BELOW_NORMAL)
+            .creation_flags(priority(&crate::desktop::current()?))
             .spawn()?;
         job::assign(&child);
         let stdin = child.stdin.take();
@@ -510,6 +523,13 @@ mod tests {
         assert_eq!(found.as_deref(), Some("WAITTABS: tab spawns still in flight after 60s; continuing"));
         assert_eq!(seen, fs::metadata(&log).unwrap().len() - "partial".len() as u64, "a partial line waits");
         assert!(new_silent_failure(&log, &mut seen, Duration::ZERO).is_none(), "each line is reported once");
+    }
+
+    #[test]
+    fn only_a_run_that_holds_the_screen_gets_normal_priority() {
+        assert_eq!(priority(crate::desktop::switched::DESKTOP), NORMAL);
+        assert_eq!(priority(crate::desktop::GATE_DESKTOP), BELOW_NORMAL);
+        assert_eq!(priority("Default"), BELOW_NORMAL, "beside the user's work");
     }
 
     #[test]
