@@ -759,3 +759,18 @@ Times are the 2 s sample at which the thread had stopped. The machine was loaded
 - *A plain `MouseMove` to (-1, -1) clears a page's hover on WebView2 and CEF.* The page got `mouseleave` and its `:hover` ended, twice per run in two runs each; a move to the toolbar, which sends nothing, left the hover on. No host change is needed.
 - *A click on the unfocused one of two WebView2 panes, with a key typed at once, reaches that page alone.* 20 of 20 on a visible window with real input (`gate native`, temporary case), alternating panes: one press and one key at the clicked page, none at the other, and the clicked page's window lifted at its own half afterwards.
 - Found on the way, not part of v0.16: `VIEWS=cef gate click-count` fails its triple click at `064592c9` too (`PARKED.md`, "CEF triple click").
+
+**What panes cost (2026-12-26, release build of `7ed90acd`, run `2026-12-26-panes-cost-untimed`).** One, two and four panes on `/animate` in a 1400x900 headless window, 15 s each, two runs of each (`a / b`). Working set and private bytes were read once, about 12 s after the last pane landed.
+
+| Engine | Panes | App working set, MB | Hosts' working set, MB | Hosts' private, MB | Host processes | Frame, median ms | Frame, p99 ms |
+|---|---|---|---|---|---|---|---|
+| WebView2 | 1 | 256 / 255 | 521 / 498 | 302 / 293 | 9 / 9 | 12.6 / 3.7 | 304 / 43 |
+| WebView2 | 2 | 257 / 256 | 618 / 611 | 371 / 396 | 11 / 11 | 14.0 / 6.2 | 149 / 41 |
+| WebView2 | 4 | 324 / 256 | 707 / 836 | 383 / 538 | 13 / 15 | 25.3 / 6.7 | 740 / 27 |
+| CEF | 1 | 254 / 256 | 493 / 491 | 310 / 311 | 7 / 8 | 14.4 / 4.3 | 238 / 56 |
+| CEF | 2 | 253 / 254 | 536 / 579 | 308 / 373 | 8 / 9 | 6.2 / 18.6 | 12 / 118 |
+| CEF | 4 | 257 / 256 | 697 / 678 | 430 / 425 | 10 / 10 | 7.7 / 16.2 | 65 / 347 |
+
+- *Memory:* going from one pane to four adds about 190 to 340 MB of host working set and leaves the app's own about where it was (one run of four WebView2 panes read 68 MB more). Working sets count shared pages once per process, so the sum reads high.
+- *The frame times say nothing about panes.* `run.ps1 -Timed` refused twice (a game and other sessions, 97 to 100% CPU), so this run was untimed at 86% CPU with the game on the same GPU; the two runs of one row differ by up to four times.
+- *CEF drew about 2 frames a second here, with one pane as with four.* Not caused by panes: the app from before them (`064592c9`) and the one after, one pane each, alternating, gave 2.3, 2.4, 35.5, 2.4 and 2.4, 2.5, 2.3, 2.4 (debug apps on the same release hosts, 94% CPU, run `2026-12-26-cef-rate-ab`). `PARKED.md`, "CEF's frame rate under load".

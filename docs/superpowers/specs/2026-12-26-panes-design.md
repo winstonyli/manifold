@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 ---
 
 # Panes: a working split view (v0.16)
