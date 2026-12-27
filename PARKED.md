@@ -28,6 +28,7 @@ The one list of deferred work (format: `~/.claude/VERSIONING.md`). Delete an ite
 ## Verified 2026-10-18
 
 - **Reusing a previous release's host when its dependency closure is unchanged.** Every release rebuilds every host (decision `docs/decisions/2026-10-18-hosts-in-the-release.md`). *Why parked:* cost is acceptable for one host. *Trigger:* release build time (Servo) or unwanted re-downloads on upgrade. *Fix:* additive: copy the old asset and keep its hash in the manifest. *Status:* parked.
+- **CEF triple click selects nothing.** *What:* `VIEWS=cef gate click-count` sees a release with count 3 but an empty selection, where WebView2 selects the paragraph (4 of 4 runs, 2026-12-26). `gate all` runs the stage on WebView2 only. *Why parked:* found while building v0.16, cause not looked for. *Trigger:* the next change to CEF input, or by choice. *Status:* parked.
 
 ## Not re-verified (from the README and plans)
 
