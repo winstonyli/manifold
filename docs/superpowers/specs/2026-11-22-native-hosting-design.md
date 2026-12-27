@@ -123,23 +123,26 @@ exactly when:
 - the app is not headless (`--debug-commands` lifts when it holds a real foreground, as keylat's visible runs do);
 - the tab's host has reported its HWND (only the WebView2 host does).
 
-`origin_client_px` is the pane's top-left in the app window's client area, `size_px` the pane size, and `holes_px` the
-pane-relative cut-outs. The screen origin (`ClientToScreen`) is made by `place_native`, which posts `Lift` with it as a
-`Desired` (`origin_screen_px`, and `host_foreground` while the keyboard rule wants a host in front).
+`origin_client_px` is the pane's top-left in the app window's client area, `size_px` how much of the pane
+the page has painted (its last drawn frame's size, at most the pane), and `holes_px` the pane-relative cut-outs. The
+screen origin (`ClientToScreen`) is made by `place_native`, which posts `Lift` with it as a `Desired`
+(`origin_screen_px`, and `host_foreground` while the keyboard rule wants a host in front).
 
 Every disturbance (tab switch, crash, a click on another pane, transition) parks the window, with no per-case code.
 
 The origin comes from `content_panes_points` (the source `render_frame` uses for the quad), rounded once and converted
 with `ClientToScreen` in `place_native`. The size has one owner, the host, through `HostToView::Resize` (`content_size_px`,
-`viewport.rs`); the same rounding rule gives both. During a live resize the window can show the old size for about a
-frame; the stale quad fills the gap.
+`viewport.rs`); the same rounding rule gives both. The host's window and visual take a new size at once, and
+Chromium paints the area they grew by a frame or two later (transparent until then, black on screen). So the host cuts
+each captured frame to what is painted (`capture.rs`, `painted_size`), and the lifted window is clipped to that size
+(`size_px`); the app's quad, the last frame stretched over the pane, shows in the rest.
 
 **Window-call thread.** The UI thread never calls into a host's window. It writes the desired state (the latest
 `Option<Lift>` and the keyboard owner, §3) to a one-slot mailbox; a window-call thread reconciles the newest value,
 moves and regions only on change, the foreground request on every post while it stands (re-reading the foreground
 makes the repeat a no-op):
 - a move: `SetWindowPos(SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)`;
-- a region: `SetWindowRgn(pane minus holes)`, null when there are no holes;
+- a region: `SetWindowRgn(size_px minus holes)`, never null, so the area a host has just grown by is already clipped;
 - a foreground hand-over from the app (§3).
 
 A stalled lifted host stalls this thread, freezing placement and hand-overs until it recovers or the watchdog (§1)

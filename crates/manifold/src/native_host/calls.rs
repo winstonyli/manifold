@@ -25,7 +25,8 @@ pub(crate) const MOVE_FLAGS: u32 = {
 pub(crate) enum Call {
     /// Moves `hwnd` to screen `(x, y)`; parking is a move to `(PARK, PARK)`.
     Move { hwnd: u64, x: i32, y: i32 },
-    /// Clips `hwnd` to a `size` pane minus `holes` (pane-relative), a null region when there are none.
+    /// Clips `hwnd` to `size` from its top-left, minus `holes`. Never a null region: the host grows its window before
+    /// the page paints the new area, and only a clip already in place keeps that area from showing.
     Region { hwnd: u64, holes: Vec<RectPx>, size: (u32, u32) },
     /// Asks for `hwnd` to be the foreground window, if the foreground is still the app's (`app_owns`).
     Foreground { hwnd: u64 },
@@ -77,9 +78,6 @@ pub(crate) fn run(app: u64, call: &Call) -> bool {
         match call {
             Call::Move { hwnd, x, y } => SetWindowPos(*hwnd as _, 0 as _, *x, *y, 0, 0, MOVE_FLAGS) != 0,
             Call::Region { hwnd, holes, size } => {
-                if holes.is_empty() {
-                    return SetWindowRgn(*hwnd as _, 0 as _, 1) != 0;
-                }
                 // A region that cannot be built makes no `SetWindowRgn` call: a failed clip must not remove the
                 // existing one.
                 let pane = CreateRectRgn(0, 0, size.0 as i32, size.1 as i32);

@@ -22,6 +22,7 @@
 //!   are the shell's, which the gate's desktop does not run; they stay checks by hand.
 //! - `panes`: two panes, clicked in turn: the click and the key sent right after it reach the clicked page alone
 //!   (`native/panes.rs`).
+//! - `gap-drag`: the gap between two panes is dragged and no black shows in a page (`native/panes.rs`).
 //!
 //! WARNING: takes the screen and the OS foreground and types and clicks for real, a minute or two. It runs on a desktop
 //! switched to the screen (`on_input_desktop`, `desktop::switched`; the gate's own has no foreground and refuses
@@ -54,7 +55,7 @@ mod panes;
 pub(crate) const UNRESPONSIVE_AFTER_SECS: u64 = 2;
 
 const CASES: &str =
-    "page-click ctrl-k minimize-restore ctrl-l-type kill-host suspend-minimize drag edge-resize switch-away panes";
+    "page-click ctrl-k minimize-restore ctrl-l-type kill-host suspend-minimize drag edge-resize switch-away panes gap-drag";
 /// How long a reaction to input may take (the hand-over's own waits are a fraction of it).
 const REACT: Duration = Duration::from_secs(2);
 
@@ -576,6 +577,7 @@ pub(crate) fn native(ctx: &mut Ctx) -> io::Result<()> {
                 "edge-resize" => frame_cases::edge_resize,
                 "switch-away" => frame_cases::switch_away,
                 "panes" => panes::panes,
+                "gap-drag" => panes::gap_drag,
                 other => return Err(io::Error::other(format!("unknown case {other}"))),
             };
             let Some(mut rig) = Rig::start(exe, work, case)? else { return Ok(()) };

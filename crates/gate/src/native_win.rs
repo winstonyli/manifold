@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, CreateRectRgn, DeleteObject, GetMonitorInfoW, GetRegionData, GetRgnBox, GetWindowRgn,
-    MonitorFromWindow, PtInRegion, RectInRegion, MONITORINFO, MONITOR_DEFAULTTONEAREST, RGNDATAHEADER,
+    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateRectRgn, DeleteDC, DeleteObject, GetDC,
+    GetDIBits, GetMonitorInfoW, GetRegionData, GetRgnBox, GetWindowRgn, MonitorFromWindow, PtInRegion, RectInRegion,
+    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, RGNDATAHEADER, SRCCOPY,
 };
 use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
@@ -507,6 +509,34 @@ pub(crate) fn rect_in_window_region(h: u64, rect: [i32; 4]) -> Option<bool> {
         DeleteObject(region as _);
         Some(hit != 0)
     }
+}
+
+/// The `width` x `height` pixels of the screen from `(x, y)`, as shown now, row by row (`[blue, green, red, _]`).
+pub(crate) fn screen_pixels(x: i32, y: i32, width: i32, height: i32) -> io::Result<Vec<[u8; 4]>> {
+    let mut pixels = vec![[0u8; 4]; (width * height) as usize];
+    // SAFETY: plain calls; `pixels` holds the 32-bit top-down rows the header asks for, and each object is released.
+    unsafe {
+        let mut info: BITMAPINFO = zeroed();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (width, -height);
+        (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount) = (1, 32);
+        let none = std::ptr::null_mut();
+        let screen = GetDC(none);
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let was = SelectObject(memory, bitmap as _);
+        let copied = BitBlt(memory, 0, 0, width, height, screen, x, y, SRCCOPY | CAPTUREBLT) != 0;
+        SelectObject(memory, was);
+        let out = pixels.as_mut_ptr().cast();
+        let read = GetDIBits(memory, bitmap, 0, height as u32, out, &mut info, DIB_RGB_COLORS) == height;
+        DeleteObject(bitmap as _);
+        DeleteDC(memory);
+        ReleaseDC(none, screen);
+        if !(copied && read) {
+            return Err(io::Error::other("the screen's pixels could not be read"));
+        }
+    }
+    Ok(pixels)
 }
 
 /// What `GetWindowRgn` says of the window, for a failed hole check: the return code (0 ERROR or no region, 1

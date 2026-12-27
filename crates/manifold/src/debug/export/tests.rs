@@ -323,7 +323,7 @@ fn export_names_native_state() {
     assert_eq!(
         state["native"],
         serde_json::json!({
-            "lifted": false, "hwnd": null, "origin_px": null, "holes_px": null, "ppp": 1.0,
+            "lifted": false, "hwnd": null, "origin_px": null, "size_px": null, "holes_px": null, "ppp": 1.0,
             "keyboard_owner": "app", "app_hwnd": null, "app_active": true, "foreground": 0, "host_to_app_edges": 0,
             "border_none": false
         })

@@ -182,6 +182,7 @@ pub(super) fn spawn_webkit_tab(
         host: Some(host),
         shown: true,
         sent_size: None,
+        painted: None,
         first_frame: FirstFrame::Waiting,
         settings: settings.clone(),
         cursor: manifold_view_protocol::PageCursor::default(),

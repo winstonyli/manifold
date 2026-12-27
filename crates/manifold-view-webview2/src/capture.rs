@@ -88,9 +88,10 @@ impl Capture {
     /// capture cadence is tied to the compositor's own vsync, not something
     /// this process can throttle, see the M6 plan's own note on this).
     /// Calls `f(bytes, row_pitch, width, height)` on the mapped staging
-    /// texture between `Map` and `Unmap`; `bytes` is
-    /// `row_pitch * (height - 1) + width * 4` long, so the last row is not
-    /// padded. Rows are `row_pitch` apart (often wider than `width * 4`).
+    /// texture between `Map` and `Unmap`; `width` and `height` are what the
+    /// page has painted of it (`painted_size`; 0 before its first paint), and
+    /// `bytes` holds at least `row_pitch * (height - 1) + width * 4`. Rows are
+    /// `row_pitch` apart (often wider than `width * 4`).
     pub fn with_latest_frame<R>(&mut self, f: impl FnOnce(&[u8], usize, u32, u32) -> R) -> Option<R> {
         let frame = self.latest.lock().unwrap().take()?;
         // `Direct3D11CaptureFrame::Close()` must be called explicitly once
@@ -148,7 +149,8 @@ impl Capture {
             let len = pitch * (desc.Height as usize - 1) + desc.Width as usize * 4;
             // SAFETY: a successful Map gives `RowPitch * Height` readable bytes at `pData`, valid until Unmap.
             let bytes = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, len) };
-            let out = f(bytes, pitch, desc.Width, desc.Height);
+            let (width, height) = painted_size(bytes, pitch, desc.Width, desc.Height);
+            let out = f(bytes, pitch, width, height);
             unsafe { self.d3d_context.Unmap(staging, 0) };
             Some(out)
         })();
@@ -156,11 +158,8 @@ impl Capture {
         result
     }
 
-    /// Recreates the frame pool at the new size -- unlike CEF (lazy resize,
-    /// keyed off the next painted frame's own reported dimensions), this
-    /// pipeline owns the capture's pixel dimensions directly, so `Resize`
-    /// can apply synchronously with no "wait for the next frame to tell us
-    /// its real size" step needed.
+    /// Recreates the frame pool at the new size, at once: the frames until the
+    /// page has painted that size are cut to what it has (`painted_size`).
     pub fn resize(&mut self, width: u32, height: u32) {
         let size = windows::Graphics::SizeInt32 { Width: width as i32, Height: height as i32 };
         // A lost device fails here; `device_lost` reports it on the next tick.
@@ -181,6 +180,17 @@ impl Drop for Capture {
     }
 }
 
+/// How much of a captured `width` x `height` frame the page has painted. The visual takes a new size at once and
+/// Chromium fills the area it grew by a frame or two later; until then that area is transparent, which no painted pixel
+/// is (the control's background is opaque). The page's top-left is always painted first, so the top row gives the width
+/// and the left column the height.
+fn painted_size(src: &[u8], pitch: usize, width: u32, height: u32) -> (u32, u32) {
+    let clear = |x: u32, y: u32| src[y as usize * pitch + x as usize * 4 + 3] == 0;
+    let w = (0..width).rev().find(|&x| !clear(x, 0)).map_or(0, |x| x + 1);
+    let h = (0..height).rev().find(|&y| !clear(0, y)).map_or(0, |y| y + 1);
+    (w, h)
+}
+
 fn create_d3d11_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let mut device = None;
     let mut context = None;
@@ -198,4 +208,30 @@ fn create_d3d11_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
         )?;
     }
     Ok((device.unwrap(), context.unwrap()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 6 x 5 capture with rows 32 bytes apart, painted black over its first `w` x `h`; the padding is opaque.
+    fn capture(w: usize, h: usize) -> Vec<u8> {
+        let mut src = vec![255; 32 * 4 + 24];
+        for (y, row) in src.chunks_mut(32).enumerate() {
+            for (x, px) in row.chunks_mut(4).take(6).enumerate() {
+                px.copy_from_slice(&[0, 0, 0, if x < w && y < h { 255 } else { 0 }]);
+            }
+        }
+        src
+    }
+
+    #[test]
+    fn a_frame_ends_where_the_page_has_painted() {
+        let painted = |w, h| painted_size(&capture(w, h), 32, 6, 5);
+        assert_eq!(painted(6, 5), (6, 5), "all of it, black or not");
+        assert_eq!(painted(4, 5), (4, 5), "the pane grew in width");
+        assert_eq!(painted(6, 3), (6, 3), "in height");
+        assert_eq!(painted(4, 3), (4, 3), "in both");
+        assert_eq!(painted(0, 0), (0, 0), "nothing painted yet");
+    }
 }

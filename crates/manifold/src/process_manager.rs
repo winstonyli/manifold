@@ -254,6 +254,8 @@ pub struct ViewTab {
     shown: bool,
     /// The size and scale last sent (`App::sync_pane_sizes`); none to a new host.
     pub(crate) sent_size: Option<(u32, u32, f64)>,
+    /// The size of the newest frame the app drew for this tab (`App::upload_frames`): how much of the page is painted.
+    pub(crate) painted: Option<(u32, u32)>,
     /// Whether the loaded page's frames have settled into the one its card keeps (`App::tab_visible`).
     pub(crate) first_frame: FirstFrame,
     /// The settings this host was last given (at spawn, then `set_settings`).
@@ -368,6 +370,7 @@ impl ViewTab {
             host: None,
             shown: true,
             sent_size: None,
+            painted: None,
             first_frame: FirstFrame::Waiting,
             settings: HostSettings::default(),
             cursor: PageCursor::default(),
@@ -781,6 +784,7 @@ fn tab_on(
         host: Some(host),
         shown: true,
         sent_size: None,
+        painted: None,
         first_frame: FirstFrame::Waiting,
         settings: spawn.settings,
         cursor: PageCursor::default(),
