@@ -25,8 +25,8 @@ pub(crate) const MOVE_FLAGS: u32 = {
 pub(crate) enum Call {
     /// Moves `hwnd` to screen `(x, y)`; parking is a move to `(PARK, PARK)`.
     Move { hwnd: u64, x: i32, y: i32 },
-    /// Clips `hwnd` to `size` from its top-left, minus `holes`. Never a null region: the host grows its window before
-    /// the page paints the new area, and only a clip already in place keeps that area from showing.
+    /// Clips `hwnd` to `size` from its top-left, minus `holes`. Never a null region: the host shrinks its window after
+    /// the pane shrinks, and until then the clip keeps the page off the gap and the next pane.
     Region { hwnd: u64, holes: Vec<RectPx>, size: (u32, u32) },
     /// Asks for `hwnd` to be the foreground window, if the foreground is still the app's (`app_owns`).
     Foreground { hwnd: u64 },

@@ -100,9 +100,13 @@ pub(super) fn gap_drag(rig: &mut Rig) -> io::Result<()> {
     let back = |s: &State| s.panes().first().is_some_and(|p| p.rect == one.rect);
     let after = rig.wait_state(REACT, back)?;
     check("gap-drag: the gap followed the pointer back to where it was", back(&after));
+    let host = rig.host;
     let filled = |s: &State| {
-        let size = &s.native()["size_px"];
-        s.panes().get(1).is_some_and(|p| size[0].as_i64() == Some(p.rect[2]) && size[1].as_i64() == Some(p.rect[3]))
+        let Some([left, top, right, bottom]) = win::window_rect(host) else { return false };
+        let (w, h) = (right - left, bottom - top);
+        // The clip reaches the pane's last pixel too.
+        win::rect_in_window_region(host, [w - 1, h - 1, w, h]) == Some(true)
+            && s.panes().get(1).is_some_and(|p| [i64::from(w), i64::from(h)] == [p.rect[2], p.rect[3]])
     };
     let after = rig.wait_state(REACT, filled)?;
     check("gap-drag: the lifted page fills its pane again", filled(&after));

@@ -51,8 +51,7 @@ pub(crate) struct Lift {
     pub(crate) hwnd: u64,
     /// The pane's top-left in the app window's client area.
     pub(crate) origin_client_px: (i32, i32),
-    /// How much of the pane shows the host window: what the page has painted (`ViewTab::painted`), at most the pane.
-    /// The app's own copy of the page, stretched over the pane, shows in the rest.
+    /// The pane's size.
     pub(crate) size_px: (u32, u32),
     /// Pane-relative cut-outs where egui draws over the pane.
     pub(crate) holes_px: Vec<RectPx>,
@@ -191,15 +190,12 @@ pub(crate) fn lift(app: &App, ctx: &egui::Context) -> Option<Lift> {
         return None;
     }
     let id = app.focused_view_tab().filter(|&id| !app.pane_waits_for_frame(id))?;
-    let tab = &app.nodes.get(&id)?.as_tab()?.tab;
-    let hwnd = tab.hwnd?;
+    let hwnd = app.nodes.get(&id)?.as_tab()?.tab.hwnd?;
     let pane = app.pane_px(id)?;
-    let (w, h) = (pane.w as u32, pane.h as u32);
-    let (painted_w, painted_h) = tab.painted.unwrap_or((w, h));
     Some(Lift {
         hwnd,
         origin_client_px: (pane.x, pane.y),
-        size_px: (w.min(painted_w), h.min(painted_h)),
+        size_px: (pane.w as u32, pane.h as u32),
         holes_px: holes(ctx, pane, app.ppp() as f32),
     })
 }

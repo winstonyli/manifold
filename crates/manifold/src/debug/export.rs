@@ -94,13 +94,13 @@ impl App {
     }
 
     /// `export_state`'s `native`: whether the focused tab's host window is lifted (from the newest `Desired`, so a
-    /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), its `size_px` (what the page has
-    /// painted of the pane), the `holes_px` it cuts (pane-relative `[left, top, right, bottom]`), the page scale
-    /// `ppp`, who holds the keyboard (`keyboard_owner`: `"host"` or `"app"`), the app window's `app_hwnd` and
-    /// `app_active` (the foreground hook's value, `native_host/active.rs`: used by the lift, the keyboard hand-over
-    /// and `raw_input.focused`), `foreground` (the foreground window as the app last saw it, the hook's view),
-    /// `host_to_app_edges` (foreground moves from a host to the app so far) and `border_none` (Windows accepted
-    /// removing the DWM border, `window_frame::border_none`).
+    /// frame old at most), its `hwnd` and `origin_px` (the lift's client origin), the `holes_px` it cuts (pane-relative
+    /// `[left, top, right, bottom]`), the page scale `ppp`, who holds the keyboard (`keyboard_owner`: `"host"` or
+    /// `"app"`), the app window's `app_hwnd` and `app_active` (the foreground hook's value,
+    /// `native_host/active.rs`: used by the lift, the keyboard hand-over and `raw_input.focused`), `foreground` (the
+    /// foreground window as the app last saw it, the hook's view), `host_to_app_edges` (foreground moves from a host to
+    /// the app so far) and `border_none` (Windows accepted removing the DWM border,
+    /// `window_frame::border_none`).
     fn native_state(&self) -> Value {
         let native = &self.page_input.native;
         let lift = native.last_desired().and_then(|d| d.lift.as_ref());
@@ -108,7 +108,6 @@ impl App {
             "lifted": lift.is_some(),
             "hwnd": lift.map(|l| l.hwnd),
             "origin_px": lift.map(|l| [l.origin_client_px.0, l.origin_client_px.1]),
-            "size_px": lift.map(|l| [l.size_px.0, l.size_px.1]),
             "holes_px": lift.map(|l| l.holes_px.iter().map(|h| [h.x, h.y, h.x + h.w, h.y + h.h]).collect::<Vec<_>>()),
             "ppp": self.ppp(),
             "keyboard_owner": match native.owner {

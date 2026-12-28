@@ -114,25 +114,11 @@ fn the_focused_pane_is_lifted_at_its_own_rectangle() {
     assert_eq!(lifted.size_px, (pane.w as u32, pane.h as u32));
 }
 
-#[test]
-fn a_lifted_page_shows_only_what_it_has_painted() {
-    let (mut app, id, _peer) = lifted_app();
-    let pane = app.pane_px(id).unwrap();
-    let (w, h) = (pane.w as u32, pane.h as u32);
-    let mut size_with = |painted| {
-        app.nodes.get_mut(&id).and_then(|n| n.as_tab_mut()).unwrap().tab.painted = Some(painted);
-        lift_of(&app).unwrap().size_px
-    };
-    assert_eq!(size_with((w - 8, h)), (w - 8, h), "the pane grew in width: its new edge is not painted yet");
-    assert_eq!(size_with((w, h - 4)), (w, h - 4), "in height");
-    assert_eq!(size_with((w + 20, h - 4)), (w, h - 4), "it shrank in width: never past the pane");
-}
-
-/// A window with no region shows an edge the page has not painted, from the moment its host grows it, so a clip with
-/// no holes is a region too.
+/// A window with no region covers what is beside a pane that has just shrunk, until its host shrinks it too, so a clip
+/// with no holes is a region too.
 #[cfg(windows)]
 #[test]
-fn a_clip_with_no_holes_is_the_painted_size() {
+fn a_clip_with_no_holes_is_the_pane_size() {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::GetWindowRgnBox;
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
@@ -227,7 +213,7 @@ fn plan_calls_emits_only_changes() {
     assert_eq!(plan_calls(&a, &desired(1, (7, 6), vec![])), [Call::Move { hwnd: 1, x: 7, y: 6 }]);
     let holed = desired(1, (5, 6), vec![HOLE]);
     assert_eq!(plan_calls(&a, &holed), [region(1, vec![HOLE])]);
-    assert_eq!(plan_calls(&holed, &a), [region(1, vec![])], "no holes: the painted size alone");
+    assert_eq!(plan_calls(&holed, &a), [region(1, vec![])], "no holes: the pane alone");
     let mut bigger = a.clone();
     bigger.lift.as_mut().unwrap().size_px = (900, 600);
     assert_eq!(plan_calls(&a, &bigger), [Call::Region { hwnd: 1, holes: vec![], size: (900, 600) }]);

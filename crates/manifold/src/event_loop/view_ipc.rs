@@ -123,8 +123,7 @@ impl App {
     }
 
     /// Uploads each tab's newest frame to the GPU. Runs last in `drain_tab_events`: a message or fetch
-    /// applied earlier in the same drain can remove the tab a frame came from. A drawn frame's size is what the page
-    /// has painted (`ViewTab::painted`).
+    /// applied earlier in the same drain can remove the tab a frame came from.
     pub(super) fn upload_frames(&mut self, frame_updates: std::collections::HashMap<NodeId, FrameUpdate>) {
         for update in frame_updates.into_values() {
             // A `JsonBody`/`RedirectableContent` conversion earlier in this
@@ -142,14 +141,13 @@ impl App {
             } else {
                 wgpu::TextureFormat::Rgba8UnormSrgb
             };
-            let drawn = if let Some(pixels) = update.pixels {
+            if let Some(pixels) = update.pixels {
                 // RemoteTransport view-host (WebKit over WSL2): no shared
                 // memory with this process, so the pixels travel inline in
                 // the message itself.
                 if let Some(gpu) = &mut self.gpu {
                     gpu.upload_frame(update.tab_id, &pixels, update.width, update.height, format, update.rows);
                 }
-                true
             } else if let Some(Ok(pixels)) = self
                 .nodes
                 .get_mut(&update.tab_id)
@@ -161,16 +159,9 @@ impl App {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.upload_frame(update.tab_id, pixels, update.width, update.height, format, update.rows);
                 }
-                true
-            } else {
+            } else if let Some(gpu) = &mut self.gpu {
                 // The skipped frame's changed rows never reached the texture: the next upload writes it whole.
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.mark_stale(update.tab_id);
-                }
-                false
-            };
-            if let Some(tab) = self.nodes.get_mut(&update.tab_id).and_then(|n| n.as_tab_mut()).filter(|_| drawn) {
-                tab.tab.painted = Some((update.width, update.height));
+                gpu.mark_stale(update.tab_id);
             }
         }
     }
@@ -208,22 +199,5 @@ mod tests {
         app.drain_view_ipc();
         let left = app.nodes.get(&node(1)).and_then(|n| n.as_tab()).map_or(0, |t| t.tab.events_rx.try_iter().count());
         assert_eq!(left, 10, "the rest waits for the next drain");
-    }
-
-    #[test]
-    fn a_drawn_frame_says_how_much_of_the_page_is_painted() {
-        use crate::process_manager::ViewKind;
-        let mut app = App::default();
-        let (id, _peer) = crate::session_sync::tests::live_tab(&mut app, ViewKind::Webkit, "https://a/");
-        let painted = |app: &App| app.nodes.get(&id).and_then(|n| n.as_tab()).unwrap().tab.painted;
-        assert_eq!(painted(&app), None);
-        let mut draw = |width, height, pixels| {
-            let kind = ViewKind::Webkit;
-            let update = FrameUpdate { tab_id: id, kind, generation: 0, width, height, rows: None, pixels };
-            app.upload_frames([(id, update)].into());
-            painted(&app)
-        };
-        assert_eq!(draw(3, 2, Some(vec![0; 24])), Some((3, 2)));
-        assert_eq!(draw(5, 2, None), Some((3, 2)), "a frame whose file has gone is not drawn");
     }
 }

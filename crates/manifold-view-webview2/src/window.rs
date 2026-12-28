@@ -7,13 +7,14 @@
 //!
 //! A truly invisible window (`WS_VISIBLE` never set) is a trap for GPU-composited content: DWM permanently treats its
 //! swapchain as occluded and never renders a frame (see `manifold`'s `resumed()` doc comment). So the window is shown
-//! (`SW_SHOWNOACTIVATE`), `WS_EX_LAYERED | WS_EX_TRANSPARENT` (click-through, fully opaque) and `WS_EX_NOACTIVATE`,
-//! created at (-32000, -32000), and owned by the app's window when there is one: an owned popup has no taskbar
-//! button (spike 1) and is lifted and hidden with its owner. The window procedure gives it its behaviour: the control
-//! takes logical focus when the window gets the OS focus, each move is passed on to the control
-//! (`NotifyParentWindowPositionChanged`, which places IME candidates and dialogs against the window's real screen
-//! position, not where it was created), DPI changes are not applied (the app sizes the host), and close requests go to
-//! the owner, so no key or menu closes only the host.
+//! (`SW_SHOWNOACTIVATE`), `WS_EX_LAYERED | WS_EX_TRANSPARENT` (click-through, alpha 255), `WS_EX_NOACTIVATE` and
+//! `WS_EX_NOREDIRECTIONBITMAP` (what the page has not painted yet is see-through, so the app's own copy of the page
+//! shows there; without it Windows shows black), created at (-32000, -32000), and owned by the app's window when there
+//! is one: an owned popup has no taskbar button (spike 1) and is lifted and hidden with its owner. The window procedure
+//! gives it its behaviour: the control takes logical focus when the window gets the OS focus, each move is passed on to
+//! the control (`NotifyParentWindowPositionChanged`, which places IME candidates and dialogs against the window's real
+//! screen position, not where it was created), DPI changes are not applied (the app sizes the host), and close requests
+//! go to the owner, so no key or menu closes only the host.
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
@@ -26,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
     CS_VREDRAW, GA_ROOTOWNER, GWLP_USERDATA, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
     WM_CLOSE, WM_DPICHANGED, WM_MOVE, WM_MOVING, WM_SETFOCUS, WM_SYSCOMMAND, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 /// The window class, registered from `HOST_WINDOW_CLASS` (which the app's watchdog matches) as a runtime wide string
@@ -149,7 +150,7 @@ pub fn create_host_window(owner: Option<HWND>) -> Result<HWND> {
         let _ = RegisterClassW(&class);
 
         let hwnd = CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+            WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP,
             PCWSTR(class_name.as_ptr()),
             w!("manifold-webview2-host"),
             WS_POPUP,
@@ -183,6 +184,16 @@ pub fn resize(hwnd: HWND, width: u32, height: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_window_is_see_through_where_nothing_is_painted() {
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, GWL_EXSTYLE};
+        let hwnd = create_host_window(None).unwrap();
+        // SAFETY: plain calls on the window this test has just made.
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        assert_ne!(style & WS_EX_NOREDIRECTIONBITMAP.0 as isize, 0, "{style:#x}");
+    }
 
     #[test]
     fn wndproc_routes_focus_moves_dpi_and_close() {
