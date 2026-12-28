@@ -2,6 +2,31 @@
 
 One entry per tagged release, newest first. The annotated tag `vX.Y.Z` carries the same text. Releases before v0.4.0 have no entry: see `git log --first-parent --decorate`.
 
+## 0.16.0 - 2026-12-28
+
+*View protocol (23) and session store format (journal 4) unchanged; a split view saved by 0.15 is dropped, and its tabs stay as cards.*
+
+### Changed
+
+- Ask where a split goes (right or below) and then what it holds, in the Ctrl+K box: an open tab, an address, a search, or this page in another engine, which was the only choice before ([8fe94dbf](https://github.com/winstonyli/manifold/commit/8fe94dbf)).
+- Keep a tab whose page is starting or failed in Tab view, with its toolbar and a button that tries again, instead of dropping to the graph ([7307bc06](https://github.com/winstonyli/manifold/commit/7307bc06)).
+
+### Added
+
+- Split any pane again, right or down, into nested layouts that stay with their tabs: opening any tab of a layout shows all of it, also after a restart ([d20a8030](https://github.com/winstonyli/manifold/commit/d20a8030), [8fe94dbf](https://github.com/winstonyli/manifold/commit/8fe94dbf)).
+- Use every pane with the mouse, wheel and keyboard: a click focuses its pane and reaches the page, and the wheel goes to the pane under the pointer ([377605de](https://github.com/winstonyli/manifold/commit/377605de)).
+- Resize panes by dragging the gap between them, and take the focused one out of the layout with Close pane; its tab stays a card ([8fe94dbf](https://github.com/winstonyli/manifold/commit/8fe94dbf), [c4fe2c03](https://github.com/winstonyli/manifold/commit/c4fe2c03)).
+
+### Fixed
+
+- Show a stretched copy of a WebView2 page instead of black at its edge while it grows ([a8e35da2](https://github.com/winstonyli/manifold/commit/a8e35da2), [51cbeb6e](https://github.com/winstonyli/manifold/commit/51cbeb6e)).
+- Stop restarting WebView2 pages that are only short of CPU on a busy machine; a hung one is still restarted ([59995bc5](https://github.com/winstonyli/manifold/commit/59995bc5)).
+
+### Internal
+
+- Check nested panes on WebView2 and CEF in the gate's `panes` stage: clicks, typing, wheel, a dragged gap, a closed pane and a restart ([7ed90acd](https://github.com/winstonyli/manifold/commit/7ed90acd)).
+- Add `panes` and `gap-drag` cases to `gate native`, and run on-screen stages at normal priority ([7ed90acd](https://github.com/winstonyli/manifold/commit/7ed90acd), [a8e35da2](https://github.com/winstonyli/manifold/commit/a8e35da2), [394cd027](https://github.com/winstonyli/manifold/commit/394cd027)).
+
 ## 0.15.0 - 2026-12-26
 
 *View protocol 22 -> 23: a 0.14 host does not start with this build (the app names which side to rebuild), and the hosts in the release match; session store format unchanged (journal 4).*
